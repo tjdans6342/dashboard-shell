@@ -64,12 +64,19 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 .empty .btn:hover{background:var(--hover)}
 .empty code{font:12px ui-monospace,Menlo,monospace;color:var(--ink-3)}
 
-/* 경계선은 숨기고 잡는 영역만 둔다. 끌 때만 표시 */
+/* 경계선 없이, 마우스를 올리면 가운데에 짧은 손잡이만 (색은 대시보드 톤의 회색) */
+.main{--grip:rgba(0,0,0,.22);--grip-strong:rgba(0,0,0,.4)}
 .resizer{flex:none;background:transparent;position:relative;z-index:2}
 .main:not(.right) .resizer{height:0;cursor:row-resize}
 .main.right .resizer{width:0;cursor:col-resize}
-.resizer::after{content:"";position:absolute;inset:-4px}
-.resizer:hover::after,.resizer.drag::after{background:color-mix(in srgb,var(--focus) 35%,transparent);inset:-1px}
+.resizer::after{content:"";position:absolute} /* 잡는 영역 */
+.main:not(.right) .resizer::after{left:0;right:0;top:-5px;height:14px}
+.main.right .resizer::after{top:0;bottom:0;left:-5px;width:14px}
+.resizer::before{content:"";position:absolute;border-radius:3px;background:var(--grip);opacity:0;transition:opacity .15s,background-color .15s;pointer-events:none}
+.main:not(.right) .resizer::before{left:50%;top:2px;width:40px;height:4px;transform:translateX(-50%)}
+.main.right .resizer::before{top:50%;left:2px;width:4px;height:40px;transform:translateY(-50%)}
+.resizer:hover::before{opacity:1}
+.resizer.drag::before{opacity:1;background:var(--grip-strong)}
 .main.hide-term .resizer,.main.hide-term .term{display:none}
 .dragging webview{pointer-events:none}
 .dragging{cursor:row-resize}
@@ -77,8 +84,8 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 
 /* 터미널: 대시보드 배경색으로 물든 반투명 영역 위에 유리 카드 */
 .term{flex:none;display:flex;flex-direction:column;min-height:0;min-width:0;color:var(--term-ink);
-  background:var(--dash-bg);padding:4px 10px 10px} /* 대시보드와 이음매가 생기지 않게 불투명 */
-.main.right .term{padding:10px 10px 10px 4px}
+  background:var(--dash-bg);padding:8px 10px 10px} /* 대시보드와 이음매가 생기지 않게 불투명 */
+.main.right .term{padding:10px 10px 10px 8px}
 .term[data-tone=light]{--term-ink:#2a2a27;--term-dim:rgba(0,0,0,.45);--card:rgba(255,255,255,.5);--card-line:rgba(0,0,0,.07);--card-hover:rgba(0,0,0,.06)}
 .term[data-tone=dark]{--term-ink:#dcdcd6;--term-dim:rgba(255,255,255,.45);--card:rgba(255,255,255,.045);--card-line:rgba(255,255,255,.08);--card-hover:rgba(255,255,255,.08)}
 .term-card{flex:1;min-height:0;display:flex;flex-direction:column;border-radius:12px;overflow:hidden;

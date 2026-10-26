@@ -205,6 +205,8 @@ function applyTint(color) {
   const [r, g, b] = toRgb(color);
   const tone = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255 < 0.5 ? 'dark' : 'light';
   $('main').style.setProperty('--dash-bg', `rgb(${r}, ${g}, ${b})`);
+  $('main').style.setProperty('--grip', tone === 'dark' ? 'rgba(255,255,255,.28)' : 'rgba(0,0,0,.22)');
+  $('main').style.setProperty('--grip-strong', tone === 'dark' ? 'rgba(255,255,255,.5)' : 'rgba(0,0,0,.4)');
   if ($('term').dataset.tone === tone) return;
   $('term').dataset.tone = tone;
   Object.values(terms).forEach((t) => { t.term.options.theme = termTheme(); });
