@@ -22,6 +22,15 @@ npm start
 
 node-pty 관련 오류가 나면 `npm run rebuild`.
 
+### .app으로 설치
+
+```sh
+npm run install-app   # 빌드 → /Applications/Dashboard Shell.app (앱이 켜져 있으면 끄고 실행)
+npm run dist          # 빌드만 (out/)
+```
+
+소스를 고친 뒤에는 다시 `npm run install-app`을 해야 `.app`에 반영된다.
+
 ## 시스템 등록
 
 `⌘K`를 열면 루트 폴더 아래에서 `CLAUDE.md`나 `AGENTS.md`가 있는데 아직 등록하지 않은 폴더가 **등록 안 됨**으로 보인다. 고르면 열 HTML(또는 서버형·터미널만)을 한 번 고른다.
@@ -55,6 +64,8 @@ src/
   renderer/      탭·대시보드(<webview>)·터미널(xterm.js)·⌘K 팔레트
 design/
   mockup.html    확정된 레이아웃 목업
+scripts/
+  package.js     .app 빌드·서명·설치
 ```
 
 ## 진행 상황

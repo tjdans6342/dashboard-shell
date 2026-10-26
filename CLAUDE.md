@@ -67,6 +67,9 @@
 ## 실행과 화면 확인
 
 - `npm install`(postinstall에서 node-pty를 Electron용으로 리빌드) → `npm start`
+- `.app`: `npm run dist`(빌드만, `out/`) / `npm run install-app`(빌드 후 `/Applications/Dashboard Shell.app`에 설치). `@electron/packager`, asar 없이, ad-hoc 서명
+  - **앱 코드(`src/` 등)를 commit하면 `npm run install-app`까지 한다.** 앱이 실행 중이면 설치를 건너뛰므로, 사용자에게 앱을 끄라고 알리고 다시 설치한다
+  - `npm start`와 `.app`은 같은 `userData`(`~/Library/Application Support/dashboard-shell`)를 쓴다
 - 실행 방법·단축키·구조·진행 상황이 바뀌면 `README.md`도 함께 갱신한다
 - 대시보드에 개인 데이터가 나오므로 **스크린샷·화면을 Artifact 등 외부에 게시하지 말 것**
 - 앱 화면은 Electron에서 `win.webContents.capturePage()`로 캡처해 확인한다(`screencapture`는 권한이 없다)

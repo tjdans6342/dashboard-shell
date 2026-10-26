@@ -1,0 +1,43 @@
+// .app 빌드 → ad-hoc 서명 → /Applications 설치
+//   node scripts/package.js           빌드만 (out/)
+//   node scripts/package.js --install 빌드 후 /Applications에 설치 (실행 중이면 중단)
+const { packager } = require('@electron/packager');
+const { execFileSync } = require('child_process');
+const fs = require('fs');
+const path = require('path');
+
+const ROOT = path.join(__dirname, '..');
+const APP_NAME = 'Dashboard Shell';
+const TARGET = `/Applications/${APP_NAME}.app`;
+
+function running() {
+  try { execFileSync('pgrep', ['-f', `${TARGET}/Contents/MacOS/`]); return true; } catch { return false; }
+}
+
+(async () => {
+  const [outDir] = await packager({
+    dir: ROOT,
+    name: APP_NAME,
+    appBundleId: 'local.ally.dashboard-shell',
+    platform: 'darwin',
+    arch: process.arch,
+    out: path.join(ROOT, 'out'),
+    overwrite: true,
+    prune: true,
+    asar: false, // node-pty 네이티브 모듈·spawn-helper를 그대로 쓰기 위해 asar로 묶지 않는다
+    ignore: [/^\/out($|\/)/, /^\/design($|\/)/, /^\/scripts($|\/)/, /^\/\.git/, /^\/(README|CLAUDE)\.md$/],
+  });
+  const app = path.join(outDir, `${APP_NAME}.app`);
+  // Apple Silicon은 서명 없는 바이너리를 실행하지 않으므로 ad-hoc 서명
+  execFileSync('codesign', ['--force', '--deep', '--sign', '-', app], { stdio: 'inherit' });
+  console.log('빌드:', app);
+
+  if (!process.argv.includes('--install')) return;
+  if (running()) {
+    console.error(`${APP_NAME}이 실행 중이라 설치하지 않았습니다. 앱을 끄고 다시 실행하세요.`);
+    process.exit(1);
+  }
+  fs.rmSync(TARGET, { recursive: true, force: true });
+  execFileSync('ditto', [app, TARGET]);
+  console.log('설치:', TARGET);
+})().catch((err) => { console.error(err); process.exit(1); });
