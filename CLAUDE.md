@@ -35,7 +35,7 @@
 | My System | vocal-log-system | 서버형 · 기본 포트 4757 |
 | My System | career-manager-system | HTML 없음 → 터미널 전용 |
 | Career/Projects | coding-test-educator-business-OS | `dashboard.html` |
-| Career/Projects | study-materials-system | `dashboard/index.html` (데이터 내장이라 file://로 읽기 가능. 노트·게시(`/api/*`)는 서버 필요 — SwiftBar가 8765 고정 포트로 빌드 후 띄움) |
+| Career/Projects | study-materials-system | 서버형 · 고정 `http://127.0.0.1:8765/dashboard/index.html` (노트·게시 `/api/*` 때문에 서버로 연다, 사용자 결정. SwiftBar가 빌드 후 띄움) |
 
 등록 방식: 루트 폴더를 지정하면 `CLAUDE.md`/`AGENTS.md`가 있는 하위 폴더를 후보로 보여주고, 열 HTML을 한 번 고르게 한다.
 
