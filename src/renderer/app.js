@@ -113,7 +113,24 @@ async function checkServer(s) {
       <button class="btn" data-act="recheck">지금 다시 확인</button></div>`);
   }
 }
-setInterval(() => { const s = byId[st.active]; if (s?.kind === 'server' && s.exists) checkServer(s); }, 3000);
+// 다른 탭을 보는 중에 서버가 새로 켜지면 탭만 뒤에서 열고 알린다 (화면은 그대로)
+// 앱을 켤 때 이미 켜져 있던 서버는 '켜짐'으로 보지 않는다
+const serverUp = {};
+async function watchServers() {
+  for (const s of SYSTEMS.filter((x) => x.kind === 'server' && x.exists)) {
+    const up = !!(await window.shell.serverStatus(s.id, true));
+    const was = serverUp[s.id];
+    serverUp[s.id] = up;
+    if (was !== false || !up || !byId[s.id]) continue;
+    if (!st.open.includes(s.id)) { st.open.push(s.id); renderTabs(); save(); }
+    if (s.id !== st.active) toast(`<b>${esc(s.name)}</b> 서버가 켜졌어요 · 탭 ⌘${st.open.indexOf(s.id) + 1}`);
+  }
+}
+setInterval(() => {
+  const s = byId[st.active];
+  if (s?.kind === 'server' && s.exists) checkServer(s);
+  watchServers();
+}, 3000);
 
 function emptyState(html) { $('empty').innerHTML = html; $('empty').classList.add('on'); }
 

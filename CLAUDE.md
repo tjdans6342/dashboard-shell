@@ -46,6 +46,7 @@
 - **xterm.js를 올리면 한글 IME 조합 입력을 다시 확인.** 6.0.0에서는 정상이다(자동화로 재현 불가 → 사용자가 직접 확인).
 - **서버형은 앱이 서버를 띄우지 않는다.** 서버는 SwiftBar(각 프로젝트 `bin/*.sh`)로 켜고 끈다. 포트는 서버가 쓰는 `.server.json`의 `port`를 읽는다(포트 충돌 시 +1씩 이동하므로 고정 URL 금지). 꺼져 있으면 빈 상태 화면을 보여주고 주기적으로 재확인해 켜지면 자동으로 연다.
   - self-care·vocal-log: `.server.json`(`{pid, port}`, 켜질 때 쓰고 꺼질 때 지움). 열린 화면이 1분마다 `/api/ping`을 보내고, 10분간 요청이 없으면 서버가 스스로 꺼진다
+  - 다른 탭을 보는 중에 서버가 새로 켜지면 탭만 뒤에서 열고 토스트로 알린다. 화면은 바꾸지 않는다(사용자 결정). 앱 시작 시 이미 켜져 있던 서버는 열지 않는다
   - `.server.json`이 없는 고정 포트 서버는 `settings.json`의 시스템 항목에 `url`을 적는다
   - SwiftBar 플러그인 `self-care-system/swiftbar/my-system.10s.sh`가 self-care·vocal-log·study-materials 세 서버를 켜고 끈다
   - 나중에 서버 실행을 자동화한다면 기존 `bin/*.sh`를 호출한다. 새로 구현하면 SwiftBar와 이중으로 떠서 충돌한다.

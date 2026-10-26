@@ -1,6 +1,6 @@
 const { app, BrowserWindow, Menu, dialog, ipcMain, nativeTheme, screen, shell } = require('electron');
 const fs = require('fs');
-const http = require('http');
+const net = require('net');
 const os = require('os');
 const path = require('path');
 const pty = require('node-pty');
@@ -206,11 +206,15 @@ function serverUrl(s) {
   }
 }
 
+// 포트에 TCP 연결만 해 본다 (페이지를 받아오지 않음)
 function probe(url) {
+  const { hostname, port, protocol } = new URL(url);
   return new Promise((resolve) => {
-    const req = http.get(url, { timeout: 1500 }, (res) => { res.resume(); resolve(true); });
-    req.on('timeout', () => req.destroy());
-    req.on('error', () => resolve(false));
+    const sock = net.connect({ host: hostname, port: Number(port) || (protocol === 'https:' ? 443 : 80) });
+    const done = (ok) => { sock.destroy(); resolve(ok); };
+    sock.setTimeout(1500, () => done(false));
+    sock.once('connect', () => done(true));
+    sock.once('error', () => done(false));
   });
 }
 
