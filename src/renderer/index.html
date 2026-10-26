@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>Dashboard Shell</title>
+<link rel="stylesheet" href="../../node_modules/@xterm/xterm/css/xterm.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="titlebar">
+  <div class="lights"></div>
+  <div class="tabs" id="tabs"></div>
+  <button class="tool" id="openPalette" title="시스템 열기">검색 <kbd>⌘K</kbd></button>
+  <button class="tool" id="toggleTerm" title="터미널">터미널 <kbd>⌘J</kbd></button>
+</div>
+
+<div class="main" id="main">
+  <div class="view" id="view">
+    <div class="empty" id="empty"></div>
+  </div>
+  <div class="resizer" id="resizer"></div>
+  <div class="term" id="term">
+    <div class="term-head">
+      <span class="proj" id="termProj"></span>
+      <span class="cwd" id="termCwd"></span>
+      <button id="flipTerm" title="위치 전환 ⌘\">위치 ⇄</button>
+      <button id="hideTerm" title="숨기기 ⌘J">숨기기</button>
+    </div>
+    <div class="term-body" id="termBody"></div>
+  </div>
+</div>
+
+<div class="scrim" id="scrim">
+  <div class="palette">
+    <input id="q" placeholder="시스템 이름으로 열기, 또는 '>' 로 명령" autocomplete="off" spellcheck="false">
+    <div class="plist" id="plist"></div>
+    <div class="pfoot"><span>↑↓ 이동</span><span>↵ 열기</span><span>esc 닫기</span></div>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script src="../../node_modules/@xterm/xterm/lib/xterm.js"></script>
+<script src="../../node_modules/@xterm/addon-fit/lib/addon-fit.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

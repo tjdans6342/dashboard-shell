@@ -1,0 +1,184 @@
+const { app, BrowserWindow, Menu, ipcMain, nativeTheme, shell } = require('electron');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { pathToFileURL } = require('url');
+const pty = require('node-pty');
+const SYSTEMS = require('./systems');
+
+const byId = new Map(SYSTEMS.map((s) => [s.id, s]));
+const ptys = new Map();     // 탭 id → pty
+const watchers = new Map(); // 탭 id → { watcher, timer, mtime }
+let win = null;
+
+function send(channel, ...args) {
+  if (win && !win.isDestroyed()) win.webContents.send(channel, ...args);
+}
+
+function createWindow() {
+  win = new BrowserWindow({
+    width: 1400,
+    height: 900,
+    minWidth: 720,
+    minHeight: 480,
+    titleBarStyle: 'hiddenInset',
+    trafficLightPosition: { x: 14, y: 13 },
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#1b1b1d' : '#f4f4f2',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      nodeIntegration: false,
+      contextIsolation: true,
+      webviewTag: true,
+    },
+  });
+  win.loadFile(path.join(__dirname, 'renderer/index.html'));
+  win.on('closed', () => { win = null; });
+}
+
+// 대시보드(webview)는 Node 접근 없이, 새 창은 외부 브라우저로
+app.on('web-contents-created', (_e, contents) => {
+  contents.on('will-attach-webview', (_ev, webPreferences) => {
+    delete webPreferences.preload;
+    webPreferences.nodeIntegration = false;
+    webPreferences.contextIsolation = true;
+  });
+  contents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:/.test(url)) shell.openExternal(url);
+    return { action: 'deny' };
+  });
+});
+
+/* ---------- 시스템 목록 ---------- */
+
+ipcMain.handle('systems:list', () => {
+  const home = os.homedir();
+  return SYSTEMS.map((s) => ({
+    ...s,
+    // '# JSM'의 '#'·한글·공백 때문에 반드시 pathToFileURL로 변환
+    url: s.file ? pathToFileURL(s.file).href : null,
+    cwdLabel: s.cwd.startsWith(home) ? '~' + s.cwd.slice(home.length) : s.cwd,
+  }));
+});
+
+/* ---------- 터미널 (zsh -l) ---------- */
+
+ipcMain.handle('pty:spawn', (_e, id, cols, rows) => {
+  if (ptys.has(id)) return true;
+  const s = byId.get(id);
+  const cwd = s && fs.existsSync(s.cwd) ? s.cwd : os.homedir();
+  const env = { ...process.env, LANG: 'ko_KR.UTF-8', TERM: 'xterm-256color', COLORTERM: 'truecolor' };
+  for (const k of Object.keys(env)) if (k.startsWith('ELECTRON_')) delete env[k];
+
+  // Dock 실행 시 .zshrc PATH를 못 받으므로 login shell로 실행
+  const p = pty.spawn('/bin/zsh', ['-l'], { name: 'xterm-256color', cols: cols || 80, rows: rows || 24, cwd, env });
+  p.onData((data) => send('pty:data', id, data));
+  p.onExit(({ exitCode }) => {
+    if (ptys.get(id) === p) ptys.delete(id);
+    send('pty:exit', id, exitCode);
+  });
+  ptys.set(id, p);
+  return true;
+});
+
+ipcMain.on('pty:write', (_e, id, data) => ptys.get(id)?.write(data));
+ipcMain.on('pty:resize', (_e, id, cols, rows) => {
+  if (cols > 0 && rows > 0) ptys.get(id)?.resize(cols, rows);
+});
+ipcMain.on('pty:kill', (_e, id) => {
+  const p = ptys.get(id);
+  if (!p) return;
+  ptys.delete(id);
+  p.kill();
+});
+
+/* ---------- 연 파일 감시 ---------- */
+
+// 원자적 저장(임시 파일 → rename)에도 끊기지 않도록 폴더를 보고 파일명으로 거른다.
+// OneDrive 동기화 이벤트가 섞이므로 debounce 후 mtime이 실제로 바뀐 경우만 알린다.
+function startWatch(id) {
+  stopWatch(id);
+  const s = byId.get(id);
+  if (!s || !s.file) return;
+  const dir = path.dirname(s.file);
+  const name = path.basename(s.file).normalize('NFC');
+  const mtimeOf = () => { try { return fs.statSync(s.file).mtimeMs; } catch { return 0; } };
+  const entry = { watcher: null, timer: null, mtime: mtimeOf() };
+  try {
+    entry.watcher = fs.watch(dir, (_ev, filename) => {
+      if (filename && filename.normalize('NFC') !== name) return;
+      clearTimeout(entry.timer);
+      entry.timer = setTimeout(() => {
+        const m = mtimeOf();
+        if (!m || m === entry.mtime) return;
+        entry.mtime = m;
+        send('file:changed', id, path.basename(s.file));
+      }, 400);
+    });
+    entry.watcher.on('error', () => stopWatch(id));
+  } catch (err) {
+    console.error('watch 실패:', s.file, err.message);
+    return;
+  }
+  watchers.set(id, entry);
+}
+
+function stopWatch(id) {
+  const w = watchers.get(id);
+  if (!w) return;
+  clearTimeout(w.timer);
+  w.watcher?.close();
+  watchers.delete(id);
+}
+
+ipcMain.on('watch:start', (_e, id) => startWatch(id));
+ipcMain.on('watch:stop', (_e, id) => stopWatch(id));
+
+/* ---------- 메뉴 (단축키는 accelerator로: 대시보드에 포커스가 있어도 동작) ---------- */
+
+function buildMenu() {
+  const act = (action, arg) => () => send('menu', action, arg);
+  const tabItems = Array.from({ length: 9 }, (_, i) => ({
+    label: `탭 ${i + 1}`, accelerator: `CmdOrCtrl+${i + 1}`, click: act('tab', i),
+  }));
+  Menu.setApplicationMenu(Menu.buildFromTemplate([
+    { role: 'appMenu' },
+    { role: 'editMenu' },
+    {
+      label: '보기',
+      submenu: [
+        { label: '시스템 열기…', accelerator: 'CmdOrCtrl+K', click: act('palette') },
+        { label: '터미널 토글', accelerator: 'CmdOrCtrl+J', click: act('toggleTerm') },
+        { label: '터미널 위치 전환', accelerator: 'CmdOrCtrl+\\', click: act('flipTerm') },
+        { type: 'separator' },
+        { label: '새로고침', accelerator: 'CmdOrCtrl+R', click: act('reload') },
+        { label: '대시보드 개발자 도구', accelerator: 'Alt+CmdOrCtrl+I', click: act('devtools') },
+        { label: '앱 개발자 도구', accelerator: 'Shift+Alt+CmdOrCtrl+I', click: () => win?.webContents.toggleDevTools() },
+        { type: 'separator' },
+        { role: 'togglefullscreen' },
+      ],
+    },
+    {
+      label: '탭',
+      submenu: [
+        { label: '탭 닫기', accelerator: 'CmdOrCtrl+W', click: act('closeTab') },
+        { type: 'separator' },
+        ...tabItems,
+      ],
+    },
+    { role: 'windowMenu' },
+  ]));
+}
+
+app.whenReady().then(() => {
+  buildMenu();
+  createWindow();
+  app.on('activate', () => { if (!win) createWindow(); });
+});
+
+app.on('before-quit', () => {
+  for (const p of ptys.values()) p.kill();
+  ptys.clear();
+  for (const id of [...watchers.keys()]) stopWatch(id);
+});
+
+app.on('window-all-closed', () => app.quit());

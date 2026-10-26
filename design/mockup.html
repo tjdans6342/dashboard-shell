@@ -1,0 +1,362 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Dashboard Shell 목업</title>
+<style>
+:root{
+  --bg:#f4f4f2; --chrome:#ebebe8; --panel:#fafaf9; --line:#d9d9d4;
+  --ink:#1d1d1b; --ink-2:#55554f; --ink-3:#6e6e67;
+  --tab-on:#ffffff; --hover:#e0e0dc; --focus:#3b6fd8;
+  --term-bg:#1e1f22; --term-ink:#d6d6d0; --term-dim:#8a8a84; --term-acc:#d7a35a; --term-ok:#7fb48a;
+  --dot:#3b6fd8; --shadow:0 12px 40px rgba(0,0,0,.18);
+}
+@media (prefers-color-scheme:dark){
+  :root{
+    --bg:#1b1b1d; --chrome:#232326; --panel:#1f1f22; --line:#36363a;
+    --ink:#ececea; --ink-2:#b4b4ae; --ink-3:#8d8d87;
+    --tab-on:#2e2e32; --hover:#2b2b2f; --focus:#6d95e8;
+    --term-bg:#151517; --dot:#6d95e8; --shadow:0 12px 40px rgba(0,0,0,.5);
+  }
+}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font:13px/1.4 -apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo",sans-serif;overflow:hidden;user-select:none}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);border:1px solid var(--line);border-radius:4px;padding:0 4px}
+
+/* 상단 바: 신호등 + 탭 + 우측 버튼을 한 줄에 */
+.titlebar{height:40px;display:flex;align-items:center;gap:6px;padding:0 8px 0 12px;background:var(--chrome);border-bottom:1px solid var(--line)}
+.lights{display:flex;gap:8px;width:64px;flex:none}
+.lights i{width:12px;height:12px;border-radius:50%;background:#ff5f57}
+.lights i:nth-child(2){background:#febc2e}.lights i:nth-child(3){background:#28c840}
+.tabs{display:flex;gap:2px;flex:1;min-width:0;overflow:hidden}
+.tab{display:flex;align-items:center;gap:6px;height:28px;padding:0 8px 0 10px;border-radius:7px;color:var(--ink-2);white-space:nowrap;max-width:200px;min-width:0}
+.tab:hover{background:var(--hover)}
+.tab.on{background:var(--tab-on);color:var(--ink);box-shadow:0 0 0 1px var(--line)}
+.tab .name{overflow:hidden;text-overflow:ellipsis}
+.tab .dot{width:6px;height:6px;border-radius:50%;background:var(--dot);flex:none;display:none}
+.tab.busy .dot{display:block;animation:pulse 1.2s infinite}
+.tab .x{opacity:0;width:16px;height:16px;border-radius:4px;line-height:16px;text-align:center;color:var(--ink-3)}
+.tab:hover .x,.tab.on .x{opacity:1}
+.tab .x:hover{background:var(--hover)}
+.tab .kind{font-size:10px;color:var(--ink-3)}
+@keyframes pulse{50%{opacity:.3}}
+.tool{height:28px;padding:0 8px;border-radius:7px;color:var(--ink-2);display:flex;align-items:center;gap:6px;white-space:nowrap}
+.tool:hover{background:var(--hover);color:var(--ink)}
+.tool.on{color:var(--ink)}
+
+/* 본문: 대시보드 + 터미널 */
+.main{height:calc(100% - 40px);display:flex;flex-direction:column}
+.main.right{flex-direction:row}
+.view{flex:1;min-height:0;min-width:0;position:relative;background:#fff}
+.view iframe{position:absolute;inset:0;width:100%;height:100%;border:0;display:none;background:#fff}
+.view iframe.on{display:block}
+.empty{position:absolute;inset:0;display:none;align-items:center;justify-content:center;background:var(--panel);text-align:center}
+.empty.on{display:flex}
+.empty h2{font-size:15px;margin:12px 0 4px;font-weight:600}
+.empty p{color:var(--ink-2);margin:0 0 14px}
+.empty .spin{width:18px;height:18px;margin:0 auto;border:2px solid var(--line);border-top-color:var(--ink-3);border-radius:50%;animation:spin 1s linear infinite}
+.empty .btn{border:1px solid var(--line);border-radius:7px;padding:5px 12px;background:var(--tab-on)}
+.empty .btn:hover{background:var(--hover)}
+.empty code{font:12px ui-monospace,Menlo,monospace;color:var(--ink-3)}
+@keyframes spin{to{transform:rotate(360deg)}}
+
+.resizer{flex:none;background:var(--line);position:relative;z-index:2}
+.main:not(.right) .resizer{height:1px;cursor:row-resize}
+.main.right .resizer{width:1px;cursor:col-resize}
+.resizer::after{content:"";position:absolute;inset:-3px}
+.resizer:hover,.resizer.drag{background:var(--focus)}
+.main.hide-term .resizer,.main.hide-term .term{display:none}
+.dragging iframe{pointer-events:none}
+
+.term{flex:none;display:flex;flex-direction:column;background:var(--term-bg);color:var(--term-ink);min-height:0;min-width:0}
+.term-head{height:32px;flex:none;display:flex;align-items:center;gap:8px;padding:0 6px 0 12px;border-bottom:1px solid #2c2d31;font-size:12px}
+.term-head .proj{display:flex;align-items:center;gap:6px;color:#f0f0ea;font-weight:600}
+.term-head .proj::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--term-ok)}
+.term-head .cwd{color:var(--term-dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;font:11px ui-monospace,Menlo,monospace}
+.term-head button{color:var(--term-dim);height:24px;padding:0 7px;border-radius:5px}
+.term-head button:hover{background:#2c2d31;color:#f0f0ea}
+.term-body{flex:1;overflow:auto;padding:10px 14px;font:12.5px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre-wrap;user-select:text}
+.term-body .d{color:var(--term-dim)}.term-body .a{color:var(--term-acc)}.term-body .g{color:var(--term-ok)}
+.term-body .box{display:inline-block;border:1px solid #4a4b50;border-radius:6px;padding:6px 10px;margin:4px 0}
+.cursor{display:inline-block;width:7px;height:15px;background:var(--term-ink);vertical-align:-3px;animation:blink 1s steps(1) infinite}
+@keyframes blink{50%{opacity:0}}
+
+/* ⌘K 팔레트 */
+.scrim{position:fixed;inset:0;background:rgba(0,0,0,.18);display:none;align-items:flex-start;justify-content:center;padding-top:12vh;z-index:10}
+.scrim.on{display:flex}
+.palette{width:min(560px,calc(100% - 32px));background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);overflow:hidden}
+.palette input{width:100%;border:0;border-bottom:1px solid var(--line);background:transparent;color:var(--ink);font:15px inherit;padding:14px 16px;outline:none}
+.plist{max-height:50vh;overflow:auto;padding:6px}
+.pgroup{font-size:11px;color:var(--ink-3);padding:8px 10px 4px}
+.pitem{display:flex;align-items:center;gap:10px;padding:7px 10px;border-radius:7px}
+.pitem.sel{background:var(--hover)}
+.pitem .t{flex:1}
+.pitem .s{color:var(--ink-3);font-size:11px}
+.badge{font-size:10px;color:var(--ink-3);border:1px solid var(--line);border-radius:4px;padding:0 5px}
+.pfoot{display:flex;gap:14px;padding:8px 14px;border-top:1px solid var(--line);color:var(--ink-3);font-size:11px}
+
+.toast{position:fixed;left:50%;top:52px;transform:translate(-50%,-8px);background:var(--panel);border:1px solid var(--line);box-shadow:var(--shadow);border-radius:8px;padding:7px 12px;color:var(--ink-2);opacity:0;transition:.2s;pointer-events:none;z-index:11}
+.toast.on{opacity:1;transform:translate(-50%,0)}
+.toast b{color:var(--ink);font-weight:600}
+</style>
+</head>
+<body>
+<div class="titlebar">
+  <div class="lights"><i></i><i></i><i></i></div>
+  <div class="tabs" id="tabs"></div>
+  <button class="tool" id="openPalette" title="시스템 열기">검색 <kbd>⌘K</kbd></button>
+  <button class="tool" id="toggleTerm" title="터미널">터미널 <kbd>⌘J</kbd></button>
+</div>
+
+<div class="main" id="main">
+  <div class="view" id="view">
+    <div class="empty" id="empty"></div>
+  </div>
+  <div class="resizer" id="resizer"></div>
+  <div class="term" id="term">
+    <div class="term-head">
+      <span class="proj" id="termProj"></span>
+      <span class="cwd" id="termCwd"></span>
+      <button id="flipTerm" title="위치 전환 ⌘\">위치 ⇄</button>
+      <button id="hideTerm" title="숨기기 ⌘J">숨기기</button>
+    </div>
+    <div class="term-body" id="termBody"></div>
+  </div>
+</div>
+
+<div class="scrim" id="scrim">
+  <div class="palette">
+    <input id="q" placeholder="시스템 이름으로 열기, 또는 '>' 로 명령" autocomplete="off">
+    <div class="plist" id="plist"></div>
+    <div class="pfoot"><span>↑↓ 이동</span><span>↵ 열기</span><span>esc 닫기</span></div>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+/* '#'·한글·공백이 섞인 경로라 반드시 인코딩해서 URL을 만든다 */
+const BASE = 'file:///Users/ally/Library/CloudStorage/OneDrive-%EA%B0%9C%EC%9D%B8/%23%20JSM/';
+const ROOT_LABEL = { 'My System':'My System', 'Career/Projects':'Career / Projects' };
+const SYSTEMS = [
+  { id:'cashflow', name:'가계부', root:'My System', dir:'cashflow-system', entry:'cashflow.html' },
+  { id:'selfcare', name:'셀프케어', root:'My System', dir:'self-care-system', server:4747 },
+  { id:'vocal', name:'보컬 로그', root:'My System', dir:'vocal-log-system', server:4757 },
+  { id:'compass', name:'라이프 컴퍼스', root:'My System', dir:'life-compass-system', entry:'life-compass.html' },
+  { id:'insight', name:'퍼스널 인사이트', root:'My System', dir:'personal-insight-system', entry:'dashboard.html' },
+  { id:'explore', name:'자기 탐색', root:'My System', dir:'self-exploration-system', entry:'self-exploration.html' },
+  { id:'social', name:'소셜 씽킹', root:'My System', dir:'social-thinking-system', entry:'social-thinking.html' },
+  { id:'book', name:'북 인사이트', root:'My System', dir:'book-insight-system', entry:'mockup.html' },
+  { id:'career', name:'커리어 매니저', root:'My System', dir:'career-manager-system', termOnly:true },
+  { id:'ctos', name:'코딩테스트 OS', root:'Career/Projects', dir:'coding-test-educator-business-OS', entry:'dashboard.html' },
+  { id:'study', name:'스터디 자료', root:'Career/Projects', dir:'study-materials-system', entry:'dashboard/index.html' },
+];
+const byId = Object.fromEntries(SYSTEMS.map(s=>[s.id,s]));
+const urlOf = s => BASE + encodeURI(s.root + '/' + s.dir + '/' + s.entry);
+const cwdOf = s => '~/OneDrive/# JSM/' + s.root + '/' + s.dir;
+
+/* 상태 (실제 앱에서는 Application Support 에 저장) */
+const saved = (()=>{ try{ return JSON.parse(localStorage.getItem('shell-mock')||'null'); }catch(e){ return null; } })();
+const st = Object.assign({ open:['cashflow','selfcare','ctos'], active:'cashflow', term:true, right:false, size:280, busy:[] }, saved||{});
+st.busy = [];
+const save = () => { try{ localStorage.setItem('shell-mock', JSON.stringify(st)); }catch(e){} };
+
+const $ = id => document.getElementById(id);
+const frames = {};      // 탭별 iframe 유지 → 전환해도 상태가 날아가지 않음
+const termLog = {};     // 탭별 터미널 세션 유지
+const polls = {};
+
+function termIntro(s){
+  return `<span class="d">${cwdOf(s)} $</span> claude\n\n` +
+    `<span class="box"><span class="a">✻</span> Claude Code\n\n<span class="d">cwd: ${cwdOf(s)}</span></span>\n\n` +
+    `<span class="d">CLAUDE.md 를 읽었습니다.</span>\n\n> `;
+}
+
+function renderTabs(){
+  $('tabs').innerHTML = st.open.map((id,i)=>{
+    const s = byId[id];
+    const kind = s.server ? '서버' : s.termOnly ? '터미널' : '';
+    return `<div class="tab ${id===st.active?'on':''} ${st.busy.includes(id)?'busy':''}" data-id="${id}" title="${s.dir}  ⌘${i+1}">
+      <span class="dot"></span><span class="name">${s.name}</span>${kind?`<span class="kind">${kind}</span>`:''}
+      <span class="x" data-close="${id}">×</span></div>`;
+  }).join('');
+}
+
+function showView(){
+  const s = byId[st.active];
+  Object.values(frames).forEach(f=>f.classList.remove('on'));
+  $('empty').classList.remove('on');
+  if(!s) return;
+  if(s.termOnly){
+    emptyState(`<h2>대시보드 없는 프로젝트</h2><p>이 프로젝트는 터미널로만 작업합니다.</p><button class="btn" onclick="setTerm(true)">터미널 열기</button>`);
+  }else if(s.server){
+    probe(s);
+  }else{
+    frameFor(s, urlOf(s)).classList.add('on');
+  }
+}
+
+function frameFor(s, src){
+  if(!frames[s.id]){
+    const f = document.createElement('iframe');
+    f.src = src; frames[s.id] = f; $('view').appendChild(f);
+  }
+  return frames[s.id];
+}
+
+function emptyState(html){ $('empty').innerHTML = html; $('empty').classList.add('on'); }
+
+/* 서버형: 실제 앱은 .server.json 의 port 를 읽는다. 목업은 기본 포트로 접속 시도 */
+async function probe(s){
+  const url = `http://localhost:${s.server}/`;
+  try{
+    await fetch(url, { mode:'no-cors', cache:'no-store' });
+    clearInterval(polls[s.id]); delete polls[s.id];
+    if(st.active===s.id){ frameFor(s, url).classList.add('on'); }
+  }catch(e){
+    if(st.active!==s.id) return;
+    emptyState(`<div><div class="spin"></div><h2>서버가 꺼져 있어요</h2>
+      <p>SwiftBar 에서 켜면 자동으로 열립니다.<br><code>${s.dir}/bin/…sh start</code></p>
+      <button class="btn" onclick="probe(byId['${s.id}'])">지금 다시 확인</button></div>`);
+    if(!polls[s.id]) polls[s.id] = setInterval(()=>{ if(st.active===s.id) probe(s); }, 3000);
+  }
+}
+
+function showTerm(){
+  const s = byId[st.active]; if(!s) return;
+  $('termProj').textContent = s.dir;
+  $('termCwd').textContent = cwdOf(s);
+  if(!termLog[s.id]) termLog[s.id] = termIntro(s);
+  $('termBody').innerHTML = termLog[s.id] + '<span class="cursor"></span>';
+}
+
+function layout(){
+  const m = $('main'), t = $('term');
+  m.classList.toggle('right', st.right);
+  m.classList.toggle('hide-term', !st.term);
+  t.style.height = st.right ? '' : st.size+'px';
+  t.style.width = st.right ? Math.max(st.size, 320)+'px' : '';
+  $('toggleTerm').classList.toggle('on', st.term);
+}
+
+function render(){ renderTabs(); showView(); showTerm(); layout(); save(); }
+
+function activate(id){
+  if(!st.open.includes(id)) st.open.push(id);
+  st.active = id; render();
+}
+function closeTab(id){
+  const i = st.open.indexOf(id); if(i<0) return;
+  st.open.splice(i,1);
+  if(frames[id]){ frames[id].remove(); delete frames[id]; }
+  delete termLog[id];   // 탭을 닫으면 그 세션도 정리
+  if(st.active===id) st.active = st.open[Math.max(0,i-1)] || null;
+  render();
+}
+function setTerm(v){ st.term = v; layout(); save(); }
+
+function toast(html){
+  const t = $('toast'); t.innerHTML = html; t.classList.add('on');
+  clearTimeout(toast.h); toast.h = setTimeout(()=>t.classList.remove('on'), 2200);
+}
+
+/* 데모: Claude 가 파일을 고치면 → 감지 → 새로고침 */
+function demoEdit(){
+  const s = byId[st.active]; if(!s || s.termOnly) return;
+  termLog[s.id] += `카드 순서 바꿔줘\n\n<span class="a">●</span> Update(${s.entry||'public/index.html'})\n  <span class="d">⎿  12 lines changed</span>\n<span class="g">●</span> 완료했습니다.\n\n> `;
+  showTerm();
+  const f = frames[s.id]; if(f) f.src = f.src;
+  setTimeout(()=>toast(`<b>${s.entry||'index.html'}</b> 변경 감지 · 새로고침됨`), 300);
+}
+function demoBusy(){
+  const other = st.open.find(id=>id!==st.active);
+  if(!other) return;
+  st.busy = [other]; renderTabs();
+  toast(`<b>${byId[other].name}</b> 탭에서 Claude 작업 중`);
+  setTimeout(()=>{ st.busy=[]; renderTabs(); }, 6000);
+}
+
+/* ⌘K 팔레트 */
+const COMMANDS = [
+  { cmd:true, name:'터미널 토글', hint:'⌘J', run:()=>setTerm(!st.term) },
+  { cmd:true, name:'터미널 위치 전환 (아래 ⇄ 오른쪽)', hint:'⌘\\', run:()=>{ st.right=!st.right; layout(); save(); } },
+  { cmd:true, name:'새로고침', hint:'⌘R', run:()=>{ const f=frames[st.active]; if(f) f.src=f.src; } },
+  { cmd:true, name:'데모: Claude 가 파일 수정 → 자동 새로고침', run:demoEdit },
+  { cmd:true, name:'데모: 다른 탭에서 작업 중 표시', run:demoBusy },
+  { cmd:true, name:'루트 폴더 추가…', hint:'자동 탐색', run:()=>toast('루트 폴더를 고르면 <b>CLAUDE.md · AGENTS.md</b> 가 있는 폴더를 찾아 후보로 보여줍니다') },
+];
+let pitems = [], psel = 0;
+function openPalette(){ $('scrim').classList.add('on'); $('q').value=''; filter(); $('q').focus(); }
+function closePalette(){ $('scrim').classList.remove('on'); }
+function filter(){
+  const raw = $('q').value.trim(), cmdMode = raw.startsWith('>');
+  const q = (cmdMode ? raw.slice(1) : raw).trim().toLowerCase();
+  const hit = x => !q || (x.name+' '+(x.dir||'')).toLowerCase().includes(q);
+  pitems = cmdMode ? COMMANDS.filter(hit) : [...SYSTEMS.filter(hit), ...(q?COMMANDS.filter(hit):COMMANDS.slice(0,3))];
+  psel = 0; drawList();
+}
+function drawList(){
+  let html = '', last = null;
+  pitems.forEach((x,i)=>{
+    const g = x.cmd ? '명령' : ROOT_LABEL[x.root];
+    if(g!==last){ html += `<div class="pgroup">${g}</div>`; last = g; }
+    const badge = x.server ? '<span class="badge">서버</span>' : x.termOnly ? '<span class="badge">터미널</span>' : '';
+    const sub = x.cmd ? (x.hint?`<kbd>${x.hint}</kbd>`:'') : `<span class="s">${x.dir}${st.open.includes(x.id)?' · 열림':''}</span>`;
+    html += `<div class="pitem ${i===psel?'sel':''}" data-i="${i}"><span class="t">${x.name}</span>${badge}${sub}</div>`;
+  });
+  $('plist').innerHTML = html || '<div class="pgroup">결과 없음</div>';
+  const sel = $('plist').querySelector('.sel'); if(sel) sel.scrollIntoView({block:'nearest'});
+}
+function choose(i){
+  const x = pitems[i]; if(!x) return;
+  closePalette(); x.cmd ? x.run() : activate(x.id);
+}
+
+/* 이벤트 */
+$('tabs').addEventListener('click', e=>{
+  const c = e.target.closest('[data-close]'); if(c){ closeTab(c.dataset.close); return; }
+  const t = e.target.closest('.tab'); if(t) activate(t.dataset.id);
+});
+$('openPalette').onclick = openPalette;
+$('toggleTerm').onclick = ()=>setTerm(!st.term);
+$('hideTerm').onclick = ()=>setTerm(false);
+$('flipTerm').onclick = ()=>{ st.right=!st.right; layout(); save(); };
+$('scrim').addEventListener('mousedown', e=>{ if(e.target===$('scrim')) closePalette(); });
+$('plist').addEventListener('click', e=>{ const it=e.target.closest('.pitem'); if(it) choose(+it.dataset.i); });
+$('q').addEventListener('input', filter);
+$('q').addEventListener('keydown', e=>{
+  if(e.key==='ArrowDown'){ psel=Math.min(psel+1,pitems.length-1); drawList(); e.preventDefault(); }
+  else if(e.key==='ArrowUp'){ psel=Math.max(psel-1,0); drawList(); e.preventDefault(); }
+  else if(e.key==='Enter'){ choose(psel); }
+  else if(e.key==='Escape'){ closePalette(); }
+});
+document.addEventListener('keydown', e=>{
+  if(!(e.metaKey||e.ctrlKey)) return;
+  const k = e.key.toLowerCase();
+  if(k==='k'){ e.preventDefault(); openPalette(); }
+  else if(k==='j'){ e.preventDefault(); setTerm(!st.term); }
+  else if(k==='\\'){ e.preventDefault(); st.right=!st.right; layout(); save(); }
+  else if(k==='r'){ e.preventDefault(); const f=frames[st.active]; if(f) f.src=f.src; }
+  else if(/^[1-9]$/.test(k)){ const id=st.open[+k-1]; if(id){ e.preventDefault(); activate(id); } }
+});
+
+/* 경계 드래그로 크기 조절 */
+$('resizer').addEventListener('mousedown', e=>{
+  e.preventDefault(); document.body.classList.add('dragging'); $('resizer').classList.add('drag');
+  const r = $('main').getBoundingClientRect();
+  const move = ev => {
+    st.size = st.right ? Math.min(Math.max(r.right-ev.clientX, 240), r.width-300)
+                       : Math.min(Math.max(r.bottom-ev.clientY, 120), r.height-160);
+    layout();
+  };
+  const up = ()=>{ document.removeEventListener('mousemove',move); document.removeEventListener('mouseup',up);
+    document.body.classList.remove('dragging'); $('resizer').classList.remove('drag'); save(); };
+  document.addEventListener('mousemove',move); document.addEventListener('mouseup',up);
+});
+
+render();
+</script>
+</body>
+</html>
