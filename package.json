@@ -1,0 +1,24 @@
+{
+  "name": "dashboard-shell",
+  "version": "0.1.0",
+  "private": true,
+  "description": "터미널 달린 대시보드 전용 브라우저",
+  "main": "src/main.js",
+  "scripts": {
+    "start": "electron .",
+    "rebuild": "electron-rebuild -f -w node-pty",
+    "postinstall": "electron-rebuild -f -w node-pty",
+    "dist": "node scripts/package.js",
+    "install-app": "node scripts/package.js --install"
+  },
+  "dependencies": {
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/xterm": "^6.0.0",
+    "node-pty": "^1.1.0"
+  },
+  "devDependencies": {
+    "@electron/packager": "^20.3.0",
+    "@electron/rebuild": "^4.2.1",
+    "electron": "^45.0.0"
+  }
+}

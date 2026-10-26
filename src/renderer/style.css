@@ -1,0 +1,99 @@
+/* design/mockup.html 기준. 껍데기는 무채색·최소 존재감 */
+:root{
+  --bg:#f4f4f2; --chrome:#ebebe8; --panel:#fafaf9; --line:#d9d9d4;
+  --ink:#1d1d1b; --ink-2:#55554f; --ink-3:#6e6e67;
+  --tab-on:#ffffff; --hover:#e0e0dc; --focus:#3b6fd8;
+  --term-bg:#1e1f22; --term-ink:#d6d6d0; --term-dim:#8a8a84; --term-ok:#7fb48a;
+  --dot:#3b6fd8; --shadow:0 12px 40px rgba(0,0,0,.18);
+}
+@media (prefers-color-scheme:dark){
+  :root{
+    --bg:#1b1b1d; --chrome:#232326; --panel:#1f1f22; --line:#36363a;
+    --ink:#ececea; --ink-2:#b4b4ae; --ink-3:#8d8d87;
+    --tab-on:#2e2e32; --hover:#2b2b2f; --focus:#6d95e8;
+    --term-bg:#151517; --dot:#6d95e8; --shadow:0 12px 40px rgba(0,0,0,.5);
+  }
+}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font:13px/1.4 -apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo",sans-serif;overflow:hidden;user-select:none}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);border:1px solid var(--line);border-radius:4px;padding:0 4px}
+
+/* 상단 바: 신호등(hiddenInset) 자리 + 탭 + 우측 버튼. 빈 곳을 끌면 창 이동 */
+.titlebar{height:40px;display:flex;align-items:center;gap:6px;padding:0 8px 0 12px;background:var(--chrome);border-bottom:1px solid var(--line);-webkit-app-region:drag}
+.lights{width:66px;flex:none}
+.tabs{display:flex;gap:2px;flex:1;min-width:0;overflow:hidden}
+.tabs>*,.tool{-webkit-app-region:no-drag}
+.tab{display:flex;align-items:center;gap:6px;height:28px;padding:0 8px 0 10px;border-radius:7px;color:var(--ink-2);white-space:nowrap;max-width:200px;min-width:0;cursor:default}
+.tab:hover{background:var(--hover)}
+.tab.on{background:var(--tab-on);color:var(--ink);box-shadow:0 0 0 1px var(--line)}
+.tab .name{overflow:hidden;text-overflow:ellipsis}
+.tab .dot{width:6px;height:6px;border-radius:50%;background:var(--dot);flex:none;display:none}
+.tab.busy .dot{display:block;animation:pulse 1.2s infinite}
+.tab .x{opacity:0;width:16px;height:16px;border-radius:4px;line-height:16px;text-align:center;color:var(--ink-3)}
+.tab:hover .x,.tab.on .x{opacity:1}
+.tab .x:hover{background:var(--hover)}
+.tab .kind{font-size:10px;color:var(--ink-3)}
+@keyframes pulse{50%{opacity:.3}}
+.tool{height:28px;padding:0 8px;border-radius:7px;color:var(--ink-2);display:flex;align-items:center;gap:6px;white-space:nowrap}
+.tool:hover{background:var(--hover);color:var(--ink)}
+.tool.on{color:var(--ink)}
+
+/* 본문: 대시보드 + 터미널 */
+.main{height:calc(100% - 40px);display:flex;flex-direction:column}
+.main.right{flex-direction:row}
+.view{flex:1;min-height:0;min-width:0;position:relative;background:#fff}
+/* webview는 display:none이면 렌더링이 깨질 수 있어 visibility로 숨긴다 */
+.view webview{position:absolute;inset:0;width:100%;height:100%;border:0;background:#fff;visibility:hidden}
+.view webview.on{visibility:visible}
+.empty{position:absolute;inset:0;display:none;align-items:center;justify-content:center;background:var(--panel);text-align:center;z-index:1}
+.empty.on{display:flex}
+.empty h2{font-size:15px;margin:12px 0 4px;font-weight:600}
+.empty p{color:var(--ink-2);margin:0 0 14px}
+.empty .btn{border:1px solid var(--line);border-radius:7px;padding:5px 12px;background:var(--tab-on)}
+.empty .btn:hover{background:var(--hover)}
+.empty code{font:12px ui-monospace,Menlo,monospace;color:var(--ink-3)}
+
+.resizer{flex:none;background:var(--line);position:relative;z-index:2}
+.main:not(.right) .resizer{height:1px;cursor:row-resize}
+.main.right .resizer{width:1px;cursor:col-resize}
+.resizer::after{content:"";position:absolute;inset:-3px}
+.resizer:hover,.resizer.drag{background:var(--focus)}
+.main.hide-term .resizer,.main.hide-term .term{display:none}
+.dragging webview{pointer-events:none}
+.dragging{cursor:row-resize}
+.dragging .main.right{cursor:col-resize}
+
+.term{flex:none;display:flex;flex-direction:column;background:var(--term-bg);color:var(--term-ink);min-height:0;min-width:0}
+.term-head{height:32px;flex:none;display:flex;align-items:center;gap:8px;padding:0 6px 0 12px;border-bottom:1px solid #2c2d31;font-size:12px}
+.term-head .proj{display:flex;align-items:center;gap:6px;color:#f0f0ea;font-weight:600;white-space:nowrap}
+.term-head .proj::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--term-ok)}
+.term-head .proj.dead::before{background:var(--term-dim)}
+.term-head .cwd{color:var(--term-dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;font:11px ui-monospace,Menlo,monospace;user-select:text}
+.term-head button{color:var(--term-dim);height:24px;padding:0 7px;border-radius:5px}
+.term-head button:hover{background:#2c2d31;color:#f0f0ea}
+.term-body{flex:1;min-height:0;position:relative;padding:8px 0 4px 12px}
+.term-body .xhost{position:absolute;inset:8px 4px 4px 12px;display:none}
+.term-body .xhost.on{display:block}
+.term-body .xterm-viewport{background:transparent !important}
+
+/* ⌘K 팔레트 */
+.scrim{position:fixed;inset:0;background:rgba(0,0,0,.18);display:none;align-items:flex-start;justify-content:center;padding-top:12vh;z-index:10}
+.scrim.on{display:flex}
+.palette{width:min(560px,calc(100% - 32px));background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);overflow:hidden}
+.palette input{width:100%;border:0;border-bottom:1px solid var(--line);background:transparent;color:var(--ink);font:15px -apple-system,"Apple SD Gothic Neo",sans-serif;padding:14px 16px;outline:none}
+.plist{max-height:50vh;overflow:auto;padding:6px}
+.pgroup{font-size:11px;color:var(--ink-3);padding:8px 10px 4px}
+.pitem{display:flex;align-items:center;gap:10px;padding:7px 10px;border-radius:7px}
+.pitem.sel{background:var(--hover)}
+.pitem .t{flex:1}
+.pitem .s{color:var(--ink-3);font-size:11px}
+.badge{font-size:10px;color:var(--ink-3);border:1px solid var(--line);border-radius:4px;padding:0 5px}
+.pfoot{display:flex;gap:14px;padding:8px 14px;border-top:1px solid var(--line);color:var(--ink-3);font-size:11px}
+
+.toast{position:fixed;left:50%;top:52px;transform:translate(-50%,-8px);background:var(--panel);border:1px solid var(--line);box-shadow:var(--shadow);border-radius:8px;padding:7px 12px;color:var(--ink-2);opacity:0;transition:.2s;pointer-events:none;z-index:11}
+.toast.on{opacity:1;transform:translate(-50%,0)}
+.toast b{color:var(--ink);font-weight:600}
+.empty .spin{width:18px;height:18px;margin:0 auto;border:2px solid var(--line);border-top-color:var(--ink-3);border-radius:50%;animation:spin 1s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}

@@ -1,0 +1,30 @@
+// 렌더러에 노출하는 최소 API (nodeIntegration 끔, contextIsolation 켬)
+const { contextBridge, ipcRenderer } = require('electron');
+
+const on = (channel) => (fn) => ipcRenderer.on(channel, (_e, ...args) => fn(...args));
+
+contextBridge.exposeInMainWorld('shell', {
+  systems: () => ipcRenderer.invoke('systems:list'),
+  candidates: () => ipcRenderer.invoke('systems:candidates'),
+  entries: (dir) => ipcRenderer.invoke('systems:entries', dir),
+  upsertSystem: (item) => ipcRenderer.invoke('systems:upsert', item),
+  removeSystem: (p) => ipcRenderer.invoke('systems:remove', p),
+  roots: () => ipcRenderer.invoke('roots:list'),
+  addRoot: () => ipcRenderer.invoke('roots:add'),
+  removeRoot: (p) => ipcRenderer.invoke('roots:remove', p),
+  revealSettings: () => ipcRenderer.invoke('settings:reveal'),
+  serverStatus: (id, light) => ipcRenderer.invoke('server:status', id, light),
+
+  ptySpawn: (id, cols, rows) => ipcRenderer.invoke('pty:spawn', id, cols, rows),
+  ptyWrite: (id, data) => ipcRenderer.send('pty:write', id, data),
+  ptyResize: (id, cols, rows) => ipcRenderer.send('pty:resize', id, cols, rows),
+  ptyKill: (id) => ipcRenderer.send('pty:kill', id),
+  onPtyData: on('pty:data'),
+  onPtyExit: on('pty:exit'),
+
+  watch: (id) => ipcRenderer.send('watch:start', id),
+  unwatch: (id) => ipcRenderer.send('watch:stop', id),
+  onFileChanged: on('file:changed'),
+
+  onMenu: on('menu'),
+});

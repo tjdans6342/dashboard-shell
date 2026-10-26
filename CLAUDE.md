@@ -1,0 +1,108 @@
+# Dashboard Shell
+
+개인 HTML 대시보드들을 한 창에서 열고, 내장 터미널에서 Claude Code·Codex를 실행해 바로 고칠 수 있는 macOS 데스크톱 앱. 한 줄로 **"터미널 달린 전용 브라우저"**.
+
+새로 만드는 것은 대시보드가 아니라 **대시보드와 터미널을 묶는 껍데기**다. 기존 대시보드들은 수정 없이 지금 형태 그대로 연다.
+
+## 핵심 원칙
+
+- **기존 프로젝트를 수정하지 않는다.** 앱 전용 manifest(`system.json` 등)를 프로젝트에 강제하지 않는다. 앱이 경로로 등록해서 쓴다.
+- **AI 채팅 UI를 만들지 않는다.** 실제 셸(`zsh -l`)에서 사용자가 설치한 `claude`/`codex`를 실행한다. 로그인·구독은 각 CLI가 처리한다.
+- **빌드 과정을 앱이 알 필요가 없다.** 각 프로젝트의 `CLAUDE.md`에 빌드 규칙이 있다(예: cashflow는 `dashboard.html` 수정 → `sync.js` → `cashflow.html` 생성). 앱은 **연 파일만 감시**하다 바뀌면 새로고침한다.
+- **대시보드가 주인공.** 껍데기는 무채색·최소 존재감. 각 대시보드의 자체 색 체계와 부딪히지 않게 한다.
+
+## 기술 구성
+
+- Electron (Chromium 렌더링 + Node). 대시보드는 `<webview>`로 띄우고 `nodeIntegration` 끔, `contextIsolation` 켬 (`will-attach-webview`에서 강제)
+  - `WebContentsView`를 쓰지 않는 이유: DOM 위에 네이티브로 얹혀서 ⌘K 팔레트·토스트가 대시보드 아래로 가려진다
+- xterm.js + node-pty (VS Code 내장 터미널과 같은 기반). node-pty는 `@electron/rebuild` 필요
+- 앱 UI는 우선 vanilla JS. React 등은 필요해질 때 도입
+- 앱에 백업·복구 기능을 넣지 않는다. 앱 코드는 Git, 대상 프로젝트는 OneDrive 버전 기록으로 대체
+
+## 대상 프로젝트
+
+루트 폴더 두 곳 아래에 흩어져 있다. 공통 경로: `~/Library/CloudStorage/OneDrive-개인/# JSM/`
+
+| 루트 | 폴더 | 여는 방식 |
+|---|---|---|
+| My System | cashflow-system | `cashflow.html` (데이터가 HTML에 내장, file://로 열림) |
+| My System | life-compass-system | `life-compass.html` |
+| My System | personal-insight-system | `dashboard.html` |
+| My System | self-exploration-system | `self-exploration.html` |
+| My System | social-thinking-system | `social-thinking.html` |
+| My System | book-insight-system | `mockup.html` (폴더 안 `cashflow.html`은 복사본이라 열지 않음, 사용자 확인) |
+| My System | self-care-system | 서버형 · 기본 포트 4747 |
+| My System | vocal-log-system | 서버형 · 기본 포트 4757 |
+| My System | career-manager-system | HTML 없음 → 터미널 전용 |
+| Career/Projects | coding-test-educator-business-OS | `dashboard.html` |
+| Career/Projects | study-materials-system | 서버형 · 고정 `http://127.0.0.1:8765/dashboard/index.html` (노트·게시 `/api/*` 때문에 서버로 연다, 사용자 결정. SwiftBar가 빌드 후 띄움) |
+
+등록 방식: 루트 폴더를 지정하면 `CLAUDE.md`/`AGENTS.md`가 있는 하위 폴더를 후보로 보여주고, 열 HTML을 한 번 고르게 한다.
+
+## 반드시 지킬 것
+
+- **경로 → URL은 반드시 `pathToFileURL`로 변환.** `# JSM`의 `#`이 URL fragment로 해석돼 경로가 잘린다. 한글·공백도 인코딩 필요.
+- **pty는 `zsh -l`(login shell)로 실행.** Dock에서 실행한 앱은 `.zshrc`의 PATH를 물려받지 못해 `claude`를 못 찾는다. `LANG=ko_KR.UTF-8`, `TERM=xterm-256color` 명시.
+- **xterm.js를 올리면 한글 IME 조합 입력을 다시 확인.** 6.0.0에서는 정상이다(자동화로 재현 불가 → 사용자가 직접 확인).
+- **서버형은 앱이 서버를 띄우지 않는다.** 서버는 SwiftBar(각 프로젝트 `bin/*.sh`)로 켜고 끈다. 포트는 서버가 쓰는 `.server.json`의 `port`를 읽는다(포트 충돌 시 +1씩 이동하므로 고정 URL 금지). 꺼져 있으면 빈 상태 화면을 보여주고 주기적으로 재확인해 켜지면 자동으로 연다.
+  - self-care·vocal-log: `.server.json`(`{pid, port}`, 켜질 때 쓰고 꺼질 때 지움). 열린 화면이 1분마다 `/api/ping`을 보내고, 10분간 요청이 없으면 서버가 스스로 꺼진다
+  - 다른 탭을 보는 중에 서버가 새로 켜지면 탭만 뒤에서 열고 토스트로 알린다. 화면은 바꾸지 않는다(사용자 결정). 앱 시작 시 이미 켜져 있던 서버는 열지 않는다
+  - `.server.json`이 없는 고정 포트 서버는 `settings.json`의 시스템 항목에 `url`을 적는다
+  - SwiftBar 플러그인 `self-care-system/swiftbar/my-system.10s.sh`가 self-care·vocal-log·study-materials 세 서버를 켜고 끈다
+  - 나중에 서버 실행을 자동화한다면 기존 `bin/*.sh`를 호출한다. 새로 구현하면 SwiftBar와 이중으로 떠서 충돌한다.
+- **파일 감시는 좁게.** OneDrive 동기화 이벤트가 섞이므로 연 파일(서버형은 `public/`)만 보고 `node_modules`는 제외, debounce 적용.
+
+## 저장 위치와 백업
+
+- 앱 코드: 이 폴더(`~/Developer/dashboard-shell`, OneDrive 밖). GitHub private 저장소(`tjdans6342/dashboard-shell`)로 백업
+- 앱 설정은 두 곳에 나눠 둔다
+  - 무엇을 열지(루트 폴더·시스템별 열 HTML·표시 이름): `# JSM/My System/.dashboard-shell/settings.json` (OneDrive 백업, 사용자 결정). 패키징하면 앱이 소스 폴더와 끊기므로 이 저장소에는 두지 않는다
+  - 화면 상태(창 크기·위치, 터미널 크기·위치, 마지막 탭): 기기마다 다르므로 앱 내부(`userData`)
+- **이 프로젝트는 commit·push를 Claude가 알아서 한다** (사용자 결정, 전역 규칙의 예외)
+  - 작업 단위가 끝나고 동작을 확인했을 때 commit하고 바로 push. 검증 안 된 중간 상태는 올리지 않는다
+  - commit할 때마다 응답에 commit 메시지 요약을 남긴다
+  - force push·히스토리 수정·브랜치 삭제 등 되돌리기 어려운 작업은 먼저 확인받는다
+- 대상 프로젝트들은 OneDrive 백업만 한다. **Git을 도입하지 않는다** (사용자 결정, 개인 데이터 포함). `git init`을 제안하지 말 것
+- 앱 코드를 OneDrive에 두지 않는 이유: `node_modules`가 크고, 파일이 "클라우드에만" 상태가 되면 앱이 깨진다
+
+## 실행과 화면 확인
+
+- `npm install`(postinstall에서 node-pty를 Electron용으로 리빌드) → `npm start`
+- `.app`: `npm run dist`(빌드만, `out/`) / `npm run install-app`(빌드 후 `/Applications/Dashboard Shell.app`에 설치). `@electron/packager`, asar 없이, ad-hoc 서명
+  - **앱 코드(`src/` 등)를 commit하면 `npm run install-app`까지 한다.** 앱이 실행 중이면 설치를 건너뛰므로, 사용자에게 앱을 끄라고 알리고 다시 설치한다
+  - `npm start`와 `.app`은 같은 `userData`(`~/Library/Application Support/dashboard-shell`)를 쓴다
+- 실행 방법·단축키·구조·진행 상황이 바뀌면 `README.md`도 함께 갱신한다
+- 대시보드에 개인 데이터가 나오므로 **스크린샷·화면을 Artifact 등 외부에 게시하지 말 것**
+- 앱 화면은 Electron에서 `win.webContents.capturePage()`로 캡처해 확인한다(`screencapture`는 권한이 없다)
+- 브라우저로 `file://`을 열 때는 ego-browser를 쓴다. Playwright MCP는 `file://`을 막는다
+
+## UI/UX
+
+`design/mockup.html`이 확정된 레이아웃 기준이다 (사용자 확인 완료). 브라우저로 열어서 확인할 수 있다.
+
+- 상단 한 줄: 신호등(`titleBarStyle: hiddenInset`) + 탭 + 검색·터미널 버튼
+- 탭마다 대시보드 화면과 터미널 세션을 따로 유지. 탭 전환 시 터미널도 함께 전환
+- 터미널 헤더에 현재 프로젝트 이름과 cwd를 항상 표시 (어느 폴더에서 AI가 작업 중인지 혼선 방지)
+- 다른 탭에서 작업 중이면 탭에 점 표시
+- 자동 새로고침 시 스크롤 위치 유지, 토스트로만 알림
+- 마지막 탭·터미널 크기·위치·창 크기 복원
+- 라이트/다크는 시스템 설정을 따름
+
+| 단축키 | 동작 |
+|---|---|
+| `⌘K` | 시스템 빠른 검색·열기 (`>` 입력 시 명령) |
+| `⌘1`~`9` | 탭 전환 |
+| `⌘J` | 터미널 토글 |
+| `⌘\` | 터미널 아래 ↔ 오른쪽 |
+| `⌘R` | 새로고침 |
+
+단축키는 Electron 메뉴 accelerator로 등록한다 (대시보드에 포커스가 있어도 동작해야 함).
+
+## MVP 순서
+
+1. Electron 창: 탭 + 대시보드(cashflow) + 하단 터미널, 목업 레이아웃 그대로
+2. xterm.js + node-pty로 `zsh -l` 실행 → `claude` 실행 및 한글 입력 확인
+3. 연 파일 변경 감지 → 자동 새로고침
+4. ⌘J 토글·크기 조절·위치 전환, 탭별 터미널 세션 유지
+5. ⌘K 팔레트, 루트 폴더 자동 탐색, 설정 저장·복원
+6. 서버형(self-care) 연결: `.server.json` 읽기, 빈 상태·재확인

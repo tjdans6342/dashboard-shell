@@ -1,0 +1,290 @@
+const { app, BrowserWindow, Menu, dialog, ipcMain, nativeTheme, screen, shell } = require('electron');
+const fs = require('fs');
+const net = require('net');
+const os = require('os');
+const path = require('path');
+const pty = require('node-pty');
+const settings = require('./settings');
+
+const systemOf = (id) => settings.systems().find((s) => s.id === id);
+const ptys = new Map();     // 탭 id → pty
+const watchers = new Map(); // 탭 id → { watcher, timer, mtime }
+let win = null;
+
+function send(channel, ...args) {
+  if (win && !win.isDestroyed()) win.webContents.send(channel, ...args);
+}
+
+/* ---------- 창 크기·위치 (기기마다 다르므로 userData에 저장) ---------- */
+
+const windowStateFile = () => path.join(app.getPath('userData'), 'window-state.json');
+
+function loadWindowState() {
+  try {
+    const st = JSON.parse(fs.readFileSync(windowStateFile(), 'utf8'));
+    // 모니터를 뺐을 때 등 화면 밖에 있으면 위치는 버리고 크기만 쓴다
+    const visible = screen.getAllDisplays().some(({ workArea: a }) =>
+      st.x < a.x + a.width && st.x + st.width > a.x && st.y < a.y + a.height && st.y + st.height > a.y);
+    if (!visible) { delete st.x; delete st.y; }
+    return st;
+  } catch {
+    return {};
+  }
+}
+
+function saveWindowState() {
+  if (!win || win.isDestroyed()) return;
+  const st = { ...win.getNormalBounds(), maximized: win.isMaximized(), fullscreen: win.isFullScreen() };
+  try { fs.writeFileSync(windowStateFile(), JSON.stringify(st)); } catch (err) { console.error('창 상태 저장 실패:', err.message); }
+}
+
+function createWindow() {
+  const st = loadWindowState();
+  win = new BrowserWindow({
+    x: st.x,
+    y: st.y,
+    width: st.width || 1400,
+    height: st.height || 900,
+    minWidth: 720,
+    minHeight: 480,
+    titleBarStyle: 'hiddenInset',
+    trafficLightPosition: { x: 14, y: 13 },
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#1b1b1d' : '#f4f4f2',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      nodeIntegration: false,
+      contextIsolation: true,
+      webviewTag: true,
+    },
+  });
+  if (st.maximized) win.maximize();
+  if (st.fullscreen) win.setFullScreen(true);
+  win.loadFile(path.join(__dirname, 'renderer/index.html'));
+
+  let saveTimer;
+  const saveSoon = () => { clearTimeout(saveTimer); saveTimer = setTimeout(saveWindowState, 500); };
+  ['resize', 'move', 'maximize', 'unmaximize', 'enter-full-screen', 'leave-full-screen'].forEach((ev) => win.on(ev, saveSoon));
+  win.on('close', () => { clearTimeout(saveTimer); saveWindowState(); });
+  win.on('closed', () => { win = null; });
+}
+
+// 대시보드(webview)는 Node 접근 없이, 새 창은 외부 브라우저로
+app.on('web-contents-created', (_e, contents) => {
+  contents.on('will-attach-webview', (_ev, webPreferences) => {
+    delete webPreferences.preload;
+    webPreferences.nodeIntegration = false;
+    webPreferences.contextIsolation = true;
+  });
+  contents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:/.test(url)) shell.openExternal(url);
+    return { action: 'deny' };
+  });
+});
+
+/* ---------- 시스템 목록 ---------- */
+
+ipcMain.handle('systems:list', () => settings.systems());
+ipcMain.handle('systems:candidates', () => settings.candidates());
+ipcMain.handle('systems:entries', (_e, dir) => settings.entries(dir));
+ipcMain.handle('systems:upsert', (_e, item) => { settings.upsert(item); return settings.systems(); });
+ipcMain.handle('systems:remove', (_e, p) => { settings.remove(p); return settings.systems(); });
+
+ipcMain.handle('roots:list', () => settings.roots());
+ipcMain.handle('roots:add', async () => {
+  const r = await dialog.showOpenDialog(win, { title: '루트 폴더 추가', properties: ['openDirectory'] });
+  if (r.canceled || !r.filePaths[0]) return null;
+  settings.addRoot(r.filePaths[0]);
+  return r.filePaths[0];
+});
+ipcMain.handle('roots:remove', (_e, p) => { settings.removeRoot(p); return settings.roots(); });
+ipcMain.handle('settings:reveal', () => shell.showItemInFolder(settings.file));
+
+/* ---------- 터미널 (zsh -l) ---------- */
+
+ipcMain.handle('pty:spawn', (_e, id, cols, rows) => {
+  if (ptys.has(id)) return true;
+  const s = systemOf(id);
+  const cwd = s && fs.existsSync(s.cwd) ? s.cwd : os.homedir();
+  const env = { ...process.env, LANG: 'ko_KR.UTF-8', TERM: 'xterm-256color', COLORTERM: 'truecolor' };
+  for (const k of Object.keys(env)) if (k.startsWith('ELECTRON_')) delete env[k];
+
+  // Dock 실행 시 .zshrc PATH를 못 받으므로 login shell로 실행
+  const p = pty.spawn('/bin/zsh', ['-l'], { name: 'xterm-256color', cols: cols || 80, rows: rows || 24, cwd, env });
+  p.onData((data) => send('pty:data', id, data));
+  p.onExit(({ exitCode }) => {
+    if (ptys.get(id) === p) ptys.delete(id);
+    send('pty:exit', id, exitCode);
+  });
+  ptys.set(id, p);
+  return true;
+});
+
+ipcMain.on('pty:write', (_e, id, data) => ptys.get(id)?.write(data));
+ipcMain.on('pty:resize', (_e, id, cols, rows) => {
+  if (cols > 0 && rows > 0) ptys.get(id)?.resize(cols, rows);
+});
+ipcMain.on('pty:kill', (_e, id) => {
+  const p = ptys.get(id);
+  if (!p) return;
+  ptys.delete(id);
+  p.kill();
+});
+
+/* ---------- 연 파일 감시 ---------- */
+
+// 감시 대상: HTML은 연 파일 하나, 서버형은 public/ 아래 (숨김·node_modules 제외)
+function watchTarget(s) {
+  if (s.kind === 'html' && s.file) {
+    const name = path.basename(s.file).normalize('NFC');
+    return { dir: path.dirname(s.file), recursive: false, match: (n) => n === name };
+  }
+  if (s.kind === 'server') {
+    const dir = path.join(s.cwd, 'public');
+    if (!fs.existsSync(dir)) return null;
+    return { dir, recursive: true, match: (n) => !n.split(path.sep).some((p) => p.startsWith('.') || p === 'node_modules') };
+  }
+  return null;
+}
+
+// 원자적 저장(임시 파일 → rename)에도 끊기지 않도록 폴더를 보고 파일명으로 거른다.
+// OneDrive 동기화 이벤트가 섞이므로 debounce 후 mtime이 실제로 바뀐 파일만 알린다.
+function startWatch(id) {
+  stopWatch(id);
+  const s = systemOf(id);
+  const t = s && watchTarget(s);
+  if (!t) return;
+  const mtimeOf = (rel) => { try { return fs.statSync(path.join(t.dir, rel)).mtimeMs; } catch { return 0; } };
+  const mtimes = new Map();
+  const walk = (rel, depth) => {
+    let list = [];
+    try { list = fs.readdirSync(path.join(t.dir, rel), { withFileTypes: true }); } catch { return; }
+    for (const e of list) {
+      const r = rel ? path.join(rel, e.name) : e.name;
+      if (!t.match(r.normalize('NFC'))) continue;
+      if (e.isFile()) mtimes.set(r.normalize('NFC'), mtimeOf(r));
+      else if (e.isDirectory() && t.recursive && depth < 5) walk(r, depth + 1);
+    }
+  };
+  walk('', 0);
+  const entry = { watcher: null, timer: null, pending: new Set() };
+  try {
+    entry.watcher = fs.watch(t.dir, { recursive: t.recursive }, (_ev, filename) => {
+      if (!filename) return;
+      const name = filename.normalize('NFC');
+      if (!t.match(name)) return;
+      entry.pending.add(name);
+      clearTimeout(entry.timer);
+      entry.timer = setTimeout(() => {
+        const changed = [...entry.pending].filter((n) => {
+          const m = mtimeOf(n), old = mtimes.get(n);
+          if (m) mtimes.set(n, m); else mtimes.delete(n);
+          return m ? m !== old : old !== undefined; // 새로 생김·수정·삭제
+        });
+        entry.pending.clear();
+        if (changed.length) send('file:changed', id, path.basename(changed[0]) + (changed.length > 1 ? ` 외 ${changed.length - 1}개` : ''));
+      }, 400);
+    });
+    entry.watcher.on('error', () => stopWatch(id));
+  } catch (err) {
+    console.error('watch 실패:', t.dir, err.message);
+    return;
+  }
+  watchers.set(id, entry);
+}
+
+/* ---------- 서버형: .server.json 또는 고정 URL ---------- */
+
+// 앱은 서버를 띄우지 않는다. 켜져 있으면 URL을, 아니면 null
+function serverUrl(s) {
+  if (s.fixedUrl) return s.fixedUrl;
+  try {
+    const { pid, port } = JSON.parse(fs.readFileSync(path.join(s.cwd, '.server.json'), 'utf8'));
+    if (pid) process.kill(pid, 0); // 비정상 종료로 남은 파일 거르기
+    return port ? `http://localhost:${port}/` : null;
+  } catch {
+    return null;
+  }
+}
+
+// 포트에 TCP 연결만 해 본다 (페이지를 받아오지 않음)
+function probe(url) {
+  const { hostname, port, protocol } = new URL(url);
+  return new Promise((resolve) => {
+    const sock = net.connect({ host: hostname, port: Number(port) || (protocol === 'https:' ? 443 : 80) });
+    const done = (ok) => { sock.destroy(); resolve(ok); };
+    sock.setTimeout(1500, () => done(false));
+    sock.once('connect', () => done(true));
+    sock.once('error', () => done(false));
+  });
+}
+
+// light: 이미 화면이 떠 있으면 HTTP 요청 없이 pid만 본다 (고정 URL은 pid가 없어 항상 요청)
+ipcMain.handle('server:status', async (_e, id, light) => {
+  const s = systemOf(id);
+  if (!s || s.kind !== 'server') return null;
+  const url = serverUrl(s);
+  if (url && light && !s.fixedUrl) return url;
+  return url && (await probe(url)) ? url : null;
+});
+
+function stopWatch(id) {
+  const w = watchers.get(id);
+  if (!w) return;
+  clearTimeout(w.timer);
+  w.watcher?.close();
+  watchers.delete(id);
+}
+
+ipcMain.on('watch:start', (_e, id) => startWatch(id));
+ipcMain.on('watch:stop', (_e, id) => stopWatch(id));
+
+/* ---------- 메뉴 (단축키는 accelerator로: 대시보드에 포커스가 있어도 동작) ---------- */
+
+function buildMenu() {
+  const act = (action, arg) => () => send('menu', action, arg);
+  const tabItems = Array.from({ length: 9 }, (_, i) => ({
+    label: `탭 ${i + 1}`, accelerator: `CmdOrCtrl+${i + 1}`, click: act('tab', i),
+  }));
+  Menu.setApplicationMenu(Menu.buildFromTemplate([
+    { role: 'appMenu' },
+    { role: 'editMenu' },
+    {
+      label: '보기',
+      submenu: [
+        { label: '시스템 열기…', accelerator: 'CmdOrCtrl+K', click: act('palette') },
+        { label: '터미널 토글', accelerator: 'CmdOrCtrl+J', click: act('toggleTerm') },
+        { label: '터미널 위치 전환', accelerator: 'CmdOrCtrl+\\', click: act('flipTerm') },
+        { type: 'separator' },
+        { label: '새로고침', accelerator: 'CmdOrCtrl+R', click: act('reload') },
+        { label: '대시보드 개발자 도구', accelerator: 'Alt+CmdOrCtrl+I', click: act('devtools') },
+        { label: '앱 개발자 도구', accelerator: 'Shift+Alt+CmdOrCtrl+I', click: () => win?.webContents.toggleDevTools() },
+        { type: 'separator' },
+        { role: 'togglefullscreen' },
+      ],
+    },
+    {
+      label: '탭',
+      submenu: [
+        { label: '탭 닫기', accelerator: 'CmdOrCtrl+W', click: act('closeTab') },
+        { type: 'separator' },
+        ...tabItems,
+      ],
+    },
+    { role: 'windowMenu' },
+  ]));
+}
+
+app.whenReady().then(() => {
+  settings.init(app.getPath('userData'));
+  buildMenu();
+  createWindow();
+  app.on('activate', () => { if (!win) createWindow(); });
+});
+
+app.on('before-quit', () => {
+  for (const p of ptys.values()) p.kill();
+  ptys.clear();
+  for (const id of [...watchers.keys()]) stopWatch(id);
+});
+
+app.on('window-all-closed', () => app.quit());
