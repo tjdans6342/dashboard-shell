@@ -107,6 +107,14 @@ ipcMain.handle('pty:spawn', (_e, id, cols, rows) => {
   const cwd = s && fs.existsSync(s.cwd) ? s.cwd : os.homedir();
   const env = { ...process.env, LANG: 'ko_KR.UTF-8', TERM: 'xterm-256color', COLORTERM: 'truecolor' };
   for (const k of Object.keys(env)) if (k.startsWith('ELECTRON_')) delete env[k];
+  // npm start로 띄우면 npm이 넣은 값이 셸로 새어 나간다. 특히 EDITOR=vi 때문에 zsh가 vi 키 모드가 된다
+  // (사용자가 직접 정한 EDITOR는 zsh -l이 rc 파일을 다시 읽으며 되살린다)
+  if (env.npm_lifecycle_event || env.npm_config_cache) {
+    for (const k of Object.keys(env)) if (/^npm_/i.test(k)) delete env[k];
+    delete env.EDITOR;
+    delete env.INIT_CWD;
+    env.PATH = (env.PATH || '').split(':').filter((p) => !p.includes('node_modules/.bin') && !p.includes('node-gyp-bin')).join(':');
+  }
 
   // Dock 실행 시 .zshrc PATH를 못 받으므로 login shell로 실행
   const p = pty.spawn('/bin/zsh', ['-l'], { name: 'xterm-256color', cols: cols || 80, rows: rows || 24, cwd, env });
@@ -256,6 +264,12 @@ function buildMenu() {
         { label: '터미널 위치 전환', accelerator: 'CmdOrCtrl+\\', click: act('flipTerm') },
         { type: 'separator' },
         { label: '새로고침', accelerator: 'CmdOrCtrl+R', click: act('reload') },
+        { type: 'separator' },
+        // 포커스가 터미널이면 글자 크기, 아니면 대시보드 배율
+        { label: '확대', accelerator: 'CmdOrCtrl+=', click: act('zoom', 1) },
+        { label: '확대', accelerator: 'CmdOrCtrl+Plus', click: act('zoom', 1), visible: false, acceleratorWorksWhenHidden: true },
+        { label: '축소', accelerator: 'CmdOrCtrl+-', click: act('zoom', -1) },
+        { label: '실제 크기', accelerator: 'CmdOrCtrl+0', click: act('zoom', 0) },
         { label: '대시보드 개발자 도구', accelerator: 'Alt+CmdOrCtrl+I', click: act('devtools') },
         { label: '앱 개발자 도구', accelerator: 'Shift+Alt+CmdOrCtrl+I', click: () => win?.webContents.toggleDevTools() },
         { type: 'separator' },

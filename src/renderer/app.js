@@ -6,15 +6,15 @@ let SYSTEMS = [];
 let byId = {};
 
 /* 상태: 레이아웃·열린 탭은 localStorage에 (5단계에서 OneDrive 설정 파일로 이동 예정) */
-const DEFAULT = { open: ['cashflow-system'], active: 'cashflow-system', term: true, right: false, size: 280 };
+const DEFAULT = { open: ['cashflow-system'], active: 'cashflow-system', term: true, right: false, size: 280, termFont: 13, zoom: {} };
 const st = (() => {
   try { return { ...DEFAULT, ...JSON.parse(localStorage.getItem('shell-state') || 'null') }; }
   catch { return { ...DEFAULT }; }
 })();
 const save = () => {
   try {
-    const { open, active, term, right, size } = st;
-    localStorage.setItem('shell-state', JSON.stringify({ open, active, term, right, size }));
+    const { open, active, term, right, size, termFont, zoom } = st;
+    localStorage.setItem('shell-state', JSON.stringify({ open, active, term, right, size, termFont, zoom }));
   } catch {}
 };
 
@@ -71,6 +71,7 @@ function showView() {
   } else {
     viewFor(s).classList.add('on');
   }
+  applyZoom(s.id);
 }
 
 function viewFor(s, url = s.url) {
@@ -84,6 +85,7 @@ function viewFor(s, url = s.url) {
     if (s.kind === 'server') checkServer(s); // 서버가 꺼졌을 수 있다
     else toast(`<b>${esc(s.entry)}</b> 를 열지 못했어요 (${esc(e.errorDescription)})`);
   });
+  v.addEventListener('dom-ready', () => { if (st.active === s.id) applyZoom(s.id); });
   views[s.id] = v;
   $('view').appendChild(v);
   window.shell.watch(s.id);
@@ -152,12 +154,31 @@ async function reloadView(id, toastHtml) {
 
 /* ---------- 터미널 ---------- */
 
-const XTERM_THEME = {
-  background: '#00000000', foreground: '#d6d6d0', cursor: '#d6d6d0', cursorAccent: '#1e1f22',
-  selectionBackground: '#4a5a7a88',
-  scrollbarSliderBackground: '#ffffff1a',
-  scrollbarSliderHoverBackground: '#ffffff33',
-  scrollbarSliderActiveBackground: '#ffffff4d',
+// 껍데기 톤에 맞춘 터미널 색. 라이트에서는 흰색 계열 글자도 읽히도록 어둡게 둔다
+const XTERM_THEMES = {
+  light: {
+    background: '#00000000', foreground: '#2a2a27', cursor: '#2a2a27', cursorAccent: '#fafaf9',
+    selectionBackground: '#3b6fd833',
+    black: '#2a2a27', red: '#c0392b', green: '#3d7d47', yellow: '#946200', blue: '#2f5fb3', magenta: '#8e3f99', cyan: '#1f7a83', white: '#6e6e67',
+    brightBlack: '#8d8d87', brightRed: '#d9473c', brightGreen: '#4a9555', brightYellow: '#a87412', brightBlue: '#3d72cc', brightMagenta: '#a24fae', brightCyan: '#2a8f99', brightWhite: '#55554f',
+    scrollbarSliderBackground: '#0000001a', scrollbarSliderHoverBackground: '#00000033', scrollbarSliderActiveBackground: '#0000004d',
+  },
+  dark: {
+    background: '#00000000', foreground: '#d6d6d0', cursor: '#d6d6d0', cursorAccent: '#1f1f22',
+    selectionBackground: '#6d95e844',
+    scrollbarSliderBackground: '#ffffff1a', scrollbarSliderHoverBackground: '#ffffff33', scrollbarSliderActiveBackground: '#ffffff4d',
+  },
+};
+const darkQuery = matchMedia('(prefers-color-scheme: dark)');
+const termTheme = () => XTERM_THEMES[darkQuery.matches ? 'dark' : 'light'];
+darkQuery.addEventListener('change', () => {
+  Object.values(terms).forEach((t) => { t.term.options.theme = termTheme(); });
+});
+
+// macOS 편집 키를 셸이 아는 신호로 바꾼다 (⌥←→ 단어 이동, ⌘←→ 줄 처음·끝, ⌥⌫ 단어 지우기, ⌘⌫ 줄 지우기)
+const MAC_KEYS = {
+  'alt+ArrowLeft': '\x1bb', 'alt+ArrowRight': '\x1bf', 'alt+Backspace': '\x17',
+  'meta+ArrowLeft': '\x01', 'meta+ArrowRight': '\x05', 'meta+Backspace': '\x15',
 };
 
 function termFor(s) {
@@ -167,13 +188,22 @@ function termFor(s) {
   $('termBody').appendChild(host);
   const term = new Terminal({
     fontFamily: 'ui-monospace, SFMono-Regular, Menlo, "Apple SD Gothic Neo", monospace',
-    fontSize: 13,
+    fontSize: st.termFont,
     lineHeight: 1.2,
     allowTransparency: true,
     cursorBlink: true,
     scrollback: 10000,
     macOptionIsMeta: false,
-    theme: XTERM_THEME,
+    minimumContrastRatio: 4.5, // 프로그램이 정한 색이 배경과 겹쳐도 읽히게
+    theme: termTheme(),
+  });
+  term.attachCustomKeyEventHandler((e) => {
+    if (e.type !== 'keydown' || e.isComposing) return true;
+    const seq = MAC_KEYS[`${e.metaKey ? 'meta' : e.altKey ? 'alt' : ''}+${e.key}`];
+    if (!seq || e.ctrlKey || e.shiftKey || (e.metaKey && e.altKey)) return true;
+    e.preventDefault();
+    if (!t.dead) window.shell.ptyWrite(s.id, seq);
+    return false;
   });
   const fit = new FitAddon.FitAddon();
   term.loadAddon(fit);
@@ -217,6 +247,31 @@ function showTerm() {
   $('termProj').classList.toggle('dead', t.dead);
   t.host.classList.add('on');
   safeFit(t);
+}
+
+/* ---------- 확대·축소 ---------- */
+
+function zoom(dir) {
+  const inTerm = $('termBody').contains(document.activeElement);
+  if (inTerm || !views[st.active]) {
+    st.termFont = dir === 0 ? DEFAULT.termFont : Math.min(24, Math.max(9, st.termFont + dir));
+    Object.values(terms).forEach((t) => { t.term.options.fontSize = st.termFont; });
+    safeFit(terms[st.active]);
+    toast(`터미널 글자 크기 <b>${st.termFont}</b>`);
+  } else {
+    const z = dir === 0 ? 0 : Math.min(5, Math.max(-5, (st.zoom[st.active] || 0) + dir * 0.5));
+    if (z) st.zoom[st.active] = z; else delete st.zoom[st.active];
+    applyZoom(st.active);
+    toast(`대시보드 배율 <b>${Math.round(Math.pow(1.2, z) * 100)}%</b>`);
+  }
+  save();
+}
+
+// 같은 출처(file:// 끼리 등)는 배율을 공유하므로 탭을 보여줄 때마다 그 탭 값으로 다시 맞춘다
+function applyZoom(id) {
+  const v = views[id];
+  if (!v) return;
+  try { v.setZoomLevel(st.zoom[id] || 0); } catch {} // 아직 로드 전이면 dom-ready에서 적용
 }
 
 function focusTerm() { const t = terms[st.active]; if (t && st.term) t.term.focus(); }
@@ -457,6 +512,7 @@ window.shell.onMenu((action, arg) => {
   else if (action === 'devtools') views[st.active]?.openDevTools();
   else if (action === 'closeTab') { if (st.active) closeTab(st.active); }
   else if (action === 'tab') { const id = st.open[arg]; if (id) activate(id); }
+  else if (action === 'zoom') zoom(arg);
 });
 
 window.shell.onPtyData((id, data) => {
