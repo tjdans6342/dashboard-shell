@@ -50,14 +50,19 @@
 
 ## 저장 위치와 백업
 
-- 앱 코드: 이 폴더(`~/Developer/dashboard-shell`, OneDrive 밖). GitHub private 저장소로 백업
+- 앱 코드: 이 폴더(`~/Developer/dashboard-shell`, OneDrive 밖). GitHub private 저장소(`tjdans6342/dashboard-shell`)로 백업
 - 앱 설정(북마크·루트 폴더·창 상태): OneDrive에 둘 예정 (경로 미정, 예: `My System/.dashboard-shell/`)
+- **이 프로젝트는 commit·push를 Claude가 알아서 한다** (사용자 결정, 전역 규칙의 예외)
+  - 작업 단위가 끝나고 동작을 확인했을 때 commit하고 바로 push. 검증 안 된 중간 상태는 올리지 않는다
+  - commit할 때마다 응답에 commit 메시지 요약을 남긴다
+  - force push·히스토리 수정·브랜치 삭제 등 되돌리기 어려운 작업은 먼저 확인받는다
 - 대상 프로젝트들은 OneDrive 백업만 한다. **Git을 도입하지 않는다** (사용자 결정, 개인 데이터 포함). `git init`을 제안하지 말 것
 - 앱 코드를 OneDrive에 두지 않는 이유: `node_modules`가 크고, 파일이 "클라우드에만" 상태가 되면 앱이 깨진다
 
 ## 실행과 화면 확인
 
 - `npm install`(postinstall에서 node-pty를 Electron용으로 리빌드) → `npm start`
+- 실행 방법·단축키·구조·진행 상황이 바뀌면 `README.md`도 함께 갱신한다
 - 대시보드에 개인 데이터가 나오므로 **스크린샷·화면을 Artifact 등 외부에 게시하지 말 것**
 - 앱 화면은 Electron에서 `win.webContents.capturePage()`로 캡처해 확인한다(`screencapture`는 권한이 없다)
 - 브라우저로 `file://`을 열 때는 ego-browser를 쓴다. Playwright MCP는 `file://`을 막는다
@@ -67,7 +72,6 @@
 - SwiftBar 플러그인(`self-care-system/swiftbar/my-system.10s.sh`)이 정확히 무엇을 관리하는지
 - vocal-log에도 self-care와 같은 `bin/*.sh`·`.server.json` 구조가 있는지
 - 앱 설정을 OneDrive 어디에 둘지 (후보: `My System/.dashboard-shell/`)
-- GitHub 저장소: 이름 제안은 `dashboard-shell`(private). **사용자 확인 전에는 만들지 말 것**
 
 ## UI/UX
 
