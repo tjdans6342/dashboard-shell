@@ -269,7 +269,8 @@ function buildMenu() {
       submenu: [
         { label: '시스템 열기…', accelerator: 'CmdOrCtrl+K', click: act('palette') },
         { label: '터미널 토글', accelerator: 'CmdOrCtrl+J', click: act('toggleTerm') },
-        { label: '터미널 위치 전환', accelerator: 'CmdOrCtrl+\\', click: act('flipTerm') },
+        { label: '터미널 위치 전환 (아래 → 오른쪽 → 플로팅)', accelerator: 'CmdOrCtrl+\\', click: act('flipTerm') },
+        { label: '플로팅 터미널', accelerator: 'Shift+CmdOrCtrl+Space', click: act('floatTerm') },
         { type: 'separator' },
         { label: '새로고침', accelerator: 'CmdOrCtrl+R', click: act('reload') },
         { type: 'separator' },

@@ -64,20 +64,17 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 .empty .btn:hover{background:var(--hover)}
 .empty code{font:12px ui-monospace,Menlo,monospace;color:var(--ink-3)}
 
-/* 경계선 없이, 마우스를 올리면 가운데에 짧은 손잡이만 (색은 대시보드 톤의 회색) */
-.main{--grip:rgba(0,0,0,.22);--grip-strong:rgba(0,0,0,.4)}
+/* 경계선 없이 잡는 영역만. 마우스를 올리면 터미널 카드 테두리가 조금 진해진다 (색은 대시보드 톤의 회색) */
+.main{position:relative;--grip:rgba(0,0,0,.22);--grip-strong:rgba(0,0,0,.4)}
 .resizer{flex:none;background:transparent;position:relative;z-index:2}
 .main:not(.right) .resizer{height:0;cursor:row-resize}
 .main.right .resizer{width:0;cursor:col-resize}
 .resizer::after{content:"";position:absolute} /* 잡는 영역 */
 .main:not(.right) .resizer::after{left:0;right:0;top:-5px;height:14px}
 .main.right .resizer::after{top:0;bottom:0;left:-5px;width:14px}
-.resizer::before{content:"";position:absolute;border-radius:3px;background:var(--grip);opacity:0;transition:opacity .15s,background-color .15s;pointer-events:none}
-.main:not(.right) .resizer::before{left:50%;top:2px;width:40px;height:4px;transform:translateX(-50%)}
-.main.right .resizer::before{top:50%;left:2px;width:4px;height:40px;transform:translateY(-50%)}
-.resizer:hover::before{opacity:1}
-.resizer.drag::before{opacity:1;background:var(--grip-strong)}
-.main.hide-term .resizer,.main.hide-term .term{display:none}
+.main:has(.resizer:hover) .term-card{border-color:var(--grip)}
+.main:has(.resizer.drag) .term-card{border-color:var(--grip-strong)}
+.main.hide-term .resizer,.main.hide-term .term,.main.float .resizer{display:none}
 .dragging webview{pointer-events:none}
 .dragging{cursor:row-resize}
 .dragging .main.right{cursor:col-resize}
@@ -90,7 +87,17 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 .term[data-tone=dark]{--term-ink:#dcdcd6;--term-dim:rgba(255,255,255,.45);--card:rgba(255,255,255,.045);--card-line:rgba(255,255,255,.08);--card-hover:rgba(255,255,255,.08)}
 .term-card{flex:1;min-height:0;display:flex;flex-direction:column;border-radius:12px;overflow:hidden;
   background:var(--card);border:1px solid var(--card-line);box-shadow:0 1px 2px rgba(0,0,0,.04),0 10px 30px rgba(0,0,0,.07);
-  backdrop-filter:blur(24px) saturate(1.3)}
+  backdrop-filter:blur(24px) saturate(1.3);transition:border-color .15s}
+/* 플로팅: 대시보드 위에 떠 있는 유리 카드. 헤더를 끌어 옮기고 오른쪽 아래 모서리로 크기 조절 */
+.main.float .term{position:absolute;z-index:5;padding:0;background:transparent}
+.main.float .term-card{background:color-mix(in srgb,var(--dash-bg) 74%,transparent);backdrop-filter:blur(28px) saturate(1.5);
+  box-shadow:0 2px 6px rgba(0,0,0,.08),0 16px 48px rgba(0,0,0,.22)}
+.main.float .term-head{cursor:grab}
+.term-grip{display:none;position:absolute;right:2px;bottom:2px;width:14px;height:14px;cursor:nwse-resize;z-index:2}
+.main.float .term-grip{display:block}
+.term-card{position:relative}
+.dragging.moving,.dragging.moving *{cursor:grabbing !important}
+.dragging.sizing,.dragging.sizing *{cursor:nwse-resize !important}
 .term-head{height:28px;flex:none;display:flex;align-items:center;gap:8px;padding:0 6px 0 14px;font-size:11.5px}
 .term-head .proj{display:flex;align-items:center;gap:6px;color:var(--term-ink);font-weight:600;white-space:nowrap}
 .term-head .proj::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--term-ok)}

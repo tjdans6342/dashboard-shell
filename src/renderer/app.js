@@ -6,15 +6,20 @@ let SYSTEMS = [];
 let byId = {};
 
 /* 상태: 레이아웃·열린 탭은 localStorage에 (5단계에서 OneDrive 설정 파일로 이동 예정) */
-const DEFAULT = { open: ['cashflow-system'], active: 'cashflow-system', term: true, right: false, size: 280, termFont: 13, zoom: {}, theme: 'system' };
+// pos: 터미널 배치 bottom | right | float. float: 플로팅 카드 위치·크기 (main 기준 px)
+const DEFAULT = { open: ['cashflow-system'], active: 'cashflow-system', term: true, pos: 'bottom', dock: 'bottom', float: null, size: 280, termFont: 13, zoom: {}, theme: 'system' };
 const st = (() => {
-  try { return { ...DEFAULT, ...JSON.parse(localStorage.getItem('shell-state') || 'null') }; }
-  catch { return { ...DEFAULT }; }
+  try {
+    const saved = JSON.parse(localStorage.getItem('shell-state') || 'null') || {};
+    if (!saved.pos && saved.right) saved.pos = 'right'; // 예전 저장값(right: true) 옮기기
+    delete saved.right;
+    return { ...DEFAULT, ...saved };
+  } catch { return { ...DEFAULT }; }
 })();
 const save = () => {
   try {
-    const { open, active, term, right, size, termFont, zoom, theme } = st;
-    localStorage.setItem('shell-state', JSON.stringify({ open, active, term, right, size, termFont, zoom, theme }));
+    const { open, active, term, pos, dock, float, size, termFont, zoom, theme } = st;
+    localStorage.setItem('shell-state', JSON.stringify({ open, active, term, pos, dock, float, size, termFont, zoom, theme }));
   } catch {}
 };
 
@@ -353,11 +358,30 @@ function clearBusy(id) { clearTimeout(busy[id]); delete busy[id]; }
 
 function layout() {
   const m = $('main'), t = $('term');
-  m.classList.toggle('right', st.right);
+  m.classList.toggle('right', st.pos === 'right');
+  m.classList.toggle('float', st.pos === 'float');
   m.classList.toggle('hide-term', !st.term);
-  t.style.height = st.right ? '' : st.size + 'px';
-  t.style.width = st.right ? Math.max(st.size, 320) + 'px' : '';
+  if (st.pos === 'float') {
+    const f = clampFloat();
+    Object.assign(t.style, { left: f.x + 'px', top: f.y + 'px', width: f.w + 'px', height: f.h + 'px' });
+  } else {
+    Object.assign(t.style, { left: '', top: '' });
+    t.style.height = st.pos === 'right' ? '' : st.size + 'px';
+    t.style.width = st.pos === 'right' ? Math.max(st.size, 320) + 'px' : '';
+  }
   $('toggleTerm').classList.toggle('on', st.term);
+}
+
+// 플로팅 카드가 창 밖으로 나가지 않게 맞춘다. 처음엔 오른쪽 아래
+function clampFloat() {
+  const W = $('main').clientWidth, H = $('main').clientHeight;
+  const f = st.float || { w: Math.min(560, W - 32), h: Math.min(360, H - 32) };
+  if (f.x == null) { f.x = W - f.w - 16; f.y = H - f.h - 16; }
+  f.w = Math.min(Math.max(f.w, 320), W - 16);
+  f.h = Math.min(Math.max(f.h, 160), H - 16);
+  f.x = Math.min(Math.max(f.x, 8), W - f.w - 8);
+  f.y = Math.min(Math.max(f.y, 8), H - f.h - 8);
+  return (st.float = f);
 }
 
 function render() { renderTabs(); showView(); layout(); showTerm(); save(); }
@@ -367,7 +391,22 @@ function setTerm(v) {
   layout(); showTerm(); save();
   if (v) focusTerm();
 }
-function flipTerm() { st.right = !st.right; layout(); showTerm(); save(); }
+// ⌘\: 아래 → 오른쪽 → 플로팅 → 아래
+function flipTerm() {
+  const next = { bottom: 'right', right: 'float', float: 'bottom' }[st.pos] || 'bottom';
+  setPos(next);
+}
+// ⇧⌘Space: 플로팅을 바로 켜고 끈다. 끄면 직전 고정 배치로
+function toggleFloat() {
+  setPos(st.pos === 'float' && st.term ? st.dock : 'float');
+}
+function setPos(pos) {
+  if (st.pos !== 'float') st.dock = st.pos;
+  st.pos = pos;
+  st.term = true;
+  layout(); showTerm(); save();
+  focusTerm();
+}
 
 let toastTimer;
 function toast(html) {
@@ -386,7 +425,8 @@ const activeSys = () => byId[st.active];
 
 const COMMANDS = [
   { name: '터미널 토글', hint: '⌘J', run: () => setTerm(!st.term) },
-  { name: '터미널 위치 전환 (아래 ⇄ 오른쪽)', hint: '⌘\\', run: flipTerm },
+  { name: '터미널 위치 전환 (아래 → 오른쪽 → 플로팅)', hint: '⌘\\', run: flipTerm },
+  { name: '플로팅 터미널 켜고 끄기', hint: '⇧⌘Space', run: toggleFloat },
   { name: '새로고침', hint: '⌘R', run: () => reloadView(st.active), when: () => views[st.active] },
   { name: '탭 닫기', hint: '⌘W', run: () => closeTab(st.active), when: activeSys },
   { name: '현재 시스템 이름 바꾸기', run: () => renameSystem(activeSys()), when: activeSys, keep: true },
@@ -575,6 +615,7 @@ window.shell.onMenu((action, arg) => {
   if (action === 'palette') openPalette();
   else if (action === 'toggleTerm') setTerm(!st.term);
   else if (action === 'flipTerm') flipTerm();
+  else if (action === 'floatTerm') toggleFloat();
   else if (action === 'reload') reloadView(st.active);
   else if (action === 'devtools') views[st.active]?.openDevTools();
   else if (action === 'closeTab') { if (st.active) closeTab(st.active); }
@@ -605,7 +646,7 @@ $('resizer').addEventListener('mousedown', (e) => {
   $('resizer').classList.add('drag');
   const r = $('main').getBoundingClientRect();
   const move = (ev) => {
-    st.size = st.right
+    st.size = st.pos === 'right'
       ? Math.min(Math.max(r.right - ev.clientX, 240), r.width - 300)
       : Math.min(Math.max(r.bottom - ev.clientY, 120), r.height - 160);
     layout();
@@ -620,6 +661,31 @@ $('resizer').addEventListener('mousedown', (e) => {
   document.addEventListener('mousemove', move);
   document.addEventListener('mouseup', up);
 });
+
+// 플로팅: 헤더를 끌어 옮기고, 오른쪽 아래 모서리로 크기 조절
+function startFloatDrag(e, mode) {
+  e.preventDefault();
+  const f0 = { ...clampFloat() }, x0 = e.clientX, y0 = e.clientY;
+  document.body.classList.add('dragging', mode === 'move' ? 'moving' : 'sizing');
+  const move = (ev) => {
+    const dx = ev.clientX - x0, dy = ev.clientY - y0;
+    st.float = mode === 'move' ? { ...f0, x: f0.x + dx, y: f0.y + dy } : { ...f0, w: f0.w + dx, h: f0.h + dy };
+    layout();
+  };
+  const up = () => {
+    document.removeEventListener('mousemove', move);
+    document.removeEventListener('mouseup', up);
+    document.body.classList.remove('dragging', 'moving', 'sizing');
+    save();
+  };
+  document.addEventListener('mousemove', move);
+  document.addEventListener('mouseup', up);
+}
+document.querySelector('.term-head').addEventListener('mousedown', (e) => {
+  if (st.pos === 'float' && !e.target.closest('button')) startFloatDrag(e, 'move');
+});
+$('termGrip').addEventListener('mousedown', (e) => startFloatDrag(e, 'size'));
+window.addEventListener('resize', () => { if (st.pos === 'float') layout(); });
 
 // 터미널 영역 크기가 바뀌면 xterm·pty 크기도 맞춘다
 let fitRaf;
