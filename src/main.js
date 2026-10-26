@@ -1,5 +1,6 @@
 const { app, BrowserWindow, Menu, dialog, ipcMain, nativeTheme, screen, shell } = require('electron');
 const fs = require('fs');
+const http = require('http');
 const os = require('os');
 const path = require('path');
 const pty = require('node-pty');
@@ -131,34 +132,96 @@ ipcMain.on('pty:kill', (_e, id) => {
 
 /* ---------- 연 파일 감시 ---------- */
 
+// 감시 대상: HTML은 연 파일 하나, 서버형은 public/ 아래 (숨김·node_modules 제외)
+function watchTarget(s) {
+  if (s.kind === 'html' && s.file) {
+    const name = path.basename(s.file).normalize('NFC');
+    return { dir: path.dirname(s.file), recursive: false, match: (n) => n === name };
+  }
+  if (s.kind === 'server') {
+    const dir = path.join(s.cwd, 'public');
+    if (!fs.existsSync(dir)) return null;
+    return { dir, recursive: true, match: (n) => !n.split(path.sep).some((p) => p.startsWith('.') || p === 'node_modules') };
+  }
+  return null;
+}
+
 // 원자적 저장(임시 파일 → rename)에도 끊기지 않도록 폴더를 보고 파일명으로 거른다.
-// OneDrive 동기화 이벤트가 섞이므로 debounce 후 mtime이 실제로 바뀐 경우만 알린다.
+// OneDrive 동기화 이벤트가 섞이므로 debounce 후 mtime이 실제로 바뀐 파일만 알린다.
 function startWatch(id) {
   stopWatch(id);
   const s = systemOf(id);
-  if (!s || !s.file) return;
-  const dir = path.dirname(s.file);
-  const name = path.basename(s.file).normalize('NFC');
-  const mtimeOf = () => { try { return fs.statSync(s.file).mtimeMs; } catch { return 0; } };
-  const entry = { watcher: null, timer: null, mtime: mtimeOf() };
+  const t = s && watchTarget(s);
+  if (!t) return;
+  const mtimeOf = (rel) => { try { return fs.statSync(path.join(t.dir, rel)).mtimeMs; } catch { return 0; } };
+  const mtimes = new Map();
+  const walk = (rel, depth) => {
+    let list = [];
+    try { list = fs.readdirSync(path.join(t.dir, rel), { withFileTypes: true }); } catch { return; }
+    for (const e of list) {
+      const r = rel ? path.join(rel, e.name) : e.name;
+      if (!t.match(r.normalize('NFC'))) continue;
+      if (e.isFile()) mtimes.set(r.normalize('NFC'), mtimeOf(r));
+      else if (e.isDirectory() && t.recursive && depth < 5) walk(r, depth + 1);
+    }
+  };
+  walk('', 0);
+  const entry = { watcher: null, timer: null, pending: new Set() };
   try {
-    entry.watcher = fs.watch(dir, (_ev, filename) => {
-      if (filename && filename.normalize('NFC') !== name) return;
+    entry.watcher = fs.watch(t.dir, { recursive: t.recursive }, (_ev, filename) => {
+      if (!filename) return;
+      const name = filename.normalize('NFC');
+      if (!t.match(name)) return;
+      entry.pending.add(name);
       clearTimeout(entry.timer);
       entry.timer = setTimeout(() => {
-        const m = mtimeOf();
-        if (!m || m === entry.mtime) return;
-        entry.mtime = m;
-        send('file:changed', id, path.basename(s.file));
+        const changed = [...entry.pending].filter((n) => {
+          const m = mtimeOf(n), old = mtimes.get(n);
+          if (m) mtimes.set(n, m); else mtimes.delete(n);
+          return m ? m !== old : old !== undefined; // 새로 생김·수정·삭제
+        });
+        entry.pending.clear();
+        if (changed.length) send('file:changed', id, path.basename(changed[0]) + (changed.length > 1 ? ` 외 ${changed.length - 1}개` : ''));
       }, 400);
     });
     entry.watcher.on('error', () => stopWatch(id));
   } catch (err) {
-    console.error('watch 실패:', s.file, err.message);
+    console.error('watch 실패:', t.dir, err.message);
     return;
   }
   watchers.set(id, entry);
 }
+
+/* ---------- 서버형: .server.json 또는 고정 URL ---------- */
+
+// 앱은 서버를 띄우지 않는다. 켜져 있으면 URL을, 아니면 null
+function serverUrl(s) {
+  if (s.fixedUrl) return s.fixedUrl;
+  try {
+    const { pid, port } = JSON.parse(fs.readFileSync(path.join(s.cwd, '.server.json'), 'utf8'));
+    if (pid) process.kill(pid, 0); // 비정상 종료로 남은 파일 거르기
+    return port ? `http://localhost:${port}/` : null;
+  } catch {
+    return null;
+  }
+}
+
+function probe(url) {
+  return new Promise((resolve) => {
+    const req = http.get(url, { timeout: 1500 }, (res) => { res.resume(); resolve(true); });
+    req.on('timeout', () => req.destroy());
+    req.on('error', () => resolve(false));
+  });
+}
+
+// light: 이미 화면이 떠 있으면 HTTP 요청 없이 pid만 본다 (고정 URL은 pid가 없어 항상 요청)
+ipcMain.handle('server:status', async (_e, id, light) => {
+  const s = systemOf(id);
+  if (!s || s.kind !== 'server') return null;
+  const url = serverUrl(s);
+  if (url && light && !s.fixedUrl) return url;
+  return url && (await probe(url)) ? url : null;
+});
 
 function stopWatch(id) {
   const w = watchers.get(id);

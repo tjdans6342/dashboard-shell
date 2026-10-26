@@ -65,20 +65,24 @@ function showView() {
   } else if (s.kind === 'term') {
     emptyState(`<div><h2>대시보드 없는 프로젝트</h2><p>이 프로젝트는 터미널로만 작업합니다.</p><button class="btn" data-act="openTerm">터미널 열기</button></div>`);
   } else if (s.kind === 'server') {
-    // 6단계에서 .server.json 읽기 + 빈 상태 재확인으로 구현
-    emptyState(`<div><h2>서버형 연결은 아직 준비 중</h2><p>SwiftBar 로 서버를 켠 뒤 브라우저에서 열어 주세요.</p><code>${esc(s.dir)}</code></div>`);
+    if (views[s.id]) views[s.id].classList.add('on'); // 이미 열려 있으면 먼저 보여주고 상태는 뒤에서 확인
+    else emptyState(`<div><div class="spin"></div><h2>서버 확인 중…</h2></div>`);
+    checkServer(s);
   } else {
     viewFor(s).classList.add('on');
   }
 }
 
-function viewFor(s) {
+function viewFor(s, url = s.url) {
   if (views[s.id]) return views[s.id];
   const v = document.createElement('webview');
   v.setAttribute('partition', 'persist:dashboards'); // 대시보드 localStorage 유지
-  v.setAttribute('src', s.url);
+  v.setAttribute('src', url);
+  v.dataset.url = url;
   v.addEventListener('did-fail-load', (e) => {
-    if (e.errorCode !== -3) toast(`<b>${esc(s.entry)}</b> 를 열지 못했어요 (${esc(e.errorDescription)})`);
+    if (e.errorCode === -3 || !e.isMainFrame) return;
+    if (s.kind === 'server') checkServer(s); // 서버가 꺼졌을 수 있다
+    else toast(`<b>${esc(s.entry)}</b> 를 열지 못했어요 (${esc(e.errorDescription)})`);
   });
   views[s.id] = v;
   $('view').appendChild(v);
@@ -92,6 +96,24 @@ function dropView(id) {
   delete views[id];
   window.shell.unwatch(id);
 }
+
+// 서버형: 켜져 있으면 연다. 꺼져 있으면 빈 상태 → 3초마다 재확인해서 켜지면 자동으로 연다
+async function checkServer(s) {
+  const url = await window.shell.serverStatus(s.id, !!views[s.id]);
+  if (st.active !== s.id || !byId[s.id]) return;
+  if (url) {
+    if (views[s.id] && views[s.id].dataset.url !== url) dropView(s.id); // 포트가 바뀜
+    viewFor(s, url).classList.add('on');
+    $('empty').classList.remove('on');
+  } else {
+    dropView(s.id);
+    const where = s.fixedUrl ? `<code>${esc(s.fixedUrl)}</code>` : `<code>${esc(s.dir)}/.server.json</code> 이 없거나 프로세스가 꺼져 있어요`;
+    emptyState(`<div><div class="spin"></div><h2>서버가 꺼져 있어요</h2>
+      <p>SwiftBar 메뉴에서 켜면 자동으로 열립니다.</p><p>${where}</p>
+      <button class="btn" data-act="recheck">지금 다시 확인</button></div>`);
+  }
+}
+setInterval(() => { const s = byId[st.active]; if (s?.kind === 'server' && s.exists) checkServer(s); }, 3000);
 
 function emptyState(html) { $('empty').innerHTML = html; $('empty').classList.add('on'); }
 
@@ -385,7 +407,10 @@ $('tabs').addEventListener('click', (e) => {
   const t = e.target.closest('.tab');
   if (t) activate(t.dataset.id);
 });
-$('empty').addEventListener('click', (e) => { if (e.target.closest('[data-act="openTerm"]')) setTerm(true); });
+$('empty').addEventListener('click', (e) => {
+  if (e.target.closest('[data-act="openTerm"]')) setTerm(true);
+  if (e.target.closest('[data-act="recheck"]') && byId[st.active]) checkServer(byId[st.active]);
+});
 $('openPalette').onclick = openPalette;
 $('toggleTerm').onclick = () => setTerm(!st.term);
 $('hideTerm').onclick = () => setTerm(false);

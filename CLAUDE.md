@@ -35,7 +35,7 @@
 | My System | vocal-log-system | 서버형 · 기본 포트 4757 |
 | My System | career-manager-system | HTML 없음 → 터미널 전용 |
 | Career/Projects | coding-test-educator-business-OS | `dashboard.html` |
-| Career/Projects | study-materials-system | `dashboard/index.html` (file://로 열리는지, `serve-dashboard.py`가 필요한지 미확인) |
+| Career/Projects | study-materials-system | `dashboard/index.html` (데이터 내장이라 file://로 읽기 가능. 노트·게시(`/api/*`)는 서버 필요 — SwiftBar가 8765 고정 포트로 빌드 후 띄움) |
 
 등록 방식: 루트 폴더를 지정하면 `CLAUDE.md`/`AGENTS.md`가 있는 하위 폴더를 후보로 보여주고, 열 HTML을 한 번 고르게 한다.
 
@@ -45,6 +45,9 @@
 - **pty는 `zsh -l`(login shell)로 실행.** Dock에서 실행한 앱은 `.zshrc`의 PATH를 물려받지 못해 `claude`를 못 찾는다. `LANG=ko_KR.UTF-8`, `TERM=xterm-256color` 명시.
 - **xterm.js를 올리면 한글 IME 조합 입력을 다시 확인.** 6.0.0에서는 정상이다(자동화로 재현 불가 → 사용자가 직접 확인).
 - **서버형은 앱이 서버를 띄우지 않는다.** 서버는 SwiftBar(각 프로젝트 `bin/*.sh`)로 켜고 끈다. 포트는 서버가 쓰는 `.server.json`의 `port`를 읽는다(포트 충돌 시 +1씩 이동하므로 고정 URL 금지). 꺼져 있으면 빈 상태 화면을 보여주고 주기적으로 재확인해 켜지면 자동으로 연다.
+  - self-care·vocal-log: `.server.json`(`{pid, port}`, 켜질 때 쓰고 꺼질 때 지움). 열린 화면이 1분마다 `/api/ping`을 보내고, 10분간 요청이 없으면 서버가 스스로 꺼진다
+  - `.server.json`이 없는 고정 포트 서버는 `settings.json`의 시스템 항목에 `url`을 적는다
+  - SwiftBar 플러그인 `self-care-system/swiftbar/my-system.10s.sh`가 self-care·vocal-log·study-materials 세 서버를 켜고 끈다
   - 나중에 서버 실행을 자동화한다면 기존 `bin/*.sh`를 호출한다. 새로 구현하면 SwiftBar와 이중으로 떠서 충돌한다.
 - **파일 감시는 좁게.** OneDrive 동기화 이벤트가 섞이므로 연 파일(서버형은 `public/`)만 보고 `node_modules`는 제외, debounce 적용.
 
@@ -68,11 +71,6 @@
 - 대시보드에 개인 데이터가 나오므로 **스크린샷·화면을 Artifact 등 외부에 게시하지 말 것**
 - 앱 화면은 Electron에서 `win.webContents.capturePage()`로 캡처해 확인한다(`screencapture`는 권한이 없다)
 - 브라우저로 `file://`을 열 때는 ego-browser를 쓴다. Playwright MCP는 `file://`을 막는다
-
-## 미확인 사항
-
-- SwiftBar 플러그인(`self-care-system/swiftbar/my-system.10s.sh`)이 정확히 무엇을 관리하는지
-- vocal-log에도 self-care와 같은 `bin/*.sh`·`.server.json` 구조가 있는지
 
 ## UI/UX
 

@@ -95,3 +95,5 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 .toast{position:fixed;left:50%;top:52px;transform:translate(-50%,-8px);background:var(--panel);border:1px solid var(--line);box-shadow:var(--shadow);border-radius:8px;padding:7px 12px;color:var(--ink-2);opacity:0;transition:.2s;pointer-events:none;z-index:11}
 .toast.on{opacity:1;transform:translate(-50%,0)}
 .toast b{color:var(--ink);font-weight:600}
+.empty .spin{width:18px;height:18px;margin:0 auto;border:2px solid var(--line);border-top-color:var(--ink-3);border-radius:50%;animation:spin 1s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}

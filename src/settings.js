@@ -86,6 +86,8 @@ function systems() {
       file,
       // '# JSM'의 '#'·한글·공백 때문에 반드시 pathToFileURL로 변환
       url: file ? pathToFileURL(file).href : null,
+      // 서버형: 고정 URL이 있으면 그것을, 없으면 .server.json의 port를 쓴다
+      fixedUrl: s.kind === 'server' && s.url ? s.url : null,
       exists: fs.existsSync(cwd),
     };
   });
