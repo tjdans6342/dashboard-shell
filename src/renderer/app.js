@@ -75,6 +75,15 @@ function showView() {
   refreshTint();
 }
 
+// 대시보드 기본 스크롤바(흰 트랙 + 회색 막대)가 터미널과의 사이에 벽처럼 보인다.
+// 파일은 그대로 두고 보이는 모양만 얇은 반투명 막대로 덧입힌다
+const DASH_SCROLLBAR_CSS = `
+  ::-webkit-scrollbar { width: 10px; height: 10px; background: transparent; }
+  ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: rgba(128, 128, 128, .28); border-radius: 10px; border: 3px solid transparent; background-clip: content-box; }
+  ::-webkit-scrollbar-thumb:hover { background-color: rgba(128, 128, 128, .55); }
+`;
+
 function viewFor(s, url = s.url) {
   if (views[s.id]) return views[s.id];
   const v = document.createElement('webview');
@@ -86,7 +95,10 @@ function viewFor(s, url = s.url) {
     if (s.kind === 'server') checkServer(s); // 서버가 꺼졌을 수 있다
     else toast(`<b>${esc(s.entry)}</b> 를 열지 못했어요 (${esc(e.errorDescription)})`);
   });
-  v.addEventListener('dom-ready', () => { if (st.active === s.id) { applyZoom(s.id); refreshTint(); } });
+  v.addEventListener('dom-ready', () => {
+    v.insertCSS(DASH_SCROLLBAR_CSS).catch(() => {});
+    if (st.active === s.id) { applyZoom(s.id); refreshTint(); }
+  });
   views[s.id] = v;
   $('view').appendChild(v);
   window.shell.watch(s.id);
@@ -207,7 +219,9 @@ async function refreshTint() {
 }
 // 대시보드 자체 테마 버튼으로 바뀌는 경우도 따라가도록 주기적으로 다시 읽는다
 setInterval(refreshTint, 1500);
-matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => setTimeout(refreshTint, 300));
+// 화면 모드가 바뀌면 바로 읽고, 색이 서서히 바뀌는 대시보드를 위해 몇 번 더 읽는다
+const refreshTintSoon = () => [0, 100, 300, 800].forEach((ms) => setTimeout(refreshTint, ms));
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', refreshTintSoon);
 
 // macOS 편집 키를 셸이 아는 신호로 바꾼다 (⌥←→ 단어 이동, ⌘←→ 줄 처음·끝, ⌥⌫ 단어 지우기, ⌘⌫ 줄 지우기)
 const MAC_KEYS = {
@@ -290,6 +304,7 @@ function setTheme(mode, notify) {
   if (!THEME_LABEL[mode]) mode = 'system';
   st.theme = mode;
   window.shell.setTheme(mode);
+  refreshTintSoon();
   document.querySelectorAll('#themeSeg button').forEach((b) => b.classList.toggle('on', b.dataset.theme === mode));
   save();
   if (notify) toast(`화면 모드 <b>${THEME_LABEL[mode]}</b>`);
