@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, ipcMain, nativeTheme, shell } = require('electron');
+const { app, BrowserWindow, Menu, ipcMain, nativeTheme, screen, shell } = require('electron');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -15,10 +15,36 @@ function send(channel, ...args) {
   if (win && !win.isDestroyed()) win.webContents.send(channel, ...args);
 }
 
+/* ---------- 창 크기·위치 (기기마다 다르므로 userData에 저장) ---------- */
+
+const windowStateFile = () => path.join(app.getPath('userData'), 'window-state.json');
+
+function loadWindowState() {
+  try {
+    const st = JSON.parse(fs.readFileSync(windowStateFile(), 'utf8'));
+    // 모니터를 뺐을 때 등 화면 밖에 있으면 위치는 버리고 크기만 쓴다
+    const visible = screen.getAllDisplays().some(({ workArea: a }) =>
+      st.x < a.x + a.width && st.x + st.width > a.x && st.y < a.y + a.height && st.y + st.height > a.y);
+    if (!visible) { delete st.x; delete st.y; }
+    return st;
+  } catch {
+    return {};
+  }
+}
+
+function saveWindowState() {
+  if (!win || win.isDestroyed()) return;
+  const st = { ...win.getNormalBounds(), maximized: win.isMaximized(), fullscreen: win.isFullScreen() };
+  try { fs.writeFileSync(windowStateFile(), JSON.stringify(st)); } catch (err) { console.error('창 상태 저장 실패:', err.message); }
+}
+
 function createWindow() {
+  const st = loadWindowState();
   win = new BrowserWindow({
-    width: 1400,
-    height: 900,
+    x: st.x,
+    y: st.y,
+    width: st.width || 1400,
+    height: st.height || 900,
     minWidth: 720,
     minHeight: 480,
     titleBarStyle: 'hiddenInset',
@@ -31,7 +57,14 @@ function createWindow() {
       webviewTag: true,
     },
   });
+  if (st.maximized) win.maximize();
+  if (st.fullscreen) win.setFullScreen(true);
   win.loadFile(path.join(__dirname, 'renderer/index.html'));
+
+  let saveTimer;
+  const saveSoon = () => { clearTimeout(saveTimer); saveTimer = setTimeout(saveWindowState, 500); };
+  ['resize', 'move', 'maximize', 'unmaximize', 'enter-full-screen', 'leave-full-screen'].forEach((ev) => win.on(ev, saveSoon));
+  win.on('close', () => { clearTimeout(saveTimer); saveWindowState(); });
   win.on('closed', () => { win = null; });
 }
 

@@ -30,7 +30,7 @@
 | My System | personal-insight-system | `dashboard.html` |
 | My System | self-exploration-system | `self-exploration.html` |
 | My System | social-thinking-system | `social-thinking.html` |
-| My System | book-insight-system | `mockup.html` (`cashflow.html` 복사본도 있음, 어느 쪽을 열지 미확인) |
+| My System | book-insight-system | `mockup.html` (폴더 안 `cashflow.html`은 복사본이라 열지 않음, 사용자 확인) |
 | My System | self-care-system | 서버형 · 기본 포트 4747 |
 | My System | vocal-log-system | 서버형 · 기본 포트 4757 |
 | My System | career-manager-system | HTML 없음 → 터미널 전용 |
@@ -51,7 +51,9 @@
 ## 저장 위치와 백업
 
 - 앱 코드: 이 폴더(`~/Developer/dashboard-shell`, OneDrive 밖). GitHub private 저장소(`tjdans6342/dashboard-shell`)로 백업
-- 앱 설정(북마크·루트 폴더·창 상태): OneDrive에 둘 예정 (경로 미정, 예: `My System/.dashboard-shell/`)
+- 앱 설정은 두 곳에 나눠 둔다
+  - 무엇을 열지(루트 폴더·시스템별 열 HTML·표시 이름): `# JSM/My System/.dashboard-shell/settings.json` (OneDrive 백업, 사용자 결정). 패키징하면 앱이 소스 폴더와 끊기므로 이 저장소에는 두지 않는다
+  - 화면 상태(창 크기·위치, 터미널 크기·위치, 마지막 탭): 기기마다 다르므로 앱 내부(`userData`)
 - **이 프로젝트는 commit·push를 Claude가 알아서 한다** (사용자 결정, 전역 규칙의 예외)
   - 작업 단위가 끝나고 동작을 확인했을 때 commit하고 바로 push. 검증 안 된 중간 상태는 올리지 않는다
   - commit할 때마다 응답에 commit 메시지 요약을 남긴다
@@ -71,7 +73,6 @@
 
 - SwiftBar 플러그인(`self-care-system/swiftbar/my-system.10s.sh`)이 정확히 무엇을 관리하는지
 - vocal-log에도 self-care와 같은 `bin/*.sh`·`.server.json` 구조가 있는지
-- 앱 설정을 OneDrive 어디에 둘지 (후보: `My System/.dashboard-shell/`)
 
 ## UI/UX
 
