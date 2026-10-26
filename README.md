@@ -22,6 +22,14 @@ npm start
 
 node-pty 관련 오류가 나면 `npm run rebuild`.
 
+## 시스템 등록
+
+`⌘K`를 열면 루트 폴더 아래에서 `CLAUDE.md`나 `AGENTS.md`가 있는데 아직 등록하지 않은 폴더가 **등록 안 됨**으로 보인다. 고르면 열 HTML(또는 서버형·터미널만)을 한 번 고른다.
+
+`⌘K`에서 `>`를 입력하면 명령: 루트 폴더 추가·제거, 현재 시스템 이름 바꾸기·열 파일 바꾸기·등록 해제, 설정 파일 위치 열기.
+
+설정은 `# JSM/My System/.dashboard-shell/settings.json`(OneDrive)에 저장된다. 창·터미널 크기 같은 화면 상태는 앱 내부에 저장된다.
+
 ## 단축키
 
 | 단축키 | 동작 |
@@ -41,7 +49,7 @@ node-pty 관련 오류가 나면 `npm run rebuild`.
 src/
   main.js        창·메뉴 단축키·pty·파일 감시 (메인 프로세스)
   preload.js     렌더러에 노출하는 최소 API
-  systems.js     대상 시스템 목록 (임시 하드코딩)
+  settings.js    설정 파일 읽기·쓰기, 루트 폴더 탐색
   renderer/      탭·대시보드(<webview>)·터미널(xterm.js)·⌘K 팔레트
 design/
   mockup.html    확정된 레이아웃 목업
@@ -53,7 +61,7 @@ design/
 - [x] `zsh -l` 터미널, 한글 입력
 - [x] 연 파일 변경 감지 → 자동 새로고침
 - [x] 터미널 토글·크기·위치 전환, 창 크기·위치 복원
-- [ ] 루트 폴더 자동 탐색, 설정 저장·복원
+- [x] 루트 폴더 자동 탐색, 설정 저장·복원
 - [ ] 서버형 대시보드(`.server.json`) 연결
 
 ## 기술

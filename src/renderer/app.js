@@ -2,12 +2,11 @@
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-const ROOT_LABEL = { 'My System': 'My System', 'Career/Projects': 'Career / Projects' };
 let SYSTEMS = [];
 let byId = {};
 
 /* 상태: 레이아웃·열린 탭은 localStorage에 (5단계에서 OneDrive 설정 파일로 이동 예정) */
-const DEFAULT = { open: ['cashflow'], active: 'cashflow', term: true, right: false, size: 280 };
+const DEFAULT = { open: ['cashflow-system'], active: 'cashflow-system', term: true, right: false, size: 280 };
 const st = (() => {
   try { return { ...DEFAULT, ...JSON.parse(localStorage.getItem('shell-state') || 'null') }; }
   catch { return { ...DEFAULT }; }
@@ -28,7 +27,7 @@ const busy = {};   // 탭 id → 출력이 멎으면 점을 끄는 타이머
 function renderTabs() {
   $('tabs').innerHTML = st.open.map((id, i) => {
     const s = byId[id];
-    const kind = s.server ? '서버' : s.termOnly ? '터미널' : '';
+    const kind = KIND_LABEL[s.kind] || '';
     return `<div class="tab ${id === st.active ? 'on' : ''} ${busy[id] ? 'busy' : ''}" data-id="${id}" title="${esc(s.dir)}  ⌘${i + 1}">
       <span class="dot"></span><span class="name">${esc(s.name)}</span>${kind ? `<span class="kind">${kind}</span>` : ''}
       <span class="x" data-close="${id}">×</span></div>`;
@@ -47,7 +46,7 @@ function closeTab(id) {
   const i = st.open.indexOf(id);
   if (i < 0) return;
   st.open.splice(i, 1);
-  if (views[id]) { views[id].remove(); delete views[id]; window.shell.unwatch(id); }
+  dropView(id);
   if (terms[id]) { window.shell.ptyKill(id); terms[id].term.dispose(); terms[id].host.remove(); delete terms[id]; }
   clearBusy(id);
   if (st.active === id) st.active = st.open[Math.max(0, i - 1)] || null;
@@ -61,9 +60,11 @@ function showView() {
   Object.values(views).forEach((v) => v.classList.remove('on'));
   $('empty').classList.remove('on');
   if (!s) return emptyState(`<div><h2>열린 탭이 없어요</h2><p><kbd>⌘K</kbd> 로 시스템을 여세요.</p></div>`);
-  if (s.termOnly) {
+  if (!s.exists) {
+    emptyState(`<div><h2>폴더를 찾을 수 없어요</h2><p>옮겼거나 이름이 바뀌었다면 등록을 해제하고 다시 등록하세요.</p><code>${esc(s.cwdLabel)}</code></div>`);
+  } else if (s.kind === 'term') {
     emptyState(`<div><h2>대시보드 없는 프로젝트</h2><p>이 프로젝트는 터미널로만 작업합니다.</p><button class="btn" data-act="openTerm">터미널 열기</button></div>`);
-  } else if (s.server) {
+  } else if (s.kind === 'server') {
     // 6단계에서 .server.json 읽기 + 빈 상태 재확인으로 구현
     emptyState(`<div><h2>서버형 연결은 아직 준비 중</h2><p>SwiftBar 로 서버를 켠 뒤 브라우저에서 열어 주세요.</p><code>${esc(s.dir)}</code></div>`);
   } else {
@@ -83,6 +84,13 @@ function viewFor(s) {
   $('view').appendChild(v);
   window.shell.watch(s.id);
   return v;
+}
+
+function dropView(id) {
+  if (!views[id]) return;
+  views[id].remove();
+  delete views[id];
+  window.shell.unwatch(id);
 }
 
 function emptyState(html) { $('empty').innerHTML = html; $('empty').classList.add('on'); }
@@ -214,50 +222,159 @@ function toast(html) {
 
 /* ---------- ⌘K 팔레트 ---------- */
 
+// 모드: main(시스템·후보·명령) / list(하위 선택) / text(이름 입력)
+const pal = { mode: 'main', items: [], sel: 0, all: [], onSubmit: null, candidates: [] };
+const activeSys = () => byId[st.active];
+
 const COMMANDS = [
-  { cmd: true, name: '터미널 토글', hint: '⌘J', run: () => setTerm(!st.term) },
-  { cmd: true, name: '터미널 위치 전환 (아래 ⇄ 오른쪽)', hint: '⌘\\', run: flipTerm },
-  { cmd: true, name: '새로고침', hint: '⌘R', run: () => reloadView(st.active) },
-  { cmd: true, name: '탭 닫기', hint: '⌘W', run: () => st.active && closeTab(st.active) },
-];
-let pitems = [], psel = 0;
+  { name: '터미널 토글', hint: '⌘J', run: () => setTerm(!st.term) },
+  { name: '터미널 위치 전환 (아래 ⇄ 오른쪽)', hint: '⌘\\', run: flipTerm },
+  { name: '새로고침', hint: '⌘R', run: () => reloadView(st.active), when: () => views[st.active] },
+  { name: '탭 닫기', hint: '⌘W', run: () => closeTab(st.active), when: activeSys },
+  { name: '현재 시스템 이름 바꾸기', run: () => renameSystem(activeSys()), when: activeSys, keep: true },
+  { name: '현재 시스템 열 파일 바꾸기', run: () => pickEntry(activeSys()), when: activeSys, keep: true },
+  { name: '현재 시스템 등록 해제', run: () => unregister(activeSys()), when: activeSys },
+  { name: '루트 폴더 추가…', run: addRoot },
+  { name: '루트 폴더 제거', run: removeRoot, keep: true },
+  { name: '설정 파일 위치 열기', run: () => window.shell.revealSettings() },
+].map((c) => ({ ...c, group: '명령' }));
 
 function openPalette() {
-  if ($('scrim').classList.contains('on')) return closePalette();
+  if ($('scrim').classList.contains('on') && pal.mode === 'main') return closePalette();
   $('scrim').classList.add('on');
-  $('q').value = '';
-  filter();
-  $('q').focus();
+  showMain();
+  // 루트 폴더 아래 아직 등록 안 한 폴더는 열 때마다 다시 찾는다
+  window.shell.candidates().then((c) => { pal.candidates = c; if (pal.mode === 'main') filter(); });
 }
 function closePalette() { $('scrim').classList.remove('on'); }
 
+function setPalette(mode, placeholder, value = '') {
+  pal.mode = mode;
+  $('q').placeholder = placeholder;
+  $('q').value = value;
+  $('q').focus();
+  if (mode === 'text') $('q').select();
+}
+
+function showMain() {
+  setPalette('main', "시스템 이름으로 열기, 또는 '>' 로 명령");
+  filter();
+}
+
+function showList(placeholder, items) {
+  pal.all = items;
+  setPalette('list', placeholder);
+  filter();
+}
+
+function showText(placeholder, value, onSubmit) {
+  pal.onSubmit = onSubmit;
+  pal.items = [];
+  setPalette('text', placeholder, value);
+  $('plist').innerHTML = '<div class="pgroup">↵ 저장 · esc 취소</div>';
+}
+
 function filter() {
-  const raw = $('q').value.trim(), cmdMode = raw.startsWith('>');
+  if (pal.mode === 'text') return;
+  const raw = $('q').value.trim(), cmdMode = pal.mode === 'main' && raw.startsWith('>');
   const q = (cmdMode ? raw.slice(1) : raw).trim().toLowerCase();
-  const hit = (x) => !q || (x.name + ' ' + (x.dir || '')).toLowerCase().includes(q);
-  pitems = cmdMode ? COMMANDS.filter(hit) : [...SYSTEMS.filter(hit), ...(q ? COMMANDS.filter(hit) : [])];
-  psel = 0;
+  const hit = (x) => !q || (x.name + ' ' + (x.sub || '')).toLowerCase().includes(q);
+  if (pal.mode === 'list') {
+    pal.items = pal.all.filter(hit);
+  } else {
+    const cmds = COMMANDS.filter((c) => !c.when || c.when());
+    const systems = SYSTEMS.map((s) => ({
+      group: s.rootLabel, name: s.name, sub: s.dir + (st.open.includes(s.id) ? ' · 열림' : ''),
+      badge: !s.exists ? '폴더 없음' : KIND_LABEL[s.kind], run: () => activate(s.id),
+    }));
+    const cands = pal.candidates.map((c) => ({
+      group: `등록 안 됨 · ${c.rootLabel}`, name: c.dir, sub: '열 파일 고르기',
+      run: () => pickEntry({ cwd: c.path, dir: c.dir, name: c.dir }), keep: true,
+    }));
+    pal.items = cmdMode ? cmds.filter(hit) : [...systems, ...cands].filter(hit).concat(q ? cmds.filter(hit) : []);
+  }
+  pal.sel = 0;
   drawList();
 }
 
 function drawList() {
   let html = '', last = null;
-  pitems.forEach((x, i) => {
-    const g = x.cmd ? '명령' : ROOT_LABEL[x.root] || x.root;
-    if (g !== last) { html += `<div class="pgroup">${esc(g)}</div>`; last = g; }
-    const badge = x.server ? '<span class="badge">서버</span>' : x.termOnly ? '<span class="badge">터미널</span>' : '';
-    const sub = x.cmd ? (x.hint ? `<kbd>${x.hint}</kbd>` : '') : `<span class="s">${esc(x.dir)}${st.open.includes(x.id) ? ' · 열림' : ''}</span>`;
-    html += `<div class="pitem ${i === psel ? 'sel' : ''}" data-i="${i}"><span class="t">${esc(x.name)}</span>${badge}${sub}</div>`;
+  pal.items.forEach((x, i) => {
+    if (x.group !== last) { html += `<div class="pgroup">${esc(x.group)}</div>`; last = x.group; }
+    const badge = x.badge ? `<span class="badge">${esc(x.badge)}</span>` : '';
+    const sub = x.hint ? `<kbd>${esc(x.hint)}</kbd>` : x.sub ? `<span class="s">${esc(x.sub)}</span>` : '';
+    html += `<div class="pitem ${i === pal.sel ? 'sel' : ''}" data-i="${i}"><span class="t">${esc(x.name)}</span>${badge}${sub}</div>`;
   });
   $('plist').innerHTML = html || '<div class="pgroup">결과 없음</div>';
   $('plist').querySelector('.sel')?.scrollIntoView({ block: 'nearest' });
 }
 
 function choose(i) {
-  const x = pitems[i];
+  const x = pal.items[i];
   if (!x) return;
-  closePalette();
-  x.cmd ? x.run() : activate(x.id);
+  if (!x.keep) closePalette(); // keep: 다음 단계도 팔레트에서 이어진다
+  x.run();
+}
+
+/* ---------- 시스템 등록·수정 ---------- */
+
+const KIND_LABEL = { server: '서버', term: '터미널' };
+
+function setSystems(list) {
+  SYSTEMS = list;
+  byId = Object.fromEntries(SYSTEMS.map((s) => [s.id, s]));
+}
+
+// 열 HTML·서버형·터미널만 중에서 고른다 (target: { cwd, dir, name })
+async function pickEntry(target) {
+  const { html, server } = await window.shell.entries(target.cwd);
+  const cur = byId[target.id];
+  const mark = (on) => (on ? '현재' : '');
+  showList(`${target.dir} — 무엇을 열까요?`, [
+    ...html.map((h) => ({ group: 'HTML', name: h, sub: mark(cur?.kind === 'html' && cur.entry === h), run: () => register(target, 'html', h) })),
+    ...(server ? [{ group: '기타', name: '서버형 (SwiftBar 로 켜는 서버)', sub: mark(cur?.kind === 'server'), run: () => register(target, 'server') }] : []),
+    { group: '기타', name: '터미널만 (대시보드 없음)', sub: mark(cur?.kind === 'term'), run: () => register(target, 'term') },
+  ]);
+}
+
+async function register(target, kind, entry) {
+  const old = byId[target.id];
+  setSystems(await window.shell.upsertSystem({ path: target.cwd, name: target.name, kind, entry }));
+  const s = SYSTEMS.find((x) => x.cwd === target.cwd);
+  if (!s) return;
+  // 열 파일이 바뀌었으면 기존 화면을 버리고 새로 연다
+  if (old && (old.kind !== s.kind || old.entry !== s.entry)) dropView(s.id);
+  activate(s.id);
+  toast(`<b>${esc(s.name)}</b> ${old ? '설정을 바꿨어요' : '등록했어요'}`);
+}
+
+function renameSystem(s) {
+  showText(`${s.dir} 의 새 이름`, s.name, async (v) => {
+    if (!v) return;
+    setSystems(await window.shell.upsertSystem({ path: s.cwd, name: v, kind: s.kind, entry: s.entry }));
+    renderTabs();
+  });
+}
+
+async function unregister(s) {
+  closeTab(s.id);
+  setSystems(await window.shell.removeSystem(s.cwd));
+  toast(`<b>${esc(s.name)}</b> 등록을 해제했어요 · ⌘K 에서 다시 등록할 수 있어요`);
+}
+
+async function addRoot() {
+  const p = await window.shell.addRoot();
+  if (!p) return;
+  toast('루트 폴더를 추가했어요 · <b>⌘K</b> 의 "등록 안 됨"에서 고르세요');
+  openPalette();
+}
+
+async function removeRoot() {
+  const roots = await window.shell.roots();
+  showList('제거할 루트 폴더 (등록한 시스템은 그대로 남아요)', roots.map((r) => ({
+    group: '루트 폴더', name: r.label, sub: r.cwdLabel,
+    run: async () => { await window.shell.removeRoot(r.path); toast(`<b>${esc(r.label)}</b> 루트 폴더를 제거했어요`); },
+  })));
 }
 
 /* ---------- 이벤트 ---------- */
@@ -278,10 +395,15 @@ $('plist').addEventListener('click', (e) => { const it = e.target.closest('.pite
 $('q').addEventListener('input', filter);
 $('q').addEventListener('keydown', (e) => {
   if (e.isComposing) return; // 한글 조합 중 Enter 무시
-  if (e.key === 'ArrowDown') { psel = Math.min(psel + 1, pitems.length - 1); drawList(); e.preventDefault(); }
-  else if (e.key === 'ArrowUp') { psel = Math.max(psel - 1, 0); drawList(); e.preventDefault(); }
-  else if (e.key === 'Enter') choose(psel);
-  else if (e.key === 'Escape') closePalette();
+  if (e.key === 'Escape') return closePalette();
+  if (pal.mode === 'text') {
+    if (e.key === 'Enter') { closePalette(); pal.onSubmit($('q').value.trim()); }
+    return;
+  }
+  if (e.key === 'ArrowDown') { pal.sel = Math.min(pal.sel + 1, pal.items.length - 1); drawList(); e.preventDefault(); }
+  else if (e.key === 'ArrowUp') { pal.sel = Math.max(pal.sel - 1, 0); drawList(); e.preventDefault(); }
+  else if (e.key === 'Enter') choose(pal.sel);
+  else if (e.key === 'Backspace' && !$('q').value && pal.mode !== 'main') showMain(); // 한 단계 뒤로
 });
 
 // 단축키는 메인 프로세스의 메뉴 accelerator가 보내준다
@@ -344,9 +466,9 @@ new ResizeObserver(() => {
 /* ---------- 시작 ---------- */
 
 (async () => {
-  SYSTEMS = await window.shell.systems();
-  byId = Object.fromEntries(SYSTEMS.map((s) => [s.id, s]));
+  setSystems(await window.shell.systems());
   st.open = st.open.filter((id) => byId[id]);
+  if (!st.open.length) st.open = DEFAULT.open.filter((id) => byId[id]);
   if (!byId[st.active]) st.active = st.open[0] || null;
   render();
 })();

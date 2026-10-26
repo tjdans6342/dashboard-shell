@@ -1,12 +1,11 @@
-const { app, BrowserWindow, Menu, ipcMain, nativeTheme, screen, shell } = require('electron');
+const { app, BrowserWindow, Menu, dialog, ipcMain, nativeTheme, screen, shell } = require('electron');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { pathToFileURL } = require('url');
 const pty = require('node-pty');
-const SYSTEMS = require('./systems');
+const settings = require('./settings');
 
-const byId = new Map(SYSTEMS.map((s) => [s.id, s]));
+const systemOf = (id) => settings.systems().find((s) => s.id === id);
 const ptys = new Map();     // 탭 id → pty
 const watchers = new Map(); // 탭 id → { watcher, timer, mtime }
 let win = null;
@@ -83,21 +82,27 @@ app.on('web-contents-created', (_e, contents) => {
 
 /* ---------- 시스템 목록 ---------- */
 
-ipcMain.handle('systems:list', () => {
-  const home = os.homedir();
-  return SYSTEMS.map((s) => ({
-    ...s,
-    // '# JSM'의 '#'·한글·공백 때문에 반드시 pathToFileURL로 변환
-    url: s.file ? pathToFileURL(s.file).href : null,
-    cwdLabel: s.cwd.startsWith(home) ? '~' + s.cwd.slice(home.length) : s.cwd,
-  }));
+ipcMain.handle('systems:list', () => settings.systems());
+ipcMain.handle('systems:candidates', () => settings.candidates());
+ipcMain.handle('systems:entries', (_e, dir) => settings.entries(dir));
+ipcMain.handle('systems:upsert', (_e, item) => { settings.upsert(item); return settings.systems(); });
+ipcMain.handle('systems:remove', (_e, p) => { settings.remove(p); return settings.systems(); });
+
+ipcMain.handle('roots:list', () => settings.roots());
+ipcMain.handle('roots:add', async () => {
+  const r = await dialog.showOpenDialog(win, { title: '루트 폴더 추가', properties: ['openDirectory'] });
+  if (r.canceled || !r.filePaths[0]) return null;
+  settings.addRoot(r.filePaths[0]);
+  return r.filePaths[0];
 });
+ipcMain.handle('roots:remove', (_e, p) => { settings.removeRoot(p); return settings.roots(); });
+ipcMain.handle('settings:reveal', () => shell.showItemInFolder(settings.file));
 
 /* ---------- 터미널 (zsh -l) ---------- */
 
 ipcMain.handle('pty:spawn', (_e, id, cols, rows) => {
   if (ptys.has(id)) return true;
-  const s = byId.get(id);
+  const s = systemOf(id);
   const cwd = s && fs.existsSync(s.cwd) ? s.cwd : os.homedir();
   const env = { ...process.env, LANG: 'ko_KR.UTF-8', TERM: 'xterm-256color', COLORTERM: 'truecolor' };
   for (const k of Object.keys(env)) if (k.startsWith('ELECTRON_')) delete env[k];
@@ -130,7 +135,7 @@ ipcMain.on('pty:kill', (_e, id) => {
 // OneDrive 동기화 이벤트가 섞이므로 debounce 후 mtime이 실제로 바뀐 경우만 알린다.
 function startWatch(id) {
   stopWatch(id);
-  const s = byId.get(id);
+  const s = systemOf(id);
   if (!s || !s.file) return;
   const dir = path.dirname(s.file);
   const name = path.basename(s.file).normalize('NFC');
@@ -203,6 +208,7 @@ function buildMenu() {
 }
 
 app.whenReady().then(() => {
+  settings.init(app.getPath('userData'));
   buildMenu();
   createWindow();
   app.on('activate', () => { if (!win) createWindow(); });

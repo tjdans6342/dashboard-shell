@@ -5,6 +5,14 @@ const on = (channel) => (fn) => ipcRenderer.on(channel, (_e, ...args) => fn(...a
 
 contextBridge.exposeInMainWorld('shell', {
   systems: () => ipcRenderer.invoke('systems:list'),
+  candidates: () => ipcRenderer.invoke('systems:candidates'),
+  entries: (dir) => ipcRenderer.invoke('systems:entries', dir),
+  upsertSystem: (item) => ipcRenderer.invoke('systems:upsert', item),
+  removeSystem: (p) => ipcRenderer.invoke('systems:remove', p),
+  roots: () => ipcRenderer.invoke('roots:list'),
+  addRoot: () => ipcRenderer.invoke('roots:add'),
+  removeRoot: (p) => ipcRenderer.invoke('roots:remove', p),
+  revealSettings: () => ipcRenderer.invoke('settings:reveal'),
 
   ptySpawn: (id, cols, rows) => ipcRenderer.invoke('pty:spawn', id, cols, rows),
   ptyWrite: (id, data) => ipcRenderer.send('pty:write', id, data),
