@@ -26,5 +26,6 @@ contextBridge.exposeInMainWorld('shell', {
   unwatch: (id) => ipcRenderer.send('watch:stop', id),
   onFileChanged: on('file:changed'),
 
+  setTheme: (mode) => ipcRenderer.send('theme:set', mode),
   onMenu: on('menu'),
 });

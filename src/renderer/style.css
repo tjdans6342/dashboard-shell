@@ -40,6 +40,11 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 .tool{height:28px;padding:0 8px;border-radius:7px;color:var(--ink-2);display:flex;align-items:center;gap:6px;white-space:nowrap}
 .tool:hover{background:var(--hover);color:var(--ink)}
 .tool.on{color:var(--ink)}
+/* 화면 모드: 시스템 · 라이트 · 다크 */
+.seg{display:flex;gap:1px;padding:2px;border-radius:8px;background:var(--hover);-webkit-app-region:no-drag;margin-right:2px}
+.seg button{width:26px;height:22px;border-radius:6px;color:var(--ink-3);display:flex;align-items:center;justify-content:center}
+.seg button:hover{color:var(--ink)}
+.seg button.on{background:var(--tab-on);color:var(--ink);box-shadow:0 0 0 1px var(--line)}
 
 /* 본문: 대시보드 + 터미널 */
 .main{height:calc(100% - 40px);display:flex;flex-direction:column}

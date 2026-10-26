@@ -6,15 +6,15 @@ let SYSTEMS = [];
 let byId = {};
 
 /* 상태: 레이아웃·열린 탭은 localStorage에 (5단계에서 OneDrive 설정 파일로 이동 예정) */
-const DEFAULT = { open: ['cashflow-system'], active: 'cashflow-system', term: true, right: false, size: 280, termFont: 13, zoom: {} };
+const DEFAULT = { open: ['cashflow-system'], active: 'cashflow-system', term: true, right: false, size: 280, termFont: 13, zoom: {}, theme: 'system' };
 const st = (() => {
   try { return { ...DEFAULT, ...JSON.parse(localStorage.getItem('shell-state') || 'null') }; }
   catch { return { ...DEFAULT }; }
 })();
 const save = () => {
   try {
-    const { open, active, term, right, size, termFont, zoom } = st;
-    localStorage.setItem('shell-state', JSON.stringify({ open, active, term, right, size, termFont, zoom }));
+    const { open, active, term, right, size, termFont, zoom, theme } = st;
+    localStorage.setItem('shell-state', JSON.stringify({ open, active, term, right, size, termFont, zoom, theme }));
   } catch {}
 };
 
@@ -249,6 +249,19 @@ function showTerm() {
   safeFit(t);
 }
 
+/* ---------- 화면 모드 ---------- */
+
+const THEME_LABEL = { system: '시스템 설정 따르기', light: '라이트', dark: '다크' };
+function setTheme(mode, notify) {
+  if (!THEME_LABEL[mode]) mode = 'system';
+  st.theme = mode;
+  window.shell.setTheme(mode);
+  document.querySelectorAll('#themeSeg button').forEach((b) => b.classList.toggle('on', b.dataset.theme === mode));
+  save();
+  if (notify) toast(`화면 모드 <b>${THEME_LABEL[mode]}</b>`);
+}
+$('themeSeg').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) setTheme(b.dataset.theme); });
+
 /* ---------- 확대·축소 ---------- */
 
 function zoom(dir) {
@@ -330,6 +343,9 @@ const COMMANDS = [
   { name: '현재 시스템 등록 해제', run: () => unregister(activeSys()), when: activeSys },
   { name: '루트 폴더 추가…', run: addRoot },
   { name: '루트 폴더 제거', run: removeRoot, keep: true },
+  { name: '화면 모드: 시스템 설정 따르기', run: () => setTheme('system', true) },
+  { name: '화면 모드: 라이트', run: () => setTheme('light', true) },
+  { name: '화면 모드: 다크', run: () => setTheme('dark', true) },
   { name: '설정 파일 위치 열기', run: () => window.shell.revealSettings() },
 ].map((c) => ({ ...c, group: '명령' }));
 
@@ -564,6 +580,7 @@ new ResizeObserver(() => {
 /* ---------- 시작 ---------- */
 
 (async () => {
+  setTheme(st.theme);
   setSystems(await window.shell.systems());
   st.open = st.open.filter((id) => byId[id]);
   if (!st.open.length) st.open = DEFAULT.open.filter((id) => byId[id]);

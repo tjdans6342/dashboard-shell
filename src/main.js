@@ -97,6 +97,12 @@ ipcMain.handle('roots:add', async () => {
   return r.filePaths[0];
 });
 ipcMain.handle('roots:remove', (_e, p) => { settings.removeRoot(p); return settings.roots(); });
+// 화면 모드: 앱과 대시보드(prefers-color-scheme) 모두에 적용된다
+ipcMain.on('theme:set', (_e, mode) => {
+  if (!['system', 'light', 'dark'].includes(mode)) return;
+  nativeTheme.themeSource = mode;
+  win?.setBackgroundColor(nativeTheme.shouldUseDarkColors ? '#1b1b1d' : '#f4f4f2');
+});
 ipcMain.handle('settings:reveal', () => shell.showItemInFolder(settings.file));
 
 /* ---------- 터미널 (zsh -l) ---------- */
