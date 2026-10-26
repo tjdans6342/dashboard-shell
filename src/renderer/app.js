@@ -72,6 +72,7 @@ function showView() {
     viewFor(s).classList.add('on');
   }
   applyZoom(s.id);
+  refreshTint();
 }
 
 function viewFor(s, url = s.url) {
@@ -85,7 +86,7 @@ function viewFor(s, url = s.url) {
     if (s.kind === 'server') checkServer(s); // 서버가 꺼졌을 수 있다
     else toast(`<b>${esc(s.entry)}</b> 를 열지 못했어요 (${esc(e.errorDescription)})`);
   });
-  v.addEventListener('dom-ready', () => { if (st.active === s.id) applyZoom(s.id); });
+  v.addEventListener('dom-ready', () => { if (st.active === s.id) { applyZoom(s.id); refreshTint(); } });
   views[s.id] = v;
   $('view').appendChild(v);
   window.shell.watch(s.id);
@@ -169,11 +170,44 @@ const XTERM_THEMES = {
     scrollbarSliderBackground: '#ffffff1a', scrollbarSliderHoverBackground: '#ffffff33', scrollbarSliderActiveBackground: '#ffffff4d',
   },
 };
-const darkQuery = matchMedia('(prefers-color-scheme: dark)');
-const termTheme = () => XTERM_THEMES[darkQuery.matches ? 'dark' : 'light'];
-darkQuery.addEventListener('change', () => {
+const termTheme = () => XTERM_THEMES[$('term').dataset.tone === 'dark' ? 'dark' : 'light'];
+
+/* ---------- 틴트: 터미널이 지금 대시보드의 배경색을 따라간다 ---------- */
+
+// body → html → 오른쪽 아래 요소 순으로 투명하지 않은 배경색을 찾는다
+const SAMPLE_BG = `(() => {
+  const solid = (el) => { for (; el; el = el.parentElement) { const c = getComputedStyle(el).backgroundColor; if (c && c !== 'transparent' && !/,\\s*0\\)$/.test(c)) return c; } return null; };
+  return solid(document.body) || solid(document.documentElement) || solid(document.elementFromPoint(innerWidth - 24, innerHeight - 24));
+})()`;
+
+function toRgb(color) {
+  const probe = document.createElement('i');
+  probe.style.color = color;
+  document.body.appendChild(probe);
+  const m = getComputedStyle(probe).color.match(/[\d.]+/g) || [255, 255, 255];
+  probe.remove();
+  return m.slice(0, 3).map(Number);
+}
+
+function applyTint(color) {
+  const [r, g, b] = toRgb(color);
+  const tone = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255 < 0.5 ? 'dark' : 'light';
+  $('main').style.setProperty('--dash-bg', `rgb(${r}, ${g}, ${b})`);
+  if ($('term').dataset.tone === tone) return;
+  $('term').dataset.tone = tone;
   Object.values(terms).forEach((t) => { t.term.options.theme = termTheme(); });
-});
+}
+
+async function refreshTint() {
+  const v = views[st.active];
+  let color = null;
+  if (v && v.classList.contains('on')) { try { color = await v.executeJavaScript(SAMPLE_BG); } catch {} }
+  if (v && v !== views[st.active]) return; // 그 사이 탭이 바뀜
+  applyTint(color || getComputedStyle(document.documentElement).getPropertyValue('--panel').trim());
+}
+// 대시보드 자체 테마 버튼으로 바뀌는 경우도 따라가도록 주기적으로 다시 읽는다
+setInterval(refreshTint, 1500);
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => setTimeout(refreshTint, 300));
 
 // macOS 편집 키를 셸이 아는 신호로 바꾼다 (⌥←→ 단어 이동, ⌘←→ 줄 처음·끝, ⌥⌫ 단어 지우기, ⌘⌫ 줄 지우기)
 const MAC_KEYS = {

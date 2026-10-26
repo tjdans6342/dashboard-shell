@@ -49,7 +49,10 @@ function createWindow() {
     minHeight: 480,
     titleBarStyle: 'hiddenInset',
     trafficLightPosition: { x: 14, y: 13 },
-    backgroundColor: nativeTheme.shouldUseDarkColors ? '#1b1b1d' : '#f4f4f2',
+    // 반투명: 창 뒤 바탕화면이 흐리게 비친다. 상단 바·터미널 영역은 반투명 색만 칠한다
+    vibrancy: 'under-window',
+    visualEffectState: 'active',
+    backgroundColor: '#00000000',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       nodeIntegration: false,
@@ -101,7 +104,6 @@ ipcMain.handle('roots:remove', (_e, p) => { settings.removeRoot(p); return setti
 ipcMain.on('theme:set', (_e, mode) => {
   if (!['system', 'light', 'dark'].includes(mode)) return;
   nativeTheme.themeSource = mode;
-  win?.setBackgroundColor(nativeTheme.shouldUseDarkColors ? '#1b1b1d' : '#f4f4f2');
 });
 ipcMain.handle('settings:reveal', () => shell.showItemInFolder(settings.file));
 
