@@ -489,18 +489,20 @@ function relTime(t) {
   if (m < 1440) return `${Math.round(m / 60)}시간 전`;
   return `${Math.round(m / 1440)}일 전`;
 }
+// 삭제가 7일 이내로 다가온 대화에만 남은 날짜를 표시한다 (이어서 대화하면 다시 늘어난다)
+const expiry = (f) => (f && f.left <= 7 ? `<span class="x" title="마지막 대화 후 보관 기간이 지나면 Claude Code가 기록을 지웁니다. 이어서 대화하면 다시 늘어납니다">${f.left ? `${f.left}일 후 삭제` : '곧 삭제'}</span>` : '');
 async function openChatMenu() {
   const menu = $('chatMenu'), c = chats[st.active];
   if (!c) return;
   // 기록 파일이 지워진 대화는 목록에서 뺀다 (지금 대화는 첫 답 전이라 파일이 아직 없을 수 있어 남긴다)
   const all = sessionsOf(st.active);
-  const alive = new Set(await window.shell.chatExists(all.map((x) => x.id)));
-  const kept = all.filter((x) => alive.has(x.id) || x.id === c.sessionId);
+  const info = new Map((await window.shell.chatExists(all.map((x) => x.id))).map((x) => [x.id, x]));
+  const kept = all.filter((x) => info.has(x.id) || x.id === c.sessionId);
   if (kept.length !== all.length) { st.chatSessions[st.active] = kept; save(); }
   const list = sessionsOf(st.active).filter((x) => x.title || x.id === c.sessionId);
   menu.innerHTML = `<div class="cmi new" data-act="new">＋ 새 대화</div>` + (list.length
     ? list.map((x) => `<div class="cmi ${x.id === c.sessionId ? 'on' : ''}" data-sid="${x.id}">
-        <span class="t">${esc(x.title || '(제목 없음)')}</span><span class="d">${relTime(x.at)}</span>
+        <span class="t">${esc(x.title || '(제목 없음)')}</span>${expiry(info.get(x.id))}<span class="d">${relTime(info.get(x.id)?.mtime || x.at)}</span>
         <button data-act="copy" title="세션 ID 복사 (터미널에서 claude --resume <ID>)">ID</button><button data-act="del" title="목록에서 빼기 (대화 기록 파일은 남는다)">×</button></div>`).join('')
     : `<div class="cmi empty">아직 채팅으로 나눈 대화가 없어요</div>`);
   menu.classList.add('on');

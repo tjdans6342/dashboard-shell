@@ -211,8 +211,24 @@ function sessionFile(sessionId) {
   } catch {}
   return null;
 }
-// Claude Code가 오래된 기록(기본 30일)을 지우므로, 목록에서 기록이 남은 것만 고른다
-ipcMain.handle('chat:exists', (_e, ids) => (ids || []).filter((id) => sessionFile(id)));
+// Claude Code는 마지막 대화 후 cleanupPeriodDays(기본 30일)가 지난 기록을 지운다.
+// 목록에는 기록이 남은 대화만, 남은 날짜와 함께 돌려준다
+function cleanupDays() {
+  try {
+    const n = JSON.parse(fs.readFileSync(path.join(os.homedir(), '.claude', 'settings.json'), 'utf8')).cleanupPeriodDays;
+    if (Number.isFinite(n) && n > 0) return n;
+  } catch {}
+  return 30;
+}
+ipcMain.handle('chat:exists', (_e, ids) => {
+  const days = cleanupDays();
+  return (ids || []).flatMap((id) => {
+    const f = sessionFile(id);
+    if (!f) return [];
+    const mtime = fs.statSync(f).mtimeMs;
+    return [{ id, mtime, left: Math.max(0, Math.ceil((mtime + days * 86400000 - Date.now()) / 86400000)) }];
+  });
+});
 ipcMain.handle('chat:history', (_e, sessionId) => {
   const file = sessionFile(sessionId);
   if (!file) return null;

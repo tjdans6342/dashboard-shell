@@ -181,6 +181,7 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 .cmi.empty{color:var(--term-dim);cursor:default}
 .cmi .t{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .cmi .d{color:var(--term-dim);font-size:11px;white-space:nowrap}
+.cmi .x{color:#c9822b;font-size:11px;white-space:nowrap}
 .cmi button{opacity:0;font-size:10.5px;color:var(--term-dim);padding:1px 5px;border-radius:4px}
 .cmi:hover button{opacity:1}
 .cmi button:hover{background:var(--card-hover);color:var(--term-ink)}
