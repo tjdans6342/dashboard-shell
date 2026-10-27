@@ -1051,7 +1051,23 @@ function chatFor(s) {
     }
     c.input.focus();
   });
+  // 복사: 말풍선에 마우스를 올리면 오른쪽 아래 복사 버튼 (답하는 중인 말풍선은 다 쓴 뒤에). 코드 블록은 오른쪽 위 '복사'
+  c.list.addEventListener('mouseover', (e) => {
+    const b = e.target.closest('.cmsg.ai:not(.cout), .cmsg.user');
+    if (!b || typing.has(b) || b.querySelector(':scope > .ccopy')) return;
+    b.insertAdjacentHTML('beforeend', `<button class="ccopy" type="button" title="복사"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><rect x="5.5" y="5.5" width="8" height="8" rx="1.8"/><path d="M10.5 5.5V4a1.5 1.5 0 0 0-1.5-1.5H4A1.5 1.5 0 0 0 2.5 4v5A1.5 1.5 0 0 0 4 10.5h1.5"/></svg></button>`);
+  });
   c.list.addEventListener('click', (e) => {
+    const cp = e.target.closest('.ccopy, .cpcopy');
+    if (cp) {
+      const b = cp.closest('.cmsg');
+      const text = cp.classList.contains('cpcopy') ? cp.parentElement.querySelector('code').innerText : b.target ?? b.raw ?? b.innerText;
+      window.shell.copy(text);
+      cp.classList.add('done');
+      if (cp.classList.contains('cpcopy')) cp.textContent = '복사됨';
+      setTimeout(() => { cp.classList.remove('done'); if (cp.classList.contains('cpcopy')) cp.textContent = '복사'; }, 1200);
+      return;
+    }
     const m = e.target.closest('[data-model]');
     if (m && !c.sending) { c.input.value = `/model ${m.dataset.model}`; chatSend(s.id); }
   });
@@ -1120,9 +1136,9 @@ async function loadHistory(c) {
       let k = 0;
       const html = userBubble(e.text, () => e.images[k++]);
       const rest = e.images.slice(k);
-      add('cmsg user', (rest.length ? `<div class="cthumbs">${rest.map((u) => `<img src="${u}">`).join('')}</div>` : '') + html);
+      add('cmsg user', (rest.length ? `<div class="cthumbs">${rest.map((u) => `<img src="${u}">`).join('')}</div>` : '') + html).raw = e.text;
     }
-    else if (e.role === 'ai') add('cmsg ai', md(e.text));
+    else if (e.role === 'ai') add('cmsg ai', md(e.text)).raw = e.text;
     else if (e.role === 'out') add('cmsg ai cout', cmdCard(e.text));
     else if (e.role === 'note') add('cnote', esc(e.text));
     else if (e.role === 'tool') tools[e.id] = add('ctool', `<details><summary>${toolLabel(e)}</summary><pre class="cin">${esc(JSON.stringify(e.input, null, 2).slice(0, 4000))}</pre></details>`);
@@ -1443,7 +1459,7 @@ async function chatSend(id) {
   growInput(c);
   drawAttach(c);
   closePop(c);
-  chatAdd(c, 'cmsg user', userBubble(text, (n) => imgs.find((a) => String(a.n) === n)?.url));
+  chatAdd(c, 'cmsg user', userBubble(text, (n) => imgs.find((a) => String(a.n) === n)?.url)).raw = text;
   c.list.scrollTop = c.list.scrollHeight;
   setSending(c, true);
   const content = chatContent(text, imgs);
@@ -1501,7 +1517,7 @@ function mdText(part) {
 }
 function md(text) {
   return text.replace(/\n{3,}/g, '\n\n').split(/```[^\n]*\n?/).map((part, i) => {
-    if (i % 2) return `<pre><code>${esc(part.replace(/\n$/, ''))}</code></pre>`;
+    if (i % 2) return `<pre><button class="cpcopy" type="button">복사</button><code>${esc(part.replace(/\n$/, ''))}</code></pre>`;
     return mdText(part);
   }).join('');
 }

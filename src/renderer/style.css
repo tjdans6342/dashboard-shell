@@ -583,3 +583,15 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 .ov-grp .gh .gdot{width:8px;height:8px;border-radius:50%;background:rgb(var(--tint));align-self:center}
 .ov-float.ov-grp{width:auto}
 .cdot{width:12px;height:12px;border-radius:50%;display:block}
+
+/* 복사 버튼: 말풍선은 마우스를 올리면 오른쪽 아래, 코드 블록은 오른쪽 위 */
+.cmsg.ai:not(.cout),.cmsg.user{position:relative}
+.ccopy{position:absolute;right:-4px;bottom:-22px;width:24px;height:22px;border-radius:6px;display:none;align-items:center;justify-content:center;color:var(--term-dim);background:var(--dash-bg);box-shadow:0 0 0 1px var(--card-line)}
+.cmsg.user .ccopy{right:4px}
+.cmsg:hover > .ccopy{display:flex}
+.ccopy:hover{color:var(--term-ink);background:var(--card-hover)}
+.ccopy.done{color:#30a46c;display:flex}
+.cmsg.ai pre{position:relative}
+.cpcopy{position:absolute;top:5px;right:6px;padding:1px 7px;border-radius:5px;font:11px -apple-system,sans-serif;color:var(--term-dim);background:var(--dash-bg);box-shadow:0 0 0 1px var(--card-line);opacity:0;transition:opacity .12s}
+.cmsg.ai pre:hover .cpcopy,.cpcopy.done{opacity:1}
+.cpcopy.done{color:#30a46c}
