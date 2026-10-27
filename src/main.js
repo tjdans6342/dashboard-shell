@@ -515,6 +515,8 @@ function buildMenu() {
 }
 
 app.whenReady().then(() => {
+  // npm start로 띄울 때도 Dock에 Garden 아이콘 (.app은 패키징 때 icon.icns가 들어간다)
+  if (!app.isPackaged) app.dock?.setIcon(path.join(__dirname, '..', 'build', 'icon', 'icon-1024.png'));
   settings.init(app.getPath('userData'));
   buildMenu();
   createWindow();

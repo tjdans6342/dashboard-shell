@@ -2,6 +2,8 @@
 
 > 코드·저장소 이름은 `dashboard-shell`. 앱 이름만 Garden이다.
 
+<img src="build/icon/icon-1024.png" width="96" alt="Garden 아이콘">
+
 개인 HTML 대시보드들을 한 창에서 열고, 내장 터미널에서 Claude Code·Codex를 실행해 바로 고칠 수 있는 macOS 데스크톱 앱. **터미널 달린 전용 브라우저.**
 
 - 대시보드는 수정 없이 지금 형태 그대로 연다 (`file://` HTML)

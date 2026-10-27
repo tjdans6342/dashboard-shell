@@ -26,7 +26,8 @@ function running(app = TARGET) {
     overwrite: true,
     prune: true,
     asar: false, // node-pty 네이티브 모듈·spawn-helper를 그대로 쓰기 위해 asar로 묶지 않는다
-    ignore: [/^\/out($|\/)/, /^\/design($|\/)/, /^\/scripts($|\/)/, /^\/\.git/, /^\/(README|CLAUDE)\.md$/],
+    icon: path.join(ROOT, 'build', 'icon', 'icon.icns'), // 원본·만드는 법은 build/icon/README.md
+    ignore: [/^\/out($|\/)/, /^\/design($|\/)/, /^\/scripts($|\/)/, /^\/build($|\/)/, /^\/\.git/, /^\/(README|CLAUDE)\.md$/],
   });
   const app = path.join(outDir, `${APP_NAME}.app`);
   // Apple Silicon은 서명 없는 바이너리를 실행하지 않으므로 ad-hoc 서명
