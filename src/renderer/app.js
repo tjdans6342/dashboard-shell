@@ -339,23 +339,159 @@ function showTerm() {
 /* ---------- 채팅 모드 (실험) ---------- */
 
 // 터미널 대신 말풍선으로 Claude Code를 쓴다. 탭마다 대화와 claude 프로세스를 따로 유지
-const chats = {}; // 탭 id → { host, list, input, btn, sessionId, sending, cur }
+const chats = {}; // 탭 id → { host, list, input, btn, pop, strip, attach, sessionId, sending, cur }
 
 function chatFor(s) {
   if (chats[s.id]) return chats[s.id];
   const host = document.createElement('div');
   host.className = 'chost';
-  host.innerHTML = `<div class="clist"><div class="cempty">이 폴더(<b>${esc(s.dir)}</b>)에서 Claude Code에게 말로 요청하세요.<br>파일 수정은 자동으로 허용되고, 명령 실행처럼 권한이 필요한 작업은 여기서 허용·거부를 물어봅니다.</div></div>
-    <div class="cform"><textarea rows="1" placeholder="무엇을 할까요?  ↵ 보내기 · ⇧↵ 줄바꿈"></textarea><button type="button">보내기</button></div>`;
+  host.innerHTML = `<div class="clist"><div class="cempty">이 폴더(<b>${esc(s.dir)}</b>)에서 Claude Code에게 말로 요청하세요.<br>
+      이미지는 붙여넣거나 끌어다 놓고, <kbd>@</kbd> 로 파일, <kbd>/</kbd> 로 스킬을 고릅니다.<br>파일 수정은 자동으로 허용되고, 명령 실행처럼 권한이 필요한 작업은 여기서 물어봅니다.</div></div>
+    <div class="cbox"><div class="cpop"></div>
+      <div class="cform"><div class="cattach"></div><textarea rows="1" placeholder="무엇을 할까요?  ↵ 보내기 · esc 숨기기"></textarea><button type="button">보내기</button></div></div>`;
   $('termBody').appendChild(host);
-  const c = { host, list: host.querySelector('.clist'), input: host.querySelector('textarea'), btn: host.querySelector('button'), sessionId: null, sending: false, cur: null };
+  const c = {
+    id: s.id, host, list: host.querySelector('.clist'), input: host.querySelector('textarea'), btn: host.querySelector('.cform > button'),
+    pop: host.querySelector('.cpop'), strip: host.querySelector('.cattach'), attach: [], popItems: [], popSel: 0,
+    sessionId: null, sending: false, cur: null,
+  };
   chats[s.id] = c;
   c.input.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); chatSend(s.id); }
+    if (e.isComposing) return;
+    if (c.popItems.length) {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        c.popSel = (c.popSel + (e.key === 'ArrowDown' ? 1 : -1) + c.popItems.length) % c.popItems.length;
+        drawPop(c);
+        return e.preventDefault();
+      }
+      if (e.key === 'Enter' || e.key === 'Tab') { pickPop(c, c.popSel); return e.preventDefault(); }
+      if (e.key === 'Escape') { closePop(c); return e.preventDefault(); }
+    }
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); chatSend(s.id); }
+    else if (e.key === 'Escape') { e.preventDefault(); setTerm(false); }
   });
-  c.input.addEventListener('input', () => { c.input.style.height = 'auto'; c.input.style.height = Math.min(c.input.scrollHeight, 160) + 'px'; });
+  c.input.addEventListener('input', () => { growInput(c); updatePop(c); });
+  c.input.addEventListener('click', () => updatePop(c));
+  c.input.addEventListener('blur', () => setTimeout(() => closePop(c), 120));
+  c.input.addEventListener('paste', (e) => {
+    const files = [...e.clipboardData.files].filter((f) => f.type.startsWith('image/'));
+    if (!files.length) return;
+    e.preventDefault();
+    files.forEach((f) => addImage(c, f));
+  });
+  host.addEventListener('dragover', (e) => { e.preventDefault(); host.classList.add('drop'); });
+  host.addEventListener('dragleave', (e) => { if (!host.contains(e.relatedTarget)) host.classList.remove('drop'); });
+  host.addEventListener('drop', (e) => {
+    e.preventDefault();
+    host.classList.remove('drop');
+    for (const f of e.dataTransfer.files) {
+      if (f.type.startsWith('image/')) { addImage(c, f); continue; }
+      // 이미지가 아닌 파일은 @경로로 넣는다 (폴더 안이면 상대 경로)
+      let p = window.shell.pathForFile(f);
+      if (p && p.startsWith(s.cwd + '/')) p = p.slice(s.cwd.length + 1);
+      if (p) insertText(c, `@${p} `);
+    }
+    c.input.focus();
+  });
+  c.pop.addEventListener('mousedown', (e) => {
+    const it = e.target.closest('.cpi');
+    if (it) { e.preventDefault(); pickPop(c, +it.dataset.i); }
+  });
   c.btn.onclick = () => (c.sending ? chatStop(s.id) : chatSend(s.id));
   return c;
+}
+
+function growInput(c) { c.input.style.height = 'auto'; c.input.style.height = Math.min(c.input.scrollHeight, 160) + 'px'; }
+function insertText(c, text) {
+  const i = c.input, a = i.selectionStart, b = i.selectionEnd;
+  i.value = i.value.slice(0, a) + text + i.value.slice(b);
+  i.selectionStart = i.selectionEnd = a + text.length;
+  growInput(c);
+}
+
+/* 이미지 첨부: 긴 변 1568px 이하로 줄여 base64로 보낸다 */
+async function addImage(c, file) {
+  try {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    const k = Math.min(1, 1568 / Math.max(img.naturalWidth, img.naturalHeight));
+    const cv = document.createElement('canvas');
+    cv.width = Math.round(img.naturalWidth * k);
+    cv.height = Math.round(img.naturalHeight * k);
+    cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+    URL.revokeObjectURL(url);
+    const type = file.type === 'image/jpeg' ? 'image/jpeg' : 'image/png';
+    const dataUrl = cv.toDataURL(type, 0.9);
+    c.attach.push({ media_type: type, data: dataUrl.split(',')[1], url: dataUrl });
+    drawAttach(c);
+  } catch {
+    toast('이미지를 읽지 못했어요');
+  }
+}
+function drawAttach(c) {
+  c.strip.innerHTML = c.attach.map((a, i) => `<span class="cimg"><img src="${a.url}"><button data-i="${i}" title="빼기">×</button></span>`).join('');
+  c.strip.classList.toggle('on', c.attach.length > 0);
+  c.strip.querySelectorAll('button').forEach((b) => { b.onclick = () => { c.attach.splice(+b.dataset.i, 1); drawAttach(c); c.input.focus(); }; });
+}
+
+/* @파일 · /명령 자동완성 */
+// 터미널 화면이 있어야 하는 명령. 채팅에서 보내면 터미널로 안내한다
+const TERMINAL_ONLY = new Set(['login', 'logout', 'resume', 'continue', 'permissions', 'theme', 'vim', 'terminal-setup', 'ide', 'exit', 'quit', 'help',
+  'status', 'statusline', 'hooks', 'memory', 'bug', 'feedback', 'add-dir', 'release-notes', 'upgrade', 'privacy-settings', 'install-github-app', 'rewind', 'export', 'cost']);
+const cmdCache = (() => { try { return JSON.parse(localStorage.getItem('chat-cmds') || 'null') || { names: [], terminal: [] }; } catch { return { names: [], terminal: [] }; } })();
+const isTerminalOnly = (name) => cmdCache.terminal.includes(name) || (TERMINAL_ONLY.has(name) && !cmdCache.names.includes(name));
+
+async function updatePop(c) {
+  const before = c.input.value.slice(0, c.input.selectionStart);
+  const at = before.match(/(?:^|\s)@([^\s@]*)$/);
+  const slash = before.match(/^\/([\w:-]*)$/);
+  if (at) {
+    if (!c.files || Date.now() - c.filesAt > 30000) { c.files = await window.shell.chatFiles(c.id); c.filesAt = Date.now(); }
+    const q = at[1].toLowerCase();
+    const base = (p) => p.replace(/\/$/, '').split('/').pop().toLowerCase();
+    const items = c.files
+      .map((p) => ({ p, r: !q ? 2 : base(p).startsWith(q) ? 0 : p.toLowerCase().includes(q) ? 1 : -1 }))
+      .filter((x) => x.r >= 0)
+      .sort((x, y) => x.r - y.r || x.p.length - y.p.length)
+      .slice(0, 8);
+    openPop(c, 'file', at[1].length, items.map((x) => ({ value: x.p, label: x.p })));
+  } else if (slash) {
+    if (!c.cmds) c.cmds = await window.shell.chatCommands(c.id);
+    const q = slash[1].toLowerCase();
+    const all = [...c.cmds];
+    for (const n of cmdCache.names) if (!all.some((x) => x.name === n) && !isTerminalOnly(n)) all.push({ name: n, desc: '' });
+    const items = all.filter((x) => x.name.toLowerCase().includes(q))
+      .sort((x, y) => (x.name.toLowerCase().startsWith(q) ? 0 : 1) - (y.name.toLowerCase().startsWith(q) ? 0 : 1))
+      .slice(0, 8);
+    openPop(c, 'cmd', slash[1].length, items.map((x) => ({ value: x.name, label: '/' + x.name, desc: x.desc })));
+  } else closePop(c);
+}
+function openPop(c, kind, qlen, items) {
+  c.popKind = kind;
+  c.popQlen = qlen;
+  c.popItems = items;
+  c.popSel = 0;
+  if (!items.length) return closePop(c);
+  drawPop(c);
+  c.pop.classList.add('on');
+}
+function drawPop(c) {
+  c.pop.innerHTML = c.popItems.map((x, i) => `<div class="cpi ${i === c.popSel ? 'sel' : ''}" data-i="${i}"><b>${esc(x.label)}</b>${x.desc ? `<span>${esc(x.desc)}</span>` : ''}</div>`).join('');
+  c.pop.querySelector('.sel')?.scrollIntoView({ block: 'nearest' });
+}
+function closePop(c) { c.popItems = []; c.pop.classList.remove('on'); }
+function pickPop(c, i) {
+  const x = c.popItems[i];
+  if (!x) return;
+  const pos = c.input.selectionStart;
+  c.input.selectionStart = pos - c.popQlen;
+  // 폴더를 고르면 이어서 그 안을 고를 수 있게 공백을 붙이지 않는다
+  insertText(c, x.value + (x.value.endsWith('/') ? '' : ' '));
+  closePop(c);
+  if (x.value.endsWith('/')) updatePop(c);
+  c.input.focus();
 }
 
 function chatAdd(c, cls, html) {
@@ -382,13 +518,25 @@ function setSending(c, v) {
 
 function chatSend(id) {
   const c = chats[id], text = c.input.value.trim();
-  if (!text || c.sending) return;
+  if ((!text && !c.attach.length) || c.sending) return;
+  const cmd = text.match(/^\/([\w:-]+)/);
+  if (cmd && isTerminalOnly(cmd[1])) {
+    chatAdd(c, 'cnote warn', `<b>/${esc(cmd[1])}</b> 은 터미널 화면이 필요한 명령이에요. 헤더에서 <b>터미널</b>로 바꿔 실행해 주세요`);
+    return;
+  }
+  const imgs = c.attach;
+  c.attach = [];
+  drawAttach(c);
   c.input.value = '';
-  c.input.style.height = 'auto';
-  chatAdd(c, 'cmsg user', esc(text));
+  growInput(c);
+  closePop(c);
+  chatAdd(c, 'cmsg user', (imgs.length ? `<div class="cthumbs">${imgs.map((a) => `<img src="${a.url}">`).join('')}</div>` : '') + esc(text));
   c.list.scrollTop = c.list.scrollHeight;
   setSending(c, true);
-  window.shell.chatSend(id, text, c.sessionId);
+  const content = imgs.length
+    ? [...imgs.map((a) => ({ type: 'image', source: { type: 'base64', media_type: a.media_type, data: a.data } })), ...(text ? [{ type: 'text', text }] : [])]
+    : text;
+  window.shell.chatSend(id, content, c.sessionId);
 }
 function chatStop(id) {
   const c = chats[id];
@@ -396,6 +544,26 @@ function chatStop(id) {
   c.cur = null;
   setSending(c, false);
   chatAdd(c, 'cnote', '중지했습니다. 이어서 말하면 같은 대화로 계속합니다');
+}
+
+// 답변을 받은 대로 한꺼번에 찍지 않고 프레임마다 조금씩 드러낸다. 밀린 글자가 많으면 빨리
+const typing = new Set();
+function typeInto(c, el, text) {
+  el.target = text;
+  el.shown = reduceMotion.matches ? text.length : el.shown || 0;
+  el.chat = c;
+  typing.add(el);
+  if (typing.size === 1) requestAnimationFrame(typeTick);
+}
+function typeTick() {
+  for (const el of typing) {
+    const left = el.target.length - el.shown;
+    if (left > 0) el.shown += Math.max(2, Math.ceil(left / 12));
+    el.innerHTML = md(el.target.slice(0, el.shown));
+    chatScroll(el.chat);
+    if (el.shown >= el.target.length) typing.delete(el);
+  }
+  if (typing.size) requestAnimationFrame(typeTick);
 }
 
 // 간단한 마크다운: 코드 블록·표·인라인 코드·굵게·제목·목록. 나머지는 줄바꿈 그대로
@@ -435,8 +603,13 @@ function onChatEvent(id, o) {
   const c = chats[id];
   if (!c) return;
   if (id !== st.active) markBusy(id);
-  if (o.type === 'system' && o.subtype === 'init') c.sessionId = o.session_id;
-  else if (o.type === 'delta') {
+  if (o.type === 'system' && o.subtype === 'init') {
+    c.sessionId = o.session_id;
+    // 다음부터는 첫 메시지 전에도 / 목록에 보이도록 기억해 둔다
+    cmdCache.names = o.slash_commands || cmdCache.names;
+    cmdCache.terminal = o.terminal_slash_commands || cmdCache.terminal;
+    try { localStorage.setItem('chat-cmds', JSON.stringify(cmdCache)); } catch {}
+  } else if (o.type === 'delta') {
     if (!c.cur) {
       c.cur = chatAdd(c, 'cmsg ai', '');
       c.cur.raw = '';
@@ -444,13 +617,11 @@ function onChatEvent(id, o) {
       if (think) c.list.append(think); // 생각 중 표시는 항상 맨 아래
     }
     c.cur.raw += o.text;
-    c.cur.innerHTML = md(c.cur.raw);
-    chatScroll(c);
+    typeInto(c, c.cur, c.cur.raw);
   } else if (o.type === 'assistant') {
     for (const b of o.message?.content || []) {
       if (b.type === 'text') {
-        if (!c.cur) c.cur = chatAdd(c, 'cmsg ai', '');
-        c.cur.innerHTML = md(b.text);
+        typeInto(c, c.cur || chatAdd(c, 'cmsg ai', ''), b.text);
         c.cur = null;
       } else if (b.type === 'tool_use') {
         c.cur = null;
@@ -511,10 +682,15 @@ function onChatExit(id, code, err) {
 
 // 아래 터미널 영역을 터미널로 쓸지 채팅으로 쓸지
 function setMode(mode) {
-  st.mode = mode === 'chat' ? 'chat' : 'term';
+  mode = mode === 'chat' ? 'chat' : 'term';
+  const changed = mode !== st.mode;
+  st.mode = mode;
   document.querySelectorAll('#modeSeg button').forEach((b) => b.classList.toggle('on', b.dataset.mode === st.mode));
-  st.term = true;
-  layout(); showTerm(); save();
+  if (!st.term) return setTerm(true);
+  showTerm(); save();
+  // 터미널 ↔ 채팅은 살짝 겹쳐 바뀌게
+  const host = mode === 'chat' ? chats[st.active]?.host : terms[st.active]?.host;
+  if (changed && host && !reduceMotion.matches) host.animate([{ opacity: 0, transform: 'translateY(4px)' }, { opacity: 1, transform: 'none' }], { duration: 180, easing: EASE });
   focusTerm();
 }
 
@@ -606,16 +782,46 @@ function clampFloat() {
 
 function render() { renderTabs(); showView(); layout(); showTerm(); save(); }
 
+/* 터미널 카드 움직임: 켜고 끄기·위치 바꾸기를 부드럽게 */
+const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
+const EASE = 'cubic-bezier(.2, .8, .2, 1)';
+const card = () => document.querySelector('.term-card');
+const cardRect = () => (st.term ? card().getBoundingClientRect() : null);
+// 나타나고 사라질 때 오는 방향: 아래면 아래에서, 오른쪽이면 오른쪽에서, 플로팅은 제자리에서 살짝 커지며
+const enterFrom = () => (st.pos === 'right' ? 'translateX(28px)' : st.pos === 'float' ? 'translateY(10px) scale(.97)' : 'translateY(28px)');
+
+// FLIP: 바꾸기 전 자리를 재고, 바꾼 뒤 그 자리에서 새 자리로 미끄러지게 한다
+function morphTerm(apply) {
+  const a = cardRect();
+  apply();
+  const b = cardRect();
+  if (reduceMotion.matches || !b || !b.width) return;
+  if (!a || !a.width) {
+    card().animate([{ opacity: 0, transform: enterFrom() }, { opacity: 1, transform: 'none' }], { duration: 260, easing: EASE });
+    return;
+  }
+  const t = `translate(${a.left - b.left}px, ${a.top - b.top}px) scale(${a.width / b.width}, ${a.height / b.height})`;
+  card().animate([{ transformOrigin: '0 0', transform: t }, { transformOrigin: '0 0', transform: 'none' }], { duration: 320, easing: EASE });
+}
+
+let hiding = null;
 function setTerm(v) {
-  st.term = v;
-  layout(); showTerm(); save();
-  if (v) focusTerm();
+  if (hiding) { hiding.cancel(); hiding = null; }
+  if (v === st.term) { if (v) focusTerm(); return; }
+  if (v) {
+    morphTerm(() => { st.term = true; layout(); showTerm(); save(); });
+    focusTerm();
+    return;
+  }
+  const done = () => { hiding = null; st.term = false; layout(); showTerm(); save(); };
+  if (reduceMotion.matches) return done();
+  hiding = card().animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: enterFrom() }], { duration: 170, easing: 'cubic-bezier(.4, 0, 1, 1)' });
+  hiding.onfinish = done;
 }
 // 터미널 헤더의 세그먼트(아래·오른쪽·플로팅)에서 고른다
 function setPos(pos) {
-  st.pos = pos;
-  st.term = true;
-  layout(); showTerm(); save();
+  if (hiding) { hiding.cancel(); hiding = null; }
+  morphTerm(() => { st.pos = pos; st.term = true; layout(); showTerm(); save(); });
   focusTerm();
 }
 

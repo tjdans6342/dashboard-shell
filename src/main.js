@@ -190,8 +190,52 @@ function chatProc(id, sessionId) {
   chats.set(id, p);
   return p;
 }
-ipcMain.on('chat:send', (_e, id, text, sessionId) => {
-  chatProc(id, sessionId).stdin.write(JSON.stringify({ type: 'user', message: { role: 'user', content: text } }) + '\n');
+// content: 글자만이면 문자열, 이미지가 있으면 [{type:'image',…}, {type:'text',…}]
+ipcMain.on('chat:send', (_e, id, content, sessionId) => {
+  chatProc(id, sessionId).stdin.write(JSON.stringify({ type: 'user', message: { role: 'user', content } }) + '\n');
+});
+
+// @ 자동완성용 파일 목록 (폴더는 끝에 /)
+const SKIP_DIRS = new Set(['node_modules', '.git', '__pycache__', '_trash', '.DS_Store']);
+ipcMain.handle('chat:files', (_e, id) => {
+  const root = cwdOf(id), out = [];
+  const walk = (rel, depth) => {
+    if (out.length >= 4000 || depth > 6) return;
+    let ents;
+    try { ents = fs.readdirSync(path.join(root, rel), { withFileTypes: true }); } catch { return; }
+    for (const e of ents) {
+      if (SKIP_DIRS.has(e.name)) continue;
+      const r = rel ? `${rel}/${e.name}` : e.name;
+      if (e.isDirectory()) { out.push(r + '/'); walk(r, depth + 1); } else out.push(r);
+      if (out.length >= 4000) return;
+    }
+  };
+  walk('', 0);
+  return out;
+});
+
+// / 자동완성용: 프로젝트·사용자 .claude의 스킬과 명령 (claude의 init 목록은 첫 메시지 뒤에야 오므로)
+function descOf(file) {
+  try {
+    const m = fs.readFileSync(file, 'utf8').slice(0, 3000).match(/^description:\s*(.+)$/m);
+    return m ? m[1].replace(/^["']|["']$/g, '').trim() : '';
+  } catch { return ''; }
+}
+ipcMain.handle('chat:commands', (_e, id) => {
+  const out = [];
+  const add = (name, desc) => { if (!out.some((c) => c.name === name)) out.push({ name, desc }); };
+  for (const base of [path.join(cwdOf(id), '.claude'), path.join(os.homedir(), '.claude')]) {
+    try {
+      for (const d of fs.readdirSync(path.join(base, 'skills'))) {
+        const f = path.join(base, 'skills', d, 'SKILL.md');
+        if (fs.existsSync(f)) add(d, descOf(f));
+      }
+    } catch {}
+    try {
+      for (const f of fs.readdirSync(path.join(base, 'commands'))) if (f.endsWith('.md')) add(f.slice(0, -3), descOf(path.join(base, 'commands', f)));
+    } catch {}
+  }
+  return out;
 });
 ipcMain.on('chat:reply', (_e, id, requestId, allow, input) => {
   const response = allow ? { behavior: 'allow', updatedInput: input } : { behavior: 'deny', message: '사용자가 거부했습니다' };

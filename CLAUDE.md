@@ -113,7 +113,11 @@
 - 채팅 모드(실험, 2026-10-27 사용자 결정): 터미널 헤더의 "터미널 | 채팅"으로 바꾼다. 터미널에 익숙하지 않은 사람도 쓰게 해 보는 실험이라 써 보며 다듬는다
   - 탭마다 `claude -p --input-format stream-json --output-format stream-json --verbose --include-partial-messages --permission-mode acceptEdits --permission-prompt-tool stdio`를 `zsh -l`로 띄워 두고 메시지를 한 줄씩 보낸다. 중지하면 프로세스를 끄고, 다음 메시지는 `--resume <session_id>`로 이어간다
   - 파일 수정은 자동 허용. 허용 목록에 없는 도구는 `control_request`(`can_use_tool`)로 오므로 허용·거부 카드를 띄우고 `control_response`로 답한다
-  - 답변은 `content_block_delta`로 글자 단위 표시, 완성된 `assistant` 메시지로 덮어쓴다. 도구 실행은 접히는 한 줄, 결과는 펼쳐서 본다
+  - 답변은 `content_block_delta`로 받아 프레임마다 조금씩 드러낸다(밀리면 빨리). 완성된 `assistant` 메시지가 최종 글. 도구 실행은 접히는 한 줄, 결과는 펼쳐서 본다
+  - 기준(사용자 결정): 채팅 = 일상적인 요청(글·이미지·`@파일`·스킬/사용자 `/명령`), 터미널 = 설정·관리(`/login` `/resume` `/permissions` 등). init의 `terminal_slash_commands`와 고정 목록으로 거른다
+  - 이미지는 content 배열의 `image`(base64, 긴 변 1568px 이하). `@경로`는 claude가 내용을 붙여 준다. init은 첫 메시지 뒤에 오므로 `/` 목록은 `.claude/skills`·`commands`를 직접 읽고, 받은 `slash_commands`는 localStorage에 기억
+  - `esc`는 채팅에서만 숨기기. 터미널에서는 Claude Code가 esc를 중단·되감기에 쓰므로 가로채지 않는다
+- 움직임(사용자 피드백 "한 번에 딱 나온다"): 터미널 카드 켜기·끄기는 배치 방향에서 미끄러지며, 위치 바꾸기는 FLIP(이전 자리 → 새 자리)으로. 말풍선은 살짝 떠오르며 등장. `prefers-reduced-motion`이면 끈다
 - 플로팅 카드는 배경색을 대시보드와 같게 두고, 테두리·헤더 띠·그림자로 떠 있는 창임을 구분한다(사용자 피드백)
 
 ## MVP 순서

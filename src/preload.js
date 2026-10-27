@@ -1,5 +1,5 @@
 // 렌더러에 노출하는 최소 API (nodeIntegration 끔, contextIsolation 켬)
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 const on = (channel) => (fn) => ipcRenderer.on(channel, (_e, ...args) => fn(...args));
 
@@ -23,7 +23,10 @@ contextBridge.exposeInMainWorld('shell', {
   onPtyData: on('pty:data'),
   onPtyExit: on('pty:exit'),
 
-  chatSend: (id, text, sessionId) => ipcRenderer.send('chat:send', id, text, sessionId),
+  chatSend: (id, content, sessionId) => ipcRenderer.send('chat:send', id, content, sessionId),
+  chatFiles: (id) => ipcRenderer.invoke('chat:files', id),
+  chatCommands: (id) => ipcRenderer.invoke('chat:commands', id),
+  pathForFile: (file) => webUtils.getPathForFile(file),
   chatStop: (id) => ipcRenderer.send('chat:stop', id),
   chatReply: (id, requestId, allow, input) => ipcRenderer.send('chat:reply', id, requestId, allow, input),
   onChatEvent: on('chat:event'),
