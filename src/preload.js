@@ -23,7 +23,7 @@ contextBridge.exposeInMainWorld('shell', {
   serverStatus: (id, light) => ipcRenderer.invoke('server:status', id, light),
   serverStart: (id) => ipcRenderer.invoke('server:start', id),
 
-  ptySpawn: (id, cols, rows) => ipcRenderer.invoke('pty:spawn', id, cols, rows),
+  ptySpawn: (id, cols, rows, tone) => ipcRenderer.invoke('pty:spawn', id, cols, rows, tone),
   ptyWrite: (id, data) => ipcRenderer.send('pty:write', id, data),
   ptyResize: (id, cols, rows) => ipcRenderer.send('pty:resize', id, cols, rows),
   ptyKill: (id) => ipcRenderer.send('pty:kill', id),

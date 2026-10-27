@@ -660,6 +660,12 @@ function termFor(s) {
       })();
       return false;
     }
+    // ⇧↩ = 줄바꿈: ⌥↩와 같은 ESC+CR을 보낸다 (Claude Code·zsh 모두 줄을 바꾼다. 그냥 두면 xterm은 ↩과 똑같이 보낸다)
+    if (e.key === 'Enter' && e.shiftKey && !e.metaKey && !e.altKey && !e.ctrlKey) {
+      e.preventDefault();
+      if (!t.dead) window.shell.ptyWrite(s.id, '\x1b\r');
+      return false;
+    }
     const seq = MAC_KEYS[`${e.metaKey ? 'meta' : e.altKey ? 'alt' : ''}+${e.key}`];
     if (!seq || e.ctrlKey || e.shiftKey || (e.metaKey && e.altKey)) return true;
     e.preventDefault();
@@ -678,7 +684,7 @@ function termFor(s) {
   term.onResize(({ cols, rows }) => window.shell.ptyResize(s.id, cols, rows));
   host.classList.add('on');
   safeFit(t);
-  window.shell.ptySpawn(s.id, term.cols, term.rows);
+  window.shell.ptySpawn(s.id, term.cols, term.rows, $('term').dataset.tone);
   return t;
 }
 
@@ -687,7 +693,7 @@ function restartPty(id) {
   if (!t) return;
   t.dead = false;
   t.term.write('\r\n');
-  window.shell.ptySpawn(id, t.term.cols, t.term.rows);
+  window.shell.ptySpawn(id, t.term.cols, t.term.rows, $('term').dataset.tone);
   showTerm();
 }
 

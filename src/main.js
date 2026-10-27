@@ -165,9 +165,11 @@ function shellEnv() {
   return env;
 }
 
-ipcMain.handle('pty:spawn', (_e, id, cols, rows) => {
+ipcMain.handle('pty:spawn', (_e, id, cols, rows, tone) => {
   if (ptys.has(id)) return true;
   const cwd = cwdOf(id), env = shellEnv();
+  // 터미널 바탕이 밝은지 어두운지 알려 준다 (Claude Code 테마 'Auto (match terminal)' 등이 읽는다. xterm은 OSC 11 질의에도 답한다)
+  env.COLORFGBG = tone === 'dark' ? '15;0' : '0;15';
   // Dock 실행 시 .zshrc PATH를 못 받으므로 login shell로 실행
   const p = pty.spawn('/bin/zsh', ['-l'], { name: 'xterm-256color', cols: cols || 80, rows: rows || 24, cwd, env });
   p.onData((data) => send('pty:data', id, data));

@@ -49,7 +49,8 @@
 - **경로 → URL은 반드시 `pathToFileURL`로 변환.** `# JSM`의 `#`이 URL fragment로 해석돼 경로가 잘린다. 한글·공백도 인코딩 필요.
 - **pty는 `zsh -l`(login shell)로 실행.** Dock에서 실행한 앱은 `.zshrc`의 PATH를 물려받지 못해 `claude`를 못 찾는다. `LANG=ko_KR.UTF-8`, `TERM=xterm-256color` 명시.
   - `npm start`로 띄우면 npm이 `EDITOR=vi`·`npm_*`·`node_modules/.bin` PATH를 넣는다. 그대로 넘기면 zsh가 vi 키 모드가 되므로 pty 환경에서 걷어 낸다
-  - ⌥←→·⌘←→·⌥⌫·⌘⌫는 xterm에서 셸 신호(`ESC b` 등)로 바꿔 보낸다
+  - ⌥←→·⌘←→·⌥⌫·⌘⌫는 xterm에서 셸 신호(`ESC b` 등)로 바꿔 보낸다. ⇧↩는 ⌥↩와 같은 `ESC CR`(Claude Code·zsh 모두 줄바꿈. 그냥 두면 ↩과 같아 보내진다, 사용자 피드백)
+  - pty에 `COLORFGBG`(밝은 바탕 `0;15`, 어두운 바탕 `15;0`)를 넣는다. 켤 때 대시보드 톤 기준. Claude Code 테마가 `dark`로 고정돼 있으면 밝은 터미널에서 입력 줄이 검은 띠로, 강조색이 흐리게 보인다 → `/theme`에서 Auto (match terminal)
 - **xterm.js를 올리면 한글 IME 조합 입력을 다시 확인.** 6.0.0에서는 정상이다(자동화로 재현 불가 → 사용자가 직접 확인).
 - **서버형은 앱이 켜고 끈다** (SwiftBar 대신 앱으로 통합, 2026-10-27 사용자 결정). `settings.json`의 시스템 항목에 적힌 `start`/`stop` 셸 명령을 그 폴더에서 `zsh -l`로 실행한다. 서버 코드는 새로 만들지 않고 각 프로젝트의 `bin/*.sh`를 부른다
   - 탭을 열었는데 꺼져 있으면 `start`(실패하면 출력과 '다시 시도'). 앱을 끌 때 켜져 있는 서버를 모두 `stop`(최대 6초 기다림)
