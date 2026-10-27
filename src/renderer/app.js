@@ -8,7 +8,7 @@ let META = {}; // 시스템 id → { favicon, autoName, updated } (main이 파�
 
 /* 상태: 레이아웃·열린 탭은 localStorage에 (5단계에서 OneDrive 설정 파일로 이동 예정) */
 // pos: 터미널 배치 bottom | right | float. float: 플로팅 카드 위치·크기 (main 기준 px)
-const DEFAULT = { open: ['cashflow-system'], active: 'cashflow-system', term: true, pos: 'bottom', float: null, size: 280, termFont: 13, zoom: {}, theme: 'system', mode: 'term', chats: {}, chatSessions: {}, side: true, folded: {}, layouts: {} };
+const DEFAULT = { open: ['cashflow-system'], active: 'cashflow-system', term: true, pos: 'bottom', float: null, size: 280, termFont: 13, zoom: {}, theme: 'system', mode: 'term', chats: {}, chatSessions: {}, side: true, sideW: 232, folded: {}, layouts: {} };
 const st = (() => {
   try {
     const saved = JSON.parse(localStorage.getItem('shell-state') || 'null') || {};
@@ -27,8 +27,8 @@ function loadLayout(id) {
 const save = () => {
   try {
     if (st.active) st.layouts[st.active] = Object.fromEntries(LAYOUT_KEYS.map((k) => [k, st[k]]));
-    const { open, active, termFont, zoom, theme, chats, chatSessions, side, folded, layouts } = st;
-    localStorage.setItem('shell-state', JSON.stringify({ open, active, termFont, zoom, theme, chats, chatSessions, side, folded, layouts }));
+    const { open, active, termFont, zoom, theme, chats, chatSessions, side, sideW, folded, layouts } = st;
+    localStorage.setItem('shell-state', JSON.stringify({ open, active, termFont, zoom, theme, chats, chatSessions, side, sideW, folded, layouts }));
   } catch {}
 };
 // 시작하자마자 지금 시스템의 배치를 올린다. 시작 중에 save()가 먼저 불려 기본값으로 덮어쓰지 않게
@@ -104,6 +104,24 @@ function renderSide() {
 function renderCur() {
   const s = byId[st.active];
   $('curTitle').innerHTML = s ? `${iconHtml(s)}<span class="nm">${esc(s.name)}</span>${s.kind === 'server' ? `<span class="sub">서버${serverUp[s.id] ? ' · 켜짐' : ''}</span>` : ''}` : '';
+}
+// 사이드바 폭: 180~360px
+const setSideW = (w) => { st.sideW = Math.round(Math.min(360, Math.max(180, w))); $('app').style.setProperty('--side-w', st.sideW + 'px'); };
+function startSideDrag(e) {
+  e.preventDefault();
+  const x0 = e.clientX, w0 = st.sideW;
+  $('app').classList.add('side-drag');
+  $('sideGrip').classList.add('drag');
+  const move = (ev) => setSideW(w0 + ev.clientX - x0);
+  const up = () => {
+    document.removeEventListener('mousemove', move);
+    document.removeEventListener('mouseup', up);
+    $('app').classList.remove('side-drag');
+    $('sideGrip').classList.remove('drag');
+    save();
+  };
+  document.addEventListener('mousemove', move);
+  document.addEventListener('mouseup', up);
 }
 function toggleSide(v = !st.side) {
   st.side = v;
@@ -1488,6 +1506,8 @@ document.addEventListener('keydown', (e) => {
   setTerm(false);
 });
 $('toggleSide').onclick = () => toggleSide();
+$('sideGrip').addEventListener('mousedown', startSideDrag);
+$('sideGrip').addEventListener('dblclick', () => { setSideW(232); save(); });
 $('empty').addEventListener('click', (e) => {
   if (e.target.closest('[data-act="openTerm"]')) setTerm(true);
   if (e.target.closest('[data-act="recheck"]') && byId[st.active]) checkServer(byId[st.active]);
@@ -1634,6 +1654,7 @@ new ResizeObserver(() => {
 
 (async () => {
   setTheme(st.theme);
+  setSideW(st.sideW || 232);
   toggleSide(st.side);
   st.term = false; // 앱을 켤 때 터미널은 닫힌 채로
   $('termBody').style.setProperty('--chat-font', st.termFont + 'px');
