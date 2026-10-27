@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, dialog, ipcMain, nativeTheme, screen, shell } = require('electron');
+const { app, BrowserWindow, Menu, dialog, ipcMain, nativeTheme, screen, session, shell, webContents } = require('electron');
 const { spawn, execFileSync } = require('child_process');
 const fs = require('fs');
 const net = require('net');
@@ -87,24 +87,90 @@ function createWindow() {
     clearTimeout(saveTimer);
     saveWindowState();
   });
-  win.on('closed', () => { win = null; });
+  win.on('closed', () => { win = null; previews.forEach((w) => w.isDestroyed() || w.close()); }); // 미리보기 창만 남아 앱이 계속 켜져 있지 않게
 }
 
-// 대시보드(webview)는 Node 접근 없이, 새 창은 외부 브라우저로
+/* 대시보드(webview)에는 브라우저의 기본 기능(링크·새 창·다운로드·인쇄·PDF 보기·오른쪽 클릭)을 다 준다.
+   다만 바깥 웹사이트를 돌아다니는 건 기본 브라우저에 맡긴다 (사용자 결정) */
+// 내 시스템 안: 내 파일(file:)과 이 컴퓨터의 서버(localhost). 새 창이면 미리보기 창으로 연다
+const isLocalUrl = (url) => {
+  try {
+    const u = new URL(url);
+    return u.protocol === 'file:' || (/^https?:$/.test(u.protocol) && ['127.0.0.1', 'localhost', '[::1]'].includes(u.hostname));
+  } catch { return false; }
+};
+function openLink(url) {
+  if (isLocalUrl(url)) openPreview(url);
+  else if (/^https?:/.test(url)) shell.openExternal(url);
+}
+/* 미리보기 창: 대시보드에서 새 창으로 연 내 파일·로컬 페이지(PDF 원본 등)를 별도 창으로.
+   옮기고 크기를 바꿀 수 있게 진짜 창으로 띄운다(사용자 피드백: 대시보드 위 고정 카드는 불편). esc·⌘W로 닫는다 */
+const previews = new Set();
+const PRINT_SIGNAL = '__garden_print__';
+const isPreview = (contents) => [...previews].some((w) => !w.isDestroyed() && w.webContents === contents);
+function openPreview(url) {
+  const b = win?.getBounds() || { x: 80, y: 60, width: 1400, height: 900 };
+  const n = previews.size;
+  const w = new BrowserWindow({
+    x: b.x + Math.round(b.width * 0.3) + n * 24, y: b.y + 40 + n * 24,
+    width: Math.max(640, Math.round(b.width * 0.62)), height: Math.max(480, b.height - 80),
+    minWidth: 360, minHeight: 300, title: decodeURIComponent(url.split('/').pop() || url),
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#1f1f22' : '#fafaf9',
+    webPreferences: { partition: 'persist:dashboards', nodeIntegration: false, contextIsolation: true, sandbox: true, plugins: true },
+  });
+  previews.add(w);
+  w.on('closed', () => previews.delete(w));
+  const wc = w.webContents;
+  wc.on('before-input-event', (e, input) => {
+    if (input.type !== 'keyDown' || input.key !== 'Escape' || input.meta || input.control || input.alt || input.shift) return;
+    e.preventDefault();
+    w.close();
+  });
+  // window.print() → PDF로 저장 (대시보드 화면과 같은 방식)
+  wc.on('dom-ready', () => wc.executeJavaScript(`window.print = () => console.log(${JSON.stringify(PRINT_SIGNAL)}); 0`).catch(() => {}));
+  wc.on('console-message', (e, _level, msg) => { if ((e.message ?? msg) === PRINT_SIGNAL) savePdfOf(wc); });
+  wc.on('context-menu', (_e, p) => {
+    const items = [
+      ...(p.linkURL ? [{ label: '링크 열기', click: () => openLink(p.linkURL) }, { type: 'separator' }] : []),
+      ...(p.selectionText ? [{ label: '복사', role: 'copy' }] : []),
+      { label: '전체 선택', role: 'selectAll' },
+      { type: 'separator' },
+      { label: 'PDF로 저장…', click: () => savePdfOf(wc) },
+      { label: '브라우저로 열기', click: () => shell.openExternal(wc.getURL()) },
+    ];
+    Menu.buildFromTemplate(items).popup({ window: w });
+  });
+  w.loadURL(url);
+}
+// 메뉴 단축키(⌘P·⌘W·⌘R·⌘+−0)는 미리보기 창에 포커스가 있으면 그 창에 쓴다
+const focusedPreview = () => { const f = BrowserWindow.getFocusedWindow(); return f && previews.has(f) ? f : null; };
+function previewAction(w, action, arg) {
+  const wc = w.webContents;
+  if (action === 'print') savePdfOf(wc);
+  else if (action === 'closeTab') w.close();
+  else if (action === 'reload') wc.reload();
+  else if (action === 'zoom') wc.setZoomFactor(arg === 0 ? 1 : Math.min(3, Math.max(0.3, wc.getZoomFactor() + arg * 0.1)));
+  else { win?.focus(); send('menu', action, arg); }
+}
+ipcMain.on('view:open', (_e, url) => openLink(url));
+ipcMain.on('shell:showItem', (_e, p) => { if (p && fs.existsSync(p)) shell.showItemInFolder(p); });
+
 app.on('web-contents-created', (_e, contents) => {
   contents.on('will-attach-webview', (_ev, webPreferences) => {
     delete webPreferences.preload;
     webPreferences.nodeIntegration = false;
     webPreferences.contextIsolation = true;
+    webPreferences.plugins = true; // PDF 뷰어
   });
   contents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:/.test(url)) shell.openExternal(url);
+    if (contents.getType() === 'webview' || isPreview(contents)) openLink(url);
+    else if (/^https?:/.test(url)) shell.openExternal(url);
     return { action: 'deny' };
   });
   // 대시보드 안의 일반 링크도 바깥 웹이면 기본 브라우저로. 대시보드 자리를 웹사이트가 차지하지 않게 한다
   // (로컬 파일끼리, 같은 서버 안의 이동은 그대로)
   contents.on('will-navigate', (ev, url) => {
-    if (contents.getType() !== 'webview' || !/^https?:/.test(url)) return;
+    if ((contents.getType() !== 'webview' && !isPreview(contents)) || !/^https?:/.test(url)) return;
     let from = null;
     try { from = new URL(contents.getURL()).origin; } catch {}
     if (new URL(url).origin === from) return;
@@ -611,7 +677,7 @@ ipcMain.on('keys:set', (_e, keys) => { userKeys = keys && typeof keys === 'objec
 ipcMain.on('keys:record', (_e, on) => { recordingKeys = !!on; buildMenu(); });
 
 function buildMenu() {
-  const act = (action, arg) => () => send('menu', action, arg);
+  const act = (action, arg) => () => { const p = focusedPreview(); if (p) previewAction(p, action, arg); else send('menu', action, arg); };
   const key = (a) => (recordingKeys ? undefined : (typeof userKeys[a] === 'string' && userKeys[a]) || KEY_DEFAULT[a]);
   const tabItems = Array.from({ length: 9 }, (_, i) => ({
     label: `시스템 ${i + 1}`, accelerator: recordingKeys ? undefined : `CmdOrCtrl+${i + 1}`, click: act('tab', i), // 사이드바 순서(고정 먼저)
@@ -629,6 +695,7 @@ function buildMenu() {
         { label: '터미널 켜고 끄기', accelerator: key('toggleTerm'), click: act('toggleTerm') },
         { type: 'separator' },
         { label: '새로고침', accelerator: key('reload'), click: act('reload') },
+        { label: 'PDF로 저장…', accelerator: recordingKeys ? undefined : 'CmdOrCtrl+P', click: act('print') },
         { type: 'separator' },
         // 포커스가 터미널이면 글자 크기, 아니면 대시보드 배율
         { label: '확대', accelerator: 'CmdOrCtrl+=', click: act('zoom', 1) },
@@ -660,6 +727,7 @@ app.whenReady().then(() => {
   dockIcon();
   nativeTheme.on('updated', dockIcon);
   settings.init(app.getPath('userData'));
+  setupDownloads();
   buildMenu();
   createWindow();
   if (app.isPackaged) setInterval(checkUpdate, 5000);
@@ -681,6 +749,40 @@ function checkUpdate() {
   if (next > mine && next !== updateShown) { updateShown = next; send('update:ready'); }
 }
 ipcMain.on('update:check', checkUpdate);
+
+// PDF로 저장: 프린터가 없으면 Electron 인쇄 창이 "No printers available"로 조용히 실패한다(브라우저와 다르다).
+// 그래서 그 화면을 printToPDF로 만들어 저장 위치를 묻는다. 대시보드의 beforeprint·afterprint·@media print는 그대로 적용된다
+// 파일 이름: 인쇄 중 바뀐 제목(예: Vocal Log의 '노래 악보') → 지금 제목
+ipcMain.handle('view:savePdf', (_e, guestId) => savePdfOf(webContents.fromId(guestId)));
+async function savePdfOf(g) {
+  if (!g || g.isDestroyed()) return null;
+  // 이미 PDF인 화면(PDF 원본 등)은 다시 찍지 않고 원본 파일을 받는다 (다운로드 → ~/Downloads)
+  if (/\.pdf($|[?#])/i.test(g.getURL())) { g.downloadURL(g.getURL()); return null; }
+  let title = '';
+  const onTitle = (_ev, t) => { if (!title) title = t; };
+  g.on('page-title-updated', onTitle);
+  let data;
+  try { data = await g.printToPDF({ printBackground: true, preferCSSPageSize: true }); } finally { g.off('page-title-updated', onTitle); }
+  const name = `${(title || g.getTitle() || 'page').replace(/\.pdf$/i, '').replace(/[\/:*?"<>|]/g, ' ').trim()}.pdf`;
+  const r = await dialog.showSaveDialog(BrowserWindow.fromWebContents(g) || win, { defaultPath: path.join(app.getPath('downloads'), name), filters: [{ name: 'PDF', extensions: ['pdf'] }] });
+  if (r.canceled || !r.filePath) return null;
+  fs.writeFileSync(r.filePath, data);
+  send('pdf:saved', r.filePath);
+  return r.filePath;
+}
+ipcMain.handle('print:has', async () => { try { return (await win.webContents.getPrintersAsync()).length > 0; } catch { return false; } });
+
+// 대시보드의 다운로드: ~/Downloads에 바로 저장한다(같은 이름이면 " (1)"). 끝나면 렌더러가 토스트로 알린다
+function setupDownloads() {
+  session.fromPartition('persist:dashboards').on('will-download', (_e, item) => {
+    const dir = app.getPath('downloads');
+    const name = item.getFilename() || 'download', ext = path.extname(name), base = path.basename(name, ext);
+    let p = path.join(dir, name);
+    for (let n = 1; fs.existsSync(p); n++) p = path.join(dir, `${base} (${n})${ext}`);
+    item.setSavePath(p);
+    item.once('done', (_ev, state) => send('download', { state, name: path.basename(p), path: p }));
+  });
+}
 // 끄기 전에: 작업 중인 claude(터미널·채팅)가 있으면 묻는다. 끄면 하던 작업이 중간에 멈춘다 (대화 기록은 남는다)
 let quitConfirmed = false;
 function confirmQuit() {

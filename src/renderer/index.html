@@ -45,19 +45,20 @@
       <div class="term-head">
         <span class="proj" id="termProj"></span>
         <span class="cwd" id="termCwd"></span>
-        <button id="chatNew" class="chat-only" title="새 대화 (이 탭의 채팅을 처음부터)"><svg class="ic" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3v10M3 8h10"/></svg><span class="lbl">새 대화</span></button>
-        <button id="chatList" class="chat-only" title="대화 목록 (채팅으로 나눈 대화 오가기)"><svg class="ic" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4h10M3 8h10M3 12h6"/></svg><span class="lbl">대화 목록 ▾</span></button>
-        <button id="moveSess" title="지금 대화를 채팅으로 옮기기 (한 대화는 한쪽에서만 열린다)"><svg class="ic" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5.5h10M10.5 3l2.5 2.5L10.5 8M13 10.5H3M5.5 8L3 10.5 5.5 13"/></svg><span class="lbl">채팅으로 옮기기</span></button>
-        <div class="seg mode" id="modeSeg" title="터미널 또는 채팅(실험)">
-          <button data-mode="term">터미널</button>
-          <button data-mode="chat">채팅</button>
+        <!-- 글자 대신 아이콘, 마우스를 올리면 이름 (사용자 피드백) -->
+        <button id="chatNew" class="chat-only" data-tip="새 대화" aria-label="새 대화"><svg class="ic" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3v10M3 8h10"/></svg></button>
+        <button id="chatList" class="chat-only" data-tip="대화 목록" aria-label="대화 목록"><svg class="ic" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4h10M3 8h10M3 12h6"/></svg></button>
+        <div class="seg mode" id="modeSeg">
+          <button data-mode="term" data-tip="터미널" aria-label="터미널"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2"/><path d="M4.5 6.5l2 1.5-2 1.5M8.5 10h3"/></svg></button>
+          <button data-mode="chat" data-tip="채팅 (실험)" aria-label="채팅"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4.5a2 2 0 0 1 2-2h7a2 2 0 0 1 2 2v4.5a2 2 0 0 1-2 2H7l-3 2.5v-2.5h0.5a2 2 0 0 1-2-2z"/></svg></button>
         </div>
-        <div class="seg" id="posSeg" title="터미널 위치">
-          <button data-pos="bottom" title="아래"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><rect x="2" y="2.5" width="12" height="11" rx="2"/><path d="M2.5 9.5h11"/><rect x="3.2" y="10.2" width="9.6" height="2.6" rx=".6" fill="currentColor" stroke="none"/></svg></button>
-          <button data-pos="right" title="오른쪽"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><rect x="2" y="2.5" width="12" height="11" rx="2"/><path d="M9.5 3v10"/><rect x="10.2" y="3.2" width="2.6" height="9.6" rx=".6" fill="currentColor" stroke="none"/></svg></button>
-          <button data-pos="float" title="플로팅 (헤더를 끌어 옮기기)"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><rect x="2" y="2.5" width="12" height="11" rx="2"/><rect x="7.5" y="7.5" width="5" height="4.5" rx="1" fill="currentColor" stroke="none"/></svg></button>
+        <div class="seg" id="posSeg">
+          <button data-pos="bottom" data-tip="아래" aria-label="아래"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><rect x="2" y="2.5" width="12" height="11" rx="2"/><path d="M2.5 9.5h11"/><rect x="3.2" y="10.2" width="9.6" height="2.6" rx=".6" fill="currentColor" stroke="none"/></svg></button>
+          <button data-pos="right" data-tip="오른쪽" aria-label="오른쪽"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><rect x="2" y="2.5" width="12" height="11" rx="2"/><path d="M9.5 3v10"/><rect x="10.2" y="3.2" width="2.6" height="9.6" rx=".6" fill="currentColor" stroke="none"/></svg></button>
+          <button data-pos="float" data-tip="플로팅 (헤더를 끌어 옮기기)" aria-label="플로팅"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><rect x="2" y="2.5" width="12" height="11" rx="2"/><rect x="7.5" y="7.5" width="5" height="4.5" rx="1" fill="currentColor" stroke="none"/></svg></button>
         </div>
-        <button id="hideTerm" title="숨기기 ⌘E"><svg class="ic" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6l4 4 4-4"/></svg><span class="lbl">숨기기</span></button>
+        <button id="moveSess" data-tip="지금 대화를 채팅으로 옮기기" aria-label="대화 옮기기"><svg class="ic" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5.5h10M10.5 3l2.5 2.5L10.5 8M13 10.5H3M5.5 8L3 10.5 5.5 13"/></svg></button>
+        <button id="hideTerm" data-tip="숨기기 ⌘E" aria-label="숨기기"><svg class="ic" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6l4 4 4-4"/></svg></button>
       </div>
       <div class="term-body" id="termBody"></div>
       <div class="cmenu" id="chatMenu"></div>

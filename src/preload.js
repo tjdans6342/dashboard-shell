@@ -53,6 +53,12 @@ contextBridge.exposeInMainWorld('shell', {
 
   setTheme: (mode) => ipcRenderer.send('theme:set', mode),
   onMenu: on('menu'),
+  openLink: (url) => ipcRenderer.send('view:open', url),
+  showItem: (p) => ipcRenderer.send('shell:showItem', p),
+  onPdfSaved: on('pdf:saved'),
+  onDownload: on('download'),
+  savePdf: (guestId) => ipcRenderer.invoke('view:savePdf', guestId),
+  hasPrinter: () => ipcRenderer.invoke('print:has'),
   setKeys: (keys) => ipcRenderer.send('keys:set', keys),
   recordKeys: (on) => ipcRenderer.send('keys:record', on),
   onKeyRecorded: on('keys:recorded'),
