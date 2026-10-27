@@ -186,51 +186,118 @@ function removeFromTree(id) {
   for (const e of TREE) if (e.folder != null) e.items = e.items.filter((x) => x.path !== p);
 }
 
-/* 끌어 옮기기 (직접 구현: 끄는 항목이 커서를 따라오고, 놓일 자리를 선으로 보여 준다)
-   놓는 곳: 항목 위·아래 = 그 자리, 폴더 줄 아래쪽 절반·빈 폴더 칸 = 폴더 안, 열림 구역 = 사이드바에서 빼기 */
+/* 끌어 옮기기 (직접 구현)
+   - 끄는 항목(ghost)은 목록 줄에 맞춰 위아래로만 따라온다
+   - 다른 항목이 비켜나며 빈자리(placeholder)가 생기고, 놓으면 그 자리로 들어간다 = 화면에 보이는 대로
+   - 폴더 줄 가운데 = 폴더 안으로. 폴더 끝 경계에서는 커서가 올라가 있는 줄을 따른다 (폴더 항목 위 = 폴더 안, 그 아래 줄 위 = 밖)
+   - 끄기 시작하면 맨 아래 '빼기' 칸이 생긴다. esc = 취소 */
 let drag = null;
-// data-loc → 트리 위치. "3" 맨 위 3번, "2.1" 2번 폴더의 1번, "F2" 2번 폴더 줄, "T" 열림
-function locOf(el) { return el?.closest('[data-loc]')?.dataset.loc ?? null; }
-function dropTarget(x, y) {
-  const el = document.elementFromPoint(x, y);
-  if (!el || !$('sideList').contains(el)) return null;
-  const row = el.closest('.si, .fo, .hint, .sec');
-  if (!row) return { kind: 'end' };
-  const loc = row.dataset.loc, r = row.getBoundingClientRect(), upper = y < r.top + r.height / 2;
-  if (row.classList.contains('sec') || loc === 'T') return { kind: 'temp', row };
-  if (row.classList.contains('hint')) return loc ? { kind: 'into', fi: +loc.slice(1), row } : { kind: 'end', row };
-  if (row.classList.contains('fo')) {
-    const fi = +loc.slice(1);
-    // 폴더는 폴더 안에 넣지 않는다. 시스템은 아래쪽 절반에 놓으면 폴더 안으로
-    if (drag.folder || upper) return { kind: upper ? 'before' : 'after', fi: -1, i: fi, row };
-    return { kind: 'into', fi, row };
+let suppressClick = false;
+const dragRows = () => [...$('sideList').children].filter((el) => el !== drag.row && el !== drag.ph && !drag.hide.includes(el) && !el.classList.contains('ghost'));
+const isChildRow = (el) => el?.classList.contains('child');
+// 빈자리를 옮기고, 자리가 바뀐 줄들은 원래 위치에서 미끄러지듯 따라오게 (FLIP)
+function movePh(ref, child, out) {
+  const ph = drag.ph;
+  if (ph.nextElementSibling === ref && ph.classList.contains('child') === !!child && ph.parentNode) return;
+  const rows = dragRows();
+  const before = new Map(rows.map((el) => [el, el.getBoundingClientRect().top]));
+  ph.classList.toggle('child', !!child);
+  $('sideList').insertBefore(ph, ref || null);
+  if (reduceMotion.matches) return;
+  for (const el of rows) {
+    const d = before.get(el) - el.getBoundingClientRect().top;
+    if (d) el.animate([{ transform: `translateY(${d}px)` }, { transform: 'none' }], { duration: 140, easing: EASE });
   }
-  const [a, b] = loc.split('.').map(Number);
-  if (b == null) return { kind: upper ? 'before' : 'after', fi: -1, i: a, row };
-  if (drag.folder) return { kind: upper ? 'before' : 'after', fi: -1, i: a, row }; // 폴더를 폴더 안 항목 위에 놓으면 그 폴더 앞뒤로
-  return { kind: upper ? 'before' : 'after', fi: a, i: b, row };
 }
-function showDrop(t) {
-  document.querySelectorAll('#sideList .drop-before, #sideList .drop-after, #sideList .drop-into').forEach((e) => e.classList.remove('drop-before', 'drop-after', 'drop-into'));
-  if (!t?.row) return;
-  t.row.classList.add(t.kind === 'before' ? 'drop-before' : t.kind === 'after' ? 'drop-after' : 'drop-into');
+function dragOver(x, y) {
+  const list = $('sideList'), lr = list.getBoundingClientRect();
+  // 끝에 가까우면 자동 스크롤
+  if (y < lr.top + 24) list.scrollTop -= 8; else if (y > lr.bottom - 24) list.scrollTop += 8;
+  document.querySelectorAll('#sideList .drop-into').forEach((e) => e.classList.remove('drop-into'));
+  drag.into = null;
+  const rows = dragRows();
+  let next = null;
+  for (const el of rows) {
+    const r = el.getBoundingClientRect();
+    // 시스템을 폴더 줄 가운데에 올리면 그 폴더 안으로
+    if (!drag.folder && el.classList.contains('fo') && y > r.top + r.height * 0.28 && y < r.bottom - r.height * 0.28) {
+      el.classList.add('drop-into');
+      drag.into = el;
+      const f = TREE[+el.dataset.loc.slice(1)];
+      if (!f.open) { drag.ph.style.display = 'none'; return; }
+      // 열린 폴더면 빈자리를 그 폴더의 맨 끝에
+      let after = el;
+      while (after.nextElementSibling && (isChildRow(after.nextElementSibling) || after.nextElementSibling === drag.ph || after.nextElementSibling === drag.row)) after = after.nextElementSibling;
+      drag.ph.style.display = '';
+      return movePh(after.nextElementSibling === drag.ph ? drag.ph.nextElementSibling : after.nextElementSibling, true);
+    }
+    if (y < r.top + r.height / 2) { next = el; break; }
+  }
+  // 빼기 칸 위·열림 구역 안(열림 제목 아래) = 빼기. 빈자리는 숨기고 빼기 칸을 강조
+  const outZone = list.querySelector('.out');
+  if (outZone && (y >= outZone.getBoundingClientRect().top || next?.dataset.loc === 'T')) {
+    drag.ph.style.display = 'none';
+    drag.out = true;
+    outZone.classList.add('drop-into');
+    return;
+  }
+  drag.ph.style.display = '';
+  drag.out = false;
+  // 폴더 끝 경계: 커서가 아직 폴더의 마지막 항목 위에 있으면 폴더 안, 그 아래로 내려가면 밖
+  const prev = next ? rows[rows.indexOf(next) - 1] : rows[rows.length - 1];
+  const overPrevChild = isChildRow(prev) && y <= prev.getBoundingClientRect().bottom;
+  if (next?.classList.contains('out') || next?.classList.contains('sec')) return movePh(next, !drag.folder && overPrevChild, false);
+  let child = isChildRow(next) || overPrevChild;
+  if (drag.folder && child) {
+    // 폴더는 폴더 안에 넣지 않는다: 그 폴더 묶음이 끝난 다음 자리로
+    while (next && isChildRow(next)) next = rows[rows.indexOf(next) + 1] || null;
+    child = false;
+  }
+  movePh(next, child, false);
 }
-function applyDrop(t) {
-  if (!t) return;
+// 빈자리가 놓인 위치 → 트리에서의 위치 (앞뒤 줄을 보고 정한다)
+function applyDrop() {
   const node = drag.folder ? TREE[drag.fi] : { path: byId[drag.id].cwd };
-  // 원래 자리에서 빼기 전에, 놓을 자리를 '대상 노드' 기준으로 기억한다 (인덱스가 밀리지 않게)
-  const anchor = t.kind === 'before' || t.kind === 'after' ? (t.fi === -1 ? TREE[t.i] : TREE[t.fi].items[t.i]) : null;
-  const intoFolder = t.kind === 'into' ? TREE[t.fi] : null;
-  if (anchor && (anchor === node || (!drag.folder && anchor.path === node.path))) return; // 제자리
-  if (drag.folder) TREE.splice(drag.fi, 1); else removeFromTree(drag.id);
-  if (t.kind === 'temp') return saveTree(); // 열림으로 = 사이드바에서 빼기
-  if (t.kind === 'end') TREE.push(node);
-  else if (intoFolder) { intoFolder.items.push(node); intoFolder.open = true; }
-  else {
-    // 대상 노드가 지금 있는 목록(맨 위 단계 또는 그 폴더)에 끼워 넣는다
-    const list = TREE.includes(anchor) ? TREE : TREE.find((e) => e.folder != null && e.items.includes(anchor))?.items;
-    if (!list) TREE.push(node); else list.splice(list.indexOf(anchor) + (t.kind === 'after' ? 1 : 0), 0, node);
+  if (drag.into) {
+    const f = TREE[+drag.into.dataset.loc.slice(1)];
+    if (!drag.folder && f.items.some((x) => x.path === node.path)) return; // 이미 그 폴더 안
+    removeFromTree(drag.id);
+    f.items.push(node);
+    return saveTree();
   }
+  if (drag.out) {
+    if (drag.folder) TREE.splice(drag.fi, 1, ...TREE[drag.fi].items); // 폴더를 빼기 칸에 놓으면 폴더만 푼다
+    else if (inTree(drag.id)) removeFromTree(drag.id);
+    else return; // 열림 → 열림
+    return saveTree();
+  }
+  const ph = drag.ph, child = ph.classList.contains('child');
+  // 다음에 오는 같은 단계의 줄 = 끼워 넣을 기준 (없으면 그 목록의 끝)
+  let nextNode = null, folder = null;
+  if (child) {
+    let el = ph.previousElementSibling;
+    while (el && !el.classList.contains('fo')) el = el.previousElementSibling;
+    folder = el ? TREE[+el.dataset.loc.slice(1)] : null;
+  }
+  for (let el = ph.nextElementSibling; el; el = el.nextElementSibling) {
+    if (el === drag.row || drag.hide.includes(el) || el.classList.contains('hint')) continue;
+    if (el.classList.contains('out') || el.classList.contains('sec') || el.dataset.loc === 'T') break;
+    if (child) {
+      if (!isChildRow(el)) break;
+      const [a, b] = el.dataset.loc.split('.').map(Number);
+      nextNode = TREE[a].items[b];
+      break;
+    }
+    if (isChildRow(el)) continue;
+    nextNode = el.classList.contains('fo') ? TREE[+el.dataset.loc.slice(1)] : TREE[+el.dataset.loc];
+    break;
+  }
+  if (child && !folder) return; // 있을 수 없는 자리
+  if (drag.folder) TREE.splice(drag.fi, 1); else removeFromTree(drag.id);
+  const list = child ? folder.items : TREE;
+  const i = nextNode ? list.indexOf(nextNode) : -1;
+  list.splice(i < 0 ? list.length : i, 0, node);
+  if (child) folder.open = true;
   saveTree();
 }
 function startItemDrag(e) {
@@ -238,48 +305,57 @@ function startItemDrag(e) {
   if (!row || e.button !== 0 || e.target.closest('button')) return;
   const x0 = e.clientX, y0 = e.clientY, loc = row.dataset.loc;
   const info = row.classList.contains('fo') ? { folder: true, fi: +loc.slice(1) } : { id: row.dataset.id };
-  let ghost = null;
+  let ghost = null, dy = 0;
   const move = (ev) => {
     if (!drag) {
       if (Math.hypot(ev.clientX - x0, ev.clientY - y0) < 5) return; // 조금 움직인 건 클릭
-      drag = info;
       const r = row.getBoundingClientRect();
+      // 폴더를 끌면 안의 항목도 함께 숨긴다
+      const hide = [];
+      if (info.folder) for (let el = row.nextElementSibling; el && isChildRow(el); el = el.nextElementSibling) hide.push(el);
+      const ph = document.createElement('div');
+      ph.className = 'ph' + (isChildRow(row) ? ' child' : '');
+      drag = { ...info, row, hide, ph, out: false, into: null };
+      dy = y0 - r.top;
       ghost = row.cloneNode(true);
       ghost.classList.add('ghost');
+      ghost.classList.remove('child');
       Object.assign(ghost.style, { width: r.width + 'px', left: r.left + 'px', top: r.top + 'px' });
-      ghost.dataset.dx = x0 - r.left;
-      ghost.dataset.dy = y0 - r.top;
       document.body.appendChild(ghost);
-      row.classList.add('dragging');
+      row.parentNode.insertBefore(ph, row);
+      row.style.display = 'none';
+      hide.forEach((el) => { el.style.display = 'none'; });
+      // 맨 아래 '빼기' 칸 (열림 구역이 있으면 그 위에)
+      const out = document.createElement('div');
+      out.className = 'out';
+      out.textContent = info.folder ? '여기에 놓으면 폴더 풀기' : inTree(info.id) ? '여기에 놓으면 사이드바에서 빼기' : '여기에 두면 열림에 그대로';
+      $('sideList').appendChild(out);
       $('app').classList.add('item-drag');
     }
-    ghost.style.left = ev.clientX - ghost.dataset.dx + 'px';
-    ghost.style.top = ev.clientY - ghost.dataset.dy + 'px';
-    showDrop((drag.target = dropTarget(ev.clientX, ev.clientY)));
+    ghost.style.top = ev.clientY - dy + 'px';
+    dragOver(ev.clientX, ev.clientY);
   };
-  const end = (ev, cancel) => {
+  const end = (cancel) => {
     document.removeEventListener('mousemove', move);
     document.removeEventListener('mouseup', up);
     document.removeEventListener('keydown', key);
     if (!drag) return;
-    const t = drag.target;
     ghost?.remove();
-    row.classList.remove('dragging');
     $('app').classList.remove('item-drag');
-    showDrop(null);
-    if (!cancel) applyDrop(t);
-    drag = null;
-    suppressClick = true;
-    setTimeout(() => { suppressClick = false; }, 0);
-    if (sideDirty || cancel) { sideDirty = false; renderSide(); }
+    try { if (!cancel) applyDrop(); } finally {
+      drag = null;
+      suppressClick = true;
+      setTimeout(() => { suppressClick = false; }, 0);
+      sideDirty = false;
+      renderSide(); // 빈자리·빼기 칸·숨긴 줄을 걷어 내고 새로 그린다
+    }
   };
-  const up = (ev) => end(ev, false);
-  const key = (ev) => { if (ev.key === 'Escape') end(ev, true); };
+  const up = () => end(false);
+  const key = (ev) => { if (ev.key === 'Escape') end(true); };
   document.addEventListener('mousemove', move);
   document.addEventListener('mouseup', up);
   document.addEventListener('keydown', key);
 }
-let suppressClick = false;
 
 // 사이드바 항목의 ⋯ · 오른쪽 클릭
 async function systemMenu(s) {
