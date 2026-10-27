@@ -672,6 +672,15 @@ function termFor(s) {
     if (!t.dead) window.shell.ptyWrite(s.id, seq);
     return false;
   });
+  // OSC 11(바탕색 질의)에 실제 바탕색으로 답한다. xterm 테마 바탕은 투명이라 그대로 두면 검정으로 답해
+  // Claude Code 'Auto (match terminal)' 테마가 밝은 터미널에서도 다크를 고른다
+  term.parser.registerOscHandler(11, (data) => {
+    if (data !== '?') return false;
+    const hex = (n) => Math.round(n).toString(16).padStart(2, '0').repeat(2);
+    const [r, g, b] = toRgb(getComputedStyle($('main')).getPropertyValue('--dash-bg').trim() || '#fff');
+    if (!t.dead) window.shell.ptyWrite(s.id, `\x1b]11;rgb:${hex(r)}/${hex(g)}/${hex(b)}\x1b\\`);
+    return true;
+  });
   const fit = new FitAddon.FitAddon();
   term.loadAddon(fit);
   term.open(host);
