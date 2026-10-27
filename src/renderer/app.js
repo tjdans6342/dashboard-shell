@@ -48,8 +48,7 @@ function syncModeUI() {
   document.querySelectorAll('#modeSeg button').forEach((b) => b.classList.toggle('on', b.dataset.mode === st.mode));
   $('term').classList.toggle('chat', st.mode === 'chat');
   const to = st.mode === 'chat' ? '터미널' : '채팅';
-  $('moveSess').querySelector('.lbl').textContent = `${to}으로 옮기기`;
-  $('moveSess').title = `지금 대화를 ${to}으로 옮기기 (한 대화는 한쪽에서만 열린다)`;
+  $('moveSess').dataset.tip = `지금 대화를 ${to}으로 옮기기`;
 }
 
 const views = {};  // 탭 id → webview (탭 전환해도 상태 유지)
@@ -2121,7 +2120,7 @@ function applyKeys() {
   $('openPalette').dataset.tip = $('openPalette2').dataset.tip = `검색 ${k('palette')}`;
   $('toggleSide').dataset.tip = `사이드바 ${k('toggleSide')}`;
   $('toggleTerm').dataset.tip = `터미널 ${k('toggleTerm')}`;
-  $('hideTerm').title = `숨기기 ${k('toggleTerm')}`;
+  $('hideTerm').dataset.tip = `숨기기 ${k('toggleTerm')}`;
   for (const c of COMMANDS) if (c.key) c.hint = k(c.key);
 }
 function keyProblem(acc, act) {
