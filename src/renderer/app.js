@@ -646,7 +646,7 @@ function termFor(s) {
   host.className = 'xhost';
   $('termBody').appendChild(host);
   const term = new Terminal({
-    fontFamily: 'ui-monospace, SFMono-Regular, Menlo, "Apple SD Gothic Neo", monospace',
+    fontFamily: 'D2Coding, ui-monospace, SFMono-Regular, Menlo, "Apple SD Gothic Neo", monospace',
     fontSize: st.termFont,
     lineHeight: 1.2,
     allowTransparency: true,
@@ -2318,6 +2318,8 @@ new ResizeObserver(() => {
 /* ---------- 시작 ---------- */
 
 (async () => {
+  // xterm은 만들 때 글자 칸 크기를 잰다. 글꼴이 늦게 오면 다른 글꼴로 재므로 먼저 올려 둔다
+  await Promise.all(['400', '700'].map((w) => document.fonts.load(`${w} 13px D2Coding`))).catch(() => {});
   setTheme(st.theme);
   setSideW(st.sideW || 232);
   setUi(st.ui || 1);

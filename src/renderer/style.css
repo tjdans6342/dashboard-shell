@@ -15,6 +15,9 @@
     --term-bg:#1f1f22; --term-ink:#d6d6d0; --term-dim:#8a8a84; --term-ok:#7fb48a; --dot:#6d95e8; --shadow:0 12px 40px rgba(0,0,0,.5); --danger:#e57a6d;
   }
 }
+/* 터미널·코드 글꼴: D2Coding (한글이 정확히 두 칸이라 글자 사이가 벌어지지 않는다, 사용자 결정). OFL, fonts/D2Coding-OFL.txt */
+@font-face{font-family:D2Coding;src:url(fonts/D2Coding.ttf) format("truetype");font-weight:400}
+@font-face{font-family:D2Coding;src:url(fonts/D2CodingBold.ttf) format("truetype");font-weight:700}
 *{box-sizing:border-box}
 html,body{height:100%;margin:0}
 html{background:transparent}
@@ -237,8 +240,8 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 .cempty b{color:var(--term-ink);font-weight:600}
 .cmsg{white-space:pre-wrap;word-break:break-word;user-select:text}
 .cmsg.user{align-self:flex-end;max-width:80%;background:var(--seg-on);box-shadow:0 0 0 1px var(--card-line);padding:6px 12px;border-radius:14px 14px 4px 14px}
-.cmsg.ai pre{white-space:pre;overflow-x:auto;background:var(--card-hover);padding:8px 10px;border-radius:8px;margin:4px 0;font:.9em/1.5 ui-monospace,Menlo,monospace}
-.cmsg.ai code{font:.9em ui-monospace,Menlo,monospace;background:var(--card-hover);padding:1px 4px;border-radius:4px}
+.cmsg.ai pre{white-space:pre;overflow-x:auto;background:var(--card-hover);padding:8px 10px;border-radius:8px;margin:4px 0;font:.9em/1.5 D2Coding,ui-monospace,Menlo,monospace}
+.cmsg.ai code{font:.9em D2Coding,ui-monospace,Menlo,monospace;background:var(--card-hover);padding:1px 4px;border-radius:4px}
 .cmsg.ai pre code{background:none;padding:0;font-size:1em}
 .ctool{font-size:.86em;color:var(--term-dim)}
 .ctool summary{cursor:pointer;list-style:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:ui-monospace,Menlo,monospace}
@@ -247,7 +250,7 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 .ctool details[open] summary::before{content:"▾ "}
 .ctool summary b{color:var(--term-ink);font-weight:600}
 .ctool.err summary b{color:#d2584a}
-.ctool pre{white-space:pre-wrap;word-break:break-all;max-height:220px;overflow:auto;background:var(--card-hover);padding:6px 9px;border-radius:7px;margin:4px 0 0;font:.85em/1.5 ui-monospace,Menlo,monospace;user-select:text}
+.ctool pre{white-space:pre-wrap;word-break:break-all;max-height:220px;overflow:auto;background:var(--card-hover);padding:6px 9px;border-radius:7px;margin:4px 0 0;font:.85em/1.5 D2Coding,ui-monospace,Menlo,monospace;user-select:text}
 .cmsg.ai table{border-collapse:collapse;margin:4px 0;font-size:.94em;white-space:normal}
 .cmsg.ai th,.cmsg.ai td{border:1px solid var(--card-line);padding:4px 9px;text-align:left;vertical-align:top}
 .cmsg.ai th{background:var(--card-hover);font-weight:600}
@@ -255,7 +258,7 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 .cperm{align-self:stretch;padding:10px 12px;border-radius:10px;background:var(--seg-on);box-shadow:0 0 0 1px var(--grip-strong);display:flex;flex-direction:column;gap:5px}
 .cperm.allowed,.cperm.denied{box-shadow:0 0 0 1px var(--card-line);opacity:.75}
 .cperm .ctitle{font-weight:600;font-size:.92em}
-.cperm .ccmd{font:.88em/1.5 ui-monospace,Menlo,monospace;white-space:pre-wrap;word-break:break-all;color:var(--term-dim)}
+.cperm .ccmd{font:.88em/1.5 D2Coding,ui-monospace,Menlo,monospace;white-space:pre-wrap;word-break:break-all;color:var(--term-dim)}
 .cperm .ccmd b{color:var(--term-ink)}
 .cperm .cdesc{font-size:.86em;color:var(--term-dim)}
 .cbtns{display:flex;gap:6px;margin-top:3px}
@@ -351,7 +354,7 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 .cform .cimg button svg{width:8px;height:8px;stroke:currentColor;stroke-width:1.8;stroke-linecap:round}
 .chost.drop .cform{box-shadow:0 0 0 2px var(--grip-strong)}
 .cnote.warn{color:#c9822b}
-.cnote pre{text-align:left;white-space:pre-wrap;font:11px ui-monospace,Menlo,monospace}
+.cnote pre{text-align:left;white-space:pre-wrap;font:11px D2Coding,ui-monospace,Menlo,monospace}
 .cthink{display:flex;gap:4px;padding:4px 0}
 .cthink span{width:5px;height:5px;border-radius:50%;background:var(--term-dim);animation:cthink 1.2s infinite ease-in-out}
 .cthink span:nth-child(2){animation-delay:.15s}.cthink span:nth-child(3){animation-delay:.3s}
