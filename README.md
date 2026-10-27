@@ -29,7 +29,7 @@ node-pty 관련 오류가 나면 `npm run rebuild`.
 ### .app으로 설치
 
 ```sh
-npm run install-app   # 빌드 → /Applications/Garden.app (앱이 켜져 있으면 끄고 실행)
+npm run install-app   # 빌드 → /Applications/Garden.app (앱이 켜져 있으면 새 버전을 준비해 두고, 상단 바의 "다시 시작"으로 바뀐다)
 npm run dist          # 빌드만 (out/)
 ```
 

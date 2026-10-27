@@ -578,10 +578,31 @@ app.whenReady().then(() => {
   settings.init(app.getPath('userData'));
   buildMenu();
   createWindow();
+  if (app.isPackaged) setInterval(checkUpdate, 5000);
   app.on('activate', () => { if (!win) createWindow(); });
 });
 
 let quitting = false;
+/* ---------- 새 버전 알림 ----------
+   npm run install-app이 실행 중인 앱을 건드리지 않고 STAGE에 새 버전을 준비해 두면(또는 빌드 폴더의 앱을 쓰는 중에 설치본이 더 새로우면)
+   상단 바에 '다시 시작'을 띄운다. 누르면 앱이 끝나기를 기다렸다가 바꿔 끼우고 다시 연다 */
+const INSTALLED = '/Applications/Garden.app';
+const STAGE = '/Applications/.Garden-update.app';
+const builtAt = (dir) => { try { return JSON.parse(fs.readFileSync(dir, 'utf8')).builtAt || 0; } catch { return 0; } };
+const stampOf = (bundle) => builtAt(path.join(bundle, 'Contents', 'Resources', 'app', 'build.json'));
+let updateShown = 0, mine = null;
+function checkUpdate() {
+  mine ??= builtAt(path.join(app.getAppPath(), 'build.json')); // 켤 때의 값 (빌드 폴더의 앱은 빌드하면 파일이 바뀐다)
+  const next = Math.max(stampOf(STAGE), app.getAppPath().startsWith(INSTALLED + '/') ? 0 : stampOf(INSTALLED));
+  if (next > mine && next !== updateShown) { updateShown = next; send('update:ready'); }
+}
+ipcMain.on('update:check', checkUpdate);
+ipcMain.on('update:apply', () => {
+  const swap = fs.existsSync(STAGE) ? `rm -rf "${INSTALLED}"; mv "${STAGE}" "${INSTALLED}"; ` : '';
+  spawn('/bin/sh', ['-c', `while kill -0 ${process.pid} 2>/dev/null; do sleep 0.2; done; ${swap}open "${INSTALLED}"`], { detached: true, stdio: 'ignore' }).unref();
+  app.quit();
+});
+
 app.on('before-quit', (e) => {
   if (!quitting) {
     // 서버를 다 끈 뒤 다시 종료한다 (최대 6초)

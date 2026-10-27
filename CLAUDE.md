@@ -80,7 +80,9 @@
 
 - `npm install`(postinstall에서 node-pty를 Electron용으로 리빌드) → `npm start`
 - `.app`: `npm run dist`(빌드만, `out/`) / `npm run install-app`(빌드 후 `/Applications/Garden.app`에 설치, 예전 `Dashboard Shell.app`이 있으면 지운다). `@electron/packager`, asar 없이, ad-hoc 서명
-  - **앱 코드(`src/` 등)를 commit하면 `npm run install-app`까지 한다.** 앱이 실행 중이면 설치를 건너뛰므로, 사용자에게 앱을 끄라고 알리고 다시 설치한다
+  - **앱 코드(`src/` 등)를 commit하면 `npm run install-app`까지 한다.** 앱이 실행 중이면 새 버전을 준비만 하므로, 사용자에게 상단 바의 '다시 시작'을 누르라고 알린다
+  - 앱이 실행 중이면 설치본을 건드리지 않고 `/Applications/.Garden-update.app`에 새 버전을 준비한다. 앱이 5초마다 확인해 상단 바에 '새 버전 · 다시 시작'을 띄우고, 누르면 앱이 끝난 뒤 바꿔 끼우고 다시 연다(사용자가 쓰는 중에도 바로 반영하려고, 사용자 결정). 비교 기준은 빌드 때 넣는 `build.json`의 `builtAt`
+  - 빌드 폴더(`out/`)의 앱을 직접 열어 쓰면 빌드할 때 실행 중인 파일이 덮어써진다. `/Applications`의 Garden을 쓴다
   - `npm start`와 `.app`은 같은 `userData`(`~/Library/Application Support/dashboard-shell`)를 쓴다
 - 실행 방법·단축키·구조·진행 상황이 바뀌면 `README.md`도 함께 갱신한다
 - 대시보드에 개인 데이터가 나오므로 **스크린샷·화면을 Artifact 등 외부에 게시하지 말 것**

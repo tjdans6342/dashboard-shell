@@ -1908,6 +1908,13 @@ window.shell.onKeyRecorded(({ mods, key, esc: isEsc }) => {
   stopRec();
 });
 $('sideSettings').onclick = openSettings;
+// 새 버전: 상단 바에 '다시 시작' (main이 5초마다 확인)
+window.shell.onUpdateReady(() => {
+  if (!$('updateBtn').hidden) return;
+  $('updateBtn').hidden = false;
+  toast('새 버전이 설치됐어요 · 상단 바의 <b>다시 시작</b>');
+});
+$('updateBtn').onclick = () => { save(); window.shell.applyUpdate(); };
 $('setClose').onclick = closeSettings;
 $('setScrim').addEventListener('mousedown', (e) => { if (e.target === $('setScrim')) closeSettings(); });
 $('setPanel').addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); closeSettings(); } });

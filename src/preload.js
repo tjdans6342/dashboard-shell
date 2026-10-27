@@ -51,4 +51,7 @@ contextBridge.exposeInMainWorld('shell', {
   setKeys: (keys) => ipcRenderer.send('keys:set', keys),
   recordKeys: (on) => ipcRenderer.send('keys:record', on),
   onKeyRecorded: on('keys:recorded'),
+  checkUpdate: () => ipcRenderer.send('update:check'),
+  applyUpdate: () => ipcRenderer.send('update:apply'),
+  onUpdateReady: on('update:ready'),
 });
