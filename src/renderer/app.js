@@ -844,6 +844,7 @@ async function loadHistory(c) {
   const sid = c.sessionId;
   const evs = await window.shell.chatHistory(sid);
   if (c.sessionId !== sid) return;
+  window.shell.chatSeen(c.id, sid);
   if (!evs) {
     // 기록이 지워진 대화(Claude Code는 기본 30일 지난 기록을 지운다): 목록에서 빼고 새 대화로
     st.chatSessions[c.id] = sessionsOf(c.id).filter((x) => x.id !== sid);
@@ -1108,9 +1109,20 @@ function setSending(c, v) {
   if (v) chatAdd(c, 'cthink', '<span></span><span></span><span></span>');
 }
 
-function chatSend(id) {
+async function chatSend(id) {
   const c = chats[id], text = c.input.value.trim();
-  if (!text || c.sending) return;
+  if (!text || c.sending || c.syncing) return;
+  // 같은 대화를 터미널 등에서 이어갔으면 최신 기록을 다시 불러온 뒤 보낸다 (예전 기억으로 이어 쓰면 대화가 갈라진다)
+  if (c.sessionId) {
+    c.syncing = true;
+    const stale = await window.shell.chatStale(id, c.sessionId).catch(() => false);
+    if (stale) {
+      c.list.innerHTML = '';
+      await loadHistory(c);
+      chatAdd(c, 'cnote', '다른 곳(터미널 등)에서 이어진 대화를 불러왔어요');
+    }
+    c.syncing = false;
+  }
   const cmd = text.match(/^\/([\w:-]+)/);
   if (cmd && isTerminalOnly(cmd[1])) {
     chatAdd(c, 'cnote warn', `<b>/${esc(cmd[1])}</b> 은 터미널 화면이 필요한 명령이에요. 헤더에서 <b>터미널</b>로 바꿔 실행해 주세요`);

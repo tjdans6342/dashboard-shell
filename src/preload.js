@@ -33,6 +33,8 @@ contextBridge.exposeInMainWorld('shell', {
 
   chatSend: (id, content, sessionId, opts) => ipcRenderer.send('chat:send', id, content, sessionId, opts),
   chatUsage: () => ipcRenderer.invoke('chat:usage'),
+  chatSeen: (id, sessionId) => ipcRenderer.send('chat:seen', id, sessionId),
+  chatStale: (id, sessionId) => ipcRenderer.invoke('chat:stale', id, sessionId),
   chatFiles: (id) => ipcRenderer.invoke('chat:files', id),
   chatHistory: (sessionId) => ipcRenderer.invoke('chat:history', sessionId),
   chatExists: (ids) => ipcRenderer.invoke('chat:exists', ids),

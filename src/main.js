@@ -225,6 +225,8 @@ function chatProc(id, sessionId, opts = {}) {
         continue;
       }
       send('chat:event', id, o);
+      // 이 앱이 본 기록 파일 시각 (기록은 결과 뒤에 조금 늦게 써질 수 있어 잠시 뒤에 잰다)
+      if (o.type === 'result' && o.session_id) setTimeout(() => markSeen(id, o.session_id), 1000);
     }
   });
   p.stderr.on('data', (d) => { err = (err + d).slice(-2000); });
@@ -372,6 +374,20 @@ ipcMain.handle('chat:commands', (_e, id) => {
 ipcMain.on('chat:reply', (_e, id, requestId, allow, input, message) => {
   const response = allow ? { behavior: 'allow', updatedInput: input } : { behavior: 'deny', message: message || '사용자가 거부했습니다' };
   chats.get(id)?.stdin.write(JSON.stringify({ type: 'control_response', response: { subtype: 'success', request_id: requestId, response } }) + '\n');
+});
+// 같은 대화를 터미널 등 다른 곳에서 이어갔는지: 기록 파일이 이 앱이 마지막으로 본 뒤에 바뀌었으면
+// 띄워 둔 claude(예전 기억 그대로)를 내리고 true. 다음 메시지는 --resume으로 최신 기록부터 잇는다
+const chatSeen = new Map(); // 탭 id → 기록 파일 수정 시각
+const mtimeOf = (sid) => { try { const f = sessionFile(sid); return f ? fs.statSync(f).mtimeMs : 0; } catch { return 0; } };
+const markSeen = (id, sid) => { const m = mtimeOf(sid); if (m) chatSeen.set(id, m); };
+ipcMain.on('chat:seen', (_e, id, sid) => markSeen(id, sid));
+ipcMain.handle('chat:stale', (_e, id, sid) => {
+  const m = mtimeOf(sid), seen = chatSeen.get(id);
+  if (!m || seen == null || m <= seen + 2000) return false;
+  chatSeen.set(id, m);
+  const p = chats.get(id);
+  if (p) { chats.delete(id); p.kill(); }
+  return true;
 });
 // 사용량 한도: 대화와 따로 /usage를 실행해 원문을 돌려준다 (모델 호출 없음, 기록 안 남김)
 ipcMain.handle('chat:usage', () => new Promise((resolve) => {
