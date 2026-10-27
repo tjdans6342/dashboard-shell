@@ -98,12 +98,12 @@ function systems() {
       stop: s.kind === 'server' ? s.stop || null : null,
       exists: fs.existsSync(cwd),
       // 선택 항목 (비우면 meta()가 자동으로 찾는다)
-      icon: s.icon || null, pinned: !!s.pinned, hidden: !!s.hidden, todo: s.todo || null, fresh: s.fresh || null,
+      icon: s.icon || null, pinned: !!s.pinned, hidden: !!s.hidden, fresh: s.fresh || null,
     };
   });
 }
 
-/* ---------- 시스템별 자동 정보: 아이콘·이름·할 일·갱신 시각 ---------- */
+/* ---------- 시스템별 자동 정보: 아이콘·이름·갱신 시각 ---------- */
 // 앱 전용 파일을 프로젝트에 요구하지 않는다. 대시보드 HTML과 흔한 파일 이름에서 읽어 온다
 
 // 대시보드의 얼굴이 되는 HTML (서버형은 public/index.html 등)
@@ -135,27 +135,17 @@ function nameOf(dir, html) {
   if (title && title.trim()) return title.split(/\s+[—–·|-]\s+/)[0].trim();
   return dir.replace(/[-_]system$/i, '').split(/[-_]/).map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
 }
-function todoFile(s) {
-  if (s.todo) return path.join(s.cwd, s.todo);
-  try {
-    const f = fs.readdirSync(s.cwd).find((n) => /^to-?do.*\.md$/i.test(n));
-    return f ? path.join(s.cwd, f) : null;
-  } catch { return null; }
-}
 function meta(s) {
   const face = faceHtml(s), html = face ? readHead(face) : '';
-  const tf = todoFile(s);
-  let todo = null;
-  if (tf) { try { todo = (fs.readFileSync(tf, 'utf8').match(/^\s*[-*] \[ \]/gm) || []).length; } catch {} }
   // 갱신 시각: 지정한 파일, 없으면 대시보드 파일 (서버형은 기준이 없어 비운다)
   const fresh = s.fresh ? path.join(s.cwd, s.fresh) : s.kind === 'html' ? s.file : null;
   let updated = null;
   if (fresh) { try { updated = fs.statSync(fresh).mtimeMs; } catch {} }
-  return { favicon: face ? faviconOf(face, html) : null, autoName: nameOf(s.dir, html), todo, updated };
+  return { favicon: face ? faviconOf(face, html) : null, autoName: nameOf(s.dir, html), updated };
 }
 
 // 선택 항목만 고친다. null이면 지운다
-const PATCHABLE = ['name', 'icon', 'pinned', 'hidden', 'todo', 'fresh'];
+const PATCHABLE = ['name', 'icon', 'pinned', 'hidden', 'fresh'];
 function patch(p, fields) {
   const s = data.systems.find((x) => samePath(fromTilde(x.path), p));
   if (!s) return;

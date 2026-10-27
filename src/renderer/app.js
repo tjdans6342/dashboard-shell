@@ -4,7 +4,7 @@ const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&
 
 let SYSTEMS = [];
 let byId = {};
-let META = {}; // 시스템 id → { favicon, autoName, todo, updated } (main이 파일에서 읽어 온다)
+let META = {}; // 시스템 id → { favicon, autoName, updated } (main이 파일에서 읽어 온다)
 
 /* 상태: 레이아웃·열린 탭은 localStorage에 (5단계에서 OneDrive 설정 파일로 이동 예정) */
 // pos: 터미널 배치 bottom | right | float. float: 플로팅 카드 위치·크기 (main 기준 px)
@@ -27,6 +27,8 @@ const save = () => {
 const views = {};  // 탭 id → webview (탭 전환해도 상태 유지)
 const terms = {};  // 탭 id → { term, fit, host, dead }
 const busy = {};   // 탭 id → 출력이 멎으면 점을 끄는 타이머
+// 터미널을 켰는지는 시스템마다 따로 (다른 시스템으로 넘어가도 따라오지 않게, 사용자 결정). 앱을 켤 때는 모두 닫힌 채로
+const termShown = {};
 
 /* ---------- 사이드바: 고정 · 시스템 · 숨김 (탭 역할도 한다) ---------- */
 
@@ -48,7 +50,6 @@ function sideItem(s) {
   if (busy[s.id]) ind.push('<span class="st busy" title="작업 중"></span>');
   else if (s.kind === 'server' && serverUp[s.id]) ind.push('<span class="st up" title="서버 켜짐"></span>');
   else if (isStale(s.id)) ind.push(`<span class="st old" title="${Math.floor((Date.now() - m.updated) / 86400000)}일 전 갱신"></span>`);
-  if (m.todo) ind.push(`<span class="badge" title="할 일 ${m.todo}개">${m.todo}</span>`);
   const n = sideOrder().indexOf(s.id);
   const tip = `${s.dir}${n >= 0 && n < 9 ? `  ⌘${n + 1}` : ''}`;
   return `<div class="si ${s.id === st.active ? 'on' : ''} ${st.open.includes(s.id) ? 'open' : ''} ${s.exists ? '' : 'missing'}" data-id="${s.id}" title="${esc(tip)}">
@@ -109,6 +110,8 @@ async function systemMenu(s) {
 
 function activate(id) {
   if (!byId[id]) return;
+  if (hiding) { hiding.cancel(); hiding = null; }
+  st.term = !!termShown[id];
   if (!st.open.includes(id)) st.open.push(id);
   st.active = id;
   clearBusy(id);
@@ -1118,6 +1121,7 @@ let hiding = null;
 function setTerm(v) {
   if (hiding) { hiding.cancel(); hiding = null; }
   if (v === st.term) { if (v) focusTerm(); return; }
+  if (st.active) termShown[st.active] = v;
   if (v) {
     morphTerm(() => { st.term = true; layout(); showTerm(); save(); });
     focusTerm();
@@ -1131,6 +1135,7 @@ function setTerm(v) {
 // 터미널 헤더의 세그먼트(아래·오른쪽·플로팅)에서 고른다
 function setPos(pos) {
   if (hiding) { hiding.cancel(); hiding = null; }
+  if (st.active) termShown[st.active] = true;
   morphTerm(() => { st.pos = pos; st.term = true; layout(); showTerm(); save(); });
   focusTerm();
 }
@@ -1478,6 +1483,7 @@ new ResizeObserver(() => {
 (async () => {
   setTheme(st.theme);
   toggleSide(st.side);
+  st.term = false; // 앱을 켤 때 터미널은 닫힌 채로
   document.querySelectorAll('#modeSeg button').forEach((b) => b.classList.toggle('on', b.dataset.mode === st.mode));
   $('term').classList.toggle('chat', st.mode === 'chat');
   $('termBody').style.setProperty('--chat-font', st.termFont + 'px');

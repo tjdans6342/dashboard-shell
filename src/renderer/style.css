@@ -55,7 +55,6 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 /* 이름 옆 작은 점 = 지금 열려 있는(메모리에 올라간) 시스템 */
 .si.open:not(.on) .nm::after{content:"";display:inline-block;width:4px;height:4px;border-radius:50%;background:var(--ink-3);margin-left:6px;vertical-align:2px}
 .si .ind{display:flex;align-items:center;gap:5px;flex:none}
-.si .badge{font-size:10.5px;font-weight:500;color:var(--ink-2);background:color-mix(in srgb,var(--ink) 7%,transparent);border-radius:8px;padding:0 6px;line-height:16px}
 .st{width:6px;height:6px;border-radius:50%;flex:none}
 .st.up{background:var(--term-ok)}
 .st.old{background:#c9822b}
