@@ -208,6 +208,9 @@ async function openOverview() {
   ovSel = st.active;
   $('ovBg').style.backgroundImage = THUMBS[st.active] ? `url(${THUMBS[st.active]})` : '';
   renderOverview();
+  // 카드가 떠오르는 등장은 열 때만 (끄기·끌어 놓기로 다시 그릴 때마다 반짝이지 않게)
+  $('ovIn').classList.add('enter');
+  setTimeout(() => $('ovIn').classList.remove('enter'), 700);
   $('ov').classList.remove('closing');
   $('ov').classList.add('on');
   $('ovIn').focus({ preventScroll: true }); // 대시보드(webview)에 포커스가 있으면 방향키·esc가 그쪽으로 간다
@@ -245,6 +248,8 @@ $('ov').addEventListener('mouseover', (e) => {
 // 방향키: 좌우 = 순서대로, 위아래 = 화면에서 가장 가까운 윗줄·아랫줄 카드
 document.addEventListener('keydown', (e) => {
   if (!ovOpen() || ovDrag?.active || cmenu || setOpen() || $('scrim').classList.contains('on') || e.isComposing) return;
+  // ⌃⇧↑·⌃⇧↓ 같은 조합은 메뉴 단축키로 보낸다 (화면이 키를 처리하면 macOS에서 메뉴 단축키가 실행되지 않는다)
+  if (e.key.startsWith('Arrow') && (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey)) return;
   const tiles = [...$('ov').querySelectorAll('.ov-t, .ov-chip')];
   let k = tiles.findIndex((t) => t.dataset.id === ovSel);
   if (e.key === 'Escape') { closeOverview(); }

@@ -477,14 +477,14 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 /* 전체 보기 ("내 정원"): 흐린 화면 위에 썸네일 카드. Aside Tab Atlas 오버뷰 디자인 (유리·알약 이름표·선택 시 파란 테두리로 떠오름) */
 :root{--ov-veil:rgba(242,242,244,.62);--ov-group:rgba(255,255,255,.4);--ov-pill:#fff;--ov-t1:#1d1d1f;--ov-t3:#6e6e73;--ov-glass:rgba(242,242,244,.8);--ov-line:rgba(0,0,0,.1);--ov-fill:rgba(0,0,0,.05)}
 @media (prefers-color-scheme:dark){:root{--ov-veil:rgba(24,24,26,.7);--ov-group:rgba(255,255,255,.06);--ov-pill:#2c2c2e;--ov-t1:#f5f5f7;--ov-t3:#a1a1a6;--ov-glass:rgba(38,38,40,.82);--ov-line:rgba(255,255,255,.1);--ov-fill:rgba(255,255,255,.08)}}
-.ov{position:fixed;left:0;right:0;bottom:0;top:calc(40px * var(--ui,1));z-index:8;display:none;overflow:auto;padding:30px 40px 96px;color:var(--ov-t1)}
+.ov{position:fixed;left:0;right:0;bottom:0;top:calc(40px * var(--ui,1));z-index:8;display:none;overflow:auto;padding:30px 40px 84px;color:var(--ov-t1)}
 .ov.on{display:block;animation:ovfade .18s ease-out}
 .ov.closing{animation:ovout .2s ease-in forwards}
 @keyframes ovfade{from{opacity:0}}
 @keyframes ovout{to{opacity:0}}
 .ov-bg{position:fixed;left:0;right:0;bottom:0;top:calc(40px * var(--ui,1));z-index:-1;overflow:hidden;background:var(--sys-bg,#ecebe7) center top/cover no-repeat;filter:blur(30px) saturate(150%);transform:scale(1.08)}
 .ov-bg::after{content:"";position:absolute;inset:-10%;background:var(--ov-veil)}
-.ov-in{max-width:1240px;margin:0 auto}
+.ov-in{max-width:1240px;margin:0 auto;min-height:100%;display:flex;flex-direction:column}
 .ov-head{display:flex;align-items:baseline;gap:10px;margin:0 6px 20px}
 .ov-head b{font-size:22px;font-weight:700;letter-spacing:-.01em}
 .ov-head span{color:var(--ov-t3);font-size:13px}
@@ -497,7 +497,8 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 .ov-grp.out .gh,.ov-grp.temp .gh{color:var(--ov-t3)}
 .ov-row{display:flex;flex-wrap:wrap;gap:24px 22px;justify-content:center;align-items:flex-end;min-height:40px}
 .ov-empty{padding:18px;color:var(--ov-t3);font-size:12.5px}
-.ov-t{width:232px;display:flex;flex-direction:column;align-items:center;gap:10px;cursor:pointer;animation:ovrise .3s cubic-bezier(.2,.9,.25,1) both;animation-delay:calc(var(--i,0) * 18ms)}
+.ov-t{width:232px;display:flex;flex-direction:column;align-items:center;gap:10px;cursor:pointer}
+.ov-in.enter .ov-t{animation:ovrise .3s cubic-bezier(.2,.9,.25,1) both;animation-delay:calc(var(--i,0) * 18ms)}
 @keyframes ovrise{from{opacity:0;transform:translateY(10px) scale(.97)}}
 .ov-t.dim{opacity:.72}
 .ov-shot{position:relative;width:100%;height:145px;border-radius:10px;overflow:hidden;background:#fff;transform-origin:50% 100%;
@@ -540,7 +541,10 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 @media (prefers-reduced-motion:reduce){.ov.on,.ov.closing,.ov-t{animation:none}}
 
 /* 보관함: 독에 놓지 않은 시스템은 큰 카드 대신 작은 알약 줄 (사용자 피드백: 잘 안 보는 것까지 크게 나와 거슬렸다) */
-.ov-shelf{margin:8px 0 18px;padding:12px 18px 16px;border-radius:18px;background:var(--ov-group);box-shadow:0 0 0 .5px var(--ov-line)}
+/* 보관함은 화면 아래쪽에 (사용자 피드백: 카드 바로 밑에 붙어 시선이 어지러웠다) */
+.ov-shelf{margin:28px auto 0;margin-top:auto;align-self:center;max-width:100%;padding:12px 18px 14px;border-radius:18px;background:var(--ov-group);box-shadow:0 0 0 .5px var(--ov-line)}
+.ov-shelf .gh{justify-content:center}
+.ov-chips{justify-content:center}
 .ov-shelf .gh{display:flex;align-items:baseline;gap:7px;margin:0 2px 10px;font-size:12.5px;font-weight:600;color:var(--ov-t3)}
 .ov-shelf .gh span{font-weight:500;opacity:.8}
 .ov-hid{margin-left:auto;font-size:12px;color:var(--ov-t3);padding:2px 8px;border-radius:6px}
