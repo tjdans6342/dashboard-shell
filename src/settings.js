@@ -63,6 +63,7 @@ function init(fallbackDir) {
   }
   data.roots = Array.isArray(data.roots) ? data.roots : [];
   data.systems = Array.isArray(data.systems) ? data.systems : [];
+  data.groups = Array.isArray(data.groups) ? data.groups : []; // 사이드바 그룹(분류) 순서
   return file;
 }
 
@@ -98,7 +99,7 @@ function systems() {
       stop: s.kind === 'server' ? s.stop || null : null,
       exists: fs.existsSync(cwd),
       // 선택 항목 (비우면 meta()가 자동으로 찾는다)
-      icon: s.icon || null, pinned: !!s.pinned, hidden: !!s.hidden, fresh: s.fresh || null,
+      icon: s.icon || null, pinned: !!s.pinned, hidden: !!s.hidden, fresh: s.fresh || null, group: s.group || null,
     };
   });
 }
@@ -145,7 +146,23 @@ function meta(s) {
 }
 
 // 선택 항목만 고친다. null이면 지운다
-const PATCHABLE = ['name', 'icon', 'pinned', 'hidden', 'fresh'];
+const PATCHABLE = ['name', 'icon', 'pinned', 'hidden', 'fresh', 'group'];
+// 사이드바에서 끌어 옮긴 순서대로 (경로 목록). 목록에 없는 것은 뒤에 그대로
+function reorder(paths) {
+  const at = (s) => { const i = paths.findIndex((p) => samePath(fromTilde(s.path), p)); return i < 0 ? Infinity : i; };
+  data.systems = data.systems.map((s, i) => [s, i]).sort((a, b) => at(a[0]) - at(b[0]) || a[1] - b[1]).map((x) => x[0]);
+  save();
+}
+const groups = () => [...data.groups];
+// 그룹 목록을 통째로. 없어진 그룹에 있던 시스템은 그룹에서 뺀다, 이름이 바뀐 것은 rename으로
+function setGroups(list, rename = {}) {
+  data.groups = [...new Set(list.map((g) => String(g).trim()).filter(Boolean))];
+  for (const s of data.systems) {
+    if (s.group && rename[s.group]) s.group = rename[s.group];
+    if (s.group && !data.groups.includes(s.group)) delete s.group;
+  }
+  save();
+}
 function patch(p, fields) {
   const s = data.systems.find((x) => samePath(fromTilde(x.path), p));
   if (!s) return;
@@ -221,4 +238,4 @@ function remove(p) {
   save();
 }
 
-module.exports = { init, systems, roots, addRoot, removeRoot, candidates, entries, upsert, remove, meta, patch, nameOf, readHead, get file() { return file; } };
+module.exports = { init, systems, roots, addRoot, removeRoot, candidates, entries, upsert, remove, meta, patch, reorder, groups, setGroups, nameOf, readHead, get file() { return file; } };

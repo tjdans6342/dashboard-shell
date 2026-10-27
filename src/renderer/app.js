@@ -8,7 +8,7 @@ let META = {}; // 시스템 id → { favicon, autoName, updated } (main이 파�
 
 /* 상태: 레이아웃·열린 탭은 localStorage에 (5단계에서 OneDrive 설정 파일로 이동 예정) */
 // pos: 터미널 배치 bottom | right | float. float: 플로팅 카드 위치·크기 (main 기준 px)
-const DEFAULT = { open: ['cashflow-system'], active: 'cashflow-system', term: true, pos: 'bottom', float: null, size: 280, termFont: 13, zoom: {}, theme: 'system', mode: 'term', chats: {}, chatSessions: {}, side: true, showHidden: false, layouts: {} };
+const DEFAULT = { open: ['cashflow-system'], active: 'cashflow-system', term: true, pos: 'bottom', float: null, size: 280, termFont: 13, zoom: {}, theme: 'system', mode: 'term', chats: {}, chatSessions: {}, side: true, folded: {}, layouts: {} };
 const st = (() => {
   try {
     const saved = JSON.parse(localStorage.getItem('shell-state') || 'null') || {};
@@ -27,8 +27,8 @@ function loadLayout(id) {
 const save = () => {
   try {
     if (st.active) st.layouts[st.active] = Object.fromEntries(LAYOUT_KEYS.map((k) => [k, st[k]]));
-    const { open, active, termFont, zoom, theme, chats, chatSessions, side, showHidden, layouts } = st;
-    localStorage.setItem('shell-state', JSON.stringify({ open, active, termFont, zoom, theme, chats, chatSessions, side, showHidden, layouts }));
+    const { open, active, termFont, zoom, theme, chats, chatSessions, side, folded, layouts } = st;
+    localStorage.setItem('shell-state', JSON.stringify({ open, active, termFont, zoom, theme, chats, chatSessions, side, folded, layouts }));
   } catch {}
 };
 // 시작하자마자 지금 시스템의 배치를 올린다. 시작 중에 save()가 먼저 불려 기본값으로 덮어쓰지 않게
@@ -58,8 +58,19 @@ function iconHtml(s) {
   return `<span class="ico letter">${esc((s.name || s.dir).trim().charAt(0).toUpperCase())}</span>`;
 }
 const isStale = (id) => META[id]?.updated && Date.now() - META[id].updated > STALE_DAYS * 86400000;
-// 고정 먼저, 그다음 나머지 (숨김 제외). ⌘1~9도 이 순서
-const sideOrder = () => [...SYSTEMS.filter((s) => s.pinned && !s.hidden), ...SYSTEMS.filter((s) => !s.pinned && !s.hidden)].map((s) => s.id);
+let GROUPS = []; // 사이드바 그룹(분류) 순서 (settings.json의 groups)
+// 사이드바 구역: 고정 → 그룹들 → 기타(그룹 없음) → 숨김. 구역 안 순서는 settings.json의 시스템 순서
+function sections() {
+  const vis = SYSTEMS.filter((s) => !s.hidden);
+  const out = [{ key: 'pinned', title: '고정', items: vis.filter((s) => s.pinned) }];
+  for (const g of GROUPS) out.push({ key: 'g:' + g, title: g, group: g, items: vis.filter((s) => !s.pinned && s.group === g) });
+  out.push({ key: 'rest', title: GROUPS.length ? '기타' : '시스템', items: vis.filter((s) => !s.pinned && !GROUPS.includes(s.group)) });
+  out.push({ key: 'hidden', title: '숨김', items: SYSTEMS.filter((s) => s.hidden) });
+  return out;
+}
+const isFolded = (key) => st.folded[key] ?? key === 'hidden';
+// ⌘1~9도 사이드바에 보이는 순서 (숨김 제외)
+const sideOrder = () => sections().filter((x) => x.key !== 'hidden').flatMap((x) => x.items.map((s) => s.id));
 
 function sideItem(s) {
   const m = META[s.id] || {};
@@ -69,17 +80,24 @@ function sideItem(s) {
   else if (isStale(s.id)) ind.push(`<span class="st old" title="${Math.floor((Date.now() - m.updated) / 86400000)}일 전 갱신"></span>`);
   const n = sideOrder().indexOf(s.id);
   const tip = `${s.dir}${n >= 0 && n < 9 ? `  ⌘${n + 1}` : ''}`;
-  return `<div class="si ${s.id === st.active ? 'on' : ''} ${st.open.includes(s.id) ? 'open' : ''} ${s.exists ? '' : 'missing'}" data-id="${s.id}" title="${esc(tip)}">
+  return `<div class="si ${s.id === st.active ? 'on' : ''} ${st.open.includes(s.id) ? 'open' : ''} ${s.exists ? '' : 'missing'}" data-id="${s.id}" title="${esc(tip)}" draggable="true">
     ${iconHtml(s)}<span class="nm">${esc(s.name)}</span><span class="ind">${ind.join('')}</span>
-    <button class="more" data-more="${s.id}" title="더 보기"><svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor"><circle cx="2.5" cy="6" r="1.2"/><circle cx="6" cy="6" r="1.2"/><circle cx="9.5" cy="6" r="1.2"/></svg></button></div>`;
+    <button class="more" data-more="${s.id}" title="더 보기">${DOTS}</button></div>`;
 }
+const DOTS = '<svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor"><circle cx="2.5" cy="6" r="1.2"/><circle cx="6" cy="6" r="1.2"/><circle cx="9.5" cy="6" r="1.2"/></svg>';
+const PLUS = '<svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M6 2v8M2 6h8"/></svg>';
+const NEWGROUP = '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2 4.5A1.5 1.5 0 0 1 3.5 3H6l1.5 1.5h5A1.5 1.5 0 0 1 14 6v5.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5z"/><path d="M8 7v4M6 9h4"/></svg>';
+const CHEV = '<svg class="chev" width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 2l3 3-3 3"/></svg>';
 function renderSide() {
-  const pinned = SYSTEMS.filter((s) => s.pinned && !s.hidden), rest = SYSTEMS.filter((s) => !s.pinned && !s.hidden), hidden = SYSTEMS.filter((s) => s.hidden);
-  const PLUS = '<svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M6 2v8M2 6h8"/></svg>';
-  $('sideList').innerHTML =
-    (pinned.length ? `<div class="sec"><span>고정</span></div>${pinned.map(sideItem).join('')}` : '') +
-    `<div class="sec"><span>시스템</span><button data-act="add" title="시스템 등록 (⌘K)">${PLUS}</button></div>${rest.map(sideItem).join('')}` +
-    (hidden.length ? `<div class="sec fold" data-act="fold"><span>${st.showHidden ? '▾' : '▸'}</span><span>숨김 ${hidden.length}</span></div>${st.showHidden ? hidden.map(sideItem).join('') : ''}` : '');
+  $('sideList').innerHTML = sections().map((sec) => {
+    if (sec.key === 'hidden' && !sec.items.length) return '';
+    const folded = isFolded(sec.key);
+    const acts = sec.group ? `<button data-gmore="${esc(sec.group)}" title="그룹">${DOTS}</button>`
+      : sec.key === 'rest' ? `<button data-act="newgroup" title="새 그룹">${NEWGROUP}</button><button data-act="add" title="시스템 등록 (⌘K)">${PLUS}</button>` : '';
+    const empty = sec.key === 'pinned' ? '여기로 끌어다 놓으면 고정' : sec.group ? '여기로 끌어다 놓기' : '';
+    return `<div class="sec ${folded ? 'folded' : ''}" data-sec="${esc(sec.key)}">${CHEV}<span class="t">${esc(sec.title)}</span>${folded && sec.items.length ? `<span class="cnt">${sec.items.length}</span>` : ''}<span class="acts">${acts}</span></div>` +
+      (folded ? '' : sec.items.length ? sec.items.map(sideItem).join('') : empty ? `<div class="hint" data-sec="${esc(sec.key)}">${empty}</div>` : '');
+  }).join('');
   renderCur();
 }
 // 상단 바: 지금 보고 있는 시스템
@@ -100,12 +118,65 @@ async function patchSystem(s, fields) {
   setSystems(await window.shell.patchSystem(s.cwd, fields));
   renderSide();
 }
+/* 그룹: 만들기·이름 바꾸기·순서·삭제 (삭제하면 안의 시스템은 '기타'로) */
+async function saveGroups(list, rename) {
+  const r = await window.shell.setGroups(list, rename);
+  GROUPS = r.groups;
+  setSystems(r.systems);
+  renderSide();
+}
+// s를 주면 새 그룹을 만들고 그 시스템을 넣는다
+function newGroup(s) {
+  showText('새 그룹 이름 (예: 생활, 일)', '', async (v) => {
+    v = v.trim();
+    if (!v) return;
+    if (!GROUPS.includes(v)) await saveGroups([...GROUPS, v]);
+    if (s) patchSystem(s, { group: v, pinned: null, hidden: null });
+  });
+}
+async function groupMenu(g) {
+  const i = GROUPS.indexOf(g);
+  const id = await window.shell.menu([
+    { id: 'rename', label: '이름 바꾸기…' },
+    { id: 'up', label: '위로', enabled: i > 0 },
+    { id: 'down', label: '아래로', enabled: i < GROUPS.length - 1 },
+    { type: 'separator' },
+    { id: 'del', label: '그룹 삭제 (안의 시스템은 기타로)' },
+  ]);
+  if (id === 'rename') showText(`${g} 의 새 이름`, g, (v) => { v = v.trim(); if (v && v !== g && !GROUPS.includes(v)) saveGroups(GROUPS.map((x) => (x === g ? v : x)), { [g]: v }); });
+  else if (id === 'up' || id === 'down') { const l = [...GROUPS], j = id === 'up' ? i - 1 : i + 1; [l[i], l[j]] = [l[j], l[i]]; saveGroups(l); }
+  else if (id === 'del') saveGroups(GROUPS.filter((x) => x !== g));
+}
+
+/* 끌어 옮기기: 항목 사이에 놓으면 그 자리로, 구역 제목·빈 칸에 놓으면 그 구역 끝으로. 구역에 따라 고정·그룹·숨김이 바뀐다 */
+let dragId = null;
+async function moveSystem(id, secKey, beforeId) {
+  const s = byId[id];
+  const fields = secKey === 'pinned' ? { pinned: true, hidden: null }
+    : secKey === 'hidden' ? { hidden: true, pinned: null }
+    : secKey === 'rest' ? { pinned: null, hidden: null, group: null }
+    : { pinned: null, hidden: null, group: secKey.slice(2) };
+  const order = sections().flatMap((x) => x.items.map((y) => y.id)).filter((x) => x !== id);
+  const at = beforeId && beforeId !== id ? order.indexOf(beforeId) : order.length;
+  order.splice(at < 0 ? order.length : at, 0, id);
+  await window.shell.patchSystem(s.cwd, fields);
+  setSystems(await window.shell.reorderSystems(order.map((x) => byId[x].cwd)));
+  renderSide();
+}
+function clearDrop() { document.querySelectorAll('#sideList .drop-before, #sideList .drop-after, #sideList .drop-into').forEach((e) => e.classList.remove('drop-before', 'drop-after', 'drop-into')); }
+
 // 사이드바 항목의 ⋯ · 오른쪽 클릭
 async function systemMenu(s) {
   const open = st.open.includes(s.id);
   const id = await window.shell.menu([
     { id: 'pin', label: s.pinned ? '고정 해제' : '고정' },
     { id: 'hide', label: s.hidden ? '다시 보이기' : '숨기기' },
+    { label: '그룹으로 이동', submenu: [
+      ...GROUPS.map((g) => ({ id: 'grp:' + g, label: g, checked: s.group === g && !s.pinned })),
+      ...(GROUPS.length ? [{ type: 'separator' }] : []),
+      { id: 'grp-new', label: '새 그룹…' },
+      ...(s.group ? [{ id: 'grp-none', label: '그룹에서 빼기' }] : []),
+    ] },
     { type: 'separator' },
     { id: 'rename', label: '이름 바꾸기…' },
     { id: 'icon', label: '아이콘 바꾸기…' },
@@ -115,7 +186,10 @@ async function systemMenu(s) {
     ...(open ? [{ id: 'close', label: '닫기 (메모리에서 내리기)' }] : []),
     { id: 'unregister', label: '등록 해제…' },
   ]);
-  if (id === 'pin') patchSystem(s, { pinned: !s.pinned });
+  if (id?.startsWith('grp:')) patchSystem(s, { group: id.slice(4), pinned: null, hidden: null });
+  else if (id === 'grp-none') patchSystem(s, { group: null });
+  else if (id === 'grp-new') newGroup(s);
+  else if (id === 'pin') patchSystem(s, { pinned: !s.pinned });
   else if (id === 'hide') patchSystem(s, { hidden: !s.hidden });
   else if (id === 'rename') renameSystem(s);
   else if (id === 'icon') showText('아이콘: 이모지나 글자 1~2개 (비우면 대시보드 아이콘)', s.icon || '', (v) => patchSystem(s, { icon: v.slice(0, 4) || null }));
@@ -1352,19 +1426,61 @@ async function removeRoot() {
 $('sideList').addEventListener('click', (e) => {
   const more = e.target.closest('[data-more]');
   if (more) return byId[more.dataset.more] && systemMenu(byId[more.dataset.more]);
+  const gm = e.target.closest('[data-gmore]');
+  if (gm) return groupMenu(gm.dataset.gmore);
   const act = e.target.closest('[data-act]')?.dataset.act;
   if (act === 'add') return openPalette();
-  if (act === 'fold') { st.showHidden = !st.showHidden; save(); return renderSide(); }
+  if (act === 'newgroup') return newGroup();
+  const sec = e.target.closest('.sec');
+  if (sec) { const k = sec.dataset.sec; st.folded[k] = !isFolded(k); save(); return renderSide(); }
   const it = e.target.closest('.si');
   if (it) activate(it.dataset.id);
 });
+$('sideList').addEventListener('dragstart', (e) => {
+  const it = e.target.closest('.si');
+  if (!it) return;
+  dragId = it.dataset.id;
+  e.dataTransfer.effectAllowed = 'move';
+  e.dataTransfer.setData('text/plain', dragId);
+  requestAnimationFrame(() => it.classList.add('dragging'));
+});
+$('sideList').addEventListener('dragover', (e) => {
+  if (!dragId) return;
+  e.preventDefault();
+  clearDrop();
+  const it = e.target.closest('.si'), zone = e.target.closest('.sec, .hint');
+  if (it && it.dataset.id !== dragId) {
+    const r = it.getBoundingClientRect();
+    it.classList.add(e.clientY < r.top + r.height / 2 ? 'drop-before' : 'drop-after');
+  } else if (zone) zone.classList.add('drop-into');
+});
+$('sideList').addEventListener('dragleave', (e) => { if (!$('sideList').contains(e.relatedTarget)) clearDrop(); });
+$('sideList').addEventListener('drop', (e) => {
+  e.preventDefault();
+  const id = dragId;
+  const it = e.target.closest('.si'), zone = e.target.closest('.sec, .hint');
+  clearDrop();
+  if (!id) return;
+  if (it && it.dataset.id !== id) {
+    // 그 항목이 속한 구역으로. 아래쪽 절반이면 다음 항목 앞에
+    const secKey = sections().find((x) => x.items.some((y) => y.id === it.dataset.id)).key;
+    const r = it.getBoundingClientRect();
+    let before = it.dataset.id;
+    if (e.clientY >= r.top + r.height / 2) {
+      const items = sections().find((x) => x.key === secKey).items.map((y) => y.id).filter((x) => x !== id);
+      before = items[items.indexOf(it.dataset.id) + 1] || null;
+    }
+    moveSystem(id, secKey, before);
+  } else if (zone) moveSystem(id, zone.dataset.sec, null);
+});
+$('sideList').addEventListener('dragend', () => { dragId = null; clearDrop(); document.querySelectorAll('#sideList .dragging').forEach((x) => x.classList.remove('dragging')); });
 $('sideList').addEventListener('contextmenu', (e) => {
   const it = e.target.closest('.si');
   if (!it || !byId[it.dataset.id]) return;
   e.preventDefault();
   systemMenu(byId[it.dataset.id]);
 });
-$('sideSearch').onclick = openPalette;
+$('openPalette2').onclick = openPalette;
 // 채팅: 입력창이 아니어도(말풍선을 눌렀을 때 등) esc로 닫는다
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape' || e.isComposing || !st.term || st.mode !== 'chat' || $('scrim').classList.contains('on')) return;
@@ -1522,6 +1638,9 @@ new ResizeObserver(() => {
   st.term = false; // 앱을 켤 때 터미널은 닫힌 채로
   $('termBody').style.setProperty('--chat-font', st.termFont + 'px');
   setSystems(await window.shell.systems());
+  GROUPS = await window.shell.groups();
+  if (st.showHidden) st.folded.hidden = false; // 예전 '숨김 펼침' 저장값
+  delete st.showHidden;
   st.open = st.open.filter((id) => byId[id]);
   if (!st.open.length) st.open = DEFAULT.open.filter((id) => byId[id]);
   if (!byId[st.active]) st.active = st.open[0] || null;
