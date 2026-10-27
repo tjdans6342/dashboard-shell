@@ -168,11 +168,12 @@ const PATCHABLE = ['name', 'icon', 'fresh', 'hidden']; // hidden: 전체 보기�
 const known = (p) => data.systems.some((s) => samePath(fromTilde(s.path), fromTilde(p)));
 function sidebar() {
   const sys = (e) => (known(e.path) ? [{ path: fromTilde(e.path) }] : []);
-  return data.sidebar.flatMap((e) => (e.folder != null ? [{ folder: e.folder, open: e.open !== false, items: (e.items || []).flatMap(sys) }] : sys(e)));
+  return data.sidebar.flatMap((e) => (e.folder != null ? [{ folder: e.folder, open: e.open !== false, ...(e.color ? { color: e.color } : {}), items: (e.items || []).flatMap(sys) }] : sys(e)));
 }
 function setSidebar(tree) {
   const sys = (e) => ({ path: toTilde(e.path) });
-  data.sidebar = tree.map((e) => (e.folder != null ? { folder: String(e.folder), open: e.open !== false, items: (e.items || []).map(sys) } : sys(e)));
+  // color: 전체 보기의 그룹 색 이름 (green·violet·…, 없으면 순서대로 자동)
+  data.sidebar = tree.map((e) => (e.folder != null ? { folder: String(e.folder), open: e.open !== false, ...(/^[a-z]{3,10}$/.test(e.color || '') ? { color: e.color } : {}), items: (e.items || []).map(sys) } : sys(e)));
   save();
 }
 function patch(p, fields) {

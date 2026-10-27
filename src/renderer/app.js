@@ -163,7 +163,9 @@ async function captureThumb(id = st.active) {
   try { const u = await window.shell.thumbSave(id, v.getWebContentsId()); if (u) THUMBS[id] = u; } catch {}
 }
 setInterval(() => { if (!ovOpen()) captureThumb(); }, 45000);
-const OV_TINTS = ['48,164,108', '94,92,230', '214,140,40', '10,132,255', '200,80,140', '90,150,170'];
+// 그룹 색: 고르지 않으면 순서대로 자동
+const OV_COLORS = [['green', '초록', '48,164,108'], ['violet', '보라', '94,92,230'], ['amber', '주황', '214,140,40'], ['blue', '파랑', '10,132,255'], ['pink', '분홍', '200,80,140'], ['teal', '청록', '60,150,170'], ['gray', '회색', '120,120,128']];
+const tintOf = (color, k) => (OV_COLORS.find(([n]) => n === color) || OV_COLORS[k % 6])[2];
 let ovSel = null, ovShowHidden = false;
 function ovTile(id, i, extra = '') {
   const s = byId[id], stt = statusOf(id), th = THUMBS[id];
@@ -206,7 +208,7 @@ function renderOverview() {
     if (e.folder == null) { const id = idOf(e.path); if (id) loose.push(id); return; }
     flush();
     const ids = e.items.map((x) => idOf(x.path)).filter(Boolean);
-    html += group(`${esc(e.folder)}<span>${ids.length}</span>`, ids, 'folder', ` data-fi="${ti}"`, OV_TINTS[fi++ % OV_TINTS.length]);
+    html += group(`<i class="gdot"></i>${esc(e.folder)}<span>${ids.length}</span>`, ids, 'folder', ` data-fi="${ti}"`, tintOf(e.color, fi++));
   });
   flush(true); // 그룹 밖 줄이 하나도 없으면 빈 줄을 하나 둔다 (끌어다 놓을 곳)
   html += group(`열어 둔 것<span>독에 놓지 않음 · 위로 끌면 독에</span>`, tempIds(), 'temp');
@@ -360,6 +362,16 @@ function ovUpdateSlot(x, y) {
   if (!ovDrag?.active) return;
   const inside = (r) => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
   const { el } = ovDrag, chip = el.classList.contains('ov-chip');
+  // 그룹 통째로: 다른 구역(그룹·그룹 밖 줄)의 위쪽 절반이면 그 앞, 아래쪽 절반이면 그 뒤
+  if (el.classList.contains('ov-grp')) {
+    for (const sec of $('ovIn').querySelectorAll('.ov-grp.loose, .ov-grp.folder')) {
+      if (sec === el) continue;
+      const r = layoutRect(sec);
+      if (y < r.top || y > r.bottom) continue;
+      return ovPlaceAt(sec.parentNode, y > r.top + r.height / 2 ? sec.nextSibling : sec);
+    }
+    return;
+  }
   const sel = chip ? '.ov-chip' : '.ov-t', rowSel = chip ? '.ov-chips' : '.ov-grp:not(.temp) .ov-row';
   ovClearMarks();
   ovDrag.into = null;
@@ -438,14 +450,14 @@ function ovEndDrag(apply) {
     el.classList.remove('ov-slot');
     $('ov').classList.remove('dragging');
     ovClearMarks();
-    if (apply) { ovSel = el.dataset.id; ovCommit(); }
+    if (apply) { ovSel = el.dataset.id || ovSel; ovCommit(); }
     ovDrag = null;
     if (dockDirty) { dockDirty = false; renderSide(); }
   }, 260);
 }
 $('ov').addEventListener('pointerdown', (e) => {
   if (e.button !== 0) return;
-  const el = e.target.closest('.ov-t, .ov-chip');
+  const el = e.target.closest('.ov-grp.folder > .gh') ? e.target.closest('.ov-grp') : e.target.closest('.ov-t, .ov-chip'); // 그룹 제목을 잡으면 그룹 통째로
   if (!el || el.classList.contains('unfolding')) return;
   ovDrag = { el, sx: e.clientX, sy: e.clientY, pid: e.pointerId, active: false };
 });
@@ -518,12 +530,18 @@ async function folderMenu(fi) {
     { type: 'header', label: f.folder },
     { id: 'add', label: '시스템 넣기…', icon: 'plus' },
     { id: 'rename', label: '이름 바꾸기…', icon: 'pencil' },
+    { label: '색', icon: 'smile', submenu: [
+      { id: 'c:', label: '자동', checked: !f.color },
+      { type: 'separator' },
+      ...OV_COLORS.map(([n, label, rgb]) => ({ id: 'c:' + n, label, checked: f.color === n, ico: `<span class="cdot" style="background:rgb(${rgb})"></span>` })),
+    ] },
     { type: 'separator' },
     { id: 'del', label: '그룹 풀기', sub: '안의 시스템은 그 자리에 남아요', icon: 'folderOut' },
   ]);
   if (id === 'add') addMenu(fi);
   else if (id === 'rename') showText(`${f.folder} 의 새 이름`, f.folder, (v) => { if (v.trim()) { f.folder = v.trim(); saveTree(); } });
   else if (id === 'del') { TREE.splice(fi, 1, ...f.items); saveTree(); }
+  else if (id?.startsWith('c:')) { if (id.length > 2) f.color = id.slice(2); else delete f.color; saveTree(); }
 }
 function removeFromTree(id) {
   const p = byId[id].cwd;
@@ -1137,6 +1155,25 @@ function openSession(id, sid) {
   c.input.focus();
 }
 const chatReset = (id) => openSession(id, null);
+// 대화 목록의 ×: 목록에서만 빼기, 또는 기록 파일까지 휴지통으로 (사용자 요청 '완전히 지우기')
+async function deleteSession(id, sid, title) {
+  const pick = await popMenu([
+    { type: 'header', label: title || '대화' },
+    { id: 'list', label: '목록에서 빼기', desc: '기록 파일은 남아요 · 터미널에서 ID로 열 수 있어요', icon: 'x' },
+    { id: 'trash', label: '완전히 지우기', desc: '기록 파일을 휴지통으로 (되살리려면 휴지통에서)', icon: 'trash', danger: true },
+  ]);
+  if (!pick) return;
+  if (pick === 'trash') {
+    const tc = await window.shell.ptyClaude(id).catch(() => null);
+    if (tc?.sessionId === sid) return toast('터미널에서 열려 있는 대화예요 · 터미널의 Claude를 끈 뒤 지워 주세요');
+    if (chats[id]?.sessionId === sid) window.shell.chatStop(id);
+    if (!(await window.shell.chatTrash(sid))) toast('기록 파일을 찾지 못했어요 · 목록에서만 뺐어요');
+    else toast('대화 기록을 휴지통으로 옮겼어요');
+  }
+  st.chatSessions[id] = sessionsOf(id).filter((x) => x.id !== sid);
+  save();
+  if (chats[id]?.sessionId === sid) chatReset(id); else openChatMenu();
+}
 
 /* 대화 옮기기: 한 대화는 터미널과 채팅 중 한쪽에서만 열리게 (사용자 결정. 양쪽에서 이어 쓰면 대화가 갈라진다)
    터미널의 claude는 ~/.claude/sessions/<pid>.json으로 세션 ID·작업 중 여부를 안다. 쉬는 중이면 자동으로 끈다(⌃C 두 번) */
@@ -1195,7 +1232,7 @@ async function openChatMenu() {
   menu.innerHTML = `<div class="cmi new" data-act="new">＋ 새 대화</div>` + (list.length
     ? list.map((x) => `<div class="cmi ${x.id === c.sessionId ? 'on' : ''}" data-sid="${x.id}">
         <span class="t">${esc(x.title || '(제목 없음)')}</span>${expiry(info.get(x.id))}<span class="d">${relTime(info.get(x.id)?.mtime || x.at)}</span>
-        <button data-act="copy" title="세션 ID 복사 (터미널에서 claude --resume <ID>)">ID</button><button data-act="del" title="목록에서 빼기 (대화 기록 파일은 남는다)">×</button></div>`).join('')
+        <button data-act="copy" title="세션 ID 복사 (터미널에서 claude --resume <ID>)">ID</button><button data-act="del" title="목록에서 빼기 · 완전히 지우기">×</button></div>`).join('')
     : `<div class="cmi empty">아직 채팅으로 나눈 대화가 없어요</div>`);
   menu.classList.add('on');
 }
@@ -2411,12 +2448,7 @@ $('chatMenu').addEventListener('click', (e) => {
   const sid = row.dataset.sid;
   if (!sid) return;
   if (act === 'copy') { navigator.clipboard.writeText(sid); toast('세션 ID 복사됨 · 터미널에서 <b>claude --resume ID</b>'); return; }
-  if (act === 'del') {
-    st.chatSessions[st.active] = sessionsOf(st.active).filter((x) => x.id !== sid);
-    save();
-    if (chats[st.active]?.sessionId === sid) chatReset(st.active); else openChatMenu();
-    return;
-  }
+  if (act === 'del') return deleteSession(st.active, sid, row.querySelector('.t')?.textContent || '');
   if (sid !== chats[st.active]?.sessionId) openSession(st.active, sid); else closeChatMenu();
 });
 document.addEventListener('mousedown', (e) => { if (!e.target.closest('#chatMenu, #chatList')) closeChatMenu(); });

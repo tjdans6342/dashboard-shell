@@ -573,3 +573,13 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 .ov-grp.drop-into,.ov-shelf.drop-into{box-shadow:0 0 0 2px #0a84ff;background:rgba(10,132,255,.08)}
 .ov-shelf.drop-into{box-shadow:0 0 0 2px #e5484d;background:rgba(229,72,77,.07)}
 .ov-in:focus{outline:none}
+/* 입력창이 길어져도 스크롤바를 그리지 않는다: 굵은 기본 막대가 글자를 가리고, 막대 폭만큼 줄바꿈 위치가 달라져
+   글자색을 그리는 뒤 층(.chl)과 어긋났다 (사용자 피드백). 스크롤은 휠·커서 이동으로 */
+.cform .cinput textarea{scrollbar-width:none}
+.cform .cinput textarea::-webkit-scrollbar{width:0;height:0}
+
+/* 그룹 제목: 잡고 끌면 그룹 통째로, 앞의 점 = 그룹 색 */
+.ov-grp.folder > .gh{cursor:grab;align-self:flex-start}
+.ov-grp .gh .gdot{width:8px;height:8px;border-radius:50%;background:rgb(var(--tint));align-self:center}
+.ov-float.ov-grp{width:auto}
+.cdot{width:12px;height:12px;border-radius:50%;display:block}

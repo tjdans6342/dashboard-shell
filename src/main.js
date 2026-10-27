@@ -486,6 +486,15 @@ ipcMain.on('chat:reply', (_e, id, requestId, allow, input, message) => {
   const response = allow ? { behavior: 'allow', updatedInput: input } : { behavior: 'deny', message: message || '사용자가 거부했습니다' };
   chats.get(id)?.stdin.write(JSON.stringify({ type: 'control_response', response: { subtype: 'success', request_id: requestId, response } }) + '\n');
 });
+// 대화 완전히 지우기: 기록 파일(과 같은 이름의 하위 폴더)을 휴지통으로. 되살릴 수 있게 바로 지우지 않는다
+ipcMain.handle('chat:trash', async (_e, sid) => {
+  const f = sessionFile(sid);
+  if (!f) return false;
+  await shell.trashItem(f);
+  const dir = f.replace(/\.jsonl$/, '');
+  if (fs.existsSync(dir)) await shell.trashItem(dir).catch(() => {});
+  return true;
+});
 // 같은 대화를 터미널 등 다른 곳에서 이어갔는지: 기록 파일이 이 앱이 마지막으로 본 뒤에 바뀌었으면
 // 띄워 둔 claude(예전 기억 그대로)를 내리고 true. 다음 메시지는 --resume으로 최신 기록부터 잇는다
 const chatSeen = new Map(); // 탭 id → 기록 파일 수정 시각
