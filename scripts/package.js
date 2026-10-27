@@ -7,11 +7,12 @@ const fs = require('fs');
 const path = require('path');
 
 const ROOT = path.join(__dirname, '..');
-const APP_NAME = 'Dashboard Shell';
+const APP_NAME = 'Garden';
 const TARGET = `/Applications/${APP_NAME}.app`;
+const LEGACY = '/Applications/Dashboard Shell.app'; // 이름을 바꾸기 전 설치본
 
-function running() {
-  try { execFileSync('pgrep', ['-f', `${TARGET}/Contents/MacOS/`]); return true; } catch { return false; }
+function running(app = TARGET) {
+  try { execFileSync('pgrep', ['-f', `${app}/Contents/MacOS/`]); return true; } catch { return false; }
 }
 
 (async () => {
@@ -25,7 +26,8 @@ function running() {
     overwrite: true,
     prune: true,
     asar: false, // node-pty 네이티브 모듈·spawn-helper를 그대로 쓰기 위해 asar로 묶지 않는다
-    ignore: [/^\/out($|\/)/, /^\/design($|\/)/, /^\/scripts($|\/)/, /^\/\.git/, /^\/(README|CLAUDE)\.md$/],
+    icon: path.join(ROOT, 'build', 'icon', 'icon.icns'), // 원본·만드는 법은 build/icon/README.md
+    ignore: [/^\/out($|\/)/, /^\/design($|\/)/, /^\/scripts($|\/)/, /^\/build($|\/)/, /^\/\.git/, /^\/(README|CLAUDE)\.md$/],
   });
   const app = path.join(outDir, `${APP_NAME}.app`);
   // Apple Silicon은 서명 없는 바이너리를 실행하지 않으므로 ad-hoc 서명
@@ -33,11 +35,12 @@ function running() {
   console.log('빌드:', app);
 
   if (!process.argv.includes('--install')) return;
-  if (running()) {
+  if (running() || running(LEGACY)) {
     console.error(`${APP_NAME}이 실행 중이라 설치하지 않았습니다. 앱을 끄고 다시 실행하세요.`);
     process.exit(1);
   }
   fs.rmSync(TARGET, { recursive: true, force: true });
+  if (fs.existsSync(LEGACY)) { fs.rmSync(LEGACY, { recursive: true, force: true }); console.log('예전 설치본 정리:', LEGACY); }
   execFileSync('ditto', [app, TARGET]);
   console.log('설치:', TARGET);
 })().catch((err) => { console.error(err); process.exit(1); });

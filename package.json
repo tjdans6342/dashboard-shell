@@ -1,5 +1,6 @@
 {
   "name": "dashboard-shell",
+  "productName": "Garden",
   "version": "0.1.0",
   "private": true,
   "description": "터미널 달린 대시보드 전용 브라우저",
