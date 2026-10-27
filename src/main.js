@@ -192,7 +192,7 @@ ipcMain.handle('sidebar:get', () => settings.sidebar());
 ipcMain.handle('sidebar:set', (_e, tree) => { settings.setSidebar(tree); return settings.sidebar(); });
 // 이름이 없을 때: 고른 HTML에서 대시보드 자체 이름을 읽어 온다
 ipcMain.handle('systems:suggestName', (_e, dir, entry) => settings.nameOf(path.basename(dir), entry ? settings.readHead(path.join(dir, entry)) : ''));
-// 작은 메뉴(사이드바 항목 등): [{id, label} | {type:'separator'}] → 고른 id
+// 작은 메뉴(독 항목 등): [{id, label} | {type:'separator'}] → 고른 id
 ipcMain.handle('ui:menu', (_e, items) => new Promise((resolve) => {
   let picked = null;
   const build = (list) => list.map((x) => (x.type === 'separator' ? x
@@ -660,7 +660,7 @@ ipcMain.on('watch:stop', (_e, id) => stopWatch(id));
 /* ---------- 메뉴 (단축키는 accelerator로: 대시보드에 포커스가 있어도 동작) ---------- */
 
 // 바꿀 수 있는 단축키 (설정에서 고른다. 렌더러가 켜질 때·바뀔 때 keys:set으로 보낸다)
-const KEY_DEFAULT = { palette: 'Cmd+K', toggleSide: 'Cmd+S', toggleTerm: 'Cmd+E', reload: 'Cmd+R', closeTab: 'Cmd+W' };
+const KEY_DEFAULT = { palette: 'Cmd+K', overview: 'Cmd+G', toggleTerm: 'Cmd+E', reload: 'Cmd+R', closeTab: 'Cmd+W' };
 let userKeys = {};
 // 키를 고르는 동안: 메뉴 단축키를 잠시 빼고, 누른 키를 렌더러로 넘긴다 (페이지·메뉴에는 가지 않게)
 let recordingKeys = false;
@@ -680,7 +680,7 @@ function buildMenu() {
   const act = (action, arg) => () => { const p = focusedPreview(); if (p) previewAction(p, action, arg); else send('menu', action, arg); };
   const key = (a) => (recordingKeys ? undefined : (typeof userKeys[a] === 'string' && userKeys[a]) || KEY_DEFAULT[a]);
   const tabItems = Array.from({ length: 9 }, (_, i) => ({
-    label: `시스템 ${i + 1}`, accelerator: recordingKeys ? undefined : `CmdOrCtrl+${i + 1}`, click: act('tab', i), // 사이드바 순서(고정 먼저)
+    label: `시스템 ${i + 1}`, accelerator: recordingKeys ? undefined : `CmdOrCtrl+${i + 1}`, click: act('tab', i), // 독 순서
   }));
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     { role: 'appMenu' },
@@ -691,7 +691,7 @@ function buildMenu() {
         { label: '설정…', accelerator: 'CmdOrCtrl+,', click: act('settings') },
         { type: 'separator' },
         { label: '시스템 찾기…', accelerator: key('palette'), click: act('palette') },
-        { label: '사이드바', accelerator: key('toggleSide'), click: act('toggleSide') },
+        { label: '전체 보기', accelerator: key('overview'), click: act('overview') },
         { label: '터미널 켜고 끄기', accelerator: key('toggleTerm'), click: act('toggleTerm') },
         { type: 'separator' },
         { label: '새로고침', accelerator: key('reload'), click: act('reload') },
@@ -770,6 +770,26 @@ async function savePdfOf(g) {
   send('pdf:saved', r.filePath);
   return r.filePath;
 }
+// 전체 보기 썸네일: 보고 있는 대시보드를 찍어 userData/thumbs에 JPEG로 (다시 켜도 보이게)
+const thumbDir = () => path.join(app.getPath('userData'), 'thumbs');
+const thumbFile = (id) => path.join(thumbDir(), `${String(id).replace(/[^\w.-]/g, '_')}.jpg`);
+ipcMain.handle('thumb:save', async (_e, id, guestId) => {
+  const g = webContents.fromId(guestId);
+  if (!g || g.isDestroyed()) return null;
+  const img = await g.capturePage();
+  if (img.isEmpty()) return null;
+  const jpg = img.resize({ width: 560, quality: 'good' }).toJPEG(78);
+  fs.mkdirSync(thumbDir(), { recursive: true });
+  fs.writeFileSync(thumbFile(id), jpg);
+  return `data:image/jpeg;base64,${jpg.toString('base64')}`;
+});
+ipcMain.handle('thumb:all', () => {
+  const out = {};
+  for (const s of settings.systems()) {
+    try { out[s.id] = `data:image/jpeg;base64,${fs.readFileSync(thumbFile(s.id)).toString('base64')}`; } catch {}
+  }
+  return out;
+});
 ipcMain.handle('print:has', async () => { try { return (await win.webContents.getPrintersAsync()).length > 0; } catch { return false; } });
 
 // 대시보드의 다운로드: ~/Downloads에 바로 저장한다(같은 이름이면 " (1)"). 끝나면 렌더러가 토스트로 알린다

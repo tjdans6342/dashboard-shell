@@ -58,6 +58,8 @@ contextBridge.exposeInMainWorld('shell', {
   onPdfSaved: on('pdf:saved'),
   onDownload: on('download'),
   savePdf: (guestId) => ipcRenderer.invoke('view:savePdf', guestId),
+  thumbSave: (id, guestId) => ipcRenderer.invoke('thumb:save', id, guestId),
+  thumbAll: () => ipcRenderer.invoke('thumb:all'),
   hasPrinter: () => ipcRenderer.invoke('print:has'),
   setKeys: (keys) => ipcRenderer.send('keys:set', keys),
   recordKeys: (on) => ipcRenderer.send('keys:record', on),
