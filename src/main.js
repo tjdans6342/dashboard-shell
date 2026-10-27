@@ -1,4 +1,5 @@
 const { app, BrowserWindow, Menu, dialog, ipcMain, nativeTheme, screen, shell } = require('electron');
+const { spawn } = require('child_process');
 const fs = require('fs');
 const net = require('net');
 const os = require('os');
@@ -8,6 +9,7 @@ const settings = require('./settings');
 
 const systemOf = (id) => settings.systems().find((s) => s.id === id);
 const ptys = new Map();     // 탭 id → pty
+const chats = new Map();    // 탭 id → claude headless 프로세스 (채팅 모드)
 const watchers = new Map(); // 탭 id → { watcher, timer, mtime }
 let win = null;
 
@@ -109,12 +111,14 @@ ipcMain.handle('settings:reveal', () => shell.showItemInFolder(settings.file));
 
 /* ---------- 터미널 (zsh -l) ---------- */
 
-ipcMain.handle('pty:spawn', (_e, id, cols, rows) => {
-  if (ptys.has(id)) return true;
-  const s = systemOf(id);
-  const cwd = s && fs.existsSync(s.cwd) ? s.cwd : os.homedir();
+const cwdOf = (id) => { const s = systemOf(id); return s && fs.existsSync(s.cwd) ? s.cwd : os.homedir(); };
+
+function shellEnv() {
   const env = { ...process.env, LANG: 'ko_KR.UTF-8', TERM: 'xterm-256color', COLORTERM: 'truecolor' };
   for (const k of Object.keys(env)) if (k.startsWith('ELECTRON_')) delete env[k];
+  // Claude Code 안에서 npm start로 띄우면 그 세션의 값(CLAUDE_CODE_CHILD_SESSION 등)이 물려와
+  // 앱 안의 claude가 하위 세션으로 돌고 대화 기록을 남기지 않는다
+  for (const k of Object.keys(env)) if (/^(CLAUDECODE|CLAUDE_CODE_.*|CLAUDE_PID|CLAUDE_EFFORT)$/.test(k)) delete env[k];
   // npm start로 띄우면 npm이 넣은 값이 셸로 새어 나간다. 특히 EDITOR=vi 때문에 zsh가 vi 키 모드가 된다
   // (사용자가 직접 정한 EDITOR는 zsh -l이 rc 파일을 다시 읽으며 되살린다)
   if (env.npm_lifecycle_event || env.npm_config_cache) {
@@ -123,7 +127,12 @@ ipcMain.handle('pty:spawn', (_e, id, cols, rows) => {
     delete env.INIT_CWD;
     env.PATH = (env.PATH || '').split(':').filter((p) => !p.includes('node_modules/.bin') && !p.includes('node-gyp-bin')).join(':');
   }
+  return env;
+}
 
+ipcMain.handle('pty:spawn', (_e, id, cols, rows) => {
+  if (ptys.has(id)) return true;
+  const cwd = cwdOf(id), env = shellEnv();
   // Dock 실행 시 .zshrc PATH를 못 받으므로 login shell로 실행
   const p = pty.spawn('/bin/zsh', ['-l'], { name: 'xterm-256color', cols: cols || 80, rows: rows || 24, cwd, env });
   p.onData((data) => send('pty:data', id, data));
@@ -143,6 +152,182 @@ ipcMain.on('pty:kill', (_e, id) => {
   const p = ptys.get(id);
   if (!p) return;
   ptys.delete(id);
+  p.kill();
+});
+
+/* ---------- 채팅 모드 (실험): claude headless를 stream-json으로 주고받는다 ---------- */
+
+// 탭마다 프로세스 하나를 띄워 두고 메시지를 한 줄씩 보낸다. 끊긴 뒤에는 session id로 이어간다
+// 파일 수정은 자동 허용(acceptEdits). 그 밖에 허용 목록에 없는 도구는 --permission-prompt-tool stdio로
+// control_request(can_use_tool)가 오고, 화면의 허용·거부 카드가 control_response로 답한다
+function chatProc(id, sessionId) {
+  if (chats.has(id)) return chats.get(id);
+  const args = 'claude -p --input-format stream-json --output-format stream-json --verbose --include-partial-messages --permission-mode acceptEdits --permission-prompt-tool stdio';
+  const resume = /^[0-9a-f-]{36}$/.test(sessionId || '') ? ` --resume ${sessionId}` : '';
+  const p = spawn('/bin/zsh', ['-l', '-c', 'exec ' + args + resume], { cwd: cwdOf(id), env: shellEnv() });
+  let buf = '', err = '';
+  p.stdout.on('data', (d) => {
+    buf += d;
+    let i;
+    while ((i = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, i);
+      buf = buf.slice(i + 1);
+      let o;
+      try { o = JSON.parse(line); } catch { continue; }
+      if (o.type === 'stream_event') {
+        // 글자 단위 조각만 넘긴다 (나머지는 완성된 assistant 메시지로 다시 온다)
+        const d = o.event?.delta;
+        if (o.event?.type === 'content_block_delta' && d?.type === 'text_delta') send('chat:event', id, { type: 'delta', text: d.text });
+        continue;
+      }
+      send('chat:event', id, o);
+    }
+  });
+  p.stderr.on('data', (d) => { err = (err + d).slice(-2000); });
+  p.stdin.on('error', () => {}); // 이미 끝난 프로세스에 쓰면 EPIPE
+  p.on('exit', (code) => {
+    if (chats.get(id) === p) chats.delete(id);
+    send('chat:exit', id, code, err.trim());
+  });
+  p.on('error', (e) => send('chat:exit', id, -1, e.message));
+  chats.set(id, p);
+  return p;
+}
+// content: 글자만이면 문자열, 이미지가 있으면 [{type:'image',…}, {type:'text',…}]
+ipcMain.on('chat:send', (_e, id, content, sessionId) => {
+  chatProc(id, sessionId).stdin.write(JSON.stringify({ type: 'user', message: { role: 'user', content } }) + '\n');
+});
+
+// 저장된 대화 다시 보기: claude가 남긴 ~/.claude/projects/<폴더>/<세션id>.jsonl을 말풍선용으로 줄인다
+const stripTags = (s) => s.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, '').trim();
+function sessionFile(sessionId) {
+  if (!/^[0-9a-f-]{36}$/.test(sessionId || '')) return null;
+  const base = path.join(os.homedir(), '.claude', 'projects');
+  try {
+    for (const d of fs.readdirSync(base)) {
+      const f = path.join(base, d, sessionId + '.jsonl');
+      if (fs.existsSync(f)) return f;
+    }
+  } catch {}
+  return null;
+}
+// Claude Code는 마지막 대화 후 cleanupPeriodDays(기본 30일)가 지난 기록을 지운다.
+// 목록에는 기록이 남은 대화만, 남은 날짜와 함께 돌려준다
+function cleanupDays() {
+  try {
+    const n = JSON.parse(fs.readFileSync(path.join(os.homedir(), '.claude', 'settings.json'), 'utf8')).cleanupPeriodDays;
+    if (Number.isFinite(n) && n > 0) return n;
+  } catch {}
+  return 30;
+}
+ipcMain.handle('chat:exists', (_e, ids) => {
+  const days = cleanupDays();
+  return (ids || []).flatMap((id) => {
+    const f = sessionFile(id);
+    if (!f) return [];
+    const mtime = fs.statSync(f).mtimeMs;
+    return [{ id, mtime, left: Math.max(0, Math.ceil((mtime + days * 86400000 - Date.now()) / 86400000)) }];
+  });
+});
+ipcMain.handle('chat:history', (_e, sessionId) => {
+  const file = sessionFile(sessionId);
+  if (!file) return null;
+  const out = [];
+  for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
+    let o;
+    try { o = JSON.parse(line); } catch { continue; }
+    if (o.isMeta || o.isSidechain || o.isCompactSummary || o.isVisibleInTranscriptOnly) continue;
+    // /usage 같은 기본 명령의 결과, /compact의 경계
+    if (o.type === 'system') {
+      if (o.subtype === 'compact_boundary') out.push({ role: 'note', text: '대화를 요약했습니다' });
+      const m = o.subtype === 'local_command' && String(o.content || '').match(/<local-command-stdout>([\s\S]*?)<\/local-command-stdout>/);
+      if (m && m[1].trim()) out.push({ role: 'out', text: m[1].trim() });
+      continue;
+    }
+    if (o.type !== 'user' && o.type !== 'assistant') continue;
+    const content = o.message?.content;
+    if (typeof content === 'string') {
+      const stdout = content.match(/^<local-command-stdout>([\s\S]*?)<\/local-command-stdout>$/);
+      if (stdout) { if (stdout[1].trim() && stdout[1].trim() !== 'Compacted') out.push({ role: 'out', text: stdout[1].trim() }); continue; }
+      const cmd = content.match(/<command-name>(\/[^<]+)<\/command-name>/);
+      const args = content.match(/<command-args>([^<]*)<\/command-args>/);
+      const text = cmd ? `${cmd[1]} ${args ? args[1] : ''}`.trim() : stripTags(content);
+      if (!text || text.startsWith('<')) continue;
+      // 기록에는 /compact 명령이 요약 경계 뒤에 적히므로 앞으로 옮긴다
+      if (text === '/compact' && out.at(-1)?.role === 'note') out.splice(out.length - 1, 0, { role: 'user', text, images: [] });
+      else out.push({ role: 'user', text, images: [] });
+      continue;
+    }
+    if (!Array.isArray(content)) continue;
+    if (o.type === 'user') {
+      const text = content.filter((b) => b.type === 'text').map((b) => stripTags(b.text)).join('\n').trim();
+      const images = content.filter((b) => b.type === 'image' && b.source?.data).map((b) => `data:${b.source.media_type};base64,${b.source.data}`);
+      if (text || images.length) out.push({ role: 'user', text, images });
+      for (const b of content) {
+        if (b.type !== 'tool_result') continue;
+        const r = Array.isArray(b.content) ? b.content.map((x) => x.text || '').join('\n') : String(b.content ?? '');
+        out.push({ role: 'result', id: b.tool_use_id, out: r.slice(0, 4000), err: !!b.is_error });
+      }
+    } else {
+      for (const b of content) {
+        if (b.type === 'text' && b.text.trim()) out.push({ role: 'ai', text: b.text });
+        else if (b.type === 'tool_use') out.push({ role: 'tool', id: b.id, name: b.name, input: b.input });
+      }
+    }
+  }
+  return out.slice(-400);
+});
+
+// @ 자동완성용 파일 목록 (폴더는 끝에 /)
+const SKIP_DIRS = new Set(['node_modules', '.git', '__pycache__', '_trash', '.DS_Store']);
+ipcMain.handle('chat:files', (_e, id) => {
+  const root = cwdOf(id), out = [];
+  const walk = (rel, depth) => {
+    if (out.length >= 4000 || depth > 6) return;
+    let ents;
+    try { ents = fs.readdirSync(path.join(root, rel), { withFileTypes: true }); } catch { return; }
+    for (const e of ents) {
+      if (SKIP_DIRS.has(e.name)) continue;
+      const r = rel ? `${rel}/${e.name}` : e.name;
+      if (e.isDirectory()) { out.push(r + '/'); walk(r, depth + 1); } else out.push(r);
+      if (out.length >= 4000) return;
+    }
+  };
+  walk('', 0);
+  return out;
+});
+
+// / 자동완성용: 프로젝트·사용자 .claude의 스킬과 명령 (claude의 init 목록은 첫 메시지 뒤에야 오므로)
+function descOf(file) {
+  try {
+    const m = fs.readFileSync(file, 'utf8').slice(0, 3000).match(/^description:\s*(.+)$/m);
+    return m ? m[1].replace(/^["']|["']$/g, '').trim() : '';
+  } catch { return ''; }
+}
+ipcMain.handle('chat:commands', (_e, id) => {
+  const out = [];
+  const add = (name, desc) => { if (!out.some((c) => c.name === name)) out.push({ name, desc }); };
+  for (const base of [path.join(cwdOf(id), '.claude'), path.join(os.homedir(), '.claude')]) {
+    try {
+      for (const d of fs.readdirSync(path.join(base, 'skills'))) {
+        const f = path.join(base, 'skills', d, 'SKILL.md');
+        if (fs.existsSync(f)) add(d, descOf(f));
+      }
+    } catch {}
+    try {
+      for (const f of fs.readdirSync(path.join(base, 'commands'))) if (f.endsWith('.md')) add(f.slice(0, -3), descOf(path.join(base, 'commands', f)));
+    } catch {}
+  }
+  return out;
+});
+ipcMain.on('chat:reply', (_e, id, requestId, allow, input) => {
+  const response = allow ? { behavior: 'allow', updatedInput: input } : { behavior: 'deny', message: '사용자가 거부했습니다' };
+  chats.get(id)?.stdin.write(JSON.stringify({ type: 'control_response', response: { subtype: 'success', request_id: requestId, response } }) + '\n');
+});
+ipcMain.on('chat:stop', (_e, id) => {
+  const p = chats.get(id);
+  if (!p) return;
+  chats.delete(id);
   p.kill();
 });
 
@@ -210,7 +395,8 @@ function startWatch(id) {
 
 /* ---------- 서버형: .server.json 또는 고정 URL ---------- */
 
-// 앱은 서버를 띄우지 않는다. 켜져 있으면 URL을, 아니면 null
+// 켜고 끄기는 settings.json의 start/stop 명령(각 프로젝트의 bin/*.sh 등)을 그 폴더에서 zsh -l로 실행한다
+// 서버 쪽 코드는 그대로 두고 앱은 명령만 부른다. 켜져 있으면 URL을, 아니면 null
 function serverUrl(s) {
   if (s.fixedUrl) return s.fixedUrl;
   try {
@@ -232,6 +418,35 @@ function probe(url) {
     sock.once('connect', () => done(true));
     sock.once('error', () => done(false));
   });
+}
+
+function runIn(cwd, cmd, timeout) {
+  return new Promise((resolve) => {
+    const p = spawn('/bin/zsh', ['-l', '-c', cmd], { cwd, env: shellEnv(), stdio: ['ignore', 'pipe', 'pipe'] });
+    let out = '';
+    p.stdout.on('data', (d) => { out = (out + d).slice(-1500); });
+    p.stderr.on('data', (d) => { out = (out + d).slice(-1500); });
+    const timer = setTimeout(() => p.kill(), timeout);
+    p.on('exit', (code) => { clearTimeout(timer); resolve({ ok: code === 0, out: out.trim() }); });
+    p.on('error', (e) => { clearTimeout(timer); resolve({ ok: false, out: e.message }); });
+  });
+}
+
+const starting = new Map(); // 탭 id → 진행 중인 start (여러 번 불려도 한 번만)
+ipcMain.handle('server:start', (_e, id) => {
+  const s = systemOf(id);
+  if (!s?.start) return { ok: false, out: 'settings.json에 start 명령이 없습니다' };
+  if (!starting.has(id)) starting.set(id, runIn(s.cwd, s.start, 60000).finally(() => starting.delete(id)));
+  return starting.get(id);
+});
+
+// 앱을 끌 때 켜져 있는 서버를 모두 끈다 (SwiftBar 대신 앱이 관리, 사용자 결정)
+function stopServers() {
+  const list = settings.systems().filter((s) => s.kind === 'server' && s.stop && s.exists);
+  return Promise.all(list.map(async (s) => {
+    if (!s.fixedUrl && !serverUrl(s)) return; // .server.json 없음 = 꺼져 있음
+    await runIn(s.cwd, s.stop, 5000);
+  }));
 }
 
 // light: 이미 화면이 떠 있으면 HTTP 요청 없이 pid만 본다 (고정 URL은 pid가 없어 항상 요청)
@@ -302,9 +517,19 @@ app.whenReady().then(() => {
   app.on('activate', () => { if (!win) createWindow(); });
 });
 
-app.on('before-quit', () => {
+let quitting = false;
+app.on('before-quit', (e) => {
+  if (!quitting) {
+    // 서버를 다 끈 뒤 다시 종료한다 (최대 6초)
+    e.preventDefault();
+    quitting = true;
+    Promise.race([stopServers(), new Promise((r) => setTimeout(r, 6000))]).finally(() => app.quit());
+    return;
+  }
   for (const p of ptys.values()) p.kill();
   ptys.clear();
+  for (const p of chats.values()) p.kill();
+  chats.clear();
   for (const id of [...watchers.keys()]) stopWatch(id);
 });
 

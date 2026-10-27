@@ -7,7 +7,7 @@
 ## 핵심 원칙
 
 - **기존 프로젝트를 수정하지 않는다.** 앱 전용 manifest(`system.json` 등)를 프로젝트에 강제하지 않는다. 앱이 경로로 등록해서 쓴다.
-- **AI 채팅 UI를 만들지 않는다.** 실제 셸(`zsh -l`)에서 사용자가 설치한 `claude`/`codex`를 실행한다. 로그인·구독은 각 CLI가 처리한다.
+- **AI는 사용자가 설치한 CLI를 그대로 쓴다.** 터미널은 실제 셸(`zsh -l`)에서 `claude`/`codex`를 실행하고, 채팅 모드(실험)도 같은 `claude`를 headless로 띄운다. 로그인·구독은 각 CLI가 처리하고, 앱이 API를 직접 부르지 않는다.
 - **빌드 과정을 앱이 알 필요가 없다.** 각 프로젝트의 `CLAUDE.md`에 빌드 규칙이 있다(예: cashflow는 `dashboard.html` 수정 → `sync.js` → `cashflow.html` 생성). 앱은 **연 파일만 감시**하다 바뀌면 새로고침한다.
 - **대시보드가 주인공.** 껍데기는 무채색·최소 존재감. 각 대시보드의 자체 색 체계와 부딪히지 않게 한다.
 
@@ -35,7 +35,7 @@
 | My System | vocal-log-system | 서버형 · 기본 포트 4757 |
 | My System | career-manager-system | HTML 없음 → 터미널 전용 |
 | Career/Projects | coding-test-educator-business-OS | `dashboard.html` |
-| Career/Projects | study-materials-system | 서버형 · 고정 `http://127.0.0.1:8765/dashboard/index.html` (노트·게시 `/api/*` 때문에 서버로 연다, 사용자 결정. SwiftBar가 빌드 후 띄움) |
+| Career/Projects | study-materials-system | 서버형 · 고정 `http://127.0.0.1:8765/dashboard/index.html` (노트·게시 `/api/*` 때문에 서버로 연다, 사용자 결정. start 명령이 빌드 후 띄움) |
 
 등록 방식: 루트 폴더를 지정하면 `CLAUDE.md`/`AGENTS.md`가 있는 하위 폴더를 후보로 보여주고, 열 HTML을 한 번 고르게 한다.
 
@@ -46,12 +46,16 @@
   - `npm start`로 띄우면 npm이 `EDITOR=vi`·`npm_*`·`node_modules/.bin` PATH를 넣는다. 그대로 넘기면 zsh가 vi 키 모드가 되므로 pty 환경에서 걷어 낸다
   - ⌥←→·⌘←→·⌥⌫·⌘⌫는 xterm에서 셸 신호(`ESC b` 등)로 바꿔 보낸다
 - **xterm.js를 올리면 한글 IME 조합 입력을 다시 확인.** 6.0.0에서는 정상이다(자동화로 재현 불가 → 사용자가 직접 확인).
-- **서버형은 앱이 서버를 띄우지 않는다.** 서버는 SwiftBar(각 프로젝트 `bin/*.sh`)로 켜고 끈다. 포트는 서버가 쓰는 `.server.json`의 `port`를 읽는다(포트 충돌 시 +1씩 이동하므로 고정 URL 금지). 꺼져 있으면 빈 상태 화면을 보여주고 주기적으로 재확인해 켜지면 자동으로 연다.
+- **서버형은 앱이 켜고 끈다** (SwiftBar 대신 앱으로 통합, 2026-10-27 사용자 결정). `settings.json`의 시스템 항목에 적힌 `start`/`stop` 셸 명령을 그 폴더에서 `zsh -l`로 실행한다. 서버 코드는 새로 만들지 않고 각 프로젝트의 `bin/*.sh`를 부른다
+  - 탭을 열었는데 꺼져 있으면 `start`(실패하면 출력과 '다시 시도'). 앱을 끌 때 켜져 있는 서버를 모두 `stop`(최대 6초 기다림)
+  - 명령은 서버를 `nohup … &`로 띄우고 바로 끝나므로 서버는 앱 프로세스와 분리돼 있다. 앱이 비정상 종료돼도 self-care·vocal-log는 10분 뒤 스스로 꺼진다
+  - 포트는 서버가 쓰는 `.server.json`의 `port`를 읽는다(포트 충돌 시 +1씩 이동하므로 고정 URL 금지). 꺼져 있으면 빈 상태 화면을 보여주고 주기적으로 재확인해 켜지면 자동으로 연다.
   - self-care·vocal-log: `.server.json`(`{pid, port}`, 켜질 때 쓰고 꺼질 때 지움). 열린 화면이 1분마다 `/api/ping`을 보내고, 10분간 요청이 없으면 서버가 스스로 꺼진다
   - 다른 탭을 보는 중에 서버가 새로 켜지면 탭만 뒤에서 열고 토스트로 알린다. 화면은 바꾸지 않는다(사용자 결정). 앱 시작 시 이미 켜져 있던 서버는 열지 않는다
   - `.server.json`이 없는 고정 포트 서버는 `settings.json`의 시스템 항목에 `url`을 적는다
-  - SwiftBar 플러그인 `self-care-system/swiftbar/my-system.10s.sh`가 self-care·vocal-log·study-materials 세 서버를 켜고 끈다
-  - 나중에 서버 실행을 자동화한다면 기존 `bin/*.sh`를 호출한다. 새로 구현하면 SwiftBar와 이중으로 떠서 충돌한다.
+  - 명령: self-care `bin/selfcare.sh start|stop`, vocal-log `bin/server.sh start|stop`, study-materials는 예전 SwiftBar 플러그인(`self-care-system/swiftbar/my-system.10s.sh`)의 `study_materials_start/stop`과 같은 명령(빌드 → `serve-dashboard.py`, 로그 `~/Library/Logs/my-system/`)
+  - SwiftBar를 같이 켜 둬도 같은 스크립트·같은 pid 확인을 쓰므로 이중으로 뜨지 않는다
+  - study-materials는 고정 포트라 포트에 다른 프로세스가 있으면 켜진 것으로 보인다. stop은 `serve-dashboard.py`만 끈다
 - **파일 감시는 좁게.** OneDrive 동기화 이벤트가 섞이므로 연 파일(서버형은 `public/`)만 보고 `node_modules`는 제외, debounce 적용.
 
 ## 저장 위치와 백업
@@ -106,6 +110,24 @@
 단축키는 Electron 메뉴 accelerator로 등록한다 (대시보드에 포커스가 있어도 동작해야 함).
 
 - 터미널 단축키는 `⇧⌘Space` 하나만 둔다(`⌘J`·`⌘\`는 없앴다, 사용자 결정). 위치는 터미널 헤더의 세그먼트(아래·오른쪽·플로팅)로 고른다. 상단 바 화면 모드 세그먼트와 같은 모양
+- 채팅 모드(실험, 2026-10-27 사용자 결정): 터미널 헤더의 "터미널 | 채팅"으로 바꾼다. 터미널에 익숙하지 않은 사람도 쓰게 해 보는 실험이라 써 보며 다듬는다
+  - 탭마다 `claude -p --input-format stream-json --output-format stream-json --verbose --include-partial-messages --permission-mode acceptEdits --permission-prompt-tool stdio`를 `zsh -l`로 띄워 두고 메시지를 한 줄씩 보낸다. 중지하면 프로세스를 끄고, 다음 메시지는 `--resume <session_id>`로 이어간다
+  - 파일 수정은 자동 허용. 허용 목록에 없는 도구는 `control_request`(`can_use_tool`)로 오므로 허용·거부 카드를 띄우고 `control_response`로 답한다
+  - 답변은 `content_block_delta`로 받아 프레임마다 조금씩 드러낸다(밀리면 빨리). 완성된 `assistant` 메시지가 최종 글. 도구 실행은 접히는 한 줄, 결과는 펼쳐서 본다
+  - 기준(사용자 결정): 채팅 = 일상적인 요청(글·이미지·`@파일`·스킬/사용자 `/명령`), 터미널 = 설정·관리(`/login` `/resume` `/permissions` 등). init의 `terminal_slash_commands`와 고정 목록으로 거른다
+  - 이미지는 content 배열의 `image`(base64, 긴 변 1568px 이하). `@경로`는 claude가 내용을 붙여 준다. init은 첫 메시지 뒤에 오므로 `/` 목록은 `.claude/skills`·`commands`를 직접 읽고, 받은 `slash_commands`는 localStorage에 기억
+  - 채팅 사용자는 터미널을 거의 안 쓴다는 전제(사용자 결정). 채팅 대화는 채팅 안에서 관리한다: 탭별 **대화 목록**(채팅으로 만든 세션만, 화면 상태 `chatSessions`), **새 대화**, 세션 ID 복사(터미널에서 `claude --resume <ID>`로 열 수 있음. headless 세션은 `--resume` 목록에는 안 보인다)
+  - 다시 열면 `~/.claude/projects/*/<id>.jsonl`을 읽어 말풍선을 되살리고 다음 메시지는 `--resume`. `isCompactSummary`·`isMeta`는 숨기고, `system`의 `local_command`(명령 결과)·`compact_boundary`(요약 경계)는 결과 카드·안내로
+  - 기본 명령 `/usage` `/context` `/compact` `/clear` `/model`은 headless에서도 된다. 결과는 `model: "<synthetic>"`인 assistant 메시지(결과 카드로), `/compact`는 `status: compacting` → `compact_boundary`(그 뒤 `isReplay` 메시지는 무시), `/clear`는 `conversation_reset` 후 새 세션 id
+  - 기본 명령 결과는 영어 고정 문구라 읽어서 한국어 상태 카드로(`/usage` 사용률 막대·초기화 시각, `/context` 사용률, `/model` 현재 모델·바꾸기 버튼). 원문은 접어 둔다. 채팅 답변처럼 보이지 않게(사용자 피드백)
+  - 입력창의 `/명령`·`@파일`은 글자색으로 표시(Claude Code·Codex 방식, 사용자 결정). textarea 뒤 같은 글자 배치의 층이 글자를 그리고 textarea는 글자만 투명(커서·선택·한글 조합은 textarea). 굵기·자간을 바꾸면 어긋난다
+  - 대화 목록에서 빼도 기록 파일(`~/.claude/projects/…`)은 남는다. 반대로 Claude Code는 목록과 상관없이 마지막 대화 후 30일(기본 `cleanupPeriodDays`) 지난 기록을 지우므로, 기록이 없어진 대화는 목록을 열 때 자동으로 빠지고 지금 대화였다면 새 대화로 시작한다(사용자 결정). 삭제가 7일 이내로 다가온 대화에는 "N일 후 삭제"를 표시한다(기록 파일 수정 시각 + `~/.claude/settings.json`의 `cleanupPeriodDays`, 없으면 30일)
+  - 채팅·터미널 스크롤바도 대시보드처럼 얇은 반투명 막대(트랙 없음)
+  - pty·채팅 환경에서 `CLAUDECODE`·`CLAUDE_CODE_*`도 걷어 낸다. Claude Code 안에서 `npm start`하면 물려받아 하위 세션으로 돌고 대화 기록이 저장되지 않는다
+  - `esc`는 채팅에서만 숨기기. 터미널에서는 Claude Code가 esc를 중단·되감기에 쓰므로 가로채지 않는다
+- 움직임(사용자 피드백 "한 번에 딱 나온다"): 터미널 카드 켜기·끄기는 배치 방향에서 미끄러지며, 위치 바꾸기는 FLIP(이전 자리 → 새 자리)으로. 말풍선은 살짝 떠오르며 등장. `prefers-reduced-motion`이면 끈다
+- 플로팅 카드는 네 변·네 모서리 어디서든 크기를 조절한다(사용자 피드백)
+- 터미널 헤더는 카드 폭에 맞춘다(container query): 640px 이하면 경로를 숨기고, 520px 이하면 새 대화·대화 목록·숨기기를 아이콘만. 버튼 글자는 줄바꿈하지 않는다(좁은 플로팅에서 글자가 세로로 쪼개진다는 사용자 피드백)
 - 플로팅 카드는 배경색을 대시보드와 같게 두고, 테두리·헤더 띠·그림자로 떠 있는 창임을 구분한다(사용자 피드백)
 
 ## MVP 순서

@@ -20,13 +20,15 @@ const samePath = (a, b) => path.resolve(a).normalize('NFC') === path.resolve(b).
 function seed() {
   const ms = (dir) => `~/Library/CloudStorage/OneDrive-개인/# JSM/My System/${dir}`;
   const cp = (dir) => `~/Library/CloudStorage/OneDrive-개인/# JSM/Career/Projects/${dir}`;
+  // 서버형은 앱이 start/stop 명령으로 켜고 끈다 (각 프로젝트의 bin/*.sh, study-materials는 예전 SwiftBar 플러그인과 같은 명령)
+  const smLog = '~/Library/Logs/my-system/study-materials.log';
   return {
     version: 1,
     roots: [ms('').slice(0, -1), cp('').slice(0, -1)],
     systems: [
       { name: '가계부', path: ms('cashflow-system'), kind: 'html', entry: 'cashflow.html' },
-      { name: '셀프케어', path: ms('self-care-system'), kind: 'server' },
-      { name: '보컬 로그', path: ms('vocal-log-system'), kind: 'server' },
+      { name: '셀프케어', path: ms('self-care-system'), kind: 'server', start: 'bin/selfcare.sh start', stop: 'bin/selfcare.sh stop' },
+      { name: '보컬 로그', path: ms('vocal-log-system'), kind: 'server', start: 'bin/server.sh start', stop: 'bin/server.sh stop' },
       { name: '라이프 컴퍼스', path: ms('life-compass-system'), kind: 'html', entry: 'life-compass.html' },
       { name: '퍼스널 인사이트', path: ms('personal-insight-system'), kind: 'html', entry: 'dashboard.html' },
       { name: '자기 탐색', path: ms('self-exploration-system'), kind: 'html', entry: 'self-exploration.html' },
@@ -34,7 +36,11 @@ function seed() {
       { name: '북 인사이트', path: ms('book-insight-system'), kind: 'html', entry: 'mockup.html' },
       { name: '커리어 매니저', path: ms('career-manager-system'), kind: 'term' },
       { name: '코딩테스트 OS', path: cp('coding-test-educator-business-OS'), kind: 'html', entry: 'dashboard.html' },
-      { name: '스터디 자료', path: cp('study-materials-system'), kind: 'html', entry: 'dashboard/index.html' },
+      {
+        name: '스터디 자료', path: cp('study-materials-system'), kind: 'server', url: 'http://127.0.0.1:8765/dashboard/index.html',
+        start: `mkdir -p ~/Library/Logs/my-system && python3 dashboard/build-dashboard.py >> ${smLog} 2>&1 && (nohup python3 dashboard/serve-dashboard.py < /dev/null >> ${smLog} 2>&1 &)`,
+        stop: 'p=$(lsof -tiTCP:8765 -sTCP:LISTEN | head -1); [ -n "$p" ] && ps -o command= -p "$p" | grep -q serve-dashboard.py && kill "$p"; true',
+      },
     ],
   };
 }
@@ -88,6 +94,8 @@ function systems() {
       url: file ? pathToFileURL(file).href : null,
       // 서버형: 고정 URL이 있으면 그것을, 없으면 .server.json의 port를 쓴다
       fixedUrl: s.kind === 'server' && s.url ? s.url : null,
+      start: s.kind === 'server' ? s.start || null : null,
+      stop: s.kind === 'server' ? s.stop || null : null,
       exists: fs.existsSync(cwd),
     };
   });

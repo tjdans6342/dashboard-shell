@@ -63,6 +63,7 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 .empty .btn{border:1px solid var(--line);border-radius:7px;padding:5px 12px;background:var(--tab-on)}
 .empty .btn:hover{background:var(--hover)}
 .empty code{font:12px ui-monospace,Menlo,monospace;color:var(--ink-3)}
+.empty pre.err{max-width:520px;margin:0 auto 14px;text-align:left;white-space:pre-wrap;font:11.5px/1.5 ui-monospace,Menlo,monospace;color:var(--ink-2);background:var(--hover);padding:8px 10px;border-radius:7px}
 
 /* 경계선 없이 잡는 영역만. 마우스를 올리면 터미널 카드 테두리가 조금 진해진다 (색은 대시보드 톤의 회색) */
 .main{position:relative;--grip:rgba(0,0,0,.22);--grip-strong:rgba(0,0,0,.4)}
@@ -94,17 +95,41 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
   border-color:var(--float-line);box-shadow:inset 0 1px 0 var(--float-shade),0 2px 6px rgba(0,0,0,.1),0 10px 24px rgba(0,0,0,.16),0 28px 72px rgba(0,0,0,.3)}
 /* 배경색은 대시보드와 같으므로 테두리·그림자·헤더 띠로 떠 있는 창임을 드러낸다 */
 .main.float .term-head{cursor:grab;height:30px;background:var(--float-shade);border-bottom:1px solid var(--card-line)}
-.term-grip{display:none;position:absolute;right:2px;bottom:2px;width:14px;height:14px;cursor:nwse-resize;z-index:2}
-.main.float .term-grip{display:block}
+/* 플로팅 크기 조절: 네 변과 네 모서리 */
+.fgrip{display:none;position:absolute;z-index:4}
+.main.float .fgrip{display:block}
+.fgrip[data-dir=n],.fgrip[data-dir=s]{left:12px;right:12px;height:6px;cursor:ns-resize}
+.fgrip[data-dir=n]{top:0}.fgrip[data-dir=s]{bottom:0}
+.fgrip[data-dir=e],.fgrip[data-dir=w]{top:12px;bottom:12px;width:6px;cursor:ew-resize}
+.fgrip[data-dir=e]{right:0}.fgrip[data-dir=w]{left:0}
+.fgrip[data-dir=ne],.fgrip[data-dir=nw],.fgrip[data-dir=se],.fgrip[data-dir=sw]{width:14px;height:14px}
+.fgrip[data-dir=ne]{top:0;right:0;cursor:nesw-resize}.fgrip[data-dir=sw]{bottom:0;left:0;cursor:nesw-resize}
+.fgrip[data-dir=nw]{top:0;left:0;cursor:nwse-resize}.fgrip[data-dir=se]{bottom:0;right:0;cursor:nwse-resize}
 .term-card{position:relative}
 .dragging.moving,.dragging.moving *{cursor:grabbing !important}
-.dragging.sizing,.dragging.sizing *{cursor:nwse-resize !important}
+.dragging.sizing,.dragging.sizing *{cursor:var(--drag-cursor,nwse-resize) !important}
 .term-head{height:28px;flex:none;display:flex;align-items:center;gap:8px;padding:0 6px 0 14px;font-size:11.5px}
-.term-head .proj{display:flex;align-items:center;gap:6px;color:var(--term-ink);font-weight:600;white-space:nowrap}
-.term-head .proj::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--term-ok)}
+.term-card{container-type:inline-size}
+.term-head .proj{flex:0 1 auto;min-width:48px;overflow:hidden;text-overflow:ellipsis;color:var(--term-ink);font-weight:600;white-space:nowrap}
+.term-head .proj::before{content:"";display:inline-block;width:6px;height:6px;margin-right:6px;vertical-align:1px;border-radius:50%;background:var(--term-ok)}
 .term-head .proj.dead::before{background:var(--term-dim)}
-.term-head .cwd{color:var(--term-dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;font:10.5px ui-monospace,Menlo,monospace;user-select:text}
-.term-head button{color:var(--term-dim);height:20px;padding:0 7px;border-radius:5px;font-size:11px;opacity:0;transition:opacity .15s}
+.term-head .cwd{color:var(--term-dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0;font:10.5px ui-monospace,Menlo,monospace;user-select:text}
+.term-head button{flex:none;white-space:nowrap;color:var(--term-dim);height:20px;padding:0 7px;border-radius:5px;font-size:11px;opacity:0;transition:opacity .15s}
+.term-head .seg{flex:none}
+.term-head button:focus{outline:none}
+.term-head button:focus-visible{box-shadow:0 0 0 1.5px var(--grip-strong)}
+.term-head .ic{display:none;vertical-align:-2px}
+/* 좁아지면: 경로를 먼저 숨기고, 더 좁으면 글자 버튼을 아이콘만 */
+@container (max-width:640px){
+  .term-head .cwd{display:none}
+  .term-head .proj{margin-right:auto}
+}
+@container (max-width:520px){
+  .term-head .ic{display:inline-block}
+  .term-head .lbl{display:none}
+  .term-head button:has(.ic){padding:0 5px}
+  .term-head{gap:5px}
+}
 .term-card:hover .term-head button{opacity:1}
 .term-head .seg{background:var(--card-hover);margin:0;opacity:0;transition:opacity .15s}
 .term-card:hover .term-head .seg{opacity:1}
@@ -112,6 +137,9 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 .term-head .seg button:hover{background:transparent;color:var(--term-ink)}
 .term-head .seg button.on{background:var(--seg-on);color:var(--term-ink);box-shadow:0 0 0 1px var(--card-line)}
 .term-head button:hover{background:var(--card-hover);color:var(--term-ink)}
+.term-head .seg.mode button{width:auto;padding:0 8px;font-size:11px}
+.term-head .chat-only{display:none;white-space:nowrap}
+.term.chat .term-head .chat-only{display:block}
 .term-body{flex:1;min-height:0;position:relative}
 .term-body .xhost{position:absolute;inset:2px 6px 8px 14px;display:none}
 .term-body .xhost.on{display:block}
@@ -119,6 +147,129 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 /* Chromium 기본 스크롤바가 흰 막대로 보인다. xterm 자체 슬라이더만 쓴다 */
 .term-body .xterm-viewport{scrollbar-width:none}
 .term-body .xterm-viewport::-webkit-scrollbar{display:none}
+
+/* 채팅 모드 (실험): 터미널 카드 안의 말풍선 대화 */
+.term-body .chost{position:absolute;inset:0;display:none;flex-direction:column;font-size:var(--chat-font,13px)}
+.term-body .chost.on{display:flex}
+.clist{flex:1;min-height:0;overflow-y:auto;padding:12px 18px 8px;display:flex;flex-direction:column;gap:10px;color:var(--term-ink);line-height:1.65}
+.cempty{margin:auto;text-align:center;color:var(--term-dim);font-size:.95em;line-height:1.8;max-width:420px}
+.cempty b{color:var(--term-ink);font-weight:600}
+.cmsg{white-space:pre-wrap;word-break:break-word;user-select:text}
+.cmsg.user{align-self:flex-end;max-width:80%;background:var(--seg-on);box-shadow:0 0 0 1px var(--card-line);padding:6px 12px;border-radius:14px 14px 4px 14px}
+.cmsg.ai pre{white-space:pre;overflow-x:auto;background:var(--card-hover);padding:8px 10px;border-radius:8px;margin:4px 0;font:.9em/1.5 ui-monospace,Menlo,monospace}
+.cmsg.ai code{font:.9em ui-monospace,Menlo,monospace;background:var(--card-hover);padding:1px 4px;border-radius:4px}
+.cmsg.ai pre code{background:none;padding:0;font-size:1em}
+.ctool{font-size:.86em;color:var(--term-dim)}
+.ctool summary{cursor:pointer;list-style:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:ui-monospace,Menlo,monospace}
+.ctool summary::-webkit-details-marker{display:none}
+.ctool summary::before{content:"▸ ";opacity:.6}
+.ctool details[open] summary::before{content:"▾ "}
+.ctool summary b{color:var(--term-ink);font-weight:600}
+.ctool.err summary b{color:#d2584a}
+.ctool pre{white-space:pre-wrap;word-break:break-all;max-height:220px;overflow:auto;background:var(--card-hover);padding:6px 9px;border-radius:7px;margin:4px 0 0;font:11px/1.5 ui-monospace,Menlo,monospace;user-select:text}
+.cmsg.ai table{border-collapse:collapse;margin:4px 0;font-size:.94em;white-space:normal}
+.cmsg.ai th,.cmsg.ai td{border:1px solid var(--card-line);padding:4px 9px;text-align:left;vertical-align:top}
+.cmsg.ai th{background:var(--card-hover);font-weight:600}
+.cmsg.ai .ch{display:inline-block;margin-top:4px}
+.cperm{align-self:stretch;padding:10px 12px;border-radius:10px;background:var(--seg-on);box-shadow:0 0 0 1px var(--grip-strong);display:flex;flex-direction:column;gap:5px}
+.cperm.allowed,.cperm.denied{box-shadow:0 0 0 1px var(--card-line);opacity:.75}
+.cperm .ctitle{font-weight:600;font-size:.92em}
+.cperm .ccmd{font:11.5px/1.5 ui-monospace,Menlo,monospace;white-space:pre-wrap;word-break:break-all;color:var(--term-dim)}
+.cperm .ccmd b{color:var(--term-ink)}
+.cperm .cdesc{font-size:.86em;color:var(--term-dim)}
+.cbtns{display:flex;gap:6px;margin-top:3px}
+.cbtns button{height:26px;padding:0 14px;border-radius:7px;font-size:12px;font-weight:600;box-shadow:0 0 0 1px var(--card-line);color:var(--term-ink)}
+.cbtns button[data-allow="1"]{background:var(--term-ink);color:var(--dash-bg);box-shadow:none}
+.cnote{font-size:.86em;color:var(--term-dim);text-align:center}
+/* 새 말풍선은 아래에서 살짝 떠오르며 */
+.cmsg,.ctool,.cperm,.cnote{animation:cin .24s cubic-bezier(.2,.8,.2,1)}
+.clist .old{animation:none}
+/* /usage 같은 기본 명령 결과 */
+.cmsg.cout{background:var(--card-hover);border-radius:10px;padding:8px 12px;font-size:.92em}
+/* 대화 목록 */
+.cmenu{position:absolute;top:32px;right:8px;width:min(360px,calc(100% - 16px));max-height:calc(100% - 44px);overflow-y:auto;display:none;z-index:6;padding:4px;border-radius:10px;
+  background:var(--dash-bg);box-shadow:0 0 0 1px var(--card-line),0 10px 32px rgba(0,0,0,.2);animation:cin .14s ease-out}
+.cmenu.on{display:block}
+.cmi{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:7px;cursor:pointer;font-size:12px;color:var(--term-ink)}
+.cmi:hover{background:var(--card-hover)}
+.cmi.on{background:var(--seg-on);box-shadow:0 0 0 1px var(--card-line)}
+.cmi.new{font-weight:600}
+.cmi.empty{color:var(--term-dim);cursor:default}
+.cmi .t{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cmi .d{color:var(--term-dim);font-size:11px;white-space:nowrap}
+.cmi .x{color:#c9822b;font-size:11px;white-space:nowrap}
+.cmi button{opacity:0;font-size:10.5px;color:var(--term-dim);padding:1px 5px;border-radius:4px}
+.cmi:hover button{opacity:1}
+.cmi button:hover{background:var(--card-hover);color:var(--term-ink)}
+/* 입력창 강조: textarea 뒤에 같은 글자 배치로 배경만 깐다 */
+.cinput{flex:1;position:relative;display:flex;min-width:0}
+.chl{position:absolute;inset:0;padding:3px 0;font:inherit;line-height:1.5;white-space:pre-wrap;word-break:break-word;color:transparent;overflow:hidden;pointer-events:none}
+/* 글자는 뒤 층이 그리고 textarea는 글자만 투명(커서·선택·조합은 textarea 그대로) */
+.chl{color:var(--term-ink)}
+.chl mark{background:none} /* 굵기·자간을 바꾸면 textarea 글자와 어긋난다 */
+.term[data-tone=light] .chl mark.tcmd{color:#3561c4}
+.term[data-tone=light] .chl mark.tfile{color:#1f7a5c}
+.term[data-tone=dark] .chl mark.tcmd{color:#8eaefb}
+.term[data-tone=dark] .chl mark.tfile{color:#6fcfa6}
+.cform .cinput textarea{position:relative;word-break:break-word;color:transparent;caret-color:var(--term-ink)}
+.cform .cinput textarea::selection{color:transparent;background:#3b6fd844}
+/* 명령 결과 카드 */
+.cout .ctitle{font-weight:600;margin-bottom:6px}
+.cbar{display:grid;grid-template-columns:minmax(90px,auto) 1fr 38px auto;align-items:center;gap:10px;padding:3px 0;white-space:nowrap}
+.cbar .b{height:6px;border-radius:3px;background:var(--card-line);overflow:hidden}
+.cbar .b i{display:block;height:100%;border-radius:3px;background:var(--term-ink);opacity:.55}
+.cbar .v{text-align:right;font-variant-numeric:tabular-nums}
+.cbar .r{color:var(--term-dim);font-size:.9em}
+.craw{margin-top:6px;font-size:.9em;color:var(--term-dim)}
+.craw summary{cursor:pointer;list-style:none}
+.craw summary::-webkit-details-marker{display:none}
+.craw summary::before{content:"▸ "}
+.craw[open] summary::before{content:"▾ "}
+.craw div{white-space:pre-wrap;margin-top:4px}
+.cchips{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.cchips button{padding:2px 10px;border-radius:12px;font-size:.92em;color:var(--term-ink);box-shadow:0 0 0 1px var(--card-line)}
+.cchips button:hover{background:var(--seg-on)}
+/* 스크롤바: 대시보드와 같은 얇은 반투명 막대, 트랙 없음 */
+.clist::-webkit-scrollbar{width:10px;background:transparent}
+.clist::-webkit-scrollbar-track{background:transparent}
+.clist::-webkit-scrollbar-thumb{background-color:color-mix(in srgb,var(--term-dim) 35%,transparent);border-radius:10px;border:3px solid transparent;background-clip:content-box}
+.clist:hover::-webkit-scrollbar-thumb{background-color:color-mix(in srgb,var(--term-dim) 70%,transparent)}
+.clist::-webkit-scrollbar-thumb:hover{background-color:var(--term-dim)}
+.term-body{--vscode-scrollbar-shadow:transparent}
+.term-body .xterm .xterm-scrollable-element>.scrollbar.vertical{width:10px!important;background:transparent!important}
+.term-body .xterm .xterm-scrollable-element>.scrollbar.vertical>.slider{width:4px!important;left:3px!important;border-radius:4px}
+.term-body .xterm .xterm-scrollable-element>.scrollbar.vertical:hover>.slider{width:6px!important;left:2px!important}
+@keyframes cin{from{opacity:0;transform:translateY(6px)}}
+@media (prefers-reduced-motion:reduce){.cmsg,.ctool,.cperm,.cnote{animation:none}}
+.cthumbs{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:4px}
+.cthumbs img{max-width:160px;max-height:120px;border-radius:8px;display:block}
+.cempty kbd{font:11px ui-monospace,Menlo,monospace;padding:0 4px;border-radius:4px;box-shadow:0 0 0 1px var(--card-line)}
+.cbox{position:relative;flex:none;margin:2px 12px 12px}
+.cpop{position:absolute;left:0;right:0;bottom:calc(100% + 6px);display:none;max-height:260px;overflow-y:auto;padding:4px;border-radius:10px;
+  background:var(--dash-bg);box-shadow:0 0 0 1px var(--card-line),0 8px 28px rgba(0,0,0,.18);z-index:3;animation:cin .14s ease-out}
+.cpop.on{display:block}
+.cpi{display:flex;align-items:baseline;gap:10px;padding:5px 9px;border-radius:6px;cursor:pointer;white-space:nowrap;overflow:hidden}
+.cpi b{font:12px ui-monospace,Menlo,monospace;color:var(--term-ink);flex:none;max-width:70%;overflow:hidden;text-overflow:ellipsis}
+.cpi span{font-size:11.5px;color:var(--term-dim);overflow:hidden;text-overflow:ellipsis}
+.cpi.sel,.cpi:hover{background:var(--card-hover)}
+.cattach{display:none;flex-basis:100%;gap:6px;padding:2px 0 6px}
+.cattach.on{display:flex}
+.cimg{position:relative}
+.cimg img{height:52px;max-width:90px;object-fit:cover;border-radius:7px;display:block;box-shadow:0 0 0 1px var(--card-line)}
+.cimg button{position:absolute;top:-5px;right:-5px;width:16px;height:16px;border-radius:50%;background:var(--term-ink);color:var(--dash-bg);font-size:11px;line-height:16px;padding:0}
+.chost.drop .cform{box-shadow:0 0 0 2px var(--grip-strong)}
+.cnote.warn{color:#c9822b}
+.cnote pre{text-align:left;white-space:pre-wrap;font:11px ui-monospace,Menlo,monospace}
+.cthink{display:flex;gap:4px;padding:4px 0}
+.cthink span{width:5px;height:5px;border-radius:50%;background:var(--term-dim);animation:cthink 1.2s infinite ease-in-out}
+.cthink span:nth-child(2){animation-delay:.15s}.cthink span:nth-child(3){animation-delay:.3s}
+@keyframes cthink{0%,80%,100%{opacity:.25}40%{opacity:1}}
+.cform{display:flex;flex-wrap:wrap;align-items:flex-end;gap:8px;padding:7px 7px 7px 13px;transition:box-shadow .15s;border-radius:12px;background:var(--seg-on);box-shadow:0 0 0 1px var(--card-line)}
+.cform:focus-within{box-shadow:0 0 0 1px var(--grip-strong)}
+.cform textarea{flex:1;resize:none;border:0;outline:0;background:transparent;color:var(--term-ink);font:inherit;line-height:1.5;padding:3px 0;max-height:160px}
+.cform textarea::placeholder{color:var(--term-dim)}
+.cform button{flex:none;height:28px;padding:0 13px;border-radius:8px;background:var(--term-ink);color:var(--dash-bg);font-size:12px;font-weight:600}
+.cform button.stop{background:transparent;color:var(--term-ink);box-shadow:0 0 0 1px var(--card-line)}
 
 /* ⌘K 팔레트 */
 .scrim{position:fixed;inset:0;background:rgba(0,0,0,.18);display:none;align-items:flex-start;justify-content:center;padding-top:12vh;z-index:10}

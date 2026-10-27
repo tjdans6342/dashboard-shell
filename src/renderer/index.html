@@ -29,15 +29,23 @@
       <div class="term-head">
         <span class="proj" id="termProj"></span>
         <span class="cwd" id="termCwd"></span>
+        <button id="chatNew" class="chat-only" title="새 대화 (이 탭의 채팅을 처음부터)"><svg class="ic" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3v10M3 8h10"/></svg><span class="lbl">새 대화</span></button>
+        <button id="chatList" class="chat-only" title="대화 목록 (채팅으로 나눈 대화 오가기)"><svg class="ic" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4h10M3 8h10M3 12h6"/></svg><span class="lbl">대화 목록 ▾</span></button>
+        <div class="seg mode" id="modeSeg" title="터미널 또는 채팅(실험)">
+          <button data-mode="term">터미널</button>
+          <button data-mode="chat">채팅</button>
+        </div>
         <div class="seg" id="posSeg" title="터미널 위치">
           <button data-pos="bottom" title="아래"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><rect x="2" y="2.5" width="12" height="11" rx="2"/><path d="M2.5 9.5h11"/><rect x="3.2" y="10.2" width="9.6" height="2.6" rx=".6" fill="currentColor" stroke="none"/></svg></button>
           <button data-pos="right" title="오른쪽"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><rect x="2" y="2.5" width="12" height="11" rx="2"/><path d="M9.5 3v10"/><rect x="10.2" y="3.2" width="2.6" height="9.6" rx=".6" fill="currentColor" stroke="none"/></svg></button>
           <button data-pos="float" title="플로팅 (헤더를 끌어 옮기기)"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><rect x="2" y="2.5" width="12" height="11" rx="2"/><rect x="7.5" y="7.5" width="5" height="4.5" rx="1" fill="currentColor" stroke="none"/></svg></button>
         </div>
-        <button id="hideTerm" title="숨기기 ⇧⌘Space">숨기기</button>
+        <button id="hideTerm" title="숨기기 ⇧⌘Space"><svg class="ic" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6l4 4 4-4"/></svg><span class="lbl">숨기기</span></button>
       </div>
       <div class="term-body" id="termBody"></div>
-      <div class="term-grip" id="termGrip" title="크기 조절"></div>
+      <div class="cmenu" id="chatMenu"></div>
+      <div class="fgrip" data-dir="n"></div><div class="fgrip" data-dir="s"></div><div class="fgrip" data-dir="e"></div><div class="fgrip" data-dir="w"></div>
+      <div class="fgrip" data-dir="ne"></div><div class="fgrip" data-dir="nw"></div><div class="fgrip" data-dir="se"></div><div class="fgrip" data-dir="sw"></div>
     </div>
   </div>
 </div>
