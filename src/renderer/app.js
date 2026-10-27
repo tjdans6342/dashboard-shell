@@ -406,7 +406,6 @@ async function systemMenu(s) {
 
 function activate(id) {
   if (!byId[id]) return;
-  closePreview(); // 미리보기는 그 대시보드 위에 뜬 것
   if (hiding) { hiding.cancel(); hiding = null; }
   st.term = !!termShown[id];
   if (!st.open.includes(id)) st.open.push(id);
@@ -481,11 +480,11 @@ function makeView(url) {
   return v;
 }
 // 인쇄 요청(window.print·⌘P·메뉴) = PDF로 저장. 프린터가 있으면 메뉴에 '인쇄…'를 따로 둔다
-async function savePdf(v) {
-  if (!v) return;
-  const p = await window.shell.savePdf(v.getWebContentsId()).catch(() => null);
-  if (p) toast(`PDF로 저장했어요 · <b>${esc(p.split('/').pop())}</b> <span class="tlink">Finder에서 보기</span>`, () => window.shell.showItem(p));
+function savePdf(v) {
+  if (v) window.shell.savePdf(v.getWebContentsId()).catch(() => {});
 }
+// 저장이 끝나면 (미리보기 창에서 저장한 것도) 토스트로
+window.shell.onPdfSaved((p) => toast(`PDF로 저장했어요 · <b>${esc(p.split('/').pop())}</b> <span class="tlink">Finder에서 보기</span>`, () => window.shell.showItem(p)));
 let hasPrinter = false;
 window.shell.hasPrinter().then((v) => { hasPrinter = v; });
 // 화면 안 오른쪽 클릭: 링크·이미지·선택한 글·입력칸에 맞는 항목만
@@ -520,36 +519,6 @@ async function viewMenu(v, p) {
   else if (id === 'inspect') v.inspectElement(Math.round(p.x), Math.round(p.y));
 }
 
-/* 미리보기: 대시보드에서 새 창으로 연 내 파일·로컬 페이지(PDF 원본 등)를 대시보드 위 카드로 */
-let prevZoom = 100;
-function openPreview(url) {
-  prevZoom = 100;
-  const p = $('preview');
-  p.querySelector('webview')?.remove();
-  const v = makeView(url);
-  v.addEventListener('dom-ready', () => window.shell.previewId(v.getWebContentsId()), { once: true });
-  v.addEventListener('page-title-updated', (e) => { $('prevTitle').textContent = e.title; });
-  p.querySelector('.prev-body').appendChild(v);
-  let name = url;
-  try { const u = new URL(url); name = decodeURIComponent(u.pathname.split('/').filter(Boolean).pop() || u.host); } catch {}
-  $('prevTitle').textContent = name;
-  p.dataset.url = url;
-  p.classList.add('on');
-}
-function closePreview() {
-  const p = $('preview');
-  if (!p.classList.contains('on')) return false;
-  p.classList.remove('on');
-  p.querySelector('webview')?.remove(); // 소리·동영상까지 멈춘다
-  window.shell.previewId(null);
-  applyZoom(st.active); // 같은 출처면 배율을 공유하므로 대시보드 배율을 되돌린다
-  return true;
-}
-window.shell.onPreview(openPreview);
-window.shell.onPreviewClose(closePreview);
-$('prevClose').onclick = closePreview;
-$('prevExternal').onclick = () => { window.shell.openExternal($('preview').dataset.url); closePreview(); };
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !cmenu && !setOpen() && closePreview()) e.stopPropagation(); }, true);
 window.shell.onDownload(({ state, name, path }) => {
   if (state === 'completed') toast(`받았어요 · <b>${esc(name)}</b> <span class="tlink">Finder에서 보기</span>`, () => window.shell.showItem(path));
   else if (state !== 'cancelled') toast(`<b>${esc(name)}</b> 를 받지 못했어요`);
@@ -1660,11 +1629,6 @@ function zoom(dir) {
     $('termBody').style.setProperty('--chat-font', st.termFont + 'px');
     safeFit(terms[st.active]);
     toast(`${st.mode === 'chat' ? '채팅' : '터미널'} 글자 크기 <b>${st.termFont}</b>`);
-  } else if ($('preview').classList.contains('on')) {
-    // 미리보기가 열려 있으면 미리보기 배율 (저장하지 않는다)
-    prevZoom = dir === 0 ? 100 : Math.min(200, Math.max(50, prevZoom + dir * 10));
-    try { $('preview').querySelector('webview')?.setZoomFactor(prevZoom / 100); } catch {}
-    return toast(`미리보기 배율 <b>${prevZoom}%</b>`);
   } else {
     // 배율은 %로 저장하고 5%씩 (예전 확대 레벨 0.5 단위는 1.2배씩이라 100→91→83처럼 움직였다)
     const p = dir === 0 ? 100 : Math.min(200, Math.max(50, zoomPct(st.active) + dir * 5));
@@ -2321,7 +2285,7 @@ window.shell.onMenu((action, arg) => {
   else if (action === 'settings') setOpen() ? closeSettings() : openSettings();
   else if (action === 'toggleTerm') setTerm(!st.term);
   else if (action === 'reload') reloadView(st.active);
-  else if (action === 'print') savePdf($('preview').classList.contains('on') ? $('preview').querySelector('webview') : views[st.active]);
+  else if (action === 'print') savePdf(views[st.active]);
   else if (action === 'devtools') views[st.active]?.openDevTools();
   else if (action === 'closeTab') { if (st.active) closeTab(st.active); }
   else if (action === 'tab') { const id = sideOrder()[arg]; if (id) activate(id); }
