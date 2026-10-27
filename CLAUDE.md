@@ -119,7 +119,10 @@
   - 채팅 사용자는 터미널을 거의 안 쓴다는 전제(사용자 결정). 채팅 대화는 채팅 안에서 관리한다: 탭별 **대화 목록**(채팅으로 만든 세션만, 화면 상태 `chatSessions`), **새 대화**, 세션 ID 복사(터미널에서 `claude --resume <ID>`로 열 수 있음. headless 세션은 `--resume` 목록에는 안 보인다)
   - 다시 열면 `~/.claude/projects/*/<id>.jsonl`을 읽어 말풍선을 되살리고 다음 메시지는 `--resume`. `isCompactSummary`·`isMeta`는 숨기고, `system`의 `local_command`(명령 결과)·`compact_boundary`(요약 경계)는 결과 카드·안내로
   - 기본 명령 `/usage` `/context` `/compact` `/clear` `/model`은 headless에서도 된다. 결과는 `model: "<synthetic>"`인 assistant 메시지(결과 카드로), `/compact`는 `status: compacting` → `compact_boundary`(그 뒤 `isReplay` 메시지는 무시), `/clear`는 `conversation_reset` 후 새 세션 id
-  - 입력창의 `/명령`·`@파일`은 textarea 뒤에 같은 글자 배치의 층을 두고 배경만 칠한다(글자는 textarea가 그려 한글 조합에 영향 없음)
+  - 기본 명령 결과는 영어 고정 문구라 읽어서 한국어 상태 카드로(`/usage` 사용률 막대·초기화 시각, `/context` 사용률, `/model` 현재 모델·바꾸기 버튼). 원문은 접어 둔다. 채팅 답변처럼 보이지 않게(사용자 피드백)
+  - 입력창의 `/명령`·`@파일`은 글자색으로 표시(Claude Code·Codex 방식, 사용자 결정). textarea 뒤 같은 글자 배치의 층이 글자를 그리고 textarea는 글자만 투명(커서·선택·한글 조합은 textarea). 굵기·자간을 바꾸면 어긋난다
+  - 대화 목록에서 빼도 기록 파일(`~/.claude/projects/…`)은 남는다
+  - 채팅·터미널 스크롤바도 대시보드처럼 얇은 반투명 막대(트랙 없음)
   - pty·채팅 환경에서 `CLAUDECODE`·`CLAUDE_CODE_*`도 걷어 낸다. Claude Code 안에서 `npm start`하면 물려받아 하위 세션으로 돌고 대화 기록이 저장되지 않는다
   - `esc`는 채팅에서만 숨기기. 터미널에서는 Claude Code가 esc를 중단·되감기에 쓰므로 가로채지 않는다
 - 움직임(사용자 피드백 "한 번에 딱 나온다"): 터미널 카드 켜기·끄기는 배치 방향에서 미끄러지며, 위치 바꾸기는 FLIP(이전 자리 → 새 자리)으로. 말풍선은 살짝 떠오르며 등장. `prefers-reduced-motion`이면 끈다

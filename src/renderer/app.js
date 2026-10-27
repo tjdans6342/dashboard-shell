@@ -396,6 +396,10 @@ function chatFor(s) {
     }
     c.input.focus();
   });
+  c.list.addEventListener('click', (e) => {
+    const m = e.target.closest('[data-model]');
+    if (m && !c.sending) { c.input.value = `/model ${m.dataset.model}`; chatSend(s.id); }
+  });
   c.pop.addEventListener('mousedown', (e) => {
     const it = e.target.closest('.cpi');
     if (it) { e.preventDefault(); pickPop(c, +it.dataset.i); }
@@ -435,7 +439,7 @@ async function loadHistory(c) {
   for (const e of evs) {
     if (e.role === 'user') add('cmsg user', (e.images.length ? `<div class="cthumbs">${e.images.map((u) => `<img src="${u}">`).join('')}</div>` : '') + esc(e.text));
     else if (e.role === 'ai') add('cmsg ai', md(e.text));
-    else if (e.role === 'out') add('cmsg ai cout', md(e.text));
+    else if (e.role === 'out') add('cmsg ai cout', cmdCard(e.text));
     else if (e.role === 'note') add('cnote', esc(e.text));
     else if (e.role === 'tool') tools[e.id] = add('ctool', `<details><summary>${toolLabel(e)}</summary><pre class="cin">${esc(JSON.stringify(e.input, null, 2).slice(0, 4000))}</pre></details>`);
     else if (e.role === 'result' && tools[e.id]) {
@@ -482,7 +486,7 @@ function openChatMenu() {
   menu.innerHTML = `<div class="cmi new" data-act="new">＋ 새 대화</div>` + (list.length
     ? list.map((x) => `<div class="cmi ${x.id === c.sessionId ? 'on' : ''}" data-sid="${x.id}">
         <span class="t">${esc(x.title || '(제목 없음)')}</span><span class="d">${relTime(x.at)}</span>
-        <button data-act="copy" title="세션 ID 복사 (터미널에서 claude --resume <ID>)">ID</button><button data-act="del" title="목록에서 빼기">×</button></div>`).join('')
+        <button data-act="copy" title="세션 ID 복사 (터미널에서 claude --resume <ID>)">ID</button><button data-act="del" title="목록에서 빼기 (대화 기록 파일은 남는다)">×</button></div>`).join('')
     : `<div class="cmi empty">아직 채팅으로 나눈 대화가 없어요</div>`);
   menu.classList.add('on');
 }
@@ -702,6 +706,34 @@ function md(text) {
   }).join('');
 }
 
+/* 기본 명령 결과: Claude Code가 영어 고정 문구로 주므로 읽어서 한국어 상태 카드로. 원문은 접어 둔다 */
+const MONTHS = { Jan: 1, Feb: 2, Mar: 3, Apr: 4, May: 5, Jun: 6, Jul: 7, Aug: 8, Sep: 9, Oct: 10, Nov: 11, Dec: 12 };
+function koReset(s) {
+  const m = s.match(/(\w{3}) (\d+) at (\d+)(?::(\d+))?\s*(am|pm)/i);
+  if (!m || !MONTHS[m[1]]) return s;
+  let h = +m[3] % 12 + (m[5].toLowerCase() === 'pm' ? 12 : 0);
+  return `${MONTHS[m[1]]}월 ${m[2]}일 ${String(h).padStart(2, '0')}:${m[4] || '00'}`;
+}
+const bar = (label, pct, note) => `<div class="cbar"><span class="l">${esc(label)}</span><span class="b"><i style="width:${Math.min(100, +pct)}%"></i></span><span class="v">${pct}%</span><span class="r">${esc(note || '')}</span></div>`;
+const rawBox = (text, label = '원문 보기') => `<details class="craw"><summary>${label}</summary><div>${md(text)}</div></details>`;
+function cmdCard(text) {
+  const usage = [...text.matchAll(/^Current (session|week)(?: \(([^)]+)\))?: (\d+)% used(?: · resets ([^(\n]+))?/gm)];
+  if (usage.length) {
+    const label = (k, sub) => (k === 'session' ? '현재 세션' : `이번 주 · ${sub === 'all models' ? '전체 모델' : sub || ''}`);
+    return `<div class="ctitle">사용량</div>${usage.map((r) => bar(label(r[1], r[2]), r[3], r[4] ? koReset(r[4]) + ' 초기화' : '')).join('')}${rawBox(text)}`;
+  }
+  const ctx = text.match(/\*\*Tokens:\*\*\s*([\d.]+[km]?)\s*\/\s*([\d.]+[km]?)\s*\((\d+)%\)/i);
+  if (ctx) return `<div class="ctitle">컨텍스트</div>${bar('지금 대화', ctx[3], `${ctx[1]} / ${ctx[2]} 토큰`)}${rawBox(text, '항목별 보기')}`;
+  const model = text.match(/^Current model:\s*`?([^`\n]+)`?/m);
+  if (model) {
+    const avail = ((text.match(/Available:\s*([^\n]+)/) || [])[1] || '').replace(/\.\s*$/, '').split(/,\s*/).filter((x) => x && !/[\[\s]/.test(x));
+    return `<div class="ctitle">모델</div><div>지금 <b>${esc(model[1])}</b></div>${avail.length ? `<div class="cchips">${avail.map((m) => `<button data-model="${esc(m)}">${esc(m)}</button>`).join('')}</div>` : ''}`;
+  }
+  const set = text.match(/^Set model to\s+(.+)$/m);
+  if (set) return `<div>모델을 <b>${esc(set[1].replace(/[`*]/g, ''))}</b>(으)로 바꿨습니다</div>`;
+  return md(text);
+}
+
 function toolLabel(t) {
   const i = t.input || {};
   const arg = i.command || i.file_path || i.pattern || i.url || i.query || i.description || '';
@@ -742,6 +774,7 @@ function onChatEvent(id, o) {
     const text = `대화를 요약했습니다${m.pre_tokens ? ` (${k(m.pre_tokens)} → ${k(m.post_tokens)} 토큰)` : ''}`;
     if (c.compactNote) c.compactNote.textContent = text; else chatAdd(c, 'cnote', text);
     c.compactNote = null;
+    c.afterCompact = true;
   } else if (o.type === 'conversation_reset') {
     // /clear: 지금 대화는 목록에 남기고 화면만 새로
     c.resetPending = true;
@@ -750,8 +783,9 @@ function onChatEvent(id, o) {
     setSending(c, true);
   } else if (o.type === 'assistant' && o.message?.model === '<synthetic>') {
     // /usage 같은 기본 명령의 결과 (모델 답이 아님)
+    // /compact 직후 지난 명령 결과를 다시 흘려보내는 것은 건너뛴다
     const text = (o.message.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('\n');
-    if (text) chatAdd(c, 'cmsg ai cout', md(text));
+    if (text && !c.afterCompact) chatAdd(c, 'cmsg ai cout', cmdCard(text));
     const think = c.list.querySelector('.cthink');
     if (think) c.list.append(think);
     chatScroll(c);
@@ -771,7 +805,7 @@ function onChatEvent(id, o) {
     chatScroll(c);
   } else if (o.type === 'user') {
     const out = typeof o.message?.content === 'string' && o.message.content.match(/^<local-command-stdout>([\s\S]*?)<\/local-command-stdout>$/);
-    if (out && out[1].trim() && out[1].trim() !== 'Compacted') chatAdd(c, 'cmsg ai cout', md(out[1].trim()));
+    if (out && out[1].trim() && out[1].trim() !== 'Compacted') chatAdd(c, 'cmsg ai cout', cmdCard(out[1].trim()));
     for (const b of Array.isArray(o.message?.content) ? o.message.content : []) {
       if (b.type !== 'tool_result') continue;
       const el = c.list.querySelector(`[data-tool="${CSS.escape(b.tool_use_id)}"]`);
@@ -801,6 +835,7 @@ function onChatEvent(id, o) {
     chatScroll(c);
   } else if (o.type === 'result') {
     c.cur = null;
+    c.afterCompact = false;
     setSending(c, false);
     const denied = o.permission_denials || [];
     if (denied.length) chatAdd(c, 'cnote warn', `실행하지 않은 작업: ${denied.map((d) => esc(d.tool_name)).join(', ')}`);
