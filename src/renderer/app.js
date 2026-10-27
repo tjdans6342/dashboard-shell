@@ -8,32 +8,40 @@ let META = {}; // 시스템 id → { favicon, autoName, updated } (main이 파�
 
 /* 상태: 레이아웃·열린 탭은 localStorage에 (5단계에서 OneDrive 설정 파일로 이동 예정) */
 // pos: 터미널 배치 bottom | right | float. float: 플로팅 카드 위치·크기 (main 기준 px)
-const DEFAULT = { open: ['cashflow-system'], active: 'cashflow-system', term: true, pos: 'bottom', float: null, size: 280, termFont: 13, zoom: {}, theme: 'system', mode: 'term', chats: {}, chatSessions: {}, side: true, sideW: 232, ui: 1, layouts: {} };
+const DEFAULT = { open: ['cashflow-system'], active: 'cashflow-system', term: true, pos: 'bottom', float: null, size: 280, termFont: 13, zoom: {}, theme: 'system', mode: 'term', chats: {}, chatSessions: {}, side: true, sideW: 232, ui: 1, layouts: {}, defs: null, keys: {} };
 const st = (() => {
   try {
     const saved = JSON.parse(localStorage.getItem('shell-state') || 'null') || {};
     if (!saved.pos && saved.right) saved.pos = 'right'; // 예전 저장값(right: true) 옮기기
     delete saved.right;
-    return { ...DEFAULT, ...saved };
+    // 처음 위치·형식이 설정으로 생기기 전의 배치: 예전 기본값(아래·터미널)과 같은 값은 '따로 정하지 않음'으로 본다
+    if (!saved.defs) for (const l of Object.values(saved.layouts || {})) { if (l.pos === 'bottom') delete l.pos; if (l.mode === 'term') delete l.mode; }
+    return { ...DEFAULT, ...saved, defs: { pos: 'bottom', mode: 'term', ...saved.defs } };
   } catch { return { ...DEFAULT }; }
 })();
 // 터미널 위치·크기·형식(터미널/채팅)은 시스템마다 따로 (사용자 결정). st.pos 등은 '지금 시스템'의 값이고, 저장할 때 layouts에 넣는다
+// 위치·형식은 설정의 '처음 위치·형식'(st.defs)과 다를 때만 저장한다. 같으면 기본값을 따라가서, 기본값을 바꾸면 함께 바뀐다
 const LAYOUT_KEYS = ['pos', 'size', 'float', 'mode'];
+const DEF_KEYS = ['pos', 'mode'];
 const LAYOUT_DEFAULT = { pos: 'bottom', size: 280, float: null, mode: 'term' };
 function loadLayout(id) {
-  const l = { ...LAYOUT_DEFAULT, ...(st.layouts[id] || {}) };
+  const l = { ...LAYOUT_DEFAULT, ...st.defs, ...(st.layouts[id] || {}) };
   for (const k of LAYOUT_KEYS) st[k] = l[k];
 }
 const save = () => {
   try {
-    if (st.active) st.layouts[st.active] = Object.fromEntries(LAYOUT_KEYS.map((k) => [k, st[k]]));
-    const { open, active, termFont, zoom, theme, chats, chatSessions, side, sideW, ui, layouts } = st;
-    localStorage.setItem('shell-state', JSON.stringify({ open, active, termFont, zoom, theme, chats, chatSessions, side, sideW, ui, layouts }));
+    if (st.active) {
+      const l = Object.fromEntries(LAYOUT_KEYS.map((k) => [k, st[k]]));
+      for (const k of DEF_KEYS) if (l[k] === st.defs[k]) delete l[k];
+      st.layouts[st.active] = l;
+    }
+    const { open, active, termFont, zoom, theme, chats, chatSessions, side, sideW, ui, layouts, defs, keys } = st;
+    localStorage.setItem('shell-state', JSON.stringify({ open, active, termFont, zoom, theme, chats, chatSessions, side, sideW, ui, layouts, defs, keys }));
   } catch {}
 };
 // 시작하자마자 지금 시스템의 배치를 올린다. 시작 중에 save()가 먼저 불려 기본값으로 덮어쓰지 않게
 // (예전처럼 앱 전체 하나로 저장된 값이 있으면 지금 시스템의 배치로 옮긴다)
-if (st.active && !st.layouts[st.active]) st.layouts[st.active] = Object.fromEntries(LAYOUT_KEYS.map((k) => [k, st[k] ?? LAYOUT_DEFAULT[k]]));
+if (st.active && !st.layouts[st.active]) st.layouts[st.active] = Object.fromEntries(LAYOUT_KEYS.filter((k) => !DEF_KEYS.includes(k)).map((k) => [k, st[k] ?? LAYOUT_DEFAULT[k]]));
 if (st.active) loadLayout(st.active);
 // 터미널/채팅 버튼을 지금 시스템의 형식에 맞춘다
 function syncModeUI() {
@@ -145,11 +153,12 @@ async function patchSystem(s, fields) {
 // 사이드바에 아직 없는 시스템 (fi가 있으면 그 폴더에, 없으면 맨 아래에 넣는다)
 async function addMenu(fi) {
   const out = SYSTEMS.filter((s) => !inTree(s.id));
-  const id = await window.shell.menu([
-    ...(fi == null ? [{ id: 'folder', label: '새 폴더…' }, { type: 'separator' }] : []),
-    ...(out.length ? out.map((s) => ({ id: 'sys:' + s.id, label: s.name })) : [{ id: 'none', label: '모든 시스템이 이미 사이드바에 있어요', enabled: false }]),
+  const id = await popMenu([
+    ...(fi == null ? [{ id: 'folder', label: '새 폴더…', icon: 'folderPlus' }, { type: 'separator' }] : []),
+    { type: 'header', label: fi == null ? '사이드바에 놓기' : `${TREE[fi].folder} 에 넣기` },
+    ...(out.length ? out.map((s) => ({ id: 'sys:' + s.id, label: s.name, ico: iconHtml(s) })) : [{ id: 'none', label: '모든 시스템이 이미 사이드바에 있어요', enabled: false }]),
     { type: 'separator' },
-    { id: 'register', label: '새 시스템 등록… (⌘K)' },
+    { id: 'register', label: '새 시스템 등록…', icon: 'search', hint: keyLabel(keyOf('palette')) },
   ]);
   if (id === 'folder') return newFolder();
   if (id === 'register') return openPalette();
@@ -170,11 +179,12 @@ function newFolder(withId) {
 }
 async function folderMenu(fi) {
   const f = TREE[fi];
-  const id = await window.shell.menu([
-    { id: 'add', label: '시스템 넣기…' },
-    { id: 'rename', label: '이름 바꾸기…' },
+  const id = await popMenu([
+    { type: 'header', label: f.folder },
+    { id: 'add', label: '시스템 넣기…', icon: 'plus' },
+    { id: 'rename', label: '이름 바꾸기…', icon: 'pencil' },
     { type: 'separator' },
-    { id: 'del', label: '폴더 풀기 (안의 시스템은 그 자리에 남는다)' },
+    { id: 'del', label: '폴더 풀기', sub: '안의 시스템은 그 자리에 남아요', icon: 'folderOut' },
   ]);
   if (id === 'add') addMenu(fi);
   else if (id === 'rename') showText(`${f.folder} 의 새 이름`, f.folder, (v) => { if (v.trim()) { f.folder = v.trim(); saveTree(); } });
@@ -361,23 +371,24 @@ function startItemDrag(e) {
 async function systemMenu(s) {
   const open = st.open.includes(s.id), placed = inTree(s.id);
   const folders = TREE.map((e, i) => [e, i]).filter(([e]) => e.folder != null);
-  const id = await window.shell.menu([
-    placed ? { id: 'out', label: '사이드바에서 빼기' } : { id: 'in', label: '사이드바에 놓기' },
-    { label: '폴더로 이동', submenu: [
-      { id: 'top', label: '폴더 밖 (맨 위 단계)' },
+  const id = await popMenu([
+    { type: 'header', label: s.name },
+    placed ? { id: 'out', label: '사이드바에서 빼기', icon: 'panelOut' } : { id: 'in', label: '사이드바에 놓기', icon: 'panelIn' },
+    { label: '폴더로 이동', icon: 'folder', submenu: [
+      { id: 'top', label: '폴더 밖 (맨 위 단계)', checked: TREE.some((e) => e.path === s.cwd) },
       ...(folders.length ? [{ type: 'separator' }] : []),
       ...folders.map(([e, i]) => ({ id: 'f:' + i, label: e.folder, checked: e.items.some((x) => x.path === s.cwd) })),
       { type: 'separator' },
-      { id: 'newf', label: '새 폴더…' },
+      { id: 'newf', label: '새 폴더…', icon: 'folderPlus' },
     ] },
     { type: 'separator' },
-    { id: 'rename', label: '이름 바꾸기…' },
-    { id: 'icon', label: '아이콘 바꾸기…' },
-    { id: 'entry', label: '열 파일 바꾸기…' },
-    { id: 'reveal', label: 'Finder에서 보기' },
+    { id: 'rename', label: '이름 바꾸기…', icon: 'pencil' },
+    { id: 'icon', label: '아이콘 바꾸기…', icon: 'smile' },
+    { id: 'entry', label: '열 파일 바꾸기…', icon: 'file', sub: s.entry || '' },
+    { id: 'reveal', label: 'Finder에서 보기', icon: 'reveal' },
     { type: 'separator' },
-    ...(open ? [{ id: 'close', label: '닫기 (메모리에서 내리기)' }] : []),
-    { id: 'unregister', label: '등록 해제…' },
+    ...(open ? [{ id: 'close', label: '닫기', sub: '메모리에서 내리기', icon: 'x' }] : []),
+    { id: 'unregister', label: '등록 해제…', icon: 'trash', danger: true },
   ]);
   if (id === 'out') { removeFromTree(s.id); saveTree(); }
   else if (id === 'in' || id === 'top') { removeFromTree(s.id); TREE.push({ path: s.cwd }); saveTree(); }
@@ -422,7 +433,7 @@ function showView() {
   const s = byId[st.active];
   Object.values(views).forEach((v) => v.classList.remove('on'));
   $('empty').classList.remove('on');
-  if (!s) return emptyState(`<div><h2>열린 시스템이 없어요</h2><p>왼쪽 목록에서 고르거나 <kbd>⌘K</kbd> 로 찾으세요.</p></div>`);
+  if (!s) return emptyState(`<div><h2>열린 시스템이 없어요</h2><p>왼쪽 목록에서 고르거나 <kbd>${keyLabel(keyOf('palette'))}</kbd> 로 찾으세요.</p></div>`);
   if (!s.exists) {
     emptyState(`<div><h2>폴더를 찾을 수 없어요</h2><p>옮겼거나 이름이 바뀌었다면 등록을 해제하고 다시 등록하세요.</p><code>${esc(s.cwdLabel)}</code></div>`);
   } else if (s.kind === 'term') {
@@ -1452,7 +1463,7 @@ const pal = { mode: 'main', items: [], sel: 0, all: [], onSubmit: null, candidat
 const activeSys = () => byId[st.active];
 
 const COMMANDS = [
-  { name: '터미널 켜고 끄기', hint: '⌘E', run: () => setTerm(!st.term) },
+  { name: '터미널 켜고 끄기', key: 'toggleTerm', run: () => setTerm(!st.term) },
   { name: '채팅으로 전환 (실험)', run: () => setMode('chat'), when: () => st.mode !== 'chat' },
   { name: '터미널로 전환', run: () => setMode('term'), when: () => st.mode === 'chat' },
   { name: '새 채팅 대화', run: () => { setMode('chat'); chatReset(st.active); }, when: activeSys },
@@ -1460,8 +1471,8 @@ const COMMANDS = [
   { name: '터미널 위치: 아래', run: () => setPos('bottom') },
   { name: '터미널 위치: 오른쪽', run: () => setPos('right') },
   { name: '터미널 위치: 플로팅', run: () => setPos('float') },
-  { name: '새로고침', hint: '⌘R', run: () => reloadView(st.active), when: () => views[st.active] },
-  { name: '탭 닫기', hint: '⌘W', run: () => closeTab(st.active), when: activeSys },
+  { name: '새로고침', key: 'reload', run: () => reloadView(st.active), when: () => views[st.active] },
+  { name: '탭 닫기', key: 'closeTab', run: () => closeTab(st.active), when: activeSys },
   { name: '현재 시스템 이름 바꾸기', run: () => renameSystem(activeSys()), when: activeSys, keep: true },
   { name: '현재 시스템 열 파일 바꾸기', run: () => pickEntry(activeSys()), when: activeSys, keep: true },
   { name: '현재 시스템 등록 해제', run: () => unregister(activeSys()), when: activeSys },
@@ -1470,6 +1481,7 @@ const COMMANDS = [
   { name: '화면 모드: 시스템 설정 따르기', run: () => setTheme('system', true) },
   { name: '화면 모드: 라이트', run: () => setTheme('light', true) },
   { name: '화면 모드: 다크', run: () => setTheme('dark', true) },
+  { name: '설정…', hint: '⌘,', run: () => openSettings() },
   { name: '설정 파일 위치 열기', run: () => window.shell.revealSettings() },
 ].map((c) => ({ ...c, group: '명령' }));
 
@@ -1595,13 +1607,13 @@ function renameSystem(s) {
 async function unregister(s) {
   closeTab(s.id);
   setSystems(await window.shell.removeSystem(s.cwd));
-  toast(`<b>${esc(s.name)}</b> 등록을 해제했어요 · ⌘K 에서 다시 등록할 수 있어요`);
+  toast(`<b>${esc(s.name)}</b> 등록을 해제했어요 · ${keyLabel(keyOf('palette'))} 에서 다시 등록할 수 있어요`);
 }
 
 async function addRoot() {
   const p = await window.shell.addRoot();
   if (!p) return;
-  toast('루트 폴더를 추가했어요 · <b>⌘K</b> 의 "등록 안 됨"에서 고르세요');
+  toast(`루트 폴더를 추가했어요 · <b>${keyLabel(keyOf('palette'))}</b> 의 "등록 안 됨"에서 고르세요`);
   openPalette();
 }
 
@@ -1637,30 +1649,272 @@ $('sideList').addEventListener('contextmenu', (e) => {
   systemMenu(byId[it.dataset.id]);
 });
 $('sideAdd').onclick = () => addMenu();
-// 간단한 설정: 앱 틀 크기 등
-const UI_SIZES = [[0.9, '작게'], [1, '보통'], [1.1, '크게'], [1.25, '더 크게']];
-const setUi = (v) => { st.ui = v; $('app').style.setProperty('--ui', v); };
-$('sideSettings').onclick = async () => {
-  const id = await window.shell.menu([
-    { label: '앱 틀 크기 (사이드바·상단 바)', submenu: UI_SIZES.map(([v, n]) => ({ id: 'ui:' + v, label: `${n} (${Math.round(v * 100)}%)`, checked: st.ui === v })) },
-    { id: 'sidew', label: '사이드바 폭을 기본으로' },
-    { type: 'separator' },
-    { id: 'settings', label: '설정 파일 위치 열기' },
-  ]);
-  if (id?.startsWith('ui:')) { setUi(+id.slice(3)); save(); }
-  else if (id === 'sidew') { setSideW(232); save(); }
-  else if (id === 'settings') window.shell.revealSettings();
+/* ---------- 작은 메뉴 (⋯ · 오른쪽 클릭 · ＋) ----------
+   네이티브 메뉴 대신 앱 화면 안에 그린다 (앱 톤과 따로 논다는 사용자 피드백).
+   items: [{ id, label, icon?, ico?(html), sub?, hint?, checked?, enabled?, danger?, submenu? } | { type: 'separator' } | { type: 'header', label }] → 고른 id (없으면 null) */
+const MI = {
+  panelOut: '<rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2"/><path d="M6 3v10M8.75 8h3.5"/>',
+  panelIn: '<rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2"/><path d="M6 3v10M10.5 6.25v3.5M8.75 8h3.5"/>',
+  folder: '<path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h2.6l1.5 1.5h4.9A1.5 1.5 0 0 1 14 6v5.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5z"/>',
+  folderPlus: '<path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h2.6l1.5 1.5h4.9A1.5 1.5 0 0 1 14 6v5.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5z"/><path d="M8 7v4M6 9h4"/>',
+  folderOut: '<path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h2.6l1.5 1.5h4.9A1.5 1.5 0 0 1 14 6v5.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5z"/><path d="M6 9h4"/>',
+  pencil: '<path d="M10.5 2.5l3 3L6 13H3v-3z"/>',
+  smile: '<circle cx="8" cy="8" r="6"/><path d="M5.5 9.5c.6.9 1.5 1.3 2.5 1.3s1.9-.4 2.5-1.3M6 6.25h.01M10 6.25h.01"/>',
+  file: '<path d="M9 1.75H4.5A1.25 1.25 0 0 0 3.25 3v10a1.25 1.25 0 0 0 1.25 1.25h7A1.25 1.25 0 0 0 12.75 13V5.5z"/><path d="M9 1.75V5.5h3.75"/>',
+  reveal: '<path d="M9 2.5h4.5V7M13.5 2.5L7.5 8.5M12 9.5v3a1 1 0 0 1-1 1H3.5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h3"/>',
+  x: '<path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/>',
+  trash: '<path d="M2.75 4.25h10.5M6.25 4.25V2.75h3.5v1.5M4 4.25l.6 8.6a1.25 1.25 0 0 0 1.25 1.15h4.3a1.25 1.25 0 0 0 1.25-1.15l.6-8.6"/>',
+  plus: '<path d="M8 3v10M3 8h10"/>',
+  search: '<circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5l3 3"/>',
+  check: '<path d="M3.5 8.5l3 3 6-7"/>',
+  chev: '<path d="M6 3.5L10.5 8 6 12.5"/>',
 };
-$('sideList').addEventListener('contextmenu', (e) => {
-  const it = e.target.closest('.si');
-  if (!it || !byId[it.dataset.id]) return;
+const mi = (name) => `<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">${MI[name] || ''}</svg>`;
+// 메뉴를 어디에 띄울지: 버튼을 눌렀으면 그 버튼 아래, 오른쪽 클릭이면 커서 자리
+let lastPt = { x: 0, y: 0, el: null };
+document.addEventListener('pointerdown', (e) => { lastPt = { x: e.clientX, y: e.clientY, el: e.button === 0 ? e.target.closest('button') : null }; }, true);
+document.addEventListener('contextmenu', (e) => { lastPt = { x: e.clientX, y: e.clientY, el: null }; }, true);
+let cmenu = null; // { back, resolve, levels: [{ el, items, sel, from }], focus }
+const usable = (x) => x && !x.type && x.enabled !== false;
+function popMenu(items) {
+  closeMenu(null);
+  return new Promise((resolve) => {
+    const back = document.createElement('div');
+    back.className = 'cm-back';
+    document.body.append(back);
+    cmenu = { back, resolve, levels: [], focus: document.activeElement };
+    back.addEventListener('mousedown', (e) => { e.preventDefault(); closeMenu(null); });
+    back.addEventListener('contextmenu', (e) => { e.preventDefault(); closeMenu(null); });
+    const a = lastPt.el?.isConnected ? lastPt.el.getBoundingClientRect() : null;
+    menuLevel(items, a ? { x: a.left, y: a.bottom + 4, flipY: a.top - 4 } : { x: lastPt.x + 2, y: lastPt.y + 2, flipY: lastPt.y - 2 }, 0);
+  });
+}
+function closeMenu(id) {
+  if (!cmenu) return;
+  const { back, resolve, levels, focus } = cmenu;
+  cmenu = null;
+  back.remove();
+  levels.forEach((l) => l.el.remove());
+  if (focus?.isConnected && document.activeElement !== focus) focus.focus?.({ preventScroll: true });
+  resolve(id);
+}
+function menuLevel(items, pos, depth, from = -1) {
+  const L = cmenu.levels;
+  while (L.length > depth) L.pop().el.remove();
+  const lead = items.some((x) => x.icon || x.ico || x.checked != null);
+  const el = document.createElement('div');
+  el.className = 'cm';
+  el.tabIndex = -1;
+  el.innerHTML = items.map((x, i) => {
+    if (x.type === 'separator') return '<div class="cm-sep"></div>';
+    if (x.type === 'header') return `<div class="cm-head">${esc(x.label)}</div>`;
+    const l = !lead ? '' : `<span class="cm-l">${x.checked ? mi('check') : x.ico || (x.icon ? mi(x.icon) : '')}</span>`;
+    const cls = ['cm-i', x.enabled === false && 'off', x.danger && 'danger', x.submenu && 'sub'].filter(Boolean).join(' ');
+    return `<div class="${cls}" data-i="${i}">${l}<span class="cm-t">${esc(x.label)}${x.sub ? `<small>${esc(x.sub)}</small>` : ''}</span>${x.hint ? `<kbd>${esc(x.hint)}</kbd>` : ''}${x.submenu ? `<span class="cm-r">${mi('chev')}</span>` : ''}</div>`;
+  }).join('');
+  document.body.append(el);
+  const lv = { el, items, sel: -1, from };
+  L.push(lv);
+  // 화면 밖으로 나가지 않게: 아래가 모자라면 위로, 오른쪽이 모자라면 왼쪽으로 펼친다
+  const r = el.getBoundingClientRect();
+  let x = pos.x, y = pos.y, up = false;
+  if (x + r.width > innerWidth - 8) x = pos.flipX != null ? pos.flipX - r.width : innerWidth - 8 - r.width;
+  if (y + r.height > innerHeight - 8) { y = pos.flipY != null ? pos.flipY - r.height : innerHeight - 8 - r.height; up = true; }
+  el.style.left = Math.max(8, x) + 'px';
+  el.style.top = Math.max(8, y) + 'px';
+  el.style.transformOrigin = `${x < pos.x ? 'right' : 'left'} ${up ? 'bottom' : 'top'}`;
+  el.addEventListener('mousemove', (e) => {
+    const it = e.target.closest('.cm-i');
+    if (it && +it.dataset.i !== lv.sel) menuSel(depth, +it.dataset.i, true);
+  });
+  el.addEventListener('click', (e) => { const it = e.target.closest('.cm-i'); if (it) menuPick(depth, +it.dataset.i); });
+  el.focus({ preventScroll: true });
+  return lv;
+}
+function menuSel(depth, i, hover) {
+  const L = cmenu.levels, lv = L[depth];
+  lv.sel = i;
+  lv.el.querySelectorAll('.cm-i').forEach((n) => n.classList.toggle('sel', +n.dataset.i === i));
+  // 마우스를 올린 항목에 하위 메뉴가 있으면 옆에 펼치고, 아니면 접는다
+  const x = lv.items[i];
+  if (x?.submenu && usable(x)) { if (hover && L[depth + 1]?.from !== i) openSub(depth, i); }
+  else if (hover) while (L.length > depth + 1) L.pop().el.remove();
+  if (hover && L.length > depth + 1 && L[depth + 1].from !== i) while (L.length > depth + 1) L.pop().el.remove();
+}
+function openSub(depth, i) {
+  const lv = cmenu.levels[depth];
+  const r = lv.el.querySelector(`.cm-i[data-i="${i}"]`).getBoundingClientRect(), pr = lv.el.getBoundingClientRect();
+  const sub = menuLevel(lv.items[i].submenu, { x: pr.right - 3, y: r.top - 5, flipX: pr.left + 3, flipY: r.bottom + 5 }, depth + 1, i);
+  lv.el.querySelector(`.cm-i[data-i="${i}"]`).classList.add('open');
+  return sub;
+}
+function menuPick(depth, i) {
+  const x = cmenu.levels[depth].items[i];
+  if (!usable(x)) return;
+  if (x.submenu) { const sub = cmenu.levels[depth + 1]?.from === i ? cmenu.levels[depth + 1] : openSub(depth, i); menuMove(sub, 1); return; }
+  closeMenu(x.id ?? null);
+}
+function menuMove(lv, dir) {
+  const n = lv.items.length;
+  let i = lv.sel;
+  for (let k = 0; k < n; k++) { i = (i + dir + n) % n; if (usable(lv.items[i])) break; }
+  if (usable(lv.items[i])) menuSel(cmenu.levels.indexOf(lv), i, false);
+}
+document.addEventListener('keydown', (e) => {
+  if (!cmenu || e.isComposing) return;
+  const L = cmenu.levels, lv = L[L.length - 1], d = L.length - 1;
+  const k = e.key;
+  if (k === 'Escape') { if (d > 0) { L.pop().el.remove(); L[d - 1].el.focus(); } else closeMenu(null); }
+  else if (k === 'ArrowDown' || k === 'ArrowUp') menuMove(lv, k === 'ArrowDown' ? 1 : -1);
+  else if (k === 'ArrowRight') { if (lv.items[lv.sel]?.submenu) menuPick(d, lv.sel); }
+  else if (k === 'ArrowLeft') { if (d > 0) { L.pop().el.remove(); L[d - 1].el.focus(); } }
+  else if (k === 'Enter' || k === ' ') { if (lv.sel >= 0) menuPick(d, lv.sel); }
+  else return;
   e.preventDefault();
-  systemMenu(byId[it.dataset.id]);
+  e.stopPropagation();
+}, true);
+window.addEventListener('blur', () => closeMenu(null));
+window.addEventListener('resize', () => closeMenu(null));
+
+/* ---------- 단축키 (설정에서 바꾼다. 메뉴 accelerator는 main이 이 값으로 다시 만든다) ---------- */
+const KEY_DEFAULT = { palette: 'Cmd+K', toggleSide: 'Cmd+S', toggleTerm: 'Cmd+E', reload: 'Cmd+R', closeTab: 'Cmd+W' };
+const KEY_NAMES = { palette: '시스템 찾기', toggleSide: '사이드바 접기·펴기', toggleTerm: '터미널 켜고 끄기', reload: '새로고침', closeTab: '탭 닫기' };
+// 바꿀 수 없는 키: 앱·macOS·터미널 편집이 이미 쓴다
+const KEY_TAKEN = {
+  ...Object.fromEntries(Array.from({ length: 9 }, (_, i) => [`Cmd+${i + 1}`, '시스템 1~9'])),
+  'Cmd+=': '확대', 'Cmd+-': '축소', 'Cmd+0': '실제 크기', 'Cmd+,': '설정',
+  'Cmd+Q': '앱 끝내기', 'Cmd+H': '가리기', 'Alt+Cmd+H': '다른 앱 가리기', 'Cmd+M': '최소화', 'Ctrl+Cmd+F': '전체 화면',
+  'Cmd+C': '복사', 'Cmd+V': '붙여넣기', 'Cmd+X': '잘라내기', 'Cmd+A': '전체 선택', 'Cmd+Z': '실행 취소', 'Shift+Cmd+Z': '다시 실행', 'Shift+Alt+Cmd+V': '서식 없이 붙여넣기',
+  'Alt+Cmd+I': '대시보드 개발자 도구', 'Shift+Alt+Cmd+I': '앱 개발자 도구',
+  'Cmd+Left': '줄 처음으로 (터미널)', 'Cmd+Right': '줄 끝으로 (터미널)', 'Cmd+Backspace': '줄 지우기 (터미널)',
+};
+const keyOf = (a) => st.keys[a] || KEY_DEFAULT[a];
+const KEY_SYM = { Ctrl: '⌃', Alt: '⌥', Shift: '⇧', Cmd: '⌘', Return: '↩', Up: '↑', Down: '↓', Left: '←', Right: '→', Backspace: '⌫', Delete: '⌦', Tab: '⇥', Space: 'Space' };
+const keyLabel = (acc) => acc.split('+').map((p) => KEY_SYM[p] || p).join('');
+// 키를 바꾸면 메뉴와 화면 곳곳의 안내를 함께 바꾼다
+function applyKeys() {
+  window.shell.setKeys(Object.fromEntries(Object.keys(KEY_DEFAULT).map((a) => [a, keyOf(a)])));
+  const k = (a) => keyLabel(keyOf(a));
+  $('openPalette').dataset.tip = $('openPalette2').dataset.tip = `검색 ${k('palette')}`;
+  $('toggleSide').dataset.tip = `사이드바 ${k('toggleSide')}`;
+  $('toggleTerm').dataset.tip = `터미널 ${k('toggleTerm')}`;
+  $('hideTerm').title = `숨기기 ${k('toggleTerm')}`;
+  for (const c of COMMANDS) if (c.key) c.hint = k(c.key);
+}
+function keyProblem(acc, act) {
+  const parts = acc.split('+'), key = parts[parts.length - 1];
+  if (!parts.includes('Cmd') && !/^F\d+$/.test(key)) return '⌘와 함께 눌러 주세요 (⌃·⌥만으로는 터미널 입력과 겹쳐요)';
+  if (KEY_TAKEN[acc]) return `${keyLabel(acc)}는 '${KEY_TAKEN[acc]}'에 쓰고 있어요`;
+  const other = Object.keys(KEY_DEFAULT).find((a) => a !== act && keyOf(a) === acc);
+  if (other) return `${keyLabel(acc)}는 '${KEY_NAMES[other]}'에 쓰고 있어요`;
+  return null;
+}
+
+/* ---------- 설정 창 (⚙︎ · ⌘,) ---------- */
+const UI_SIZES = [[0.9, '90%'], [1, '100%'], [1.1, '110%'], [1.25, '125%']];
+const setUi = (v) => { st.ui = v; $('app').style.setProperty('--ui', v); };
+const POS_ICON = Object.fromEntries([...document.querySelectorAll('#posSeg button')].map((b) => [b.dataset.pos, b.innerHTML]));
+const setOpen = () => $('setScrim').classList.contains('on');
+let rec = null; // { act, mods, err }
+function openSettings() {
+  closePalette();
+  $('setScrim').classList.add('on');
+  renderSettings();
+  $('setPanel').focus({ preventScroll: true });
+}
+function closeSettings() {
+  if (rec) stopRec();
+  $('setScrim').classList.remove('on');
+}
+function seg(name, opts, cur) {
+  return `<div class="seg wide" data-seg="${name}">${opts.map(([v, label, icon]) => `<button data-v="${v}" class="${String(v) === String(cur) ? 'on' : ''}">${icon || ''}${label}</button>`).join('')}</div>`;
+}
+function renderSettings() {
+  const own = Object.values(st.layouts).filter((l) => DEF_KEYS.some((k) => k in l)).length;
+  const keyRow = (a) => {
+    const r = rec?.act === a, changed = keyOf(a) !== KEY_DEFAULT[a];
+    const chip = r ? `<span class="krec">${rec.mods.map((m) => KEY_SYM[m]).join('') || '키를 누르세요…'}</span>` : `<kbd>${esc(keyLabel(keyOf(a)))}</kbd>`;
+    return `<div class="srow"><span class="sl">${KEY_NAMES[a]}</span>
+      ${changed && !r ? `<button class="sreset" data-kreset="${a}" title="기본(${keyLabel(KEY_DEFAULT[a])})으로">${mi('x')}</button>` : ''}
+      <button class="kchip ${r ? 'rec' : ''}" data-key="${a}" title="눌러서 바꾸기">${chip}</button></div>
+      ${r && rec.err ? `<div class="serr">${esc(rec.err)}</div>` : ''}`;
+  };
+  $('setBody').innerHTML = `
+    <div class="sh">터미널</div>
+    <div class="sgroup">
+      <div class="srow"><span class="sl">처음 위치</span>${seg('pos', [['bottom', '아래', POS_ICON.bottom], ['right', '오른쪽', POS_ICON.right], ['float', '플로팅', POS_ICON.float]], st.defs.pos)}</div>
+      <div class="srow"><span class="sl">처음 형식</span>${seg('mode', [['term', '터미널'], ['chat', '채팅']], st.defs.mode)}</div>
+    </div>
+    <p class="snote">시스템마다 터미널 헤더에서 따로 바꾼 위치·형식은 그대로 둬요.${own ? ` 따로 정한 시스템 ${own}개 · <button class="slink" id="defsAll">모두 이 기본값으로</button>` : ''}</p>
+    <div class="sh">단축키</div>
+    <div class="sgroup">${Object.keys(KEY_DEFAULT).map(keyRow).join('')}</div>
+    <p class="snote">키를 누르고 새 조합을 누르세요 (esc = 취소). 시스템 1~9 <kbd>⌘1</kbd>~<kbd>⌘9</kbd>와 확대·축소 <kbd>⌘+</kbd><kbd>⌘-</kbd><kbd>⌘0</kbd>는 고정</p>
+    <div class="sh">화면</div>
+    <div class="sgroup">
+      <div class="srow"><span class="sl">앱 틀 크기<small>사이드바·상단 바</small></span>${seg('ui', UI_SIZES.map(([v, n]) => [v, n]), st.ui)}</div>
+      <div class="srow"><span class="sl">사이드바 폭</span><button class="sbtn" id="sideWReset">기본으로</button></div>
+    </div>
+    <div class="sfoot"><button class="slink" id="setFile">설정 파일 위치 열기</button></div>`;
+}
+// 처음 위치·형식: 지금 시스템이 따로 정하지 않았으면 바로 따른다
+function applyDefs(force) {
+  const l = st.layouts[st.active] || {};
+  if (st.active && (force || !('pos' in l)) && st.pos !== st.defs.pos) { if (st.term) setPos(st.defs.pos); else { st.pos = st.defs.pos; layout(); } }
+  if (st.active && (force || !('mode' in l)) && st.mode !== st.defs.mode) { if (st.term) setMode(st.defs.mode); else { st.mode = st.defs.mode; syncModeUI(); } }
+  save();
+}
+$('setBody').addEventListener('click', (e) => {
+  const sb = e.target.closest('[data-seg] button');
+  if (sb) {
+    const name = sb.parentElement.dataset.seg, v = sb.dataset.v;
+    if (name === 'ui') { setUi(+v); save(); }
+    else { st.defs[name] = v; applyDefs(false); }
+    return renderSettings();
+  }
+  const kc = e.target.closest('[data-key]');
+  if (kc) { if (rec?.act === kc.dataset.key) stopRec(); else startRec(kc.dataset.key); return; }
+  const kr = e.target.closest('[data-kreset]');
+  if (kr) { delete st.keys[kr.dataset.kreset]; save(); applyKeys(); return renderSettings(); }
+  if (e.target.closest('#defsAll')) {
+    for (const l of Object.values(st.layouts)) for (const k of DEF_KEYS) delete l[k];
+    applyDefs(true);
+    toast('모든 시스템이 처음 위치·형식을 따라요');
+    return renderSettings();
+  }
+  if (e.target.closest('#sideWReset')) { setSideW(232); save(); }
+  if (e.target.closest('#setFile')) window.shell.revealSettings();
 });
+function startRec(act) {
+  rec = { act, mods: [], err: null };
+  window.shell.recordKeys(true);
+  renderSettings();
+}
+function stopRec() {
+  rec = null;
+  window.shell.recordKeys(false);
+  if (setOpen()) renderSettings();
+}
+// 키를 고르는 동안 누른 키는 main이 가로채 보내 준다 (메뉴 단축키·페이지로 가지 않는다)
+window.shell.onKeyRecorded(({ mods, key, esc: isEsc }) => {
+  if (!rec) return;
+  if (isEsc && !mods.length) return stopRec();
+  if (!key) { rec.mods = mods; rec.err = null; return renderSettings(); }
+  const acc = [...mods, key].join('+');
+  const err = keyProblem(acc, rec.act);
+  if (err) { rec.mods = []; rec.err = err; return renderSettings(); }
+  if (acc === KEY_DEFAULT[rec.act]) delete st.keys[rec.act]; else st.keys[rec.act] = acc;
+  save();
+  applyKeys();
+  stopRec();
+});
+$('sideSettings').onclick = openSettings;
+$('setClose').onclick = closeSettings;
+$('setScrim').addEventListener('mousedown', (e) => { if (e.target === $('setScrim')) closeSettings(); });
+$('setPanel').addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); closeSettings(); } });
 $('openPalette2').onclick = openPalette;
 // 채팅: 입력창이 아니어도(말풍선을 눌렀을 때 등) esc로 닫는다
 document.addEventListener('keydown', (e) => {
-  if (e.key !== 'Escape' || e.isComposing || !st.term || st.mode !== 'chat' || $('scrim').classList.contains('on')) return;
+  if (e.key !== 'Escape' || e.isComposing || !st.term || st.mode !== 'chat' || $('scrim').classList.contains('on') || setOpen() || cmenu) return;
   if (document.activeElement === chats[st.active]?.input) return; // 입력창은 자동완성 닫기부터 처리한다
   setTerm(false);
 });
@@ -1714,7 +1968,9 @@ $('q').addEventListener('keydown', (e) => {
 
 // 단축키는 메인 프로세스의 메뉴 accelerator가 보내준다
 window.shell.onMenu((action, arg) => {
+  if (setOpen() && action !== 'settings') return; // 설정 창이 열려 있으면 단축키는 쉰다
   if (action === 'palette') openPalette();
+  else if (action === 'settings') setOpen() ? closeSettings() : openSettings();
   else if (action === 'toggleTerm') setTerm(!st.term);
   else if (action === 'reload') reloadView(st.active);
   else if (action === 'devtools') views[st.active]?.openDevTools();
@@ -1815,6 +2071,7 @@ new ResizeObserver(() => {
   setTheme(st.theme);
   setSideW(st.sideW || 232);
   setUi(st.ui || 1);
+  applyKeys();
   toggleSide(st.side);
   st.term = false; // 앱을 켤 때 터미널은 닫힌 채로
   $('termBody').style.setProperty('--chat-font', st.termFont + 'px');

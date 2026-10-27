@@ -48,4 +48,7 @@ contextBridge.exposeInMainWorld('shell', {
 
   setTheme: (mode) => ipcRenderer.send('theme:set', mode),
   onMenu: on('menu'),
+  setKeys: (keys) => ipcRenderer.send('keys:set', keys),
+  recordKeys: (on) => ipcRenderer.send('keys:record', on),
+  onKeyRecorded: on('keys:recorded'),
 });
