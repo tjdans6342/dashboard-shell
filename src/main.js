@@ -215,13 +215,26 @@ ipcMain.handle('chat:history', (_e, sessionId) => {
   for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
     let o;
     try { o = JSON.parse(line); } catch { continue; }
-    if ((o.type !== 'user' && o.type !== 'assistant') || o.isMeta || o.isSidechain) continue;
+    if (o.isMeta || o.isSidechain || o.isCompactSummary || o.isVisibleInTranscriptOnly) continue;
+    // /usage 같은 기본 명령의 결과, /compact의 경계
+    if (o.type === 'system') {
+      if (o.subtype === 'compact_boundary') out.push({ role: 'note', text: '대화를 요약했습니다' });
+      const m = o.subtype === 'local_command' && String(o.content || '').match(/<local-command-stdout>([\s\S]*?)<\/local-command-stdout>/);
+      if (m && m[1].trim()) out.push({ role: 'out', text: m[1].trim() });
+      continue;
+    }
+    if (o.type !== 'user' && o.type !== 'assistant') continue;
     const content = o.message?.content;
     if (typeof content === 'string') {
+      const stdout = content.match(/^<local-command-stdout>([\s\S]*?)<\/local-command-stdout>$/);
+      if (stdout) { if (stdout[1].trim() && stdout[1].trim() !== 'Compacted') out.push({ role: 'out', text: stdout[1].trim() }); continue; }
       const cmd = content.match(/<command-name>(\/[^<]+)<\/command-name>/);
       const args = content.match(/<command-args>([^<]*)<\/command-args>/);
       const text = cmd ? `${cmd[1]} ${args ? args[1] : ''}`.trim() : stripTags(content);
-      if (text && !text.startsWith('<')) out.push({ role: 'user', text, images: [] });
+      if (!text || text.startsWith('<')) continue;
+      // 기록에는 /compact 명령이 요약 경계 뒤에 적히므로 앞으로 옮긴다
+      if (text === '/compact' && out.at(-1)?.role === 'note') out.splice(out.length - 1, 0, { role: 'user', text, images: [] });
+      else out.push({ role: 'user', text, images: [] });
       continue;
     }
     if (!Array.isArray(content)) continue;

@@ -30,7 +30,7 @@
         <span class="proj" id="termProj"></span>
         <span class="cwd" id="termCwd"></span>
         <button id="chatNew" class="chat-only" title="이 탭의 채팅을 처음부터">새 대화</button>
-        <button id="chatToTerm" class="chat-only" title="같은 대화를 터미널의 claude로 이어가기">터미널에서 이어가기</button>
+        <button id="chatList" class="chat-only" title="채팅으로 나눈 대화 오가기">대화 목록 ▾</button>
         <div class="seg mode" id="modeSeg" title="터미널 또는 채팅(실험)">
           <button data-mode="term">터미널</button>
           <button data-mode="chat">채팅</button>
@@ -43,7 +43,9 @@
         <button id="hideTerm" title="숨기기 ⇧⌘Space">숨기기</button>
       </div>
       <div class="term-body" id="termBody"></div>
-      <div class="term-grip" id="termGrip" title="크기 조절"></div>
+      <div class="cmenu" id="chatMenu"></div>
+      <div class="fgrip" data-dir="n"></div><div class="fgrip" data-dir="s"></div><div class="fgrip" data-dir="e"></div><div class="fgrip" data-dir="w"></div>
+      <div class="fgrip" data-dir="ne"></div><div class="fgrip" data-dir="nw"></div><div class="fgrip" data-dir="se"></div><div class="fgrip" data-dir="sw"></div>
     </div>
   </div>
 </div>

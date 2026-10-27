@@ -95,11 +95,19 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
   border-color:var(--float-line);box-shadow:inset 0 1px 0 var(--float-shade),0 2px 6px rgba(0,0,0,.1),0 10px 24px rgba(0,0,0,.16),0 28px 72px rgba(0,0,0,.3)}
 /* 배경색은 대시보드와 같으므로 테두리·그림자·헤더 띠로 떠 있는 창임을 드러낸다 */
 .main.float .term-head{cursor:grab;height:30px;background:var(--float-shade);border-bottom:1px solid var(--card-line)}
-.term-grip{display:none;position:absolute;right:2px;bottom:2px;width:14px;height:14px;cursor:nwse-resize;z-index:2}
-.main.float .term-grip{display:block}
+/* 플로팅 크기 조절: 네 변과 네 모서리 */
+.fgrip{display:none;position:absolute;z-index:4}
+.main.float .fgrip{display:block}
+.fgrip[data-dir=n],.fgrip[data-dir=s]{left:12px;right:12px;height:6px;cursor:ns-resize}
+.fgrip[data-dir=n]{top:0}.fgrip[data-dir=s]{bottom:0}
+.fgrip[data-dir=e],.fgrip[data-dir=w]{top:12px;bottom:12px;width:6px;cursor:ew-resize}
+.fgrip[data-dir=e]{right:0}.fgrip[data-dir=w]{left:0}
+.fgrip[data-dir=ne],.fgrip[data-dir=nw],.fgrip[data-dir=se],.fgrip[data-dir=sw]{width:14px;height:14px}
+.fgrip[data-dir=ne]{top:0;right:0;cursor:nesw-resize}.fgrip[data-dir=sw]{bottom:0;left:0;cursor:nesw-resize}
+.fgrip[data-dir=nw]{top:0;left:0;cursor:nwse-resize}.fgrip[data-dir=se]{bottom:0;right:0;cursor:nwse-resize}
 .term-card{position:relative}
 .dragging.moving,.dragging.moving *{cursor:grabbing !important}
-.dragging.sizing,.dragging.sizing *{cursor:nwse-resize !important}
+.dragging.sizing,.dragging.sizing *{cursor:var(--drag-cursor,nwse-resize) !important}
 .term-head{height:28px;flex:none;display:flex;align-items:center;gap:8px;padding:0 6px 0 14px;font-size:11.5px}
 .term-head .proj{display:flex;align-items:center;gap:6px;color:var(--term-ink);font-weight:600;white-space:nowrap}
 .term-head .proj::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--term-ok)}
@@ -160,6 +168,29 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 /* 새 말풍선은 아래에서 살짝 떠오르며 */
 .cmsg,.ctool,.cperm,.cnote{animation:cin .24s cubic-bezier(.2,.8,.2,1)}
 .clist .old{animation:none}
+/* /usage 같은 기본 명령 결과 */
+.cmsg.cout{background:var(--card-hover);border-radius:10px;padding:8px 12px;font-size:.92em}
+/* 대화 목록 */
+.cmenu{position:absolute;top:32px;right:8px;width:min(360px,calc(100% - 16px));max-height:calc(100% - 44px);overflow-y:auto;display:none;z-index:6;padding:4px;border-radius:10px;
+  background:var(--dash-bg);box-shadow:0 0 0 1px var(--card-line),0 10px 32px rgba(0,0,0,.2);animation:cin .14s ease-out}
+.cmenu.on{display:block}
+.cmi{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:7px;cursor:pointer;font-size:12px;color:var(--term-ink)}
+.cmi:hover{background:var(--card-hover)}
+.cmi.on{background:var(--seg-on);box-shadow:0 0 0 1px var(--card-line)}
+.cmi.new{font-weight:600}
+.cmi.empty{color:var(--term-dim);cursor:default}
+.cmi .t{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cmi .d{color:var(--term-dim);font-size:11px;white-space:nowrap}
+.cmi button{opacity:0;font-size:10.5px;color:var(--term-dim);padding:1px 5px;border-radius:4px}
+.cmi:hover button{opacity:1}
+.cmi button:hover{background:var(--card-hover);color:var(--term-ink)}
+/* 입력창 강조: textarea 뒤에 같은 글자 배치로 배경만 깐다 */
+.cinput{flex:1;position:relative;display:flex;min-width:0}
+.chl{position:absolute;inset:0;padding:3px 0;font:inherit;line-height:1.5;white-space:pre-wrap;word-break:break-word;color:transparent;overflow:hidden;pointer-events:none}
+.chl mark{color:transparent;border-radius:4px}
+.chl mark.tcmd{background:color-mix(in srgb,#5b7fd6 24%,transparent);box-shadow:0 0 0 2px color-mix(in srgb,#5b7fd6 24%,transparent)}
+.chl mark.tfile{background:color-mix(in srgb,#3f9a7a 22%,transparent);box-shadow:0 0 0 2px color-mix(in srgb,#3f9a7a 22%,transparent)}
+.cinput textarea{position:relative;word-break:break-word}
 @keyframes cin{from{opacity:0;transform:translateY(6px)}}
 @media (prefers-reduced-motion:reduce){.cmsg,.ctool,.cperm,.cnote{animation:none}}
 .cthumbs{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:4px}

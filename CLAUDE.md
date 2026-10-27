@@ -116,11 +116,14 @@
   - 답변은 `content_block_delta`로 받아 프레임마다 조금씩 드러낸다(밀리면 빨리). 완성된 `assistant` 메시지가 최종 글. 도구 실행은 접히는 한 줄, 결과는 펼쳐서 본다
   - 기준(사용자 결정): 채팅 = 일상적인 요청(글·이미지·`@파일`·스킬/사용자 `/명령`), 터미널 = 설정·관리(`/login` `/resume` `/permissions` 등). init의 `terminal_slash_commands`와 고정 목록으로 거른다
   - 이미지는 content 배열의 `image`(base64, 긴 변 1568px 이하). `@경로`는 claude가 내용을 붙여 준다. init은 첫 메시지 뒤에 오므로 `/` 목록은 `.claude/skills`·`commands`를 직접 읽고, 받은 `slash_commands`는 localStorage에 기억
-  - 탭별 세션 id를 화면 상태(`chats`)에 저장. 다시 열면 `~/.claude/projects/*/<id>.jsonl`을 읽어 말풍선을 되살리고 다음 메시지는 `--resume`. 헤더의 **새 대화**로 비운다
-  - headless 세션은 터미널 `claude --resume` 목록에 안 보이지만 id로는 열린다. **터미널에서 이어가기**가 채팅 프로세스를 끄고 터미널에 `claude --resume <id>`를 입력한다(같은 세션에 두 곳이 동시에 쓰지 않게)
+  - 채팅 사용자는 터미널을 거의 안 쓴다는 전제(사용자 결정). 채팅 대화는 채팅 안에서 관리한다: 탭별 **대화 목록**(채팅으로 만든 세션만, 화면 상태 `chatSessions`), **새 대화**, 세션 ID 복사(터미널에서 `claude --resume <ID>`로 열 수 있음. headless 세션은 `--resume` 목록에는 안 보인다)
+  - 다시 열면 `~/.claude/projects/*/<id>.jsonl`을 읽어 말풍선을 되살리고 다음 메시지는 `--resume`. `isCompactSummary`·`isMeta`는 숨기고, `system`의 `local_command`(명령 결과)·`compact_boundary`(요약 경계)는 결과 카드·안내로
+  - 기본 명령 `/usage` `/context` `/compact` `/clear` `/model`은 headless에서도 된다. 결과는 `model: "<synthetic>"`인 assistant 메시지(결과 카드로), `/compact`는 `status: compacting` → `compact_boundary`(그 뒤 `isReplay` 메시지는 무시), `/clear`는 `conversation_reset` 후 새 세션 id
+  - 입력창의 `/명령`·`@파일`은 textarea 뒤에 같은 글자 배치의 층을 두고 배경만 칠한다(글자는 textarea가 그려 한글 조합에 영향 없음)
   - pty·채팅 환경에서 `CLAUDECODE`·`CLAUDE_CODE_*`도 걷어 낸다. Claude Code 안에서 `npm start`하면 물려받아 하위 세션으로 돌고 대화 기록이 저장되지 않는다
   - `esc`는 채팅에서만 숨기기. 터미널에서는 Claude Code가 esc를 중단·되감기에 쓰므로 가로채지 않는다
 - 움직임(사용자 피드백 "한 번에 딱 나온다"): 터미널 카드 켜기·끄기는 배치 방향에서 미끄러지며, 위치 바꾸기는 FLIP(이전 자리 → 새 자리)으로. 말풍선은 살짝 떠오르며 등장. `prefers-reduced-motion`이면 끈다
+- 플로팅 카드는 네 변·네 모서리 어디서든 크기를 조절한다(사용자 피드백)
 - 플로팅 카드는 배경색을 대시보드와 같게 두고, 테두리·헤더 띠·그림자로 떠 있는 창임을 구분한다(사용자 피드백)
 
 ## MVP 순서
