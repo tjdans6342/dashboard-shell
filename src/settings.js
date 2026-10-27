@@ -115,6 +115,7 @@ function systems() {
       exists: fs.existsSync(cwd),
       // 선택 항목 (비우면 meta()가 자동으로 찾는다)
       icon: s.icon || null, fresh: s.fresh || null,
+      hidden: !!s.hidden,
     };
   });
 }
@@ -161,17 +162,18 @@ function meta(s) {
 }
 
 // 선택 항목만 고친다. null이면 지운다
-const PATCHABLE = ['name', 'icon', 'fresh'];
+const PATCHABLE = ['name', 'icon', 'fresh', 'hidden']; // hidden: 전체 보기에서도 숨김 (⌘K로만)
 
 // 사이드바: 화면에는 절대 경로로 주고, 저장은 ~/ 경로로. 등록이 해제된 시스템은 빠진다
 const known = (p) => data.systems.some((s) => samePath(fromTilde(s.path), fromTilde(p)));
 function sidebar() {
   const sys = (e) => (known(e.path) ? [{ path: fromTilde(e.path) }] : []);
-  return data.sidebar.flatMap((e) => (e.folder != null ? [{ folder: e.folder, open: e.open !== false, items: (e.items || []).flatMap(sys) }] : sys(e)));
+  return data.sidebar.flatMap((e) => (e.folder != null ? [{ folder: e.folder, open: e.open !== false, ...(e.color ? { color: e.color } : {}), items: (e.items || []).flatMap(sys) }] : sys(e)));
 }
 function setSidebar(tree) {
   const sys = (e) => ({ path: toTilde(e.path) });
-  data.sidebar = tree.map((e) => (e.folder != null ? { folder: String(e.folder), open: e.open !== false, items: (e.items || []).map(sys) } : sys(e)));
+  // color: 전체 보기의 그룹 색 이름 (green·violet·…, 없으면 순서대로 자동)
+  data.sidebar = tree.map((e) => (e.folder != null ? { folder: String(e.folder), open: e.open !== false, ...(/^[a-z]{3,10}$/.test(e.color || '') ? { color: e.color } : {}), items: (e.items || []).map(sys) } : sys(e)));
   save();
 }
 function patch(p, fields) {

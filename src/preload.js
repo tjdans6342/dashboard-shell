@@ -22,6 +22,7 @@ contextBridge.exposeInMainWorld('shell', {
   reveal: (p) => ipcRenderer.invoke('shell:reveal', p),
   serverStatus: (id, light) => ipcRenderer.invoke('server:status', id, light),
   serverStart: (id) => ipcRenderer.invoke('server:start', id),
+  serverStop: (id) => ipcRenderer.invoke('server:stop', id),
 
   ptySpawn: (id, cols, rows, tone) => ipcRenderer.invoke('pty:spawn', id, cols, rows, tone),
   ptyWrite: (id, data) => ipcRenderer.send('pty:write', id, data),
@@ -35,6 +36,7 @@ contextBridge.exposeInMainWorld('shell', {
 
   chatSend: (id, content, sessionId, opts) => ipcRenderer.send('chat:send', id, content, sessionId, opts),
   chatUsage: () => ipcRenderer.invoke('chat:usage'),
+  chatTrash: (sessionId) => ipcRenderer.invoke('chat:trash', sessionId),
   chatSeen: (id, sessionId) => ipcRenderer.send('chat:seen', id, sessionId),
   chatStale: (id, sessionId) => ipcRenderer.invoke('chat:stale', id, sessionId),
   chatFiles: (id) => ipcRenderer.invoke('chat:files', id),
@@ -58,6 +60,8 @@ contextBridge.exposeInMainWorld('shell', {
   onPdfSaved: on('pdf:saved'),
   onDownload: on('download'),
   savePdf: (guestId) => ipcRenderer.invoke('view:savePdf', guestId),
+  thumbSave: (id, guestId) => ipcRenderer.invoke('thumb:save', id, guestId),
+  thumbAll: () => ipcRenderer.invoke('thumb:all'),
   hasPrinter: () => ipcRenderer.invoke('print:has'),
   setKeys: (keys) => ipcRenderer.send('keys:set', keys),
   recordKeys: (on) => ipcRenderer.send('keys:record', on),
