@@ -493,7 +493,7 @@ async function viewMenu(v, p) {
       : sel ? [{ id: 'copy', label: '복사', hint: '⌘C' }] : []),
     { id: 'selectAll', label: '전체 선택', hint: '⌘A' },
     { type: 'separator' },
-    { id: 'print', label: '인쇄 · PDF로 저장…' },
+    { id: 'print', label: '인쇄 · PDF로 저장…', hint: '⌘P' },
     { id: 'reload', label: '새로고침' },
     { id: 'inspect', label: '요소 검사' },
   ];
@@ -2104,7 +2104,7 @@ const KEY_NAMES = { palette: '시스템 찾기', toggleSide: '사이드바 접�
 // 바꿀 수 없는 키: 앱·macOS·터미널 편집이 이미 쓴다
 const KEY_TAKEN = {
   ...Object.fromEntries(Array.from({ length: 9 }, (_, i) => [`Cmd+${i + 1}`, '시스템 1~9'])),
-  'Cmd+=': '확대', 'Cmd+-': '축소', 'Cmd+0': '실제 크기', 'Cmd+,': '설정',
+  'Cmd+=': '확대', 'Cmd+-': '축소', 'Cmd+0': '실제 크기', 'Cmd+,': '설정', 'Cmd+P': '인쇄',
   'Cmd+Q': '앱 끝내기', 'Cmd+H': '가리기', 'Alt+Cmd+H': '다른 앱 가리기', 'Cmd+M': '최소화', 'Ctrl+Cmd+F': '전체 화면',
   'Cmd+C': '복사', 'Cmd+V': '붙여넣기', 'Cmd+X': '잘라내기', 'Cmd+A': '전체 선택', 'Cmd+Z': '실행 취소', 'Shift+Cmd+Z': '다시 실행', 'Shift+Alt+Cmd+V': '서식 없이 붙여넣기',
   'Alt+Cmd+I': '대시보드 개발자 도구', 'Shift+Alt+Cmd+I': '앱 개발자 도구',
@@ -2303,6 +2303,7 @@ window.shell.onMenu((action, arg) => {
   else if (action === 'settings') setOpen() ? closeSettings() : openSettings();
   else if (action === 'toggleTerm') setTerm(!st.term);
   else if (action === 'reload') reloadView(st.active);
+  else if (action === 'print') ($('preview').classList.contains('on') ? $('preview').querySelector('webview') : views[st.active])?.print({ silent: false, printBackground: true }).catch(() => {});
   else if (action === 'devtools') views[st.active]?.openDevTools();
   else if (action === 'closeTab') { if (st.active) closeTab(st.active); }
   else if (action === 'tab') { const id = sideOrder()[arg]; if (id) activate(id); }

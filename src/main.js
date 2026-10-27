@@ -656,6 +656,7 @@ function buildMenu() {
         { label: '터미널 켜고 끄기', accelerator: key('toggleTerm'), click: act('toggleTerm') },
         { type: 'separator' },
         { label: '새로고침', accelerator: key('reload'), click: act('reload') },
+        { label: '인쇄 · PDF로 저장…', accelerator: recordingKeys ? undefined : 'CmdOrCtrl+P', click: act('print') },
         { type: 'separator' },
         // 포커스가 터미널이면 글자 크기, 아니면 대시보드 배율
         { label: '확대', accelerator: 'CmdOrCtrl+=', click: act('zoom', 1) },
