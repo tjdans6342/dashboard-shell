@@ -38,6 +38,15 @@
 <div class="main" id="main">
   <div class="view" id="view">
     <div class="empty" id="empty"></div>
+    <!-- 미리보기: 대시보드에서 새 창으로 연 내 파일·로컬 페이지 (PDF 원본 등) -->
+    <div class="preview" id="preview">
+      <div class="prev-card">
+        <div class="prev-head"><span class="prev-title" id="prevTitle"></span>
+          <button id="prevExternal" title="기본 브라우저·앱으로 열기">브라우저로 열기</button>
+          <button id="prevClose" title="닫기 (esc)" aria-label="닫기"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg></button></div>
+        <div class="prev-body"></div>
+      </div>
+    </div>
   </div>
   <div class="resizer" id="resizer"></div>
   <div class="term" id="term" data-tone="light">

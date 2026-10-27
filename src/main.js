@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, dialog, ipcMain, nativeTheme, screen, shell } = require('electron');
+const { app, BrowserWindow, Menu, dialog, ipcMain, nativeTheme, screen, session, shell } = require('electron');
 const { spawn, execFileSync } = require('child_process');
 const fs = require('fs');
 const net = require('net');
@@ -90,16 +90,43 @@ function createWindow() {
   win.on('closed', () => { win = null; });
 }
 
-// 대시보드(webview)는 Node 접근 없이, 새 창은 외부 브라우저로
+/* 대시보드(webview)에는 브라우저의 기본 기능(링크·새 창·다운로드·인쇄·PDF 보기·오른쪽 클릭)을 다 준다.
+   다만 바깥 웹사이트를 돌아다니는 건 기본 브라우저에 맡긴다 (사용자 결정) */
+// 내 시스템 안: 내 파일(file:)과 이 컴퓨터의 서버(localhost). 새 창이면 앱 안 미리보기로 연다
+const isLocalUrl = (url) => {
+  try {
+    const u = new URL(url);
+    return u.protocol === 'file:' || (/^https?:$/.test(u.protocol) && ['127.0.0.1', 'localhost', '[::1]'].includes(u.hostname));
+  } catch { return false; }
+};
+function openLink(url) {
+  if (isLocalUrl(url)) send('view:preview', url);
+  else if (/^https?:/.test(url)) shell.openExternal(url);
+}
+ipcMain.on('view:open', (_e, url) => openLink(url));
+// 미리보기의 '브라우저로 열기': 웹은 브라우저, 내 파일은 기본 앱(PDF → 미리보기 등)
+ipcMain.on('view:external', (_e, url) => { if (/^(https?|file):/.test(url)) shell.openExternal(url); });
+ipcMain.on('shell:showItem', (_e, p) => { if (p && fs.existsSync(p)) shell.showItemInFolder(p); });
+// 미리보기 화면에 포커스가 있을 때도 esc로 닫는다 (키가 페이지로 가서 렌더러가 못 받는다)
+let previewId = null;
+ipcMain.on('preview:id', (_e, id) => { previewId = id; });
+
 app.on('web-contents-created', (_e, contents) => {
   contents.on('will-attach-webview', (_ev, webPreferences) => {
     delete webPreferences.preload;
     webPreferences.nodeIntegration = false;
     webPreferences.contextIsolation = true;
+    webPreferences.plugins = true; // PDF 뷰어
   });
   contents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:/.test(url)) shell.openExternal(url);
+    if (contents.getType() === 'webview') openLink(url);
+    else if (/^https?:/.test(url)) shell.openExternal(url);
     return { action: 'deny' };
+  });
+  contents.on('before-input-event', (e, input) => {
+    if (contents.id !== previewId || input.type !== 'keyDown' || input.key !== 'Escape' || input.meta || input.control || input.alt) return;
+    e.preventDefault();
+    send('preview:close');
   });
   // 대시보드 안의 일반 링크도 바깥 웹이면 기본 브라우저로. 대시보드 자리를 웹사이트가 차지하지 않게 한다
   // (로컬 파일끼리, 같은 서버 안의 이동은 그대로)
@@ -660,6 +687,7 @@ app.whenReady().then(() => {
   dockIcon();
   nativeTheme.on('updated', dockIcon);
   settings.init(app.getPath('userData'));
+  setupDownloads();
   buildMenu();
   createWindow();
   if (app.isPackaged) setInterval(checkUpdate, 5000);
@@ -681,6 +709,18 @@ function checkUpdate() {
   if (next > mine && next !== updateShown) { updateShown = next; send('update:ready'); }
 }
 ipcMain.on('update:check', checkUpdate);
+
+// 대시보드의 다운로드: ~/Downloads에 바로 저장한다(같은 이름이면 " (1)"). 끝나면 렌더러가 토스트로 알린다
+function setupDownloads() {
+  session.fromPartition('persist:dashboards').on('will-download', (_e, item) => {
+    const dir = app.getPath('downloads');
+    const name = item.getFilename() || 'download', ext = path.extname(name), base = path.basename(name, ext);
+    let p = path.join(dir, name);
+    for (let n = 1; fs.existsSync(p); n++) p = path.join(dir, `${base} (${n})${ext}`);
+    item.setSavePath(p);
+    item.once('done', (_ev, state) => send('download', { state, name: path.basename(p), path: p }));
+  });
+}
 // 끄기 전에: 작업 중인 claude(터미널·채팅)가 있으면 묻는다. 끄면 하던 작업이 중간에 멈춘다 (대화 기록은 남는다)
 let quitConfirmed = false;
 function confirmQuit() {

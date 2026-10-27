@@ -18,7 +18,12 @@
 ## 기술 구성
 
 - Electron (Chromium 렌더링 + Node). 대시보드는 `<webview>`로 띄우고 `nodeIntegration` 끔, `contextIsolation` 켬 (`will-attach-webview`에서 강제)
-  - 대시보드 안의 바깥 웹 링크(새 창·같은 창 모두)는 기본 브라우저로 연다(`setWindowOpenHandler`, `will-navigate`). 로컬 파일끼리·같은 서버 안의 이동은 그대로. 대시보드 자리를 웹사이트가 차지하지 않게(사용자 확인)
+  - **대시보드에는 브라우저의 기본 기능을 다 준다. 다만 바깥 웹사이트를 돌아다니는 건 기본 브라우저에 맡긴다**(2026-10-27 사용자 결정). 대시보드를 만들 때 표준 웹 방식(링크·`target="_blank"`·다운로드·`window.print()`)으로 만들면 Garden에서도 된다
+    - 같은 창 이동: 같은 출처·내 파일이면 그 자리, 바깥 웹이면 기본 브라우저(`will-navigate`)
+    - 새 창(`setWindowOpenHandler`, webview에 `allowpopups` 필수. 없으면 조용히 막힌다): 내 시스템 안(`file:`·localhost)이면 대시보드 위 **미리보기** 카드(브라우저로 열기·닫기·esc, `plugins`로 PDF 뷰어), 바깥 웹이면 기본 브라우저
+    - 다운로드: `~/Downloads`에 바로 저장(같은 이름이면 " (1)"), 토스트를 누르면 Finder에서 보기
+    - 인쇄·PDF 저장: 대시보드의 `window.print()`를 앱 인쇄 창(macOS 인쇄 · PDF로 저장)으로 잇는다(dom-ready에 `window.print`만 바꿔 console 신호 → `webview.print()`). 스크롤바 CSS 외에 대시보드에 넣는 유일한 코드
+    - 오른쪽 클릭: 앱 안 메뉴(링크 열기·주소 복사·이미지 저장·복사·붙여넣기·전체 선택·인쇄·새로고침·요소 검사). webview `context-menu`의 좌표는 이미 앱 창 기준
   - `WebContentsView`를 쓰지 않는 이유: DOM 위에 네이티브로 얹혀서 ⌘K 팔레트·토스트가 대시보드 아래로 가려진다
 - xterm.js + node-pty (VS Code 내장 터미널과 같은 기반). node-pty는 `@electron/rebuild` 필요
 - 앱 UI는 우선 vanilla JS. React 등은 필요해질 때 도입

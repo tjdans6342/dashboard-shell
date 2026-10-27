@@ -53,6 +53,13 @@ contextBridge.exposeInMainWorld('shell', {
 
   setTheme: (mode) => ipcRenderer.send('theme:set', mode),
   onMenu: on('menu'),
+  openLink: (url) => ipcRenderer.send('view:open', url),
+  openExternal: (url) => ipcRenderer.send('view:external', url),
+  showItem: (p) => ipcRenderer.send('shell:showItem', p),
+  previewId: (id) => ipcRenderer.send('preview:id', id),
+  onPreview: on('view:preview'),
+  onPreviewClose: on('preview:close'),
+  onDownload: on('download'),
   setKeys: (keys) => ipcRenderer.send('keys:set', keys),
   recordKeys: (on) => ipcRenderer.send('keys:record', on),
   onKeyRecorded: on('keys:recorded'),

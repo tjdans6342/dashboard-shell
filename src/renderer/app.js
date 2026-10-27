@@ -407,6 +407,7 @@ async function systemMenu(s) {
 
 function activate(id) {
   if (!byId[id]) return;
+  closePreview(); // 미리보기는 그 대시보드 위에 뜬 것
   if (hiding) { hiding.cancel(); hiding = null; }
   st.term = !!termShown[id];
   if (!st.open.includes(id)) st.open.push(id);
@@ -461,19 +462,96 @@ const DASH_SCROLLBAR_CSS = `
   ::-webkit-scrollbar-thumb:hover { background-color: rgba(128, 128, 128, .55); }
 `;
 
-function viewFor(s, url = s.url) {
-  if (views[s.id]) return views[s.id];
+/* 대시보드·미리보기 화면 공통: 브라우저 기본 기능을 다 준다 (새 창, PDF 보기, 인쇄, 오른쪽 클릭)
+   새 창은 main이 나눈다: 내 시스템 안(내 파일·localhost) → 미리보기, 바깥 웹 → 기본 브라우저 */
+const PRINT_SIGNAL = '__garden_print__';
+function makeView(url) {
   const v = document.createElement('webview');
   v.setAttribute('partition', 'persist:dashboards'); // 대시보드 localStorage 유지
+  v.setAttribute('allowpopups', ''); // 없으면 target="_blank"·window.open이 조용히 막힌다
+  v.setAttribute('plugins', ''); // PDF 뷰어
   v.setAttribute('src', url);
   v.dataset.url = url;
+  v.addEventListener('dom-ready', () => {
+    v.insertCSS(DASH_SCROLLBAR_CSS).catch(() => {});
+    // window.print()를 앱 인쇄 창(macOS 인쇄 · PDF로 저장)으로 잇는다
+    v.executeJavaScript(`window.print = () => console.log(${JSON.stringify(PRINT_SIGNAL)}); 0`).catch(() => {});
+  });
+  v.addEventListener('console-message', (e) => { if (e.message === PRINT_SIGNAL) v.print({ silent: false, printBackground: true }).catch(() => {}); });
+  v.addEventListener('context-menu', (e) => viewMenu(v, e.params));
+  return v;
+}
+// 화면 안 오른쪽 클릭: 링크·이미지·선택한 글·입력칸에 맞는 항목만
+async function viewMenu(v, p) {
+  lastPt = { x: p.x, y: p.y, el: null }; // webview의 context-menu 좌표는 이미 앱 창 기준이다
+  const sel = (p.selectionText || '').trim(), link = p.linkURL, img = p.mediaType === 'image' && p.srcURL;
+  const f = p.editFlags || {};
+  const items = [
+    ...(link ? [{ id: 'open', label: '링크 열기', icon: 'reveal' }, { id: 'copyLink', label: '링크 주소 복사' }, { type: 'separator' }] : []),
+    ...(img ? [{ id: 'saveImg', label: '이미지 저장', icon: 'file' }, { id: 'copyImg', label: '이미지 주소 복사' }, { type: 'separator' }] : []),
+    ...(p.isEditable
+      ? [{ id: 'cut', label: '잘라내기', hint: '⌘X', enabled: !!f.canCut }, { id: 'copy', label: '복사', hint: '⌘C', enabled: !!f.canCopy }, { id: 'paste', label: '붙여넣기', hint: '⌘V', enabled: !!f.canPaste }]
+      : sel ? [{ id: 'copy', label: '복사', hint: '⌘C' }] : []),
+    { id: 'selectAll', label: '전체 선택', hint: '⌘A' },
+    { type: 'separator' },
+    { id: 'print', label: '인쇄 · PDF로 저장…' },
+    { id: 'reload', label: '새로고침' },
+    { id: 'inspect', label: '요소 검사' },
+  ];
+  const id = await popMenu(items);
+  if (id === 'open') window.shell.openLink(link);
+  else if (id === 'copyLink' || id === 'copyImg') navigator.clipboard.writeText(id === 'copyLink' ? link : img).then(() => toast('주소를 복사했어요'), () => {});
+  else if (id === 'saveImg') v.downloadURL(img);
+  else if (id === 'cut') v.cut();
+  else if (id === 'copy') v.copy();
+  else if (id === 'paste') v.paste();
+  else if (id === 'selectAll') v.selectAll();
+  else if (id === 'print') v.print({ silent: false, printBackground: true }).catch(() => {});
+  else if (id === 'reload') v.reload();
+  else if (id === 'inspect') v.inspectElement(Math.round(p.x), Math.round(p.y));
+}
+
+/* 미리보기: 대시보드에서 새 창으로 연 내 파일·로컬 페이지(PDF 원본 등)를 대시보드 위 카드로 */
+function openPreview(url) {
+  const p = $('preview');
+  p.querySelector('webview')?.remove();
+  const v = makeView(url);
+  v.addEventListener('dom-ready', () => window.shell.previewId(v.getWebContentsId()), { once: true });
+  v.addEventListener('page-title-updated', (e) => { $('prevTitle').textContent = e.title; });
+  p.querySelector('.prev-body').appendChild(v);
+  let name = url;
+  try { const u = new URL(url); name = decodeURIComponent(u.pathname.split('/').filter(Boolean).pop() || u.host); } catch {}
+  $('prevTitle').textContent = name;
+  p.dataset.url = url;
+  p.classList.add('on');
+}
+function closePreview() {
+  const p = $('preview');
+  if (!p.classList.contains('on')) return false;
+  p.classList.remove('on');
+  p.querySelector('webview')?.remove(); // 소리·동영상까지 멈춘다
+  window.shell.previewId(null);
+  return true;
+}
+window.shell.onPreview(openPreview);
+window.shell.onPreviewClose(closePreview);
+$('prevClose').onclick = closePreview;
+$('prevExternal').onclick = () => { window.shell.openExternal($('preview').dataset.url); closePreview(); };
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !cmenu && !setOpen() && closePreview()) e.stopPropagation(); }, true);
+window.shell.onDownload(({ state, name, path }) => {
+  if (state === 'completed') toast(`받았어요 · <b>${esc(name)}</b> <span class="tlink">Finder에서 보기</span>`, () => window.shell.showItem(path));
+  else if (state !== 'cancelled') toast(`<b>${esc(name)}</b> 를 받지 못했어요`);
+});
+
+function viewFor(s, url = s.url) {
+  if (views[s.id]) return views[s.id];
+  const v = makeView(url);
   v.addEventListener('did-fail-load', (e) => {
     if (e.errorCode === -3 || !e.isMainFrame) return;
     if (s.kind === 'server') checkServer(s); // 서버가 꺼졌을 수 있다
     else toast(`<b>${esc(s.entry)}</b> 를 열지 못했어요 (${esc(e.errorDescription)})`);
   });
   v.addEventListener('dom-ready', () => {
-    v.insertCSS(DASH_SCROLLBAR_CSS).catch(() => {});
     if (st.active === s.id) { applyZoom(s.id); refreshTint(); }
   });
   views[s.id] = v;
@@ -1687,12 +1765,15 @@ function setPos(pos) {
 }
 
 let toastTimer;
-function toast(html) {
+// onClick이 있으면 누를 수 있는 토스트 (예: 다운로드 → Finder에서 보기). 조금 더 오래 둔다
+function toast(html, onClick) {
   const t = $('toast');
   t.innerHTML = html;
   t.classList.add('on');
+  t.classList.toggle('act', !!onClick);
+  t.onclick = onClick ? () => { t.classList.remove('on'); onClick(); } : null;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => t.classList.remove('on'), 2200);
+  toastTimer = setTimeout(() => t.classList.remove('on'), onClick ? 5000 : 2200);
 }
 
 /* ---------- ⌘K 팔레트 ---------- */

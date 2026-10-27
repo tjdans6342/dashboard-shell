@@ -493,3 +493,18 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 .cm-t.two{display:flex;flex-direction:column;gap:1px;padding:2px 0}
 .cm-d{font-size:11.5px;color:var(--ink-3)}
 .cm-i.danger .cm-d{color:inherit;opacity:.75}
+
+/* 미리보기 (대시보드 위 카드) */
+.preview{position:absolute;inset:0;z-index:3;display:none;padding:18px;background:color-mix(in srgb,var(--dash-bg) 55%,rgba(0,0,0,.25))}
+.preview.on{display:flex;animation:tipin .16s ease-out}
+.prev-card{flex:1;min-width:0;display:flex;flex-direction:column;border-radius:12px;overflow:hidden;background:var(--panel);box-shadow:0 0 0 1px var(--line),var(--shadow)}
+.prev-head{height:38px;flex:none;display:flex;align-items:center;gap:6px;padding:0 8px 0 14px;border-bottom:1px solid var(--line);color:var(--ink)}
+.prev-title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600;font-size:12.5px}
+.prev-head button{height:26px;padding:0 9px;border-radius:7px;font-size:12px;color:var(--ink-2);display:flex;align-items:center}
+.prev-head button:hover{background:var(--hover);color:var(--ink)}
+.prev-body{flex:1;min-height:0;position:relative}
+.prev-body webview{position:absolute;inset:0;width:100%;height:100%;border:0;visibility:visible}
+@media (prefers-reduced-motion:reduce){.preview.on{animation:none}}
+/* 누를 수 있는 토스트 (다운로드 → Finder에서 보기) */
+.toast.act{pointer-events:auto;cursor:pointer}
+.toast .tlink{margin-left:6px;color:var(--focus)}
