@@ -14,6 +14,7 @@ contextBridge.exposeInMainWorld('shell', {
   removeRoot: (p) => ipcRenderer.invoke('roots:remove', p),
   revealSettings: () => ipcRenderer.invoke('settings:reveal'),
   serverStatus: (id, light) => ipcRenderer.invoke('server:status', id, light),
+  serverStart: (id) => ipcRenderer.invoke('server:start', id),
 
   ptySpawn: (id, cols, rows) => ipcRenderer.invoke('pty:spawn', id, cols, rows),
   ptyWrite: (id, data) => ipcRenderer.send('pty:write', id, data),

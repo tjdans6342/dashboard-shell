@@ -63,6 +63,7 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 .empty .btn{border:1px solid var(--line);border-radius:7px;padding:5px 12px;background:var(--tab-on)}
 .empty .btn:hover{background:var(--hover)}
 .empty code{font:12px ui-monospace,Menlo,monospace;color:var(--ink-3)}
+.empty pre.err{max-width:520px;margin:0 auto 14px;text-align:left;white-space:pre-wrap;font:11.5px/1.5 ui-monospace,Menlo,monospace;color:var(--ink-2);background:var(--hover);padding:8px 10px;border-radius:7px}
 
 /* 경계선 없이 잡는 영역만. 마우스를 올리면 터미널 카드 테두리가 조금 진해진다 (색은 대시보드 톤의 회색) */
 .main{position:relative;--grip:rgba(0,0,0,.22);--grip-strong:rgba(0,0,0,.4)}

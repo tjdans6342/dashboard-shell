@@ -118,21 +118,46 @@ function dropView(id) {
   window.shell.unwatch(id);
 }
 
-// 서버형: 켜져 있으면 연다. 꺼져 있으면 빈 상태 → 3초마다 재확인해서 켜지면 자동으로 연다
+// 서버형: 켜져 있으면 연다. 꺼져 있으면 앱이 start 명령으로 켜고, 3초마다 재확인해서 켜지면 연다
+const serverStart = {}; // 탭 id → 'starting' | { error } (실패하면 '다시 시도'를 누를 때까지 다시 켜지 않는다)
 async function checkServer(s) {
   const url = await window.shell.serverStatus(s.id, !!views[s.id]);
   if (st.active !== s.id || !byId[s.id]) return;
   if (url) {
+    delete serverStart[s.id];
     if (views[s.id] && views[s.id].dataset.url !== url) dropView(s.id); // 포트가 바뀜
     viewFor(s, url).classList.add('on');
     $('empty').classList.remove('on');
+    return;
+  }
+  dropView(s.id);
+  if (s.start && !serverStart[s.id]) startServer(s);
+  const state = serverStart[s.id];
+  if (state === 'starting') {
+    emptyState(`<div><div class="spin"></div><h2>서버 켜는 중…</h2><p>켜지면 자동으로 열립니다.</p></div>`);
+  } else if (state?.error != null) {
+    emptyState(`<div><h2>서버를 켜지 못했어요</h2><p><code>${esc(s.start)}</code></p>
+      ${state.error ? `<pre class="err">${esc(state.error)}</pre>` : ''}
+      <button class="btn" data-act="restart">다시 시도</button></div>`);
   } else {
-    dropView(s.id);
     const where = s.fixedUrl ? `<code>${esc(s.fixedUrl)}</code>` : `<code>${esc(s.dir)}/.server.json</code> 이 없거나 프로세스가 꺼져 있어요`;
     emptyState(`<div><div class="spin"></div><h2>서버가 꺼져 있어요</h2>
-      <p>SwiftBar 메뉴에서 켜면 자동으로 열립니다.</p><p>${where}</p>
+      <p>settings.json에 <code>start</code> 명령을 적으면 앱이 켭니다. 직접 켜면 자동으로 열립니다.</p><p>${where}</p>
       <button class="btn" data-act="recheck">지금 다시 확인</button></div>`);
   }
+}
+async function startServer(s) {
+  serverStart[s.id] = 'starting';
+  const r = await window.shell.serverStart(s.id);
+  // 명령은 서버를 뒤로 띄우고 바로 끝난다. 실제로 열릴 때까지 몇 초 기다려 본다
+  for (let i = 0; r.ok && i < 20; i++) {
+    if (await window.shell.serverStatus(s.id, false)) break;
+    await new Promise((res) => setTimeout(res, 500));
+  }
+  const up = await window.shell.serverStatus(s.id, false);
+  serverStart[s.id] = up ? null : { error: r.ok ? '명령은 끝났지만 서버가 열리지 않았어요' : r.out };
+  if (up) delete serverStart[s.id];
+  if (st.active === s.id) checkServer(s);
 }
 // 다른 탭을 보는 중에 서버가 새로 켜지면 탭만 뒤에서 열고 알린다 (화면은 그대로)
 // 앱을 켤 때 이미 켜져 있던 서버는 '켜짐'으로 보지 않는다
@@ -778,6 +803,7 @@ $('tabs').addEventListener('click', (e) => {
 $('empty').addEventListener('click', (e) => {
   if (e.target.closest('[data-act="openTerm"]')) setTerm(true);
   if (e.target.closest('[data-act="recheck"]') && byId[st.active]) checkServer(byId[st.active]);
+  if (e.target.closest('[data-act="restart"]') && byId[st.active]) { delete serverStart[st.active]; checkServer(byId[st.active]); }
 });
 $('openPalette').onclick = openPalette;
 $('toggleTerm').onclick = () => setTerm(!st.term);

@@ -268,7 +268,8 @@ function startWatch(id) {
 
 /* ---------- 서버형: .server.json 또는 고정 URL ---------- */
 
-// 앱은 서버를 띄우지 않는다. 켜져 있으면 URL을, 아니면 null
+// 켜고 끄기는 settings.json의 start/stop 명령(각 프로젝트의 bin/*.sh 등)을 그 폴더에서 zsh -l로 실행한다
+// 서버 쪽 코드는 그대로 두고 앱은 명령만 부른다. 켜져 있으면 URL을, 아니면 null
 function serverUrl(s) {
   if (s.fixedUrl) return s.fixedUrl;
   try {
@@ -290,6 +291,35 @@ function probe(url) {
     sock.once('connect', () => done(true));
     sock.once('error', () => done(false));
   });
+}
+
+function runIn(cwd, cmd, timeout) {
+  return new Promise((resolve) => {
+    const p = spawn('/bin/zsh', ['-l', '-c', cmd], { cwd, env: shellEnv(), stdio: ['ignore', 'pipe', 'pipe'] });
+    let out = '';
+    p.stdout.on('data', (d) => { out = (out + d).slice(-1500); });
+    p.stderr.on('data', (d) => { out = (out + d).slice(-1500); });
+    const timer = setTimeout(() => p.kill(), timeout);
+    p.on('exit', (code) => { clearTimeout(timer); resolve({ ok: code === 0, out: out.trim() }); });
+    p.on('error', (e) => { clearTimeout(timer); resolve({ ok: false, out: e.message }); });
+  });
+}
+
+const starting = new Map(); // 탭 id → 진행 중인 start (여러 번 불려도 한 번만)
+ipcMain.handle('server:start', (_e, id) => {
+  const s = systemOf(id);
+  if (!s?.start) return { ok: false, out: 'settings.json에 start 명령이 없습니다' };
+  if (!starting.has(id)) starting.set(id, runIn(s.cwd, s.start, 60000).finally(() => starting.delete(id)));
+  return starting.get(id);
+});
+
+// 앱을 끌 때 켜져 있는 서버를 모두 끈다 (SwiftBar 대신 앱이 관리, 사용자 결정)
+function stopServers() {
+  const list = settings.systems().filter((s) => s.kind === 'server' && s.stop && s.exists);
+  return Promise.all(list.map(async (s) => {
+    if (!s.fixedUrl && !serverUrl(s)) return; // .server.json 없음 = 꺼져 있음
+    await runIn(s.cwd, s.stop, 5000);
+  }));
 }
 
 // light: 이미 화면이 떠 있으면 HTTP 요청 없이 pid만 본다 (고정 URL은 pid가 없어 항상 요청)
@@ -360,7 +390,15 @@ app.whenReady().then(() => {
   app.on('activate', () => { if (!win) createWindow(); });
 });
 
-app.on('before-quit', () => {
+let quitting = false;
+app.on('before-quit', (e) => {
+  if (!quitting) {
+    // 서버를 다 끈 뒤 다시 종료한다 (최대 6초)
+    e.preventDefault();
+    quitting = true;
+    Promise.race([stopServers(), new Promise((r) => setTimeout(r, 6000))]).finally(() => app.quit());
+    return;
+  }
   for (const p of ptys.values()) p.kill();
   ptys.clear();
   for (const p of chats.values()) p.kill();

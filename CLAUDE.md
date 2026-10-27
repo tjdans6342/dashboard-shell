@@ -35,7 +35,7 @@
 | My System | vocal-log-system | 서버형 · 기본 포트 4757 |
 | My System | career-manager-system | HTML 없음 → 터미널 전용 |
 | Career/Projects | coding-test-educator-business-OS | `dashboard.html` |
-| Career/Projects | study-materials-system | 서버형 · 고정 `http://127.0.0.1:8765/dashboard/index.html` (노트·게시 `/api/*` 때문에 서버로 연다, 사용자 결정. SwiftBar가 빌드 후 띄움) |
+| Career/Projects | study-materials-system | 서버형 · 고정 `http://127.0.0.1:8765/dashboard/index.html` (노트·게시 `/api/*` 때문에 서버로 연다, 사용자 결정. start 명령이 빌드 후 띄움) |
 
 등록 방식: 루트 폴더를 지정하면 `CLAUDE.md`/`AGENTS.md`가 있는 하위 폴더를 후보로 보여주고, 열 HTML을 한 번 고르게 한다.
 
@@ -46,12 +46,16 @@
   - `npm start`로 띄우면 npm이 `EDITOR=vi`·`npm_*`·`node_modules/.bin` PATH를 넣는다. 그대로 넘기면 zsh가 vi 키 모드가 되므로 pty 환경에서 걷어 낸다
   - ⌥←→·⌘←→·⌥⌫·⌘⌫는 xterm에서 셸 신호(`ESC b` 등)로 바꿔 보낸다
 - **xterm.js를 올리면 한글 IME 조합 입력을 다시 확인.** 6.0.0에서는 정상이다(자동화로 재현 불가 → 사용자가 직접 확인).
-- **서버형은 앱이 서버를 띄우지 않는다.** 서버는 SwiftBar(각 프로젝트 `bin/*.sh`)로 켜고 끈다. 포트는 서버가 쓰는 `.server.json`의 `port`를 읽는다(포트 충돌 시 +1씩 이동하므로 고정 URL 금지). 꺼져 있으면 빈 상태 화면을 보여주고 주기적으로 재확인해 켜지면 자동으로 연다.
+- **서버형은 앱이 켜고 끈다** (SwiftBar 대신 앱으로 통합, 2026-10-27 사용자 결정). `settings.json`의 시스템 항목에 적힌 `start`/`stop` 셸 명령을 그 폴더에서 `zsh -l`로 실행한다. 서버 코드는 새로 만들지 않고 각 프로젝트의 `bin/*.sh`를 부른다
+  - 탭을 열었는데 꺼져 있으면 `start`(실패하면 출력과 '다시 시도'). 앱을 끌 때 켜져 있는 서버를 모두 `stop`(최대 6초 기다림)
+  - 명령은 서버를 `nohup … &`로 띄우고 바로 끝나므로 서버는 앱 프로세스와 분리돼 있다. 앱이 비정상 종료돼도 self-care·vocal-log는 10분 뒤 스스로 꺼진다
+  - 포트는 서버가 쓰는 `.server.json`의 `port`를 읽는다(포트 충돌 시 +1씩 이동하므로 고정 URL 금지). 꺼져 있으면 빈 상태 화면을 보여주고 주기적으로 재확인해 켜지면 자동으로 연다.
   - self-care·vocal-log: `.server.json`(`{pid, port}`, 켜질 때 쓰고 꺼질 때 지움). 열린 화면이 1분마다 `/api/ping`을 보내고, 10분간 요청이 없으면 서버가 스스로 꺼진다
   - 다른 탭을 보는 중에 서버가 새로 켜지면 탭만 뒤에서 열고 토스트로 알린다. 화면은 바꾸지 않는다(사용자 결정). 앱 시작 시 이미 켜져 있던 서버는 열지 않는다
   - `.server.json`이 없는 고정 포트 서버는 `settings.json`의 시스템 항목에 `url`을 적는다
-  - SwiftBar 플러그인 `self-care-system/swiftbar/my-system.10s.sh`가 self-care·vocal-log·study-materials 세 서버를 켜고 끈다
-  - 나중에 서버 실행을 자동화한다면 기존 `bin/*.sh`를 호출한다. 새로 구현하면 SwiftBar와 이중으로 떠서 충돌한다.
+  - 명령: self-care `bin/selfcare.sh start|stop`, vocal-log `bin/server.sh start|stop`, study-materials는 예전 SwiftBar 플러그인(`self-care-system/swiftbar/my-system.10s.sh`)의 `study_materials_start/stop`과 같은 명령(빌드 → `serve-dashboard.py`, 로그 `~/Library/Logs/my-system/`)
+  - SwiftBar를 같이 켜 둬도 같은 스크립트·같은 pid 확인을 쓰므로 이중으로 뜨지 않는다
+  - study-materials는 고정 포트라 포트에 다른 프로세스가 있으면 켜진 것으로 보인다. stop은 `serve-dashboard.py`만 끈다
 - **파일 감시는 좁게.** OneDrive 동기화 이벤트가 섞이므로 연 파일(서버형은 `public/`)만 보고 `node_modules`는 제외, debounce 적용.
 
 ## 저장 위치와 백업
