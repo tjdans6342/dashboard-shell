@@ -566,7 +566,7 @@ const imgToken = (n) => `[Image #${n}]`;
 // 글에서 표시를 지우면 그 이미지도 빠진다
 function drawAttach(c) {
   c.attach = c.attach.filter((a) => c.input.value.includes(imgToken(a.n)));
-  c.strip.innerHTML = c.attach.map((a) => `<span class="cimg"><img src="${a.url}"><i>#${a.n}</i><button data-n="${a.n}" title="빼기 (글 속 표시도 지운다)">×</button></span>`).join('');
+  c.strip.innerHTML = c.attach.map((a) => `<span class="cimg"><img src="${a.url}"><i>#${a.n}</i><button data-n="${a.n}" title="빼기 (글 속 표시도 지운다)"><svg viewBox="0 0 8 8"><path d="M1 1l6 6M7 1L1 7"/></svg></button></span>`).join('');
   c.strip.classList.toggle('on', c.attach.length > 0);
   c.strip.querySelectorAll('button').forEach((b) => {
     b.onclick = () => {
@@ -954,19 +954,26 @@ function zoom(dir) {
     safeFit(terms[st.active]);
     toast(`${st.mode === 'chat' ? '채팅' : '터미널'} 글자 크기 <b>${st.termFont}</b>`);
   } else {
-    const z = dir === 0 ? 0 : Math.min(5, Math.max(-5, (st.zoom[st.active] || 0) + dir * 0.5));
-    if (z) st.zoom[st.active] = z; else delete st.zoom[st.active];
+    // 배율은 %로 저장하고 5%씩 (예전 확대 레벨 0.5 단위는 1.2배씩이라 100→91→83처럼 움직였다)
+    const p = dir === 0 ? 100 : Math.min(200, Math.max(50, zoomPct(st.active) + dir * 5));
+    if (p !== 100) st.zoom[st.active] = p; else delete st.zoom[st.active];
     applyZoom(st.active);
-    toast(`대시보드 배율 <b>${Math.round(Math.pow(1.2, z) * 100)}%</b>`);
+    toast(`대시보드 배율 <b>${p}%</b>`);
   }
   save();
 }
 
 // 같은 출처(file:// 끼리 등)는 배율을 공유하므로 탭을 보여줄 때마다 그 탭 값으로 다시 맞춘다
+// 예전 값(확대 레벨 -5~5)은 가까운 5% 단위로 옮긴다
+function zoomPct(id) {
+  const z = st.zoom[id];
+  if (z == null) return 100;
+  return Math.abs(z) <= 5 ? Math.round((Math.pow(1.2, z) * 100) / 5) * 5 : z;
+}
 function applyZoom(id) {
   const v = views[id];
   if (!v) return;
-  try { v.setZoomLevel(st.zoom[id] || 0); } catch {} // 아직 로드 전이면 dom-ready에서 적용
+  try { v.setZoomFactor(zoomPct(id) / 100); } catch {} // 아직 로드 전이면 dom-ready에서 적용
 }
 
 function focusTerm() {
