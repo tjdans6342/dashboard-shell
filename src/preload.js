@@ -22,6 +22,12 @@ contextBridge.exposeInMainWorld('shell', {
   onPtyData: on('pty:data'),
   onPtyExit: on('pty:exit'),
 
+  chatSend: (id, text, sessionId) => ipcRenderer.send('chat:send', id, text, sessionId),
+  chatStop: (id) => ipcRenderer.send('chat:stop', id),
+  chatReply: (id, requestId, allow, input) => ipcRenderer.send('chat:reply', id, requestId, allow, input),
+  onChatEvent: on('chat:event'),
+  onChatExit: on('chat:exit'),
+
   watch: (id) => ipcRenderer.send('watch:start', id),
   unwatch: (id) => ipcRenderer.send('watch:stop', id),
   onFileChanged: on('file:changed'),

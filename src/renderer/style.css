@@ -112,6 +112,7 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 .term-head .seg button:hover{background:transparent;color:var(--term-ink)}
 .term-head .seg button.on{background:var(--seg-on);color:var(--term-ink);box-shadow:0 0 0 1px var(--card-line)}
 .term-head button:hover{background:var(--card-hover);color:var(--term-ink)}
+.term-head .seg.mode button{width:auto;padding:0 8px;font-size:11px}
 .term-body{flex:1;min-height:0;position:relative}
 .term-body .xhost{position:absolute;inset:2px 6px 8px 14px;display:none}
 .term-body .xhost.on{display:block}
@@ -119,6 +120,52 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 /* Chromium 기본 스크롤바가 흰 막대로 보인다. xterm 자체 슬라이더만 쓴다 */
 .term-body .xterm-viewport{scrollbar-width:none}
 .term-body .xterm-viewport::-webkit-scrollbar{display:none}
+
+/* 채팅 모드 (실험): 터미널 카드 안의 말풍선 대화 */
+.term-body .chost{position:absolute;inset:0;display:none;flex-direction:column;font-size:var(--chat-font,13px)}
+.term-body .chost.on{display:flex}
+.clist{flex:1;min-height:0;overflow-y:auto;padding:12px 18px 8px;display:flex;flex-direction:column;gap:10px;color:var(--term-ink);line-height:1.65;scrollbar-width:thin}
+.cempty{margin:auto;text-align:center;color:var(--term-dim);font-size:.95em;line-height:1.8;max-width:420px}
+.cempty b{color:var(--term-ink);font-weight:600}
+.cmsg{white-space:pre-wrap;word-break:break-word;user-select:text}
+.cmsg.user{align-self:flex-end;max-width:80%;background:var(--seg-on);box-shadow:0 0 0 1px var(--card-line);padding:6px 12px;border-radius:14px 14px 4px 14px}
+.cmsg.ai pre{white-space:pre;overflow-x:auto;background:var(--card-hover);padding:8px 10px;border-radius:8px;margin:4px 0;font:.9em/1.5 ui-monospace,Menlo,monospace}
+.cmsg.ai code{font:.9em ui-monospace,Menlo,monospace;background:var(--card-hover);padding:1px 4px;border-radius:4px}
+.cmsg.ai pre code{background:none;padding:0;font-size:1em}
+.ctool{font-size:.86em;color:var(--term-dim)}
+.ctool summary{cursor:pointer;list-style:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:ui-monospace,Menlo,monospace}
+.ctool summary::-webkit-details-marker{display:none}
+.ctool summary::before{content:"▸ ";opacity:.6}
+.ctool details[open] summary::before{content:"▾ "}
+.ctool summary b{color:var(--term-ink);font-weight:600}
+.ctool.err summary b{color:#d2584a}
+.ctool pre{white-space:pre-wrap;word-break:break-all;max-height:220px;overflow:auto;background:var(--card-hover);padding:6px 9px;border-radius:7px;margin:4px 0 0;font:11px/1.5 ui-monospace,Menlo,monospace;user-select:text}
+.cmsg.ai table{border-collapse:collapse;margin:4px 0;font-size:.94em;white-space:normal}
+.cmsg.ai th,.cmsg.ai td{border:1px solid var(--card-line);padding:4px 9px;text-align:left;vertical-align:top}
+.cmsg.ai th{background:var(--card-hover);font-weight:600}
+.cmsg.ai .ch{display:inline-block;margin-top:4px}
+.cperm{align-self:stretch;padding:10px 12px;border-radius:10px;background:var(--seg-on);box-shadow:0 0 0 1px var(--grip-strong);display:flex;flex-direction:column;gap:5px}
+.cperm.allowed,.cperm.denied{box-shadow:0 0 0 1px var(--card-line);opacity:.75}
+.cperm .ctitle{font-weight:600;font-size:.92em}
+.cperm .ccmd{font:11.5px/1.5 ui-monospace,Menlo,monospace;white-space:pre-wrap;word-break:break-all;color:var(--term-dim)}
+.cperm .ccmd b{color:var(--term-ink)}
+.cperm .cdesc{font-size:.86em;color:var(--term-dim)}
+.cbtns{display:flex;gap:6px;margin-top:3px}
+.cbtns button{height:26px;padding:0 14px;border-radius:7px;font-size:12px;font-weight:600;box-shadow:0 0 0 1px var(--card-line);color:var(--term-ink)}
+.cbtns button[data-allow="1"]{background:var(--term-ink);color:var(--dash-bg);box-shadow:none}
+.cnote{font-size:.86em;color:var(--term-dim);text-align:center}
+.cnote.warn{color:#c9822b}
+.cnote pre{text-align:left;white-space:pre-wrap;font:11px ui-monospace,Menlo,monospace}
+.cthink{display:flex;gap:4px;padding:4px 0}
+.cthink span{width:5px;height:5px;border-radius:50%;background:var(--term-dim);animation:cthink 1.2s infinite ease-in-out}
+.cthink span:nth-child(2){animation-delay:.15s}.cthink span:nth-child(3){animation-delay:.3s}
+@keyframes cthink{0%,80%,100%{opacity:.25}40%{opacity:1}}
+.cform{flex:none;display:flex;align-items:flex-end;gap:8px;margin:2px 12px 12px;padding:7px 7px 7px 13px;border-radius:12px;background:var(--seg-on);box-shadow:0 0 0 1px var(--card-line)}
+.cform:focus-within{box-shadow:0 0 0 1px var(--grip-strong)}
+.cform textarea{flex:1;resize:none;border:0;outline:0;background:transparent;color:var(--term-ink);font:inherit;line-height:1.5;padding:3px 0;max-height:160px}
+.cform textarea::placeholder{color:var(--term-dim)}
+.cform button{flex:none;height:28px;padding:0 13px;border-radius:8px;background:var(--term-ink);color:var(--dash-bg);font-size:12px;font-weight:600}
+.cform button.stop{background:transparent;color:var(--term-ink);box-shadow:0 0 0 1px var(--card-line)}
 
 /* ⌘K 팔레트 */
 .scrim{position:fixed;inset:0;background:rgba(0,0,0,.18);display:none;align-items:flex-start;justify-content:center;padding-top:12vh;z-index:10}

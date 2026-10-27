@@ -7,7 +7,7 @@
 ## 핵심 원칙
 
 - **기존 프로젝트를 수정하지 않는다.** 앱 전용 manifest(`system.json` 등)를 프로젝트에 강제하지 않는다. 앱이 경로로 등록해서 쓴다.
-- **AI 채팅 UI를 만들지 않는다.** 실제 셸(`zsh -l`)에서 사용자가 설치한 `claude`/`codex`를 실행한다. 로그인·구독은 각 CLI가 처리한다.
+- **AI는 사용자가 설치한 CLI를 그대로 쓴다.** 터미널은 실제 셸(`zsh -l`)에서 `claude`/`codex`를 실행하고, 채팅 모드(실험)도 같은 `claude`를 headless로 띄운다. 로그인·구독은 각 CLI가 처리하고, 앱이 API를 직접 부르지 않는다.
 - **빌드 과정을 앱이 알 필요가 없다.** 각 프로젝트의 `CLAUDE.md`에 빌드 규칙이 있다(예: cashflow는 `dashboard.html` 수정 → `sync.js` → `cashflow.html` 생성). 앱은 **연 파일만 감시**하다 바뀌면 새로고침한다.
 - **대시보드가 주인공.** 껍데기는 무채색·최소 존재감. 각 대시보드의 자체 색 체계와 부딪히지 않게 한다.
 
@@ -106,6 +106,10 @@
 단축키는 Electron 메뉴 accelerator로 등록한다 (대시보드에 포커스가 있어도 동작해야 함).
 
 - 터미널 단축키는 `⇧⌘Space` 하나만 둔다(`⌘J`·`⌘\`는 없앴다, 사용자 결정). 위치는 터미널 헤더의 세그먼트(아래·오른쪽·플로팅)로 고른다. 상단 바 화면 모드 세그먼트와 같은 모양
+- 채팅 모드(실험, 2026-10-27 사용자 결정): 터미널 헤더의 "터미널 | 채팅"으로 바꾼다. 터미널에 익숙하지 않은 사람도 쓰게 해 보는 실험이라 써 보며 다듬는다
+  - 탭마다 `claude -p --input-format stream-json --output-format stream-json --verbose --include-partial-messages --permission-mode acceptEdits --permission-prompt-tool stdio`를 `zsh -l`로 띄워 두고 메시지를 한 줄씩 보낸다. 중지하면 프로세스를 끄고, 다음 메시지는 `--resume <session_id>`로 이어간다
+  - 파일 수정은 자동 허용. 허용 목록에 없는 도구는 `control_request`(`can_use_tool`)로 오므로 허용·거부 카드를 띄우고 `control_response`로 답한다
+  - 답변은 `content_block_delta`로 글자 단위 표시, 완성된 `assistant` 메시지로 덮어쓴다. 도구 실행은 접히는 한 줄, 결과는 펼쳐서 본다
 - 플로팅 카드는 배경색을 대시보드와 같게 두고, 테두리·헤더 띠·그림자로 떠 있는 창임을 구분한다(사용자 피드백)
 
 ## MVP 순서

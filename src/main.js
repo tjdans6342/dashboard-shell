@@ -1,4 +1,5 @@
 const { app, BrowserWindow, Menu, dialog, ipcMain, nativeTheme, screen, shell } = require('electron');
+const { spawn } = require('child_process');
 const fs = require('fs');
 const net = require('net');
 const os = require('os');
@@ -8,6 +9,7 @@ const settings = require('./settings');
 
 const systemOf = (id) => settings.systems().find((s) => s.id === id);
 const ptys = new Map();     // 탭 id → pty
+const chats = new Map();    // 탭 id → claude headless 프로세스 (채팅 모드)
 const watchers = new Map(); // 탭 id → { watcher, timer, mtime }
 let win = null;
 
@@ -109,10 +111,9 @@ ipcMain.handle('settings:reveal', () => shell.showItemInFolder(settings.file));
 
 /* ---------- 터미널 (zsh -l) ---------- */
 
-ipcMain.handle('pty:spawn', (_e, id, cols, rows) => {
-  if (ptys.has(id)) return true;
-  const s = systemOf(id);
-  const cwd = s && fs.existsSync(s.cwd) ? s.cwd : os.homedir();
+const cwdOf = (id) => { const s = systemOf(id); return s && fs.existsSync(s.cwd) ? s.cwd : os.homedir(); };
+
+function shellEnv() {
   const env = { ...process.env, LANG: 'ko_KR.UTF-8', TERM: 'xterm-256color', COLORTERM: 'truecolor' };
   for (const k of Object.keys(env)) if (k.startsWith('ELECTRON_')) delete env[k];
   // npm start로 띄우면 npm이 넣은 값이 셸로 새어 나간다. 특히 EDITOR=vi 때문에 zsh가 vi 키 모드가 된다
@@ -123,7 +124,12 @@ ipcMain.handle('pty:spawn', (_e, id, cols, rows) => {
     delete env.INIT_CWD;
     env.PATH = (env.PATH || '').split(':').filter((p) => !p.includes('node_modules/.bin') && !p.includes('node-gyp-bin')).join(':');
   }
+  return env;
+}
 
+ipcMain.handle('pty:spawn', (_e, id, cols, rows) => {
+  if (ptys.has(id)) return true;
+  const cwd = cwdOf(id), env = shellEnv();
   // Dock 실행 시 .zshrc PATH를 못 받으므로 login shell로 실행
   const p = pty.spawn('/bin/zsh', ['-l'], { name: 'xterm-256color', cols: cols || 80, rows: rows || 24, cwd, env });
   p.onData((data) => send('pty:data', id, data));
@@ -143,6 +149,58 @@ ipcMain.on('pty:kill', (_e, id) => {
   const p = ptys.get(id);
   if (!p) return;
   ptys.delete(id);
+  p.kill();
+});
+
+/* ---------- 채팅 모드 (실험): claude headless를 stream-json으로 주고받는다 ---------- */
+
+// 탭마다 프로세스 하나를 띄워 두고 메시지를 한 줄씩 보낸다. 끊긴 뒤에는 session id로 이어간다
+// 파일 수정은 자동 허용(acceptEdits). 그 밖에 허용 목록에 없는 도구는 --permission-prompt-tool stdio로
+// control_request(can_use_tool)가 오고, 화면의 허용·거부 카드가 control_response로 답한다
+function chatProc(id, sessionId) {
+  if (chats.has(id)) return chats.get(id);
+  const args = 'claude -p --input-format stream-json --output-format stream-json --verbose --include-partial-messages --permission-mode acceptEdits --permission-prompt-tool stdio';
+  const resume = /^[0-9a-f-]{36}$/.test(sessionId || '') ? ` --resume ${sessionId}` : '';
+  const p = spawn('/bin/zsh', ['-l', '-c', 'exec ' + args + resume], { cwd: cwdOf(id), env: shellEnv() });
+  let buf = '', err = '';
+  p.stdout.on('data', (d) => {
+    buf += d;
+    let i;
+    while ((i = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, i);
+      buf = buf.slice(i + 1);
+      let o;
+      try { o = JSON.parse(line); } catch { continue; }
+      if (o.type === 'stream_event') {
+        // 글자 단위 조각만 넘긴다 (나머지는 완성된 assistant 메시지로 다시 온다)
+        const d = o.event?.delta;
+        if (o.event?.type === 'content_block_delta' && d?.type === 'text_delta') send('chat:event', id, { type: 'delta', text: d.text });
+        continue;
+      }
+      send('chat:event', id, o);
+    }
+  });
+  p.stderr.on('data', (d) => { err = (err + d).slice(-2000); });
+  p.stdin.on('error', () => {}); // 이미 끝난 프로세스에 쓰면 EPIPE
+  p.on('exit', (code) => {
+    if (chats.get(id) === p) chats.delete(id);
+    send('chat:exit', id, code, err.trim());
+  });
+  p.on('error', (e) => send('chat:exit', id, -1, e.message));
+  chats.set(id, p);
+  return p;
+}
+ipcMain.on('chat:send', (_e, id, text, sessionId) => {
+  chatProc(id, sessionId).stdin.write(JSON.stringify({ type: 'user', message: { role: 'user', content: text } }) + '\n');
+});
+ipcMain.on('chat:reply', (_e, id, requestId, allow, input) => {
+  const response = allow ? { behavior: 'allow', updatedInput: input } : { behavior: 'deny', message: '사용자가 거부했습니다' };
+  chats.get(id)?.stdin.write(JSON.stringify({ type: 'control_response', response: { subtype: 'success', request_id: requestId, response } }) + '\n');
+});
+ipcMain.on('chat:stop', (_e, id) => {
+  const p = chats.get(id);
+  if (!p) return;
+  chats.delete(id);
   p.kill();
 });
 
@@ -305,6 +363,8 @@ app.whenReady().then(() => {
 app.on('before-quit', () => {
   for (const p of ptys.values()) p.kill();
   ptys.clear();
+  for (const p of chats.values()) p.kill();
+  chats.clear();
   for (const id of [...watchers.keys()]) stopWatch(id);
 });
 

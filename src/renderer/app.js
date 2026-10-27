@@ -7,7 +7,7 @@ let byId = {};
 
 /* 상태: 레이아웃·열린 탭은 localStorage에 (5단계에서 OneDrive 설정 파일로 이동 예정) */
 // pos: 터미널 배치 bottom | right | float. float: 플로팅 카드 위치·크기 (main 기준 px)
-const DEFAULT = { open: ['cashflow-system'], active: 'cashflow-system', term: true, pos: 'bottom', float: null, size: 280, termFont: 13, zoom: {}, theme: 'system' };
+const DEFAULT = { open: ['cashflow-system'], active: 'cashflow-system', term: true, pos: 'bottom', float: null, size: 280, termFont: 13, zoom: {}, theme: 'system', mode: 'term' };
 const st = (() => {
   try {
     const saved = JSON.parse(localStorage.getItem('shell-state') || 'null') || {};
@@ -18,8 +18,8 @@ const st = (() => {
 })();
 const save = () => {
   try {
-    const { open, active, term, pos, float, size, termFont, zoom, theme } = st;
-    localStorage.setItem('shell-state', JSON.stringify({ open, active, term, pos, float, size, termFont, zoom, theme }));
+    const { open, active, term, pos, float, size, termFont, zoom, theme, mode } = st;
+    localStorage.setItem('shell-state', JSON.stringify({ open, active, term, pos, float, size, termFont, zoom, theme, mode }));
   } catch {}
 };
 
@@ -53,6 +53,7 @@ function closeTab(id) {
   st.open.splice(i, 1);
   dropView(id);
   if (terms[id]) { window.shell.ptyKill(id); terms[id].term.dispose(); terms[id].host.remove(); delete terms[id]; }
+  if (chats[id]) { window.shell.chatStop(id); chats[id].host.remove(); delete chats[id]; }
   clearBusy(id);
   if (st.active === id) st.active = st.open[Math.max(0, i - 1)] || null;
   render();
@@ -293,15 +294,203 @@ function safeFit(t) {
 function showTerm() {
   const s = byId[st.active];
   Object.values(terms).forEach((t) => t.host.classList.remove('on'));
+  Object.values(chats).forEach((c) => c.host.classList.remove('on'));
   if (!s) { $('termProj').textContent = ''; $('termCwd').textContent = ''; return; }
   $('termProj').textContent = s.dir;
   $('termCwd').textContent = s.cwdLabel;
   $('termCwd').title = s.cwd;
   if (!st.term) return; // 숨겨져 있으면 pty를 미리 띄우지 않는다
+  if (st.mode === 'chat') {
+    $('termProj').classList.remove('dead');
+    chatFor(s).host.classList.add('on');
+    return;
+  }
   const t = termFor(s);
   $('termProj').classList.toggle('dead', t.dead);
   t.host.classList.add('on');
   safeFit(t);
+}
+
+/* ---------- 채팅 모드 (실험) ---------- */
+
+// 터미널 대신 말풍선으로 Claude Code를 쓴다. 탭마다 대화와 claude 프로세스를 따로 유지
+const chats = {}; // 탭 id → { host, list, input, btn, sessionId, sending, cur }
+
+function chatFor(s) {
+  if (chats[s.id]) return chats[s.id];
+  const host = document.createElement('div');
+  host.className = 'chost';
+  host.innerHTML = `<div class="clist"><div class="cempty">이 폴더(<b>${esc(s.dir)}</b>)에서 Claude Code에게 말로 요청하세요.<br>파일 수정은 자동으로 허용되고, 명령 실행처럼 권한이 필요한 작업은 여기서 허용·거부를 물어봅니다.</div></div>
+    <div class="cform"><textarea rows="1" placeholder="무엇을 할까요?  ↵ 보내기 · ⇧↵ 줄바꿈"></textarea><button type="button">보내기</button></div>`;
+  $('termBody').appendChild(host);
+  const c = { host, list: host.querySelector('.clist'), input: host.querySelector('textarea'), btn: host.querySelector('button'), sessionId: null, sending: false, cur: null };
+  chats[s.id] = c;
+  c.input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); chatSend(s.id); }
+  });
+  c.input.addEventListener('input', () => { c.input.style.height = 'auto'; c.input.style.height = Math.min(c.input.scrollHeight, 160) + 'px'; });
+  c.btn.onclick = () => (c.sending ? chatStop(s.id) : chatSend(s.id));
+  return c;
+}
+
+function chatAdd(c, cls, html) {
+  c.list.querySelector('.cempty')?.remove();
+  const el = document.createElement('div');
+  el.className = cls;
+  el.innerHTML = html;
+  const atBottom = c.list.scrollHeight - c.list.scrollTop - c.list.clientHeight < 40;
+  c.list.appendChild(el);
+  if (atBottom) c.list.scrollTop = c.list.scrollHeight;
+  return el;
+}
+function chatScroll(c) {
+  if (c.list.scrollHeight - c.list.scrollTop - c.list.clientHeight < 120) c.list.scrollTop = c.list.scrollHeight;
+}
+
+function setSending(c, v) {
+  c.sending = v;
+  c.btn.textContent = v ? '중지' : '보내기';
+  c.btn.classList.toggle('stop', v);
+  c.list.querySelector('.cthink')?.remove();
+  if (v) chatAdd(c, 'cthink', '<span></span><span></span><span></span>');
+}
+
+function chatSend(id) {
+  const c = chats[id], text = c.input.value.trim();
+  if (!text || c.sending) return;
+  c.input.value = '';
+  c.input.style.height = 'auto';
+  chatAdd(c, 'cmsg user', esc(text));
+  c.list.scrollTop = c.list.scrollHeight;
+  setSending(c, true);
+  window.shell.chatSend(id, text, c.sessionId);
+}
+function chatStop(id) {
+  const c = chats[id];
+  window.shell.chatStop(id);
+  c.cur = null;
+  setSending(c, false);
+  chatAdd(c, 'cnote', '중지했습니다. 이어서 말하면 같은 대화로 계속합니다');
+}
+
+// 간단한 마크다운: 코드 블록·표·인라인 코드·굵게·제목·목록. 나머지는 줄바꿈 그대로
+const mdInline = (s) => esc(s).replace(/`([^`\n]+)`/g, '<code>$1</code>').replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>');
+const isRow = (l) => /^\s*\|.*\|\s*$/.test(l);
+const cells = (l) => l.trim().slice(1, -1).split('|').map((c) => c.trim());
+function mdText(part) {
+  const lines = part.split('\n'), out = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (isRow(lines[i]) && isRow(lines[i + 1] || '') && /^[\s|:-]+$/.test(lines[i + 1])) {
+      const head = cells(lines[i]), body = [];
+      for (i += 2; i < lines.length && isRow(lines[i]); i++) body.push(cells(lines[i]));
+      i--;
+      out.push(`<table><tr>${head.map((c) => `<th>${mdInline(c)}</th>`).join('')}</tr>${body.map((r) => `<tr>${r.map((c) => `<td>${mdInline(c)}</td>`).join('')}</tr>`).join('')}</table>`);
+      continue;
+    }
+    const l = lines[i];
+    const h = l.match(/^#{1,4} (.+)$/);
+    out.push(h ? `<b class="ch">${mdInline(h[1])}</b>` : mdInline(l.replace(/^(\s*)[-*] /, '$1• ')));
+  }
+  return out.join('\n').replace(/\n?(<table>.*?<\/table>)\n?/gs, '$1');
+}
+function md(text) {
+  return text.replace(/\n{3,}/g, '\n\n').split(/```[^\n]*\n?/).map((part, i) => {
+    if (i % 2) return `<pre><code>${esc(part.replace(/\n$/, ''))}</code></pre>`;
+    return mdText(part);
+  }).join('');
+}
+
+function toolLabel(t) {
+  const i = t.input || {};
+  const arg = i.command || i.file_path || i.pattern || i.url || i.query || i.description || '';
+  return `<b>${esc(t.name)}</b> ${esc(String(arg).split('\n')[0].slice(0, 160))}`;
+}
+
+function onChatEvent(id, o) {
+  const c = chats[id];
+  if (!c) return;
+  if (id !== st.active) markBusy(id);
+  if (o.type === 'system' && o.subtype === 'init') c.sessionId = o.session_id;
+  else if (o.type === 'delta') {
+    if (!c.cur) {
+      c.cur = chatAdd(c, 'cmsg ai', '');
+      c.cur.raw = '';
+      const think = c.list.querySelector('.cthink');
+      if (think) c.list.append(think); // 생각 중 표시는 항상 맨 아래
+    }
+    c.cur.raw += o.text;
+    c.cur.innerHTML = md(c.cur.raw);
+    chatScroll(c);
+  } else if (o.type === 'assistant') {
+    for (const b of o.message?.content || []) {
+      if (b.type === 'text') {
+        if (!c.cur) c.cur = chatAdd(c, 'cmsg ai', '');
+        c.cur.innerHTML = md(b.text);
+        c.cur = null;
+      } else if (b.type === 'tool_use') {
+        c.cur = null;
+        const el = chatAdd(c, 'ctool', `<details><summary>${toolLabel(b)}</summary><pre class="cin">${esc(JSON.stringify(b.input, null, 2).slice(0, 4000))}</pre></details>`);
+        el.dataset.tool = b.id;
+      }
+    }
+    const think = c.list.querySelector('.cthink');
+    if (think) c.list.append(think);
+    chatScroll(c);
+  } else if (o.type === 'user') {
+    for (const b of Array.isArray(o.message?.content) ? o.message.content : []) {
+      if (b.type !== 'tool_result') continue;
+      const el = c.list.querySelector(`[data-tool="${CSS.escape(b.tool_use_id)}"]`);
+      if (!el) continue;
+      const out = Array.isArray(b.content) ? b.content.map((x) => x.text || '').join('\n') : String(b.content ?? '');
+      el.classList.toggle('err', !!b.is_error);
+      el.querySelector('details').insertAdjacentHTML('beforeend', `<pre>${esc(out.slice(0, 4000))}${out.length > 4000 ? '\n…' : ''}</pre>`);
+    }
+  } else if (o.type === 'control_request' && o.request?.subtype === 'can_use_tool') {
+    // 허용 목록에 없는 도구: 화면에서 묻는다
+    const r = o.request;
+    c.cur = null;
+    const el = chatAdd(c, 'cperm', `<div class="ctitle">이 작업을 허용할까요?</div>
+      <div class="ccmd"><b>${esc(r.tool_name)}</b> ${esc(String(r.input?.command || r.input?.file_path || r.input?.url || JSON.stringify(r.input)).slice(0, 600))}</div>
+      ${r.description ? `<div class="cdesc">${esc(r.description)}</div>` : ''}
+      <div class="cbtns"><button data-allow="1">허용</button><button data-allow="0">거부</button></div>`);
+    el.querySelector('.cbtns').onclick = (e) => {
+      const b = e.target.closest('button');
+      if (!b) return;
+      const allow = b.dataset.allow === '1';
+      window.shell.chatReply(id, o.request_id, allow, r.input);
+      el.classList.add(allow ? 'allowed' : 'denied');
+      el.querySelector('.cbtns').outerHTML = `<div class="cdesc">${allow ? '허용함' : '거부함'}</div>`;
+    };
+    const think = c.list.querySelector('.cthink');
+    if (think) c.list.append(think);
+    chatScroll(c);
+  } else if (o.type === 'result') {
+    c.cur = null;
+    setSending(c, false);
+    const denied = o.permission_denials || [];
+    if (denied.length) chatAdd(c, 'cnote warn', `실행하지 않은 작업: ${denied.map((d) => esc(d.tool_name)).join(', ')}`);
+    else if (o.is_error) chatAdd(c, 'cnote warn', esc(o.result || o.subtype || '오류'));
+    chatScroll(c);
+  }
+}
+
+function onChatExit(id, code, err) {
+  const c = chats[id];
+  if (!c) return;
+  c.list.querySelectorAll('.cperm .cbtns').forEach((b) => { b.outerHTML = '<div class="cdesc">대화가 끝나 답할 수 없습니다</div>'; });
+  if (!c.sending) return;
+  c.cur = null;
+  setSending(c, false);
+  chatAdd(c, 'cnote warn', `Claude가 종료되었습니다 (${code})${err ? '<pre>' + esc(err) + '</pre>' : ''}`);
+}
+
+// 아래 터미널 영역을 터미널로 쓸지 채팅으로 쓸지
+function setMode(mode) {
+  st.mode = mode === 'chat' ? 'chat' : 'term';
+  document.querySelectorAll('#modeSeg button').forEach((b) => b.classList.toggle('on', b.dataset.mode === st.mode));
+  st.term = true;
+  layout(); showTerm(); save();
+  focusTerm();
 }
 
 /* ---------- 화면 모드 ---------- */
@@ -325,8 +514,9 @@ function zoom(dir) {
   if (inTerm || !views[st.active]) {
     st.termFont = dir === 0 ? DEFAULT.termFont : Math.min(24, Math.max(9, st.termFont + dir));
     Object.values(terms).forEach((t) => { t.term.options.fontSize = st.termFont; });
+    $('termBody').style.setProperty('--chat-font', st.termFont + 'px');
     safeFit(terms[st.active]);
-    toast(`터미널 글자 크기 <b>${st.termFont}</b>`);
+    toast(`${st.mode === 'chat' ? '채팅' : '터미널'} 글자 크기 <b>${st.termFont}</b>`);
   } else {
     const z = dir === 0 ? 0 : Math.min(5, Math.max(-5, (st.zoom[st.active] || 0) + dir * 0.5));
     if (z) st.zoom[st.active] = z; else delete st.zoom[st.active];
@@ -343,7 +533,11 @@ function applyZoom(id) {
   try { v.setZoomLevel(st.zoom[id] || 0); } catch {} // 아직 로드 전이면 dom-ready에서 적용
 }
 
-function focusTerm() { const t = terms[st.active]; if (t && st.term) t.term.focus(); }
+function focusTerm() {
+  if (!st.term) return;
+  if (st.mode === 'chat') chats[st.active]?.input.focus();
+  else terms[st.active]?.term.focus();
+}
 
 function markBusy(id) {
   if (id === st.active) return;
@@ -417,6 +611,8 @@ const activeSys = () => byId[st.active];
 
 const COMMANDS = [
   { name: '터미널 켜고 끄기', hint: '⇧⌘Space', run: () => setTerm(!st.term) },
+  { name: '채팅으로 전환 (실험)', run: () => setMode('chat'), when: () => st.mode !== 'chat' },
+  { name: '터미널로 전환', run: () => setMode('term'), when: () => st.mode === 'chat' },
   { name: '터미널 위치: 아래', run: () => setPos('bottom') },
   { name: '터미널 위치: 오른쪽', run: () => setPos('right') },
   { name: '터미널 위치: 플로팅', run: () => setPos('float') },
@@ -586,6 +782,7 @@ $('empty').addEventListener('click', (e) => {
 $('openPalette').onclick = openPalette;
 $('toggleTerm').onclick = () => setTerm(!st.term);
 $('hideTerm').onclick = () => setTerm(false);
+$('modeSeg').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) setMode(b.dataset.mode); });
 $('posSeg').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) setPos(b.dataset.pos); });
 $('scrim').addEventListener('mousedown', (e) => { if (e.target === $('scrim')) closePalette(); });
 $('plist').addEventListener('click', (e) => { const it = e.target.closest('.pitem'); if (it) choose(+it.dataset.i); });
@@ -618,6 +815,8 @@ window.shell.onPtyData((id, data) => {
   terms[id]?.term.write(data);
   markBusy(id);
 });
+window.shell.onChatEvent(onChatEvent);
+window.shell.onChatExit(onChatExit);
 window.shell.onPtyExit((id, code) => {
   const t = terms[id];
   if (!t) return;
@@ -689,6 +888,8 @@ new ResizeObserver(() => {
 
 (async () => {
   setTheme(st.theme);
+  document.querySelectorAll('#modeSeg button').forEach((b) => b.classList.toggle('on', b.dataset.mode === st.mode));
+  $('termBody').style.setProperty('--chat-font', st.termFont + 'px');
   setSystems(await window.shell.systems());
   st.open = st.open.filter((id) => byId[id]);
   if (!st.open.length) st.open = DEFAULT.open.filter((id) => byId[id]);
