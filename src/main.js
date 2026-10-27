@@ -1,5 +1,5 @@
 const { app, BrowserWindow, Menu, dialog, ipcMain, nativeTheme, screen, shell } = require('electron');
-const { spawn } = require('child_process');
+const { spawn, execFileSync } = require('child_process');
 const fs = require('fs');
 const net = require('net');
 const os = require('os');
@@ -78,7 +78,15 @@ function createWindow() {
   let saveTimer;
   const saveSoon = () => { clearTimeout(saveTimer); saveTimer = setTimeout(saveWindowState, 500); };
   ['resize', 'move', 'maximize', 'unmaximize', 'enter-full-screen', 'leave-full-screen'].forEach((ev) => win.on(ev, saveSoon));
-  win.on('close', () => { clearTimeout(saveTimer); saveWindowState(); });
+  win.on('close', (e) => {
+    // 창을 닫으면 앱이 끝나므로(window-all-closed) 여기서도 작업 중인 claude를 확인한다
+    if (!quitConfirmed) {
+      if (!confirmQuit()) return e.preventDefault();
+      quitConfirmed = true;
+    }
+    clearTimeout(saveTimer);
+    saveWindowState();
+  });
   win.on('closed', () => { win = null; });
 }
 
@@ -165,9 +173,11 @@ function shellEnv() {
   return env;
 }
 
-ipcMain.handle('pty:spawn', (_e, id, cols, rows) => {
+ipcMain.handle('pty:spawn', (_e, id, cols, rows, tone) => {
   if (ptys.has(id)) return true;
   const cwd = cwdOf(id), env = shellEnv();
+  // 터미널 바탕이 밝은지 어두운지 알려 준다 (Claude Code 테마 'Auto (match terminal)' 등이 읽는다. xterm은 OSC 11 질의에도 답한다)
+  env.COLORFGBG = tone === 'dark' ? '15;0' : '0;15';
   // Dock 실행 시 .zshrc PATH를 못 받으므로 login shell로 실행
   const p = pty.spawn('/bin/zsh', ['-l'], { name: 'xterm-256color', cols: cols || 80, rows: rows || 24, cwd, env });
   p.onData((data) => send('pty:data', id, data));
@@ -181,6 +191,40 @@ ipcMain.handle('pty:spawn', (_e, id, cols, rows) => {
 
 ipcMain.on('pty:write', (_e, id, data) => ptys.get(id)?.write(data));
 // 지금 터미널 맨 앞에서 돌고 있는 프로그램 이름 (셸 프롬프트면 zsh)
+// 터미널에서 돌고 있는 claude: 셸의 자손 프로세스 중 Claude Code가 ~/.claude/sessions/<pid>.json을 남긴 것
+// → { pid, sessionId, status('busy'|'idle') }. 대화를 터미널 ↔ 채팅으로 옮길 때 쓴다
+function ptyClaude(id) {
+  const p = ptys.get(id);
+  if (!p) return null;
+  let rows;
+  try { rows = execFileSync('ps', ['-A', '-o', 'pid=,ppid='], { encoding: 'utf8' }).trim().split('\n').map((l) => l.trim().split(/\s+/).map(Number)); } catch { return null; }
+  const kids = new Map();
+  for (const [pid, ppid] of rows) kids.set(ppid, [...(kids.get(ppid) || []), pid]);
+  const todo = [...(kids.get(p.pid) || [])];
+  while (todo.length) {
+    const pid = todo.shift();
+    try {
+      const info = JSON.parse(fs.readFileSync(path.join(os.homedir(), '.claude', 'sessions', `${pid}.json`), 'utf8'));
+      if (info.sessionId) return { pid, sessionId: info.sessionId, status: info.status || 'idle' };
+    } catch {}
+    todo.push(...(kids.get(pid) || []));
+  }
+  return null;
+}
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+ipcMain.handle('pty:claude', (_e, id) => ptyClaude(id));
+// 쉬는 중인 claude를 끈다: ⌃C 두 번(입력 중인 글이 있으면 첫 번째가 지운다). 대화는 기록 파일에 남는다
+ipcMain.handle('pty:exitClaude', async (_e, id, pid) => {
+  const p = ptys.get(id);
+  if (!p || !pid) return false;
+  for (let round = 0; round < 3 && alive(pid); round++) {
+    p.write('\x03');
+    await new Promise((r) => setTimeout(r, 150));
+    p.write('\x03');
+    for (let i = 0; i < 15 && alive(pid); i++) await new Promise((r) => setTimeout(r, 100));
+  }
+  return !alive(pid);
+});
 ipcMain.handle('pty:fg', (_e, id) => { try { return ptys.get(id)?.process || null; } catch { return null; } });
 ipcMain.on('pty:resize', (_e, id, cols, rows) => {
   if (cols > 0 && rows > 0) ptys.get(id)?.resize(cols, rows);
@@ -195,11 +239,16 @@ ipcMain.on('pty:kill', (_e, id) => {
 /* ---------- 채팅 모드 (실험): claude headless를 stream-json으로 주고받는다 ---------- */
 
 // 탭마다 프로세스 하나를 띄워 두고 메시지를 한 줄씩 보낸다. 끊긴 뒤에는 session id로 이어간다
-// 파일 수정은 자동 허용(acceptEdits). 그 밖에 허용 목록에 없는 도구는 --permission-prompt-tool stdio로
-// control_request(can_use_tool)가 오고, 화면의 허용·거부 카드가 control_response로 답한다
-function chatProc(id, sessionId) {
+// 모드(권한)·모델·노력은 채팅 하단에서 고른다(opts). 바꾸면 프로세스를 내렸다가 다음 메시지에 새 옵션 + --resume으로 이어간다
+// 허용 목록에 없는 도구는 --permission-prompt-tool stdio로 control_request(can_use_tool)가 오고, 화면의 허용·거부 카드가 control_response로 답한다
+const CHAT_PERMS = ['auto', 'manual', 'acceptEdits', 'plan', 'bypassPermissions'];
+const CHAT_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+function chatProc(id, sessionId, opts = {}) {
   if (chats.has(id)) return chats.get(id);
-  const args = 'claude -p --input-format stream-json --output-format stream-json --verbose --include-partial-messages --permission-mode acceptEdits --permission-prompt-tool stdio';
+  const perm = CHAT_PERMS.includes(opts.perm) ? opts.perm : 'acceptEdits';
+  let args = `claude -p --input-format stream-json --output-format stream-json --verbose --include-partial-messages --permission-mode ${perm} --permission-prompt-tool stdio`;
+  if (/^[\w.-]{1,40}$/.test(opts.model || '')) args += ` --model ${opts.model}`;
+  if (CHAT_EFFORTS.includes(opts.effort)) args += ` --effort ${opts.effort}`;
   const resume = /^[0-9a-f-]{36}$/.test(sessionId || '') ? ` --resume ${sessionId}` : '';
   const p = spawn('/bin/zsh', ['-l', '-c', 'exec ' + args + resume], { cwd: cwdOf(id), env: shellEnv() });
   let buf = '', err = '';
@@ -218,12 +267,15 @@ function chatProc(id, sessionId) {
         continue;
       }
       send('chat:event', id, o);
+      // 이 앱이 본 기록 파일 시각 (기록은 결과 뒤에 조금 늦게 써질 수 있어 잠시 뒤에 잰다)
+      if (o.type === 'result' && o.session_id) setTimeout(() => markSeen(id, o.session_id), 1000);
+      if (o.type === 'result') chatBusy.delete(id);
     }
   });
   p.stderr.on('data', (d) => { err = (err + d).slice(-2000); });
   p.stdin.on('error', () => {}); // 이미 끝난 프로세스에 쓰면 EPIPE
   p.on('exit', (code) => {
-    if (chats.get(id) === p) chats.delete(id);
+    if (chats.get(id) === p) { chats.delete(id); chatBusy.delete(id); }
     send('chat:exit', id, code, err.trim());
   });
   p.on('error', (e) => send('chat:exit', id, -1, e.message));
@@ -231,8 +283,10 @@ function chatProc(id, sessionId) {
   return p;
 }
 // content: 글자만이면 문자열, 이미지가 있으면 [{type:'image',…}, {type:'text',…}]
-ipcMain.on('chat:send', (_e, id, content, sessionId) => {
-  chatProc(id, sessionId).stdin.write(JSON.stringify({ type: 'user', message: { role: 'user', content } }) + '\n');
+const chatBusy = new Set(); // 답하는 중인 채팅 (보낸 뒤 result 전까지)
+ipcMain.on('chat:send', (_e, id, content, sessionId, opts) => {
+  chatBusy.add(id);
+  chatProc(id, sessionId, opts || {}).stdin.write(JSON.stringify({ type: 'user', message: { role: 'user', content } }) + '\n');
 });
 
 // 저장된 대화 다시 보기: claude가 남긴 ~/.claude/projects/<폴더>/<세션id>.jsonl을 말풍선용으로 줄인다
@@ -270,6 +324,7 @@ ipcMain.handle('chat:history', (_e, sessionId) => {
   const file = sessionFile(sessionId);
   if (!file) return null;
   const out = [];
+  let lastModel = null;
   for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
     let o;
     try { o = JSON.parse(line); } catch { continue; }
@@ -307,13 +362,16 @@ ipcMain.handle('chat:history', (_e, sessionId) => {
         out.push({ role: 'result', id: b.tool_use_id, out: r.slice(0, 4000), err: !!b.is_error });
       }
     } else {
+      if (o.message?.model && o.message.model !== '<synthetic>') lastModel = o.message.model;
       for (const b of content) {
         if (b.type === 'text' && b.text.trim()) out.push({ role: 'ai', text: b.text });
         else if (b.type === 'tool_use') out.push({ role: 'tool', id: b.id, name: b.name, input: b.input });
       }
     }
   }
-  return out.slice(-400);
+  const res = out.slice(-400);
+  if (lastModel) res.push({ role: 'model', model: lastModel }); // 채팅 하단에 이 대화의 모델을 보여준다
+  return res;
 });
 
 // @ 자동완성용 파일 목록 (폴더는 끝에 /)
@@ -358,10 +416,36 @@ ipcMain.handle('chat:commands', (_e, id) => {
   }
   return out;
 });
-ipcMain.on('chat:reply', (_e, id, requestId, allow, input) => {
-  const response = allow ? { behavior: 'allow', updatedInput: input } : { behavior: 'deny', message: '사용자가 거부했습니다' };
+ipcMain.on('chat:reply', (_e, id, requestId, allow, input, message) => {
+  const response = allow ? { behavior: 'allow', updatedInput: input } : { behavior: 'deny', message: message || '사용자가 거부했습니다' };
   chats.get(id)?.stdin.write(JSON.stringify({ type: 'control_response', response: { subtype: 'success', request_id: requestId, response } }) + '\n');
 });
+// 같은 대화를 터미널 등 다른 곳에서 이어갔는지: 기록 파일이 이 앱이 마지막으로 본 뒤에 바뀌었으면
+// 띄워 둔 claude(예전 기억 그대로)를 내리고 true. 다음 메시지는 --resume으로 최신 기록부터 잇는다
+const chatSeen = new Map(); // 탭 id → 기록 파일 수정 시각
+const mtimeOf = (sid) => { try { const f = sessionFile(sid); return f ? fs.statSync(f).mtimeMs : 0; } catch { return 0; } };
+const markSeen = (id, sid) => { const m = mtimeOf(sid); if (m) chatSeen.set(id, m); };
+ipcMain.on('chat:seen', (_e, id, sid) => markSeen(id, sid));
+ipcMain.handle('chat:stale', (_e, id, sid) => {
+  const m = mtimeOf(sid), seen = chatSeen.get(id);
+  if (!m || seen == null || m <= seen + 2000) return false;
+  chatSeen.set(id, m);
+  const p = chats.get(id);
+  if (p) { chats.delete(id); chatBusy.delete(id); p.kill(); }
+  return true;
+});
+// 사용량 한도: 대화와 따로 /usage를 실행해 원문을 돌려준다 (모델 호출 없음, 기록 안 남김)
+ipcMain.handle('chat:usage', () => new Promise((resolve) => {
+  const p = spawn('/bin/zsh', ['-l', '-c', 'exec claude -p --no-session-persistence --output-format json /usage'], { cwd: os.homedir(), env: shellEnv() });
+  let out = '';
+  const timer = setTimeout(() => p.kill(), 30000);
+  p.stdout.on('data', (d) => { out += d; });
+  p.on('error', () => resolve(null));
+  p.on('exit', () => {
+    clearTimeout(timer);
+    try { resolve(String(JSON.parse(out).result || '')); } catch { resolve(null); }
+  });
+}));
 ipcMain.on('chat:stop', (_e, id) => {
   const p = chats.get(id);
   if (!p) return;
@@ -597,13 +681,35 @@ function checkUpdate() {
   if (next > mine && next !== updateShown) { updateShown = next; send('update:ready'); }
 }
 ipcMain.on('update:check', checkUpdate);
+// 끄기 전에: 작업 중인 claude(터미널·채팅)가 있으면 묻는다. 끄면 하던 작업이 중간에 멈춘다 (대화 기록은 남는다)
+let quitConfirmed = false;
+function confirmQuit() {
+  const nameOf = (id) => systemOf(id)?.name || id;
+  const busy = [
+    ...[...ptys.keys()].filter((id) => ptyClaude(id)?.status === 'busy').map((id) => `${nameOf(id)} (터미널)`),
+    ...[...chatBusy].filter((id) => chats.has(id)).map((id) => `${nameOf(id)} (채팅)`),
+  ];
+  if (!busy.length) return true;
+  const r = dialog.showMessageBoxSync(win, {
+    type: 'warning', buttons: ['그래도 끄기', '취소'], defaultId: 1, cancelId: 1,
+    message: 'Claude가 작업 중이에요',
+    detail: `${busy.join(', ')}\n\n끄면 하던 작업이 중간에 멈춥니다. 여러 파일을 고치던 중이면 일부만 바뀐 채로 남을 수 있어요. 대화 기록은 남습니다.`,
+  });
+  return r === 0;
+}
 ipcMain.on('update:apply', () => {
+  if (!quitConfirmed && !confirmQuit()) return;
+  quitConfirmed = true;
   const swap = fs.existsSync(STAGE) ? `rm -rf "${INSTALLED}"; mv "${STAGE}" "${INSTALLED}"; ` : '';
   spawn('/bin/sh', ['-c', `while kill -0 ${process.pid} 2>/dev/null; do sleep 0.2; done; ${swap}open "${INSTALLED}"`], { detached: true, stdio: 'ignore' }).unref();
   app.quit();
 });
 
 app.on('before-quit', (e) => {
+  if (!quitConfirmed) {
+    if (!confirmQuit()) { e.preventDefault(); return; }
+    quitConfirmed = true;
+  }
   if (!quitting) {
     // 서버를 다 끈 뒤 다시 종료한다 (최대 6초)
     e.preventDefault();

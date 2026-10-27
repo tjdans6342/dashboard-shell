@@ -8,7 +8,7 @@ let META = {}; // 시스템 id → { favicon, autoName, updated } (main이 파�
 
 /* 상태: 레이아웃·열린 탭은 localStorage에 (5단계에서 OneDrive 설정 파일로 이동 예정) */
 // pos: 터미널 배치 bottom | right | float. float: 플로팅 카드 위치·크기 (main 기준 px)
-const DEFAULT = { open: ['cashflow-system'], active: 'cashflow-system', term: true, pos: 'bottom', float: null, size: 280, termFont: 13, zoom: {}, theme: 'system', mode: 'term', chats: {}, chatSessions: {}, side: true, sideW: 232, ui: 1, layouts: {}, defs: null, keys: {} };
+const DEFAULT = { open: ['cashflow-system'], active: 'cashflow-system', term: true, pos: 'bottom', float: null, size: 280, termFont: 13, zoom: {}, theme: 'system', mode: 'term', chats: {}, chatSessions: {}, side: true, sideW: 232, ui: 1, layouts: {}, defs: null, keys: {}, chatOpts: {} };
 const st = (() => {
   try {
     const saved = JSON.parse(localStorage.getItem('shell-state') || 'null') || {};
@@ -35,8 +35,8 @@ const save = () => {
       for (const k of DEF_KEYS) if (l[k] === st.defs[k]) delete l[k];
       st.layouts[st.active] = l;
     }
-    const { open, active, termFont, zoom, theme, chats, chatSessions, side, sideW, ui, layouts, defs, keys } = st;
-    localStorage.setItem('shell-state', JSON.stringify({ open, active, termFont, zoom, theme, chats, chatSessions, side, sideW, ui, layouts, defs, keys }));
+    const { open, active, termFont, zoom, theme, chats, chatSessions, side, sideW, ui, layouts, defs, keys, chatOpts } = st;
+    localStorage.setItem('shell-state', JSON.stringify({ open, active, termFont, zoom, theme, chats, chatSessions, side, sideW, ui, layouts, defs, keys, chatOpts }));
   } catch {}
 };
 // 시작하자마자 지금 시스템의 배치를 올린다. 시작 중에 save()가 먼저 불려 기본값으로 덮어쓰지 않게
@@ -47,6 +47,9 @@ if (st.active) loadLayout(st.active);
 function syncModeUI() {
   document.querySelectorAll('#modeSeg button').forEach((b) => b.classList.toggle('on', b.dataset.mode === st.mode));
   $('term').classList.toggle('chat', st.mode === 'chat');
+  const to = st.mode === 'chat' ? '터미널' : '채팅';
+  $('moveSess').querySelector('.lbl').textContent = `${to}으로 옮기기`;
+  $('moveSess').title = `지금 대화를 ${to}으로 옮기기 (한 대화는 한쪽에서만 열린다)`;
 }
 
 const views = {};  // 탭 id → webview (탭 전환해도 상태 유지)
@@ -582,6 +585,7 @@ const XTERM_THEMES = {
     scrollbarSliderBackground: '#ffffff1a', scrollbarSliderHoverBackground: '#ffffff33', scrollbarSliderActiveBackground: '#ffffff4d',
   },
 };
+const schemeReport = () => `\x1b[?997;${$('term').dataset.tone === 'dark' ? 1 : 2}n`;
 const termTheme = () => XTERM_THEMES[$('term').dataset.tone === 'dark' ? 'dark' : 'light'];
 
 /* ---------- 틴트: 터미널이 지금 대시보드의 배경색을 따라간다 ---------- */
@@ -613,6 +617,8 @@ function applyTint(color) {
   if ($('term').dataset.tone === tone) return;
   $('term').dataset.tone = tone;
   Object.values(terms).forEach((t) => { t.term.options.theme = termTheme(); });
+  // 알림을 켜 둔 프로그램(Claude Code 등)에 밝기가 바뀌었다고 알린다
+  for (const [id, t] of Object.entries(terms)) if (t.scheme && !t.dead) window.shell.ptyWrite(id, schemeReport());
 }
 
 async function refreshTint() {
@@ -640,7 +646,7 @@ function termFor(s) {
   host.className = 'xhost';
   $('termBody').appendChild(host);
   const term = new Terminal({
-    fontFamily: 'ui-monospace, SFMono-Regular, Menlo, "Apple SD Gothic Neo", monospace',
+    fontFamily: 'D2Coding, ui-monospace, SFMono-Regular, Menlo, "Apple SD Gothic Neo", monospace',
     fontSize: st.termFont,
     lineHeight: 1.2,
     allowTransparency: true,
@@ -660,11 +666,36 @@ function termFor(s) {
       })();
       return false;
     }
+    // ⇧↩ = 줄바꿈: ⌥↩와 같은 ESC+CR을 보낸다 (Claude Code·zsh 모두 줄을 바꾼다. 그냥 두면 xterm은 ↩과 똑같이 보낸다)
+    if (e.key === 'Enter' && e.shiftKey && !e.metaKey && !e.altKey && !e.ctrlKey) {
+      e.preventDefault();
+      if (!t.dead) window.shell.ptyWrite(s.id, '\x1b\r');
+      return false;
+    }
     const seq = MAC_KEYS[`${e.metaKey ? 'meta' : e.altKey ? 'alt' : ''}+${e.key}`];
     if (!seq || e.ctrlKey || e.shiftKey || (e.metaKey && e.altKey)) return true;
     e.preventDefault();
     if (!t.dead) window.shell.ptyWrite(s.id, seq);
     return false;
+  });
+  // OSC 11(바탕색 질의)에 실제 바탕색으로 답한다. xterm 테마 바탕은 투명이라 그대로 두면 검정으로 답해
+  // Claude Code 'Auto (match terminal)' 테마가 밝은 터미널에서도 다크를 고른다
+  term.parser.registerOscHandler(11, (data) => {
+    if (data !== '?') return false;
+    const hex = (n) => Math.round(n).toString(16).padStart(2, '0').repeat(2);
+    const [r, g, b] = toRgb(getComputedStyle($('main')).getPropertyValue('--dash-bg').trim() || '#fff');
+    if (!t.dead) window.shell.ptyWrite(s.id, `\x1b]11;rgb:${hex(r)}/${hex(g)}/${hex(b)}\x1b\\`);
+    return true;
+  });
+  // 밝기 변경 알림(DEC 2031): 프로그램이 켜 두면 대시보드 톤이 바뀔 때 CSI ?997;1n(다크)·2n(라이트)을 보낸다.
+  // Claude Code 자동 테마가 이걸 듣고 켜진 채로 라이트·다크를 바꾼다. ?996n은 지금 값 질의
+  const only2031 = (params) => params.length === 1 && params[0] === 2031;
+  term.parser.registerCsiHandler({ prefix: '?', final: 'h' }, (params) => { if (!only2031(params)) return false; t.scheme = true; return true; });
+  term.parser.registerCsiHandler({ prefix: '?', final: 'l' }, (params) => { if (!only2031(params)) return false; t.scheme = false; return true; });
+  term.parser.registerCsiHandler({ prefix: '?', final: 'n' }, (params) => {
+    if (params.length !== 1 || params[0] !== 996) return false;
+    if (!t.dead) window.shell.ptyWrite(s.id, schemeReport());
+    return true;
   });
   const fit = new FitAddon.FitAddon();
   term.loadAddon(fit);
@@ -678,7 +709,7 @@ function termFor(s) {
   term.onResize(({ cols, rows }) => window.shell.ptyResize(s.id, cols, rows));
   host.classList.add('on');
   safeFit(t);
-  window.shell.ptySpawn(s.id, term.cols, term.rows);
+  window.shell.ptySpawn(s.id, term.cols, term.rows, $('term').dataset.tone);
   return t;
 }
 
@@ -687,7 +718,7 @@ function restartPty(id) {
   if (!t) return;
   t.dead = false;
   t.term.write('\r\n');
-  window.shell.ptySpawn(id, t.term.cols, t.term.rows);
+  window.shell.ptySpawn(id, t.term.cols, t.term.rows, $('term').dataset.tone);
   showTerm();
 }
 
@@ -728,7 +759,8 @@ function chatFor(s) {
   host.innerHTML = `<div class="clist"><div class="cempty">이 폴더(<b>${esc(s.dir)}</b>)에서 Claude Code에게 말로 요청하세요.<br>
       이미지는 붙여넣거나 끌어다 놓고, <kbd>@</kbd> 로 파일, <kbd>/</kbd> 로 스킬을 고릅니다.<br>파일 수정은 자동으로 허용되고, 명령 실행처럼 권한이 필요한 작업은 여기서 물어봅니다.</div></div>
     <div class="cbox"><div class="cpop"></div>
-      <div class="cform"><div class="cattach"></div><div class="cinput"><div class="chl"></div><textarea rows="1" placeholder="무엇을 할까요?  ↵ 보내기 · esc 숨기기"></textarea></div><button type="button">보내기</button></div></div>`;
+      <div class="cform"><div class="cattach"></div><div class="cinput"><div class="chl"></div><textarea rows="1" placeholder="무엇을 할까요?  ↵ 보내기 · esc 숨기기"></textarea></div><button type="button">보내기</button></div>
+      <div class="cfoot"><button type="button" class="cfb" data-cf="perm"></button><span class="sp"></span><button type="button" class="cfb" data-cf="model"></button><button type="button" class="cring" data-cf="usage" title="사용량 한도"></button><div class="cupop"></div></div></div>`;
   $('termBody').appendChild(host);
   const c = {
     id: s.id, host, list: host.querySelector('.clist'), input: host.querySelector('textarea'), btn: host.querySelector('.cform > button'),
@@ -784,6 +816,15 @@ function chatFor(s) {
     if (it) { e.preventDefault(); pickPop(c, +it.dataset.i); }
   });
   c.btn.onclick = () => (c.sending ? chatStop(s.id) : chatSend(s.id));
+  host.querySelector('.cfoot').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-cf]');
+    if (!b) return;
+    if (b.dataset.cf === 'perm') permMenu(c);
+    else if (b.dataset.cf === 'model') modelMenu(c);
+    else toggleUsage(c);
+  });
+  drawFoot(c);
+  if (Date.now() - usage.at > 5 * 60000) loadUsage();
   return c;
 }
 
@@ -806,6 +847,7 @@ async function loadHistory(c) {
   const sid = c.sessionId;
   const evs = await window.shell.chatHistory(sid);
   if (c.sessionId !== sid) return;
+  window.shell.chatSeen(c.id, sid);
   if (!evs) {
     // 기록이 지워진 대화(Claude Code는 기본 30일 지난 기록을 지운다): 목록에서 빼고 새 대화로
     st.chatSessions[c.id] = sessionsOf(c.id).filter((x) => x.id !== sid);
@@ -815,6 +857,8 @@ async function loadHistory(c) {
     c.list.innerHTML = `<div class="cempty">지난 대화 기록이 만료되어 새 대화로 시작합니다.</div>`;
     return;
   }
+  const m = evs.at(-1)?.role === 'model' && evs.pop();
+  if (m && !c.model) { c.model = m.model; drawFoot(c); }
   if (!evs.length) return;
   const e0 = sessionsOf(c.id).find((x) => x.id === sid);
   const first = evs.find((e) => e.role === 'user' && e.text && !e.text.startsWith('/'));
@@ -867,6 +911,42 @@ function openSession(id, sid) {
   c.input.focus();
 }
 const chatReset = (id) => openSession(id, null);
+
+/* 대화 옮기기: 한 대화는 터미널과 채팅 중 한쪽에서만 열리게 (사용자 결정. 양쪽에서 이어 쓰면 대화가 갈라진다)
+   터미널의 claude는 ~/.claude/sessions/<pid>.json으로 세션 ID·작업 중 여부를 안다. 쉬는 중이면 자동으로 끈다(⌃C 두 번) */
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const isShell = (fg) => /^-?(zsh|bash|sh|fish)$/.test(fg || '');
+async function moveSession() {
+  if (st.mode === 'chat') return moveToTerm();
+  const id = st.active, info = await window.shell.ptyClaude(id);
+  if (!info) { toast('터미널에 켜진 Claude가 없어요 · 채팅으로만 바꿉니다'); return setMode('chat'); }
+  if (info.status === 'busy') return toast('Claude가 작업 중이에요 · 끝난 뒤 옮길 수 있어요');
+  if (!(await window.shell.ptyExitClaude(id, info.pid))) return toast('터미널의 Claude를 끄지 못했어요');
+  const has = (await window.shell.chatExists([info.sessionId])).length > 0;
+  setMode('chat');
+  if (!has) return toast('터미널 Claude를 껐어요 · 나눈 대화가 없어 새 대화로 시작합니다');
+  openSession(id, info.sessionId);
+  chatAdd(chats[id], 'cnote', '터미널에서 하던 대화를 옮겨 왔어요');
+}
+async function moveToTerm() {
+  const id = st.active, c = chats[id], sid = c?.sessionId;
+  if (!sid) { toast('채팅에 옮길 대화가 없어요 · 터미널로만 바꿉니다'); return setMode('term'); }
+  if (c.sending) return toast('답변이 끝난 뒤 옮길 수 있어요');
+  window.shell.chatStop(id);
+  setMode('term');
+  for (let i = 0; i < 40 && !(await window.shell.ptyFg(id)); i++) await sleep(100); // 처음 여는 터미널이면 셸이 뜰 때까지
+  const info = await window.shell.ptyClaude(id);
+  if (info?.sessionId === sid) return toast('이미 터미널에서 열려 있어요');
+  if (info) {
+    if (info.status === 'busy') return toast('터미널의 다른 Claude가 작업 중이에요 · 끝난 뒤 다시 눌러 주세요');
+    if (!(await window.shell.ptyExitClaude(id, info.pid))) return toast('터미널의 Claude를 끄지 못했어요');
+  }
+  const fg = await window.shell.ptyFg(id);
+  if (!isShell(fg)) return toast(`터미널에서 ${esc(fg || '다른 프로그램')}이(가) 실행 중이에요`);
+  window.shell.ptyWrite(id, `claude --resume ${sid}\r`);
+  chatAdd(c, 'cnote', '이 대화를 터미널로 옮겼어요 · 다시 여기서 이어가려면 <b>채팅으로 옮기기</b>');
+  focusTerm();
+}
 
 function relTime(t) {
   const m = Math.round((Date.now() - t) / 60000);
@@ -1068,9 +1148,27 @@ function setSending(c, v) {
   if (v) chatAdd(c, 'cthink', '<span></span><span></span><span></span>');
 }
 
-function chatSend(id) {
+async function chatSend(id) {
   const c = chats[id], text = c.input.value.trim();
-  if (!text || c.sending) return;
+  if (!text || c.sending || c.syncing) return;
+  // 같은 대화를 터미널 등에서 이어갔으면 최신 기록을 다시 불러온 뒤 보낸다 (예전 기억으로 이어 쓰면 대화가 갈라진다)
+  if (c.sessionId) {
+    c.syncing = true;
+    // 이 대화가 지금 터미널에 열려 있으면 보내지 않는다 (한 대화는 한쪽에서만)
+    const tc = await window.shell.ptyClaude(id).catch(() => null);
+    if (tc?.sessionId === c.sessionId) {
+      c.syncing = false;
+      chatAdd(c, 'cnote warn', '이 대화는 지금 터미널에서 열려 있어요. 헤더의 <b>채팅으로 옮기기</b>로 가져온 뒤 이어가세요');
+      return;
+    }
+    const stale = await window.shell.chatStale(id, c.sessionId).catch(() => false);
+    if (stale) {
+      c.list.innerHTML = '';
+      await loadHistory(c);
+      chatAdd(c, 'cnote', '다른 곳(터미널 등)에서 이어진 대화를 불러왔어요');
+    }
+    c.syncing = false;
+  }
   const cmd = text.match(/^\/([\w:-]+)/);
   if (cmd && isTerminalOnly(cmd[1])) {
     chatAdd(c, 'cnote warn', `<b>/${esc(cmd[1])}</b> 은 터미널 화면이 필요한 명령이에요. 헤더에서 <b>터미널</b>로 바꿔 실행해 주세요`);
@@ -1088,7 +1186,7 @@ function chatSend(id) {
   const content = chatContent(text, imgs);
   if (c.sessionId) touchSession(id, c.sessionId, text || '이미지');
   else c.pendingTitle = text || '이미지';
-  window.shell.chatSend(id, content, c.sessionId);
+  window.shell.chatSend(id, content, c.sessionId, chatOpts(id));
 }
 function chatStop(id) {
   const c = chats[id];
@@ -1190,6 +1288,7 @@ function onChatEvent(id, o) {
     if (e) e.id = o.session_id;
     c.resetPending = false;
     c.sessionId = o.session_id;
+    if (o.model) { c.model = o.model; drawFoot(c); }
     touchSession(id, o.session_id, c.pendingTitle);
     c.pendingTitle = null;
     // 다음부터는 첫 메시지 전에도 / 목록에 보이도록 기억해 둔다
@@ -1253,6 +1352,8 @@ function onChatEvent(id, o) {
       el.classList.toggle('err', !!b.is_error);
       el.querySelector('details').insertAdjacentHTML('beforeend', `<pre>${esc(out.slice(0, 4000))}${out.length > 4000 ? '\n…' : ''}</pre>`);
     }
+  } else if (o.type === 'control_request' && o.request?.subtype === 'can_use_tool' && o.request.tool_name === 'ExitPlanMode') {
+    planCard(c, o);
   } else if (o.type === 'control_request' && o.request?.subtype === 'can_use_tool') {
     // 허용 목록에 없는 도구: 화면에서 묻는다
     const r = o.request;
@@ -1280,6 +1381,140 @@ function onChatEvent(id, o) {
     if (denied.length) chatAdd(c, 'cnote warn', `실행하지 않은 작업: ${denied.map((d) => esc(d.tool_name)).join(', ')}`);
     else if (o.is_error) chatAdd(c, 'cnote warn', esc(o.result || o.subtype || '오류'));
     chatScroll(c);
+    if (Date.now() - usage.at > 5 * 60000) loadUsage(); // 답이 끝날 때 사용량도 가끔 새로
+  }
+}
+
+/* 채팅 하단: 모드(권한) · 모델·노력 · 사용량 한도 (Claude 앱 방식, 사용자 요청)
+   모드·모델·노력은 시스템마다 기억한다(st.chatOpts). 바꾸면 claude를 내렸다가 다음 메시지부터 새 옵션으로 같은 대화를 잇는다 */
+const PERMS = [
+  ['auto', '자동', 'Claude가 권한 결정을 처리합니다'],
+  ['manual', '수동', '변경하기 전에 항상 확인'],
+  ['acceptEdits', '편집 자동 수락', '파일 편집은 자동으로 수락'],
+  ['plan', '계획', '변경하기 전에 계획부터 세우기'],
+];
+const PERM_NAMES = { ...Object.fromEntries(PERMS.map(([v, n]) => [v, n])), bypassPermissions: '권한 무시' };
+const MODELS = [['opus', 'Opus'], ['fable', 'Fable'], ['sonnet', 'Sonnet'], ['haiku', 'Haiku']];
+const EFFORTS = [['low', '낮음'], ['medium', '보통'], ['high', '높음'], ['xhigh', '매우 높음'], ['max', '최대']];
+const chatOpts = (id) => (st.chatOpts[id] ||= {});
+// claude-opus-5-5 → Opus 5.5
+function modelName(m) {
+  const x = String(m || '').match(/claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?!\d)/);
+  return x ? `${x[1][0].toUpperCase()}${x[1].slice(1)} ${x[2]}${x[3] ? '.' + x[3] : ''}` : m || '';
+}
+function drawFoot(c) {
+  const o = chatOpts(c.id), perm = o.perm || 'acceptEdits';
+  const foot = c.host.querySelector('.cfoot');
+  const pb = foot.querySelector('[data-cf="perm"]');
+  pb.textContent = PERM_NAMES[perm];
+  pb.classList.toggle('danger', perm === 'bypassPermissions');
+  pb.classList.toggle('plan', perm === 'plan');
+  const name = o.model && !c.model?.includes(o.model) ? MODELS.find(([v]) => v === o.model)?.[1] || o.model : modelName(c.model) || '기본 모델';
+  foot.querySelector('[data-cf="model"]').innerHTML = `${esc(name)}${o.effort ? ` <span>${EFFORTS.find(([v]) => v === o.effort)[1]}</span>` : ''}`;
+  drawRing(c);
+}
+// 바꾸기: 답하는 중에는 막는다. 쉬는 중이면 프로세스만 내려 두고(다음 메시지에 --resume) 안내를 남긴다
+function setChatOpt(c, k, v, note) {
+  if (c.sending) return toast('답변이 끝난 뒤에 바꿀 수 있어요');
+  const o = chatOpts(c.id);
+  if ((o[k] || null) === (v || null)) return;
+  if (v) o[k] = v; else delete o[k];
+  if (k === 'model') c.model = null; // 다음 init에서 실제 모델명을 다시 받는다
+  save();
+  window.shell.chatStop(c.id);
+  drawFoot(c);
+  if (note) chatAdd(c, 'cnote', note);
+}
+async function permMenu(c) {
+  const cur = chatOpts(c.id).perm || 'acceptEdits';
+  const id = await popMenu([
+    { type: 'header', label: '모드' },
+    ...PERMS.map(([v, n, d]) => ({ id: v, label: n, desc: d, checked: cur === v })),
+    { type: 'separator' },
+    { id: 'bypassPermissions', label: '권한 무시', desc: '묻지 않고 모든 작업 실행 (주의)', checked: cur === 'bypassPermissions', danger: true },
+  ]);
+  if (id) setChatOpt(c, 'perm', id === 'acceptEdits' ? null : id, `다음 메시지부터 <b>${PERM_NAMES[id]}</b> 모드`);
+}
+async function modelMenu(c) {
+  const o = chatOpts(c.id);
+  const id = await popMenu([
+    { type: 'header', label: '모델' },
+    { id: 'm:', label: '기본', desc: 'Claude Code 설정을 따름', checked: !o.model },
+    ...MODELS.map(([v, n]) => ({ id: 'm:' + v, label: n, sub: c.model?.includes(v) ? modelName(c.model) : '', checked: o.model === v })),
+    { type: 'separator' },
+    { label: '노력', hint: o.effort ? EFFORTS.find(([v]) => v === o.effort)[1] : '기본', submenu: [
+      { id: 'e:', label: '기본', checked: !o.effort },
+      { type: 'separator' },
+      ...EFFORTS.map(([v, n]) => ({ id: 'e:' + v, label: n, checked: o.effort === v })),
+    ] },
+  ]);
+  if (id?.startsWith('m:')) setChatOpt(c, 'model', id.slice(2), `다음 메시지부터 <b>${esc(MODELS.find(([v]) => v === id.slice(2))?.[1] || '기본 모델')}</b>`);
+  else if (id?.startsWith('e:')) setChatOpt(c, 'effort', id.slice(2), `다음 메시지부터 노력 <b>${EFFORTS.find(([v]) => v === id.slice(2))?.[1] || '기본'}</b>`);
+}
+// 계획 모드: 계획을 보여주고 진행·다듬기를 고른다. 진행하면 이 대화의 모드는 편집 자동 수락으로
+function planCard(c, o) {
+  const r = o.request;
+  c.cur = null;
+  const el = chatAdd(c, 'cperm cplan', `<div class="ctitle">이 계획대로 진행할까요?</div><div class="cplanbody">${md(String(r.input?.plan || ''))}</div>
+    <div class="cbtns"><button data-allow="1">진행</button><button data-allow="0">계속 다듬기</button></div>`);
+  el.querySelector('.cbtns').onclick = (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    const allow = b.dataset.allow === '1';
+    window.shell.chatReply(c.id, o.request_id, allow, r.input, allow ? undefined : '아직 진행하지 말고, 사용자의 다음 말을 듣고 계획을 다듬어 주세요');
+    el.classList.add(allow ? 'allowed' : 'denied');
+    el.querySelector('.cbtns').outerHTML = `<div class="cdesc">${allow ? '진행함' : '계획을 더 다듬어요. 바꿀 점을 말해 주세요'}</div>`;
+    if (allow) { delete chatOpts(c.id).perm; save(); drawFoot(c); }
+  };
+  const think = c.list.querySelector('.cthink');
+  if (think) c.list.append(think);
+  chatScroll(c);
+}
+// 사용량 한도: 계정 전체라 하나만 둔다. 채팅을 열 때·답이 끝날 때 5분이 지났으면, 링을 누르면 바로 새로
+const usage = { at: 0, rows: [], loading: false };
+const USAGE_RE = /^Current (session|week)(?: \(([^)]+)\))?: (\d+)% used(?: · resets ([^(\n]+))?/gm;
+async function loadUsage() {
+  if (usage.loading) return;
+  usage.loading = true;
+  Object.values(chats).forEach(drawRing);
+  const text = await window.shell.chatUsage();
+  usage.loading = false;
+  if (text) {
+    usage.rows = [...text.matchAll(USAGE_RE)].map((r) => ({ label: r[1] === 'session' ? '세션 한도' : `주간 · ${r[2] === 'all models' ? '모든 모델' : r[2] || ''}`, pct: +r[3], reset: r[4] ? koReset(r[4].trim()) : '' }));
+    usage.at = Date.now();
+  }
+  Object.values(chats).forEach((c) => { drawRing(c); if (c.host.querySelector('.cupop.on')) drawUsage(c); });
+}
+function drawRing(c) {
+  const b = c.host.querySelector('.cring');
+  const pct = usage.rows.length ? Math.max(...usage.rows.map((r) => r.pct)) : 0;
+  const R = 6.5, L = 2 * Math.PI * R;
+  b.classList.toggle('loading', usage.loading && !usage.rows.length);
+  b.classList.toggle('warn', pct >= 70);
+  b.classList.toggle('full', pct >= 90);
+  b.innerHTML = `<svg width="18" height="18" viewBox="0 0 18 18"><circle cx="9" cy="9" r="${R}" class="trk"/><circle cx="9" cy="9" r="${R}" class="val" stroke-dasharray="${(L * pct) / 100} ${L}" transform="rotate(-90 9 9)"/></svg>`;
+  b.title = usage.rows.length ? `사용량 한도 · 가장 높은 것 ${pct}%` : '사용량 한도';
+}
+function drawUsage(c) {
+  const p = c.host.querySelector('.cupop');
+  const ago = usage.at ? Math.round((Date.now() - usage.at) / 60000) : null;
+  p.innerHTML = `<div class="cuhead"><span>플랜 사용량 한도</span><button type="button" data-cu="refresh">${usage.loading ? '확인 중…' : '새로 고침'}</button></div>
+    ${usage.rows.length ? usage.rows.map((r) => `<div class="curow"><div class="cutop"><span>${esc(r.label)}</span><span class="cur">${r.reset ? esc(r.reset) + ' 초기화 · ' : ''}<b>${r.pct}%</b></span></div><div class="cubar"><i style="width:${Math.min(100, r.pct)}%"></i></div></div>`).join('')
+      : `<div class="cuempty">${usage.loading ? '확인하는 중…' : '사용량을 읽지 못했어요'}</div>`}
+    ${ago != null ? `<div class="cufoot">${ago < 1 ? '방금' : ago + '분 전'} 확인</div>` : ''}`;
+}
+function toggleUsage(c) {
+  const p = c.host.querySelector('.cupop');
+  if (p.classList.toggle('on')) {
+    drawUsage(c);
+    if (Date.now() - usage.at > 60000) loadUsage();
+    const close = (e) => {
+      if (e.target.closest?.('.cupop [data-cu]')) return loadUsage();
+      if (e.target.closest?.('.cupop, .cring')) return;
+      p.classList.remove('on');
+      document.removeEventListener('mousedown', close, true);
+    };
+    setTimeout(() => document.addEventListener('mousedown', close, true));
   }
 }
 
@@ -1323,8 +1558,12 @@ $('themeSeg').addEventListener('click', (e) => { const b = e.target.closest('but
 
 /* ---------- 확대·축소 ---------- */
 
+// 마지막으로 누른 곳: 채팅 말풍선처럼 포커스를 받지 않는 곳을 눌러도 ⌘+−가 그 영역을 따르게 (사용자 피드백)
+let lastZone = null;
+document.addEventListener('pointerdown', (e) => { lastZone = e.target.closest?.('#term') ? 'term' : 'app'; }, true);
 function zoom(dir) {
-  const inTerm = $('termBody').contains(document.activeElement);
+  const ae = document.activeElement;
+  const inTerm = $('termBody').contains(ae) || ((!ae || ae === document.body) && lastZone === 'term' && st.term);
   if (inTerm || !views[st.active]) {
     st.termFont = dir === 0 ? DEFAULT.termFont : Math.min(24, Math.max(9, st.termFont + dir));
     Object.values(terms).forEach((t) => { t.term.options.fontSize = st.termFont; });
@@ -1464,6 +1703,8 @@ const activeSys = () => byId[st.active];
 
 const COMMANDS = [
   { name: '터미널 켜고 끄기', key: 'toggleTerm', run: () => setTerm(!st.term) },
+  { name: '지금 대화를 채팅으로 옮기기', run: () => moveSession(), when: () => st.mode !== 'chat' && activeSys() },
+  { name: '지금 대화를 터미널로 옮기기', run: () => moveSession(), when: () => st.mode === 'chat' && activeSys() },
   { name: '채팅으로 전환 (실험)', run: () => setMode('chat'), when: () => st.mode !== 'chat' },
   { name: '터미널로 전환', run: () => setMode('term'), when: () => st.mode === 'chat' },
   { name: '새 채팅 대화', run: () => { setMode('chat'); chatReset(st.active); }, when: activeSys },
@@ -1710,7 +1951,8 @@ function menuLevel(items, pos, depth, from = -1) {
     if (x.type === 'header') return `<div class="cm-head">${esc(x.label)}</div>`;
     const l = !lead ? '' : `<span class="cm-l">${x.checked ? mi('check') : x.ico || (x.icon ? mi(x.icon) : '')}</span>`;
     const cls = ['cm-i', x.enabled === false && 'off', x.danger && 'danger', x.submenu && 'sub'].filter(Boolean).join(' ');
-    return `<div class="${cls}" data-i="${i}">${l}<span class="cm-t">${esc(x.label)}${x.sub ? `<small>${esc(x.sub)}</small>` : ''}</span>${x.hint ? `<kbd>${esc(x.hint)}</kbd>` : ''}${x.submenu ? `<span class="cm-r">${mi('chev')}</span>` : ''}</div>`;
+    const t = x.desc ? `<span class="cm-t two"><span>${esc(x.label)}</span><span class="cm-d">${esc(x.desc)}</span></span>` : `<span class="cm-t">${esc(x.label)}${x.sub ? `<small>${esc(x.sub)}</small>` : ''}</span>`;
+    return `<div class="${cls}" data-i="${i}">${l}${t}${x.hint ? `<kbd>${esc(x.hint)}</kbd>` : ''}${x.submenu ? `<span class="cm-r">${mi('chev')}</span>` : ''}</div>`;
   }).join('');
   document.body.append(el);
   const lv = { el, items, sel: -1, from };
@@ -1937,6 +2179,7 @@ $('openPalette').onclick = openPalette;
 $('toggleTerm').onclick = () => setTerm(!st.term);
 $('hideTerm').onclick = () => setTerm(false);
 $('chatNew').onclick = () => chatReset(st.active);
+$('moveSess').onclick = () => moveSession();
 $('chatList').onclick = (e) => { e.stopPropagation(); $('chatMenu').classList.contains('on') ? closeChatMenu() : openChatMenu(); };
 $('chatMenu').addEventListener('click', (e) => {
   const row = e.target.closest('.cmi'), act = e.target.closest('[data-act]')?.dataset.act;
@@ -2075,6 +2318,8 @@ new ResizeObserver(() => {
 /* ---------- 시작 ---------- */
 
 (async () => {
+  // xterm은 만들 때 글자 칸 크기를 잰다. 글꼴이 늦게 오면 다른 글꼴로 재므로 먼저 올려 둔다
+  await Promise.all(['400', '700'].map((w) => document.fonts.load(`${w} 13px D2Coding`))).catch(() => {});
   setTheme(st.theme);
   setSideW(st.sideW || 232);
   setUi(st.ui || 1);
