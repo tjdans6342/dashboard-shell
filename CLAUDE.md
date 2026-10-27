@@ -18,6 +18,7 @@
 ## 기술 구성
 
 - Electron (Chromium 렌더링 + Node). 대시보드는 `<webview>`로 띄우고 `nodeIntegration` 끔, `contextIsolation` 켬 (`will-attach-webview`에서 강제)
+  - 대시보드 안의 바깥 웹 링크(새 창·같은 창 모두)는 기본 브라우저로 연다(`setWindowOpenHandler`, `will-navigate`). 로컬 파일끼리·같은 서버 안의 이동은 그대로. 대시보드 자리를 웹사이트가 차지하지 않게(사용자 확인)
   - `WebContentsView`를 쓰지 않는 이유: DOM 위에 네이티브로 얹혀서 ⌘K 팔레트·토스트가 대시보드 아래로 가려진다
 - xterm.js + node-pty (VS Code 내장 터미널과 같은 기반). node-pty는 `@electron/rebuild` 필요
 - 앱 UI는 우선 vanilla JS. React 등은 필요해질 때 도입
@@ -90,7 +91,7 @@
 
 `design/mockup.html`이 확정된 레이아웃 기준이다 (사용자 확인 완료). 브라우저로 열어서 확인할 수 있다.
 
-- 상단 한 줄: 신호등(`titleBarStyle: hiddenInset`) + 탭 + 검색·터미널 버튼
+- 상단 한 줄: 신호등(`titleBarStyle: hiddenInset`) + 탭 + 화면 모드 + 검색·터미널 아이콘 버튼(마우스를 올리면 이름과 단축키, 사용자 결정)
 - 탭마다 대시보드 화면과 터미널 세션을 따로 유지. 탭 전환 시 터미널도 함께 전환
 - 터미널 헤더에 현재 프로젝트 이름과 cwd를 항상 표시 (어느 폴더에서 AI가 작업 중인지 혼선 방지)
 - 터미널은 대시보드와 한 공간처럼 보여야 한다(사용자 피드백): 영역은 지금 대시보드의 배경색으로 물들이고(틴트), 그 위에 반투명 둥근 카드로 띄운다. 헤더는 카드 안 한 줄, 버튼은 마우스를 올릴 때만. 창은 `vibrancy`로 반투명
@@ -109,7 +110,7 @@
 | `⌘1`~`9` | 탭 전환 |
 | `⇧⌘Space` | 터미널 켜고 끄기 (앱 안에서만. 다른 앱에서도 뜨는 전역 창은 보류, 사용자 결정) |
 | `⌘R` | 새로고침 |
-| `⌘+` `⌘-` `⌘0` | 확대·축소 (터미널 포커스면 글자 크기, 아니면 대시보드 배율) |
+| `⌘+` `⌘-` `⌘0` | 확대·축소 (터미널 포커스면 글자 크기, 아니면 대시보드 배율 5%씩. `setZoomFactor`로 %를 저장한다. 확대 레벨은 1.2배씩이라 100→91→83이 된다) |
 
 단축키는 Electron 메뉴 accelerator로 등록한다 (대시보드에 포커스가 있어도 동작해야 함).
 
@@ -119,7 +120,7 @@
   - 파일 수정은 자동 허용. 허용 목록에 없는 도구는 `control_request`(`can_use_tool`)로 오므로 허용·거부 카드를 띄우고 `control_response`로 답한다
   - 답변은 `content_block_delta`로 받아 프레임마다 조금씩 드러낸다(밀리면 빨리). 완성된 `assistant` 메시지가 최종 글. 도구 실행은 접히는 한 줄, 결과는 펼쳐서 본다
   - 기준(사용자 결정): 채팅 = 일상적인 요청(글·이미지·`@파일`·스킬/사용자 `/명령`), 터미널 = 설정·관리(`/login` `/resume` `/permissions` 등). init의 `terminal_slash_commands`와 고정 목록으로 거른다
-  - 이미지는 content 배열의 `image`(base64, 긴 변 1568px 이하). `@경로`는 claude가 내용을 붙여 준다. init은 첫 메시지 뒤에 오므로 `/` 목록은 `.claude/skills`·`commands`를 직접 읽고, 받은 `slash_commands`는 localStorage에 기억
+  - 이미지는 Claude Code처럼 커서 자리에 `[Image #N]` 표시로 넣고, 보낼 때 글과 이미지를 쓴 순서대로 content 배열에 섞는다(`"이거 [Image #1]"`, image, `" 처럼"`). 표시를 지우면 이미지도 빠진다. 말풍선·기록 복원에서도 그 자리에 작게 보인다(사용자 피드백: 이미지와 글이 따로 놀아 지시가 불명확). base64, 긴 변 1568px 이하. `@경로`는 claude가 내용을 붙여 준다. init은 첫 메시지 뒤에 오므로 `/` 목록은 `.claude/skills`·`commands`를 직접 읽고, 받은 `slash_commands`는 localStorage에 기억
   - 채팅 사용자는 터미널을 거의 안 쓴다는 전제(사용자 결정). 채팅 대화는 채팅 안에서 관리한다: 탭별 **대화 목록**(채팅으로 만든 세션만, 화면 상태 `chatSessions`), **새 대화**, 세션 ID 복사(터미널에서 `claude --resume <ID>`로 열 수 있음. headless 세션은 `--resume` 목록에는 안 보인다)
   - 다시 열면 `~/.claude/projects/*/<id>.jsonl`을 읽어 말풍선을 되살리고 다음 메시지는 `--resume`. `isCompactSummary`·`isMeta`는 숨기고, `system`의 `local_command`(명령 결과)·`compact_boundary`(요약 경계)는 결과 카드·안내로
   - 기본 명령 `/usage` `/context` `/compact` `/clear` `/model`은 headless에서도 된다. 결과는 `model: "<synthetic>"`인 assistant 메시지(결과 카드로), `/compact`는 `status: compacting` → `compact_boundary`(그 뒤 `isReplay` 메시지는 무시), `/clear`는 `conversation_reset` 후 새 세션 id

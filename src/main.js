@@ -88,6 +88,16 @@ app.on('web-contents-created', (_e, contents) => {
     if (/^https?:/.test(url)) shell.openExternal(url);
     return { action: 'deny' };
   });
+  // 대시보드 안의 일반 링크도 바깥 웹이면 기본 브라우저로. 대시보드 자리를 웹사이트가 차지하지 않게 한다
+  // (로컬 파일끼리, 같은 서버 안의 이동은 그대로)
+  contents.on('will-navigate', (ev, url) => {
+    if (contents.getType() !== 'webview' || !/^https?:/.test(url)) return;
+    let from = null;
+    try { from = new URL(contents.getURL()).origin; } catch {}
+    if (new URL(url).origin === from) return;
+    ev.preventDefault();
+    shell.openExternal(url);
+  });
 });
 
 /* ---------- 시스템 목록 ---------- */
@@ -264,7 +274,8 @@ ipcMain.handle('chat:history', (_e, sessionId) => {
     }
     if (!Array.isArray(content)) continue;
     if (o.type === 'user') {
-      const text = content.filter((b) => b.type === 'text').map((b) => stripTags(b.text)).join('\n').trim();
+      // 글 조각은 이미지 사이사이에 오므로 줄바꿈 없이 그대로 잇는다 ("이거 [Image #1]" + " 처럼")
+      const text = content.filter((b) => b.type === 'text').map((b) => stripTags(b.text)).join('').trim();
       const images = content.filter((b) => b.type === 'image' && b.source?.data).map((b) => `data:${b.source.media_type};base64,${b.source.data}`);
       if (text || images.length) out.push({ role: 'user', text, images });
       for (const b of content) {
