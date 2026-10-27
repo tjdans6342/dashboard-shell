@@ -1452,7 +1452,7 @@ const pal = { mode: 'main', items: [], sel: 0, all: [], onSubmit: null, candidat
 const activeSys = () => byId[st.active];
 
 const COMMANDS = [
-  { name: '터미널 켜고 끄기', hint: '⇧⌘Space', run: () => setTerm(!st.term) },
+  { name: '터미널 켜고 끄기', hint: '⌘E', run: () => setTerm(!st.term) },
   { name: '채팅으로 전환 (실험)', run: () => setMode('chat'), when: () => st.mode !== 'chat' },
   { name: '터미널로 전환', run: () => setMode('term'), when: () => st.mode === 'chat' },
   { name: '새 채팅 대화', run: () => { setMode('chat'); chatReset(st.active); }, when: activeSys },

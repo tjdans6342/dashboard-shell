@@ -517,7 +517,7 @@ function buildMenu() {
       submenu: [
         { label: '시스템 찾기…', accelerator: 'CmdOrCtrl+K', click: act('palette') },
         { label: '사이드바', accelerator: 'CmdOrCtrl+S', click: act('toggleSide') },
-        { label: '터미널 켜고 끄기', accelerator: 'Shift+CmdOrCtrl+Space', click: act('toggleTerm') },
+        { label: '터미널 켜고 끄기', accelerator: 'CmdOrCtrl+E', click: act('toggleTerm') },
         { type: 'separator' },
         { label: '새로고침', accelerator: 'CmdOrCtrl+R', click: act('reload') },
         { type: 'separator' },
