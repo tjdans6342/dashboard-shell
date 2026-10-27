@@ -14,7 +14,7 @@ const st = (() => {
     const saved = JSON.parse(localStorage.getItem('shell-state') || 'null') || {};
     if (!saved.pos && saved.right) saved.pos = 'right'; // 예전 저장값(right: true) 옮기기
     delete saved.right;
-    if (saved.keys) delete saved.keys.toggleSide; // 사이드바를 없애며 ⌘S 자리는 전체 보기(⌘G)로
+    if (saved.keys) delete saved.keys.toggleSide; // 사이드바를 없애며 ⌘S는 없앴다 (전체 보기는 ⌃⇧↑)
     // 처음 위치·형식이 설정으로 생기기 전의 배치: 예전 기본값(아래·터미널)과 같은 값은 '따로 정하지 않음'으로 본다
     if (!saved.defs) for (const l of Object.values(saved.layouts || {})) { if (l.pos === 'bottom') delete l.pos; if (l.mode === 'term') delete l.mode; }
     return { ...DEFAULT, ...saved, defs: { pos: 'bottom', mode: 'term', ...saved.defs } };
@@ -90,6 +90,8 @@ async function saveTree() {
   TREE = await window.shell.setSidebar(TREE);
   renderSide();
 }
+// 켜짐 = 화면(webview)이 메모리에 올라가 있거나, 터미널이 돌거나, 서버가 켜져 있다. 30분 안 보면 화면을 내리므로 꺼질 수 있다
+const isOn = (id) => !!views[id] || !!(terms[id] && !terms[id].dead) || (byId[id]?.kind === 'server' && !!serverUp[id]);
 // 상태 한 줄: 작업 중 > 서버 > 갱신
 function statusOf(id) {
   const s = byId[id];
@@ -105,8 +107,9 @@ const GARDEN_MARK = '<svg width="15" height="15" viewBox="0 0 256 256"><g fill="
 const PLUS = '<svg width="13" height="13" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M6 2v8M2 6h8"/></svg>';
 function dockItem(id, temp) {
   const s = byId[id], on = id === st.active, stt = statusOf(id);
-  const dot = stt.cls === 'busy' || stt.cls === 'up' || stt.cls === 'old' ? `<span class="st ${stt.cls}"></span>` : '';
-  return `<button class="d ${on ? 'on' : ''} ${temp ? 'temp' : ''} ${s.exists ? '' : 'missing'}" data-id="${id}" aria-label="${esc(s.name)}">${iconHtml(s)}${on ? `<span class="nm">${esc(s.name)}</span>` : ''}${dot}</button>`;
+  // 아래 점 = 켜짐 (macOS Dock처럼). 오른쪽 위 점 = 상태 (작업 중·서버·오래됨)
+  const badge = stt.cls === 'busy' || stt.cls === 'up' || stt.cls === 'old' ? `<span class="st ${stt.cls}"></span>` : '';
+  return `<button class="d ${on ? 'on' : ''} ${temp ? 'temp' : ''} ${isOn(id) ? 'run' : 'off'} ${s.exists ? '' : 'missing'}" data-id="${id}" aria-label="${esc(s.name)}">${iconHtml(s)}${on ? `<span class="nm">${esc(s.name)}</span>` : ''}${badge}<i class="rd"></i></button>`;
 }
 // 이름은 renderSide 그대로 (여러 곳에서 부른다)
 function renderSide() {
@@ -139,7 +142,7 @@ function dockTip(el) {
     const id = el.dataset.id, s = byId[id];
     if (!s) return;
     const n = sideOrder().indexOf(id), stt = statusOf(id);
-    html = `<b>${esc(s.name)}</b>${n >= 0 && n < 9 ? ` <kbd>⌘${n + 1}</kbd>` : ''}${stt.text ? `<span class="${stt.cls}">${esc(stt.text)}</span>` : ''}`;
+    html = `<b>${esc(s.name)}</b>${n >= 0 && n < 9 ? ` <kbd>⌘${n + 1}</kbd>` : ''}<span>${isOn(id) ? '켜짐' : '꺼짐'}</span>${stt.text ? `<span class="${stt.cls}">${esc(stt.text)}</span>` : ''}`;
   }
   t.innerHTML = html;
   const r = el.getBoundingClientRect(); // CSS zoom이 걸린 상단 바도 화면 좌표로 온다
@@ -161,13 +164,14 @@ async function captureThumb(id = st.active) {
 }
 setInterval(() => { if (!ovOpen()) captureThumb(); }, 45000);
 const OV_TINTS = ['48,164,108', '94,92,230', '214,140,40', '10,132,255', '200,80,140', '90,150,170'];
-let ovSel = null;
+let ovSel = null, ovShowHidden = false;
 function ovTile(id, i, extra = '') {
   const s = byId[id], stt = statusOf(id), th = THUMBS[id];
   const shot = th ? `<div class="ov-shot"><img src="${th}" alt=""></div>`
     : `<div class="ov-shot ph">${iconHtml(s)}<small>${s.kind === 'term' ? '터미널 전용' : s.exists ? '아직 안 봄' : '폴더 없음'}</small></div>`;
   const chip = stt.text && stt.cls !== '' ? `<span class="chip ${stt.cls}">${esc(stt.text)}</span>` : stt.text && s.kind !== 'html' ? `<span class="chip">${esc(stt.text)}</span>` : '';
-  return `<div class="ov-t ${id === st.active ? 'cur' : ''} ${id === ovSel ? 'sel' : ''} ${extra}" data-id="${id}" style="--i:${i}">${shot}<div class="pill">${iconHtml(s)}<span class="nm">${esc(s.name)}</span>${chip}</div></div>`;
+  const off = !isOn(id);
+  return `<div class="ov-t ${id === st.active ? 'cur' : ''} ${id === ovSel ? 'sel' : ''} ${off ? 'off' : ''} ${extra}" data-id="${id}" style="--i:${i}">${shot}<div class="pill"><i class="rd"></i>${iconHtml(s)}<span class="nm">${esc(s.name)}</span>${chip}</div></div>`;
 }
 function renderOverview() {
   let i = 0, html = '', loose = [];
@@ -186,9 +190,14 @@ function renderOverview() {
   });
   flush();
   html += group(`열어 둔 것<span>독에 놓지 않음</span>`, tempIds(), 'temp');
-  const out = SYSTEMS.filter((s) => !inTree(s.id) && !st.open.includes(s.id)).map((s) => s.id);
-  html += group(`독에 없음<span>${out.length}</span>`, out, 'out');
-  $('ovIn').innerHTML = `<div class="ov-head"><b>내 정원</b><span>시스템 ${SYSTEMS.length}개</span><button class="ov-add" id="ovAdd">${PLUS} 추가</button></div>${html}`;
+  // 독에 없는 것은 큰 카드 대신 아래 작은 알약 줄(보관함). 숨긴 것은 '숨김 N'을 눌러야 보인다(⌘K로는 항상 열린다)
+  const out = SYSTEMS.filter((s) => !inTree(s.id) && !st.open.includes(s.id));
+  const shelf = out.filter((s) => !s.hidden), hid = out.filter((s) => s.hidden);
+  const chipOf = (s) => `<button class="ov-chip ${isOn(s.id) ? '' : 'off'} ${s.id === ovSel ? 'sel' : ''}" data-id="${s.id}">${iconHtml(s)}<span>${esc(s.name)}</span></button>`;
+  if (shelf.length || hid.length) html += `<section class="ov-shelf"><div class="gh">보관함<span>독에 놓지 않은 시스템</span>${hid.length ? `<button class="ov-hid" id="ovHid">숨김 ${hid.length} ${ovShowHidden ? '닫기' : '보기'}</button>` : ''}</div>
+    <div class="ov-chips">${shelf.map(chipOf).join('')}${ovShowHidden ? hid.map((s) => chipOf(s).replace('ov-chip', 'ov-chip hidden')).join('') : ''}</div></section>`;
+  const on = SYSTEMS.filter((s) => isOn(s.id)).length;
+  $('ovIn').innerHTML = `<div class="ov-head"><b>내 정원</b><span>시스템 ${SYSTEMS.length}개</span><span class="lg"><i class="rd"></i>켜짐 ${on} · 꺼짐 ${SYSTEMS.length - on}</span><button class="ov-add" id="ovAdd">${PLUS} 추가</button></div>${html}`;
 }
 async function openOverview() {
   if (ovOpen()) return;
@@ -213,25 +222,26 @@ function closeOverview(immediate) {
 const toggleOverview = () => (ovOpen() ? closeOverview() : openOverview());
 $('ov').addEventListener('click', (e) => {
   if (e.target.closest('#ovAdd')) return addMenu();
-  const t = e.target.closest('.ov-t');
+  if (e.target.closest('#ovHid')) { ovShowHidden = !ovShowHidden; return renderOverview(); }
+  const t = e.target.closest('.ov-t, .ov-chip');
   if (t) { closeOverview(true); return activate(t.dataset.id); }
   if (!e.target.closest('.ov-grp .gh, .ov-head')) closeOverview(); // 빈 곳 = 닫기
 });
 $('ov').addEventListener('contextmenu', (e) => {
-  const t = e.target.closest('.ov-t'), g = e.target.closest('.ov-grp.folder');
+  const t = e.target.closest('.ov-t, .ov-chip'), g = e.target.closest('.ov-grp.folder');
   if (t && byId[t.dataset.id]) { e.preventDefault(); lastPt = { x: e.clientX, y: e.clientY, el: null }; return systemMenu(byId[t.dataset.id]); }
   if (g) { e.preventDefault(); lastPt = { x: e.clientX, y: e.clientY, el: null }; return folderMenu(+g.dataset.fi); }
 });
 $('ov').addEventListener('mouseover', (e) => {
-  const t = e.target.closest('.ov-t');
+  const t = e.target.closest('.ov-t, .ov-chip');
   if (!t || t.dataset.id === ovSel) return;
   ovSel = t.dataset.id;
-  $('ov').querySelectorAll('.ov-t').forEach((x) => x.classList.toggle('sel', x.dataset.id === ovSel));
+  $('ov').querySelectorAll('.ov-t, .ov-chip').forEach((x) => x.classList.toggle('sel', x.dataset.id === ovSel));
 });
 // 방향키: 좌우 = 순서대로, 위아래 = 화면에서 가장 가까운 윗줄·아랫줄 카드
 document.addEventListener('keydown', (e) => {
   if (!ovOpen() || cmenu || setOpen() || $('scrim').classList.contains('on') || e.isComposing) return;
-  const tiles = [...$('ov').querySelectorAll('.ov-t')];
+  const tiles = [...$('ov').querySelectorAll('.ov-t, .ov-chip')];
   let k = tiles.findIndex((t) => t.dataset.id === ovSel);
   if (e.key === 'Escape') { closeOverview(); }
   else if (e.key === 'Enter') { if (tiles[k]) { closeOverview(true); activate(tiles[k].dataset.id); } }
@@ -263,7 +273,7 @@ setInterval(() => {
   lastSeen[st.active] = Date.now();
   for (const id of Object.keys(views)) {
     if (id === st.active || byId[id]?.kind === 'server' || busy[id]) continue;
-    if (Date.now() - (lastSeen[id] || 0) > UNLOAD_AFTER) dropView(id);
+    if (Date.now() - (lastSeen[id] || 0) > UNLOAD_AFTER) { dropView(id); renderSide(); }
   }
 }, 60000);
 
@@ -342,7 +352,8 @@ async function systemMenu(s) {
     { id: 'entry', label: '열 파일 바꾸기…', icon: 'file', sub: s.entry || '' },
     { id: 'reveal', label: 'Finder에서 보기', icon: 'reveal' },
     { type: 'separator' },
-    ...(open ? [{ id: 'close', label: '닫기', sub: '메모리에서 내리기', icon: 'x' }] : []),
+    ...(open || isOn(s.id) ? [{ id: 'close', label: '끄기', sub: '화면·터미널을 닫아요', icon: 'x' }] : []),
+    ...(!placed ? [s.hidden ? { id: 'unhide', label: '숨김 해제', sub: '보관함에 다시 보여요' } : { id: 'hide', label: '숨기기', sub: '전체 보기에서도 감춤 · ⌘K로는 열려요' }] : []),
     { id: 'unregister', label: '등록 해제…', icon: 'trash', danger: true },
   ]);
   if (id === 'out') { removeFromTree(s.id); saveTree(); }
@@ -354,6 +365,7 @@ async function systemMenu(s) {
   else if (id === 'entry') { openPalette(); pickEntry(s); }
   else if (id === 'reveal') window.shell.reveal(s.cwd);
   else if (id === 'close') closeTab(s.id);
+  else if (id === 'hide' || id === 'unhide') patchSystem(s, { hidden: id === 'hide' });
   else if (id === 'unregister') showList(`${s.name} 등록을 해제할까요? (폴더는 그대로)`, [{ group: '등록 해제', name: '해제', sub: s.cwdLabel, run: () => unregister(s) }]);
 }
 
@@ -1653,7 +1665,7 @@ function clampFloat() {
   return (st.float = f);
 }
 
-function render() { renderSide(); showView(); layout(); showTerm(); save(); }
+function render() { showView(); renderSide(); layout(); showTerm(); save(); } // 화면을 먼저 만들어야 독의 '켜짐'이 맞다
 
 /* 터미널 카드 움직임: 켜고 끄기·위치 바꾸기를 부드럽게 */
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
@@ -2033,7 +2045,7 @@ window.addEventListener('blur', () => closeMenu(null));
 window.addEventListener('resize', () => closeMenu(null));
 
 /* ---------- 단축키 (설정에서 바꾼다. 메뉴 accelerator는 main이 이 값으로 다시 만든다) ---------- */
-const KEY_DEFAULT = { palette: 'Cmd+K', overview: 'Cmd+G', toggleTerm: 'Cmd+E', reload: 'Cmd+R', closeTab: 'Cmd+W' };
+const KEY_DEFAULT = { palette: 'Cmd+K', overview: 'Ctrl+Shift+Up', toggleTerm: 'Cmd+E', reload: 'Cmd+R', closeTab: 'Cmd+W' };
 const KEY_NAMES = { palette: '시스템 찾기', overview: '전체 보기', toggleTerm: '터미널 켜고 끄기', reload: '새로고침', closeTab: '탭 닫기' };
 // 바꿀 수 없는 키: 앱·macOS·터미널 편집이 이미 쓴다
 const KEY_TAKEN = {
@@ -2058,7 +2070,8 @@ function applyKeys() {
 }
 function keyProblem(acc, act) {
   const parts = acc.split('+'), key = parts[parts.length - 1];
-  if (!parts.includes('Cmd') && !/^F\d+$/.test(key)) return '⌘와 함께 눌러 주세요 (⌃·⌥만으로는 터미널 입력과 겹쳐요)';
+  // ⌘가 있거나, 보조키 둘 이상(예: ⌃⇧↑)이거나, F키. ⌃·⌥ 하나만이면 터미널 입력(⌃C 등)·글자 입력과 겹친다
+  if (!parts.includes('Cmd') && parts.length < 3 && !/^F\d+$/.test(key)) return '⌘와 함께, 또는 보조키 두 개 이상으로 눌러 주세요 (⌃·⌥ 하나만이면 터미널 입력과 겹쳐요)';
   if (KEY_TAKEN[acc]) return `${keyLabel(acc)}는 '${KEY_TAKEN[acc]}'에 쓰고 있어요`;
   const other = Object.keys(KEY_DEFAULT).find((a) => a !== act && keyOf(a) === acc);
   if (other) return `${keyLabel(acc)}는 '${KEY_NAMES[other]}'에 쓰고 있어요`;

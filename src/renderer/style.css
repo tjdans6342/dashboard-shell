@@ -62,8 +62,13 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 .dock .d .nm{max-width:170px;overflow:hidden;text-overflow:ellipsis}
 .dock .d.temp:not(.on){opacity:.65}
 .dock .d.missing{opacity:.4}
-.dock .d .st{position:absolute;bottom:1px;left:50%;transform:translateX(-50%);width:4px;height:4px}
-.dock .d.on .st{left:15px}
+.dock .d .st{position:absolute;top:2px;left:20px;width:6px;height:6px;box-shadow:0 0 0 1.5px var(--sys-bg)}
+.dock .d.on .st{left:21px}
+/* 켜짐 = 아이콘 아래 작은 점 (macOS Dock처럼). 꺼진 것은 아이콘을 살짝 흐리게 */
+.dock .d .rd{position:absolute;bottom:0;left:14px;transform:translateX(-50%);width:3px;height:3px;border-radius:50%;background:var(--ink-2);opacity:0}
+.dock .d.run .rd{opacity:.8}
+.dock .d.off:not(.on) .ico{opacity:.5;filter:saturate(.4)}
+.dock .home .rd,.dock .add .rd{display:none}
 .dock .sep{flex:none;width:1px;height:16px;background:var(--line);margin:0 4px}
 .dock .home,.dock .add{width:28px;padding:0;color:var(--ink-2)}
 .app.ov-on .dock .home{background:var(--tab-on);color:var(--ink);box-shadow:0 0 0 .5px var(--line)}
@@ -506,6 +511,14 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 .ov-t.cur:not(.sel) .ov-shot{box-shadow:0 0 0 2px rgba(255,255,255,.9),0 2px 4px rgba(0,0,0,.06),0 12px 28px rgba(0,0,0,.16)}
 .ov-t .pill{display:flex;align-items:center;gap:7px;max-width:100%;padding:5px 11px 5px 6px;border-radius:999px;background:var(--ov-pill);box-shadow:0 0 0 .5px var(--ov-line),0 2px 5px rgba(0,0,0,.12);font-size:13px;font-weight:600;white-space:nowrap}
 .ov-t .pill .nm{overflow:hidden;text-overflow:ellipsis}
+.ov-t .pill .rd{width:6px;height:6px;border-radius:50%;flex:none;background:#30a46c;margin-left:2px}
+.ov-t.off .pill .rd{background:transparent;box-shadow:inset 0 0 0 1.3px var(--ov-t3)}
+/* 꺼진 시스템: 썸네일을 흑백에 가깝게·흐리게. 켜진 것과 한눈에 구분되게 (사용자 피드백) */
+.ov-t.off .ov-shot{filter:grayscale(.85) brightness(1.04);opacity:.55}
+.ov-t.off .pill{color:var(--ov-t3)}
+.ov-t.off.sel .ov-shot{opacity:.85;filter:grayscale(.4)}
+.ov-head .lg{display:flex;align-items:center;gap:6px;margin-left:10px}
+.ov-head .lg .rd{width:6px;height:6px;border-radius:50%;background:#30a46c}
 .ov-t .pill .chip{font-size:10.5px;font-weight:600;padding:1px 6px;border-radius:6px;background:var(--ov-fill);color:var(--ov-t3)}
 .ov-t .pill .chip.up{background:rgba(48,164,108,.15);color:#2b8a5a}
 .ov-t .pill .chip.old{background:rgba(214,140,40,.15);color:#b0701c}
@@ -516,3 +529,16 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
   box-shadow:0 0 0 .5px var(--ov-line),0 6px 20px rgba(0,0,0,.08);font-size:12.5px;color:var(--ov-t3);white-space:nowrap}
 .ov-hint b{color:var(--ov-t1);font-weight:600}
 @media (prefers-reduced-motion:reduce){.ov.on,.ov.closing,.ov-t{animation:none}}
+
+/* 보관함: 독에 놓지 않은 시스템은 큰 카드 대신 작은 알약 줄 (사용자 피드백: 잘 안 보는 것까지 크게 나와 거슬렸다) */
+.ov-shelf{margin:8px 0 18px;padding:12px 18px 16px;border-radius:18px;background:var(--ov-group);box-shadow:0 0 0 .5px var(--ov-line)}
+.ov-shelf .gh{display:flex;align-items:baseline;gap:7px;margin:0 2px 10px;font-size:12.5px;font-weight:600;color:var(--ov-t3)}
+.ov-shelf .gh span{font-weight:500;opacity:.8}
+.ov-hid{margin-left:auto;font-size:12px;color:var(--ov-t3);padding:2px 8px;border-radius:6px}
+.ov-hid:hover{background:var(--ov-fill);color:var(--ov-t1)}
+.ov-chips{display:flex;flex-wrap:wrap;gap:8px}
+.ov-chip{display:flex;align-items:center;gap:7px;padding:5px 12px 5px 6px;border-radius:999px;background:var(--ov-pill);box-shadow:0 0 0 .5px var(--ov-line),0 1px 3px rgba(0,0,0,.08);font-size:12.5px;font-weight:600;color:var(--ov-t1)}
+.ov-chip.off{color:var(--ov-t3)}
+.ov-chip.off .ico{opacity:.55;filter:saturate(.4)}
+.ov-chip.hidden{opacity:.6;border:1px dashed var(--ov-line)}
+.ov-chip.sel{box-shadow:0 0 0 2px #0a84ff}
