@@ -586,8 +586,10 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 
 /* 복사 버튼: 말풍선은 마우스를 올리면 오른쪽 아래, 코드 블록은 오른쪽 위 */
 .cmsg.ai:not(.cout),.cmsg.user{position:relative}
-.ccopy{position:absolute;right:-4px;bottom:-22px;width:24px;height:22px;border-radius:6px;display:none;align-items:center;justify-content:center;color:var(--term-dim);background:var(--dash-bg);box-shadow:0 0 0 1px var(--card-line)}
-.cmsg.user .ccopy{right:4px}
+/* 답은 왼쪽 아래, 내 메시지는 오른쪽 아래. 말풍선 아래에 자리를 두어 다음 말풍선과 겹치지 않게 (예전엔 답의 버튼이 다음 내 메시지 위에 떠서 그 메시지 것처럼 보였다) */
+.cmsg.ai:not(.cout),.cmsg.user{margin-bottom:16px}
+.ccopy{position:absolute;left:-2px;bottom:-25px;width:24px;height:22px;border-radius:6px;display:none;align-items:center;justify-content:center;color:var(--term-dim);background:none}
+.cmsg.user .ccopy{left:auto;right:2px}
 .cmsg:hover > .ccopy{display:flex}
 .ccopy:hover{color:var(--term-ink);background:var(--card-hover)}
 .ccopy.done{color:#30a46c;display:flex}
