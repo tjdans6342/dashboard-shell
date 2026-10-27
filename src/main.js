@@ -78,7 +78,15 @@ function createWindow() {
   let saveTimer;
   const saveSoon = () => { clearTimeout(saveTimer); saveTimer = setTimeout(saveWindowState, 500); };
   ['resize', 'move', 'maximize', 'unmaximize', 'enter-full-screen', 'leave-full-screen'].forEach((ev) => win.on(ev, saveSoon));
-  win.on('close', () => { clearTimeout(saveTimer); saveWindowState(); });
+  win.on('close', (e) => {
+    // 창을 닫으면 앱이 끝나므로(window-all-closed) 여기서도 작업 중인 claude를 확인한다
+    if (!quitConfirmed) {
+      if (!confirmQuit()) return e.preventDefault();
+      quitConfirmed = true;
+    }
+    clearTimeout(saveTimer);
+    saveWindowState();
+  });
   win.on('closed', () => { win = null; });
 }
 
@@ -261,12 +269,13 @@ function chatProc(id, sessionId, opts = {}) {
       send('chat:event', id, o);
       // 이 앱이 본 기록 파일 시각 (기록은 결과 뒤에 조금 늦게 써질 수 있어 잠시 뒤에 잰다)
       if (o.type === 'result' && o.session_id) setTimeout(() => markSeen(id, o.session_id), 1000);
+      if (o.type === 'result') chatBusy.delete(id);
     }
   });
   p.stderr.on('data', (d) => { err = (err + d).slice(-2000); });
   p.stdin.on('error', () => {}); // 이미 끝난 프로세스에 쓰면 EPIPE
   p.on('exit', (code) => {
-    if (chats.get(id) === p) chats.delete(id);
+    if (chats.get(id) === p) { chats.delete(id); chatBusy.delete(id); }
     send('chat:exit', id, code, err.trim());
   });
   p.on('error', (e) => send('chat:exit', id, -1, e.message));
@@ -274,7 +283,9 @@ function chatProc(id, sessionId, opts = {}) {
   return p;
 }
 // content: 글자만이면 문자열, 이미지가 있으면 [{type:'image',…}, {type:'text',…}]
+const chatBusy = new Set(); // 답하는 중인 채팅 (보낸 뒤 result 전까지)
 ipcMain.on('chat:send', (_e, id, content, sessionId, opts) => {
+  chatBusy.add(id);
   chatProc(id, sessionId, opts || {}).stdin.write(JSON.stringify({ type: 'user', message: { role: 'user', content } }) + '\n');
 });
 
@@ -420,7 +431,7 @@ ipcMain.handle('chat:stale', (_e, id, sid) => {
   if (!m || seen == null || m <= seen + 2000) return false;
   chatSeen.set(id, m);
   const p = chats.get(id);
-  if (p) { chats.delete(id); p.kill(); }
+  if (p) { chats.delete(id); chatBusy.delete(id); p.kill(); }
   return true;
 });
 // 사용량 한도: 대화와 따로 /usage를 실행해 원문을 돌려준다 (모델 호출 없음, 기록 안 남김)
@@ -670,13 +681,35 @@ function checkUpdate() {
   if (next > mine && next !== updateShown) { updateShown = next; send('update:ready'); }
 }
 ipcMain.on('update:check', checkUpdate);
+// 끄기 전에: 작업 중인 claude(터미널·채팅)가 있으면 묻는다. 끄면 하던 작업이 중간에 멈춘다 (대화 기록은 남는다)
+let quitConfirmed = false;
+function confirmQuit() {
+  const nameOf = (id) => systemOf(id)?.name || id;
+  const busy = [
+    ...[...ptys.keys()].filter((id) => ptyClaude(id)?.status === 'busy').map((id) => `${nameOf(id)} (터미널)`),
+    ...[...chatBusy].filter((id) => chats.has(id)).map((id) => `${nameOf(id)} (채팅)`),
+  ];
+  if (!busy.length) return true;
+  const r = dialog.showMessageBoxSync(win, {
+    type: 'warning', buttons: ['그래도 끄기', '취소'], defaultId: 1, cancelId: 1,
+    message: 'Claude가 작업 중이에요',
+    detail: `${busy.join(', ')}\n\n끄면 하던 작업이 중간에 멈춥니다. 여러 파일을 고치던 중이면 일부만 바뀐 채로 남을 수 있어요. 대화 기록은 남습니다.`,
+  });
+  return r === 0;
+}
 ipcMain.on('update:apply', () => {
+  if (!quitConfirmed && !confirmQuit()) return;
+  quitConfirmed = true;
   const swap = fs.existsSync(STAGE) ? `rm -rf "${INSTALLED}"; mv "${STAGE}" "${INSTALLED}"; ` : '';
   spawn('/bin/sh', ['-c', `while kill -0 ${process.pid} 2>/dev/null; do sleep 0.2; done; ${swap}open "${INSTALLED}"`], { detached: true, stdio: 'ignore' }).unref();
   app.quit();
 });
 
 app.on('before-quit', (e) => {
+  if (!quitConfirmed) {
+    if (!confirmQuit()) { e.preventDefault(); return; }
+    quitConfirmed = true;
+  }
   if (!quitting) {
     // 서버를 다 끈 뒤 다시 종료한다 (최대 6초)
     e.preventDefault();
