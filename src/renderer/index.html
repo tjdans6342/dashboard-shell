@@ -16,7 +16,7 @@
     <button data-theme="dark" title="다크"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M13.5 9.5A5.5 5.5 0 0 1 6.5 2.5a5.5 5.5 0 1 0 7 7z"/></svg></button>
   </div>
   <button class="tool" id="openPalette" title="시스템 열기">검색 <kbd>⌘K</kbd></button>
-  <button class="tool" id="toggleTerm" title="터미널">터미널 <kbd>⌘J</kbd></button>
+  <button class="tool" id="toggleTerm" title="터미널 켜고 끄기">터미널 <kbd>⇧⌘Space</kbd></button>
 </div>
 
 <div class="main" id="main">
@@ -29,8 +29,12 @@
       <div class="term-head">
         <span class="proj" id="termProj"></span>
         <span class="cwd" id="termCwd"></span>
-        <button id="flipTerm" title="위치 전환: 아래 → 오른쪽 → 플로팅 ⌘\">위치 ⇄</button>
-        <button id="hideTerm" title="숨기기 ⌘J">숨기기</button>
+        <div class="seg" id="posSeg" title="터미널 위치">
+          <button data-pos="bottom" title="아래"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><rect x="2" y="2.5" width="12" height="11" rx="2"/><path d="M2.5 9.5h11"/><rect x="3.2" y="10.2" width="9.6" height="2.6" rx=".6" fill="currentColor" stroke="none"/></svg></button>
+          <button data-pos="right" title="오른쪽"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><rect x="2" y="2.5" width="12" height="11" rx="2"/><path d="M9.5 3v10"/><rect x="10.2" y="3.2" width="2.6" height="9.6" rx=".6" fill="currentColor" stroke="none"/></svg></button>
+          <button data-pos="float" title="플로팅 (헤더를 끌어 옮기기)"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><rect x="2" y="2.5" width="12" height="11" rx="2"/><rect x="7.5" y="7.5" width="5" height="4.5" rx="1" fill="currentColor" stroke="none"/></svg></button>
+        </div>
+        <button id="hideTerm" title="숨기기 ⇧⌘Space">숨기기</button>
       </div>
       <div class="term-body" id="termBody"></div>
       <div class="term-grip" id="termGrip" title="크기 조절"></div>

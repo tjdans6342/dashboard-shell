@@ -7,7 +7,7 @@ let byId = {};
 
 /* 상태: 레이아웃·열린 탭은 localStorage에 (5단계에서 OneDrive 설정 파일로 이동 예정) */
 // pos: 터미널 배치 bottom | right | float. float: 플로팅 카드 위치·크기 (main 기준 px)
-const DEFAULT = { open: ['cashflow-system'], active: 'cashflow-system', term: true, pos: 'bottom', dock: 'bottom', float: null, size: 280, termFont: 13, zoom: {}, theme: 'system' };
+const DEFAULT = { open: ['cashflow-system'], active: 'cashflow-system', term: true, pos: 'bottom', float: null, size: 280, termFont: 13, zoom: {}, theme: 'system' };
 const st = (() => {
   try {
     const saved = JSON.parse(localStorage.getItem('shell-state') || 'null') || {};
@@ -18,8 +18,8 @@ const st = (() => {
 })();
 const save = () => {
   try {
-    const { open, active, term, pos, dock, float, size, termFont, zoom, theme } = st;
-    localStorage.setItem('shell-state', JSON.stringify({ open, active, term, pos, dock, float, size, termFont, zoom, theme }));
+    const { open, active, term, pos, float, size, termFont, zoom, theme } = st;
+    localStorage.setItem('shell-state', JSON.stringify({ open, active, term, pos, float, size, termFont, zoom, theme }));
   } catch {}
 };
 
@@ -370,6 +370,7 @@ function layout() {
     t.style.width = st.pos === 'right' ? Math.max(st.size, 320) + 'px' : '';
   }
   $('toggleTerm').classList.toggle('on', st.term);
+  document.querySelectorAll('#posSeg button').forEach((b) => b.classList.toggle('on', b.dataset.pos === st.pos));
 }
 
 // 플로팅 카드가 창 밖으로 나가지 않게 맞춘다. 처음엔 오른쪽 아래
@@ -391,17 +392,8 @@ function setTerm(v) {
   layout(); showTerm(); save();
   if (v) focusTerm();
 }
-// ⌘\: 아래 → 오른쪽 → 플로팅 → 아래
-function flipTerm() {
-  const next = { bottom: 'right', right: 'float', float: 'bottom' }[st.pos] || 'bottom';
-  setPos(next);
-}
-// ⇧⌘Space: 플로팅을 바로 켜고 끈다. 끄면 직전 고정 배치로
-function toggleFloat() {
-  setPos(st.pos === 'float' && st.term ? st.dock : 'float');
-}
+// 터미널 헤더의 세그먼트(아래·오른쪽·플로팅)에서 고른다
 function setPos(pos) {
-  if (st.pos !== 'float') st.dock = st.pos;
   st.pos = pos;
   st.term = true;
   layout(); showTerm(); save();
@@ -424,9 +416,10 @@ const pal = { mode: 'main', items: [], sel: 0, all: [], onSubmit: null, candidat
 const activeSys = () => byId[st.active];
 
 const COMMANDS = [
-  { name: '터미널 토글', hint: '⌘J', run: () => setTerm(!st.term) },
-  { name: '터미널 위치 전환 (아래 → 오른쪽 → 플로팅)', hint: '⌘\\', run: flipTerm },
-  { name: '플로팅 터미널 켜고 끄기', hint: '⇧⌘Space', run: toggleFloat },
+  { name: '터미널 켜고 끄기', hint: '⇧⌘Space', run: () => setTerm(!st.term) },
+  { name: '터미널 위치: 아래', run: () => setPos('bottom') },
+  { name: '터미널 위치: 오른쪽', run: () => setPos('right') },
+  { name: '터미널 위치: 플로팅', run: () => setPos('float') },
   { name: '새로고침', hint: '⌘R', run: () => reloadView(st.active), when: () => views[st.active] },
   { name: '탭 닫기', hint: '⌘W', run: () => closeTab(st.active), when: activeSys },
   { name: '현재 시스템 이름 바꾸기', run: () => renameSystem(activeSys()), when: activeSys, keep: true },
@@ -593,7 +586,7 @@ $('empty').addEventListener('click', (e) => {
 $('openPalette').onclick = openPalette;
 $('toggleTerm').onclick = () => setTerm(!st.term);
 $('hideTerm').onclick = () => setTerm(false);
-$('flipTerm').onclick = flipTerm;
+$('posSeg').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) setPos(b.dataset.pos); });
 $('scrim').addEventListener('mousedown', (e) => { if (e.target === $('scrim')) closePalette(); });
 $('plist').addEventListener('click', (e) => { const it = e.target.closest('.pitem'); if (it) choose(+it.dataset.i); });
 $('q').addEventListener('input', filter);
@@ -614,8 +607,6 @@ $('q').addEventListener('keydown', (e) => {
 window.shell.onMenu((action, arg) => {
   if (action === 'palette') openPalette();
   else if (action === 'toggleTerm') setTerm(!st.term);
-  else if (action === 'flipTerm') flipTerm();
-  else if (action === 'floatTerm') toggleFloat();
   else if (action === 'reload') reloadView(st.active);
   else if (action === 'devtools') views[st.active]?.openDevTools();
   else if (action === 'closeTab') { if (st.active) closeTab(st.active); }
