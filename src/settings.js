@@ -26,18 +26,18 @@ function seed() {
     version: 1,
     roots: [ms('').slice(0, -1), cp('').slice(0, -1)],
     systems: [
-      { name: '가계부', path: ms('cashflow-system'), kind: 'html', entry: 'cashflow.html' },
-      { name: '셀프케어', path: ms('self-care-system'), kind: 'server', start: 'bin/selfcare.sh start', stop: 'bin/selfcare.sh stop' },
-      { name: '보컬 로그', path: ms('vocal-log-system'), kind: 'server', start: 'bin/server.sh start', stop: 'bin/server.sh stop' },
-      { name: '라이프 컴퍼스', path: ms('life-compass-system'), kind: 'html', entry: 'life-compass.html' },
-      { name: '퍼스널 인사이트', path: ms('personal-insight-system'), kind: 'html', entry: 'dashboard.html' },
-      { name: '자기 탐색', path: ms('self-exploration-system'), kind: 'html', entry: 'self-exploration.html' },
-      { name: '소셜 씽킹', path: ms('social-thinking-system'), kind: 'html', entry: 'social-thinking.html' },
-      { name: '북 인사이트', path: ms('book-insight-system'), kind: 'html', entry: 'mockup.html' },
-      { name: '커리어 매니저', path: ms('career-manager-system'), kind: 'term' },
-      { name: '코딩테스트 OS', path: cp('coding-test-educator-business-OS'), kind: 'html', entry: 'dashboard.html' },
+      { name: 'Cashflow', path: ms('cashflow-system'), kind: 'html', entry: 'cashflow.html' },
+      { name: 'Self Care', path: ms('self-care-system'), kind: 'server', start: 'bin/selfcare.sh start', stop: 'bin/selfcare.sh stop' },
+      { name: 'Vocal Log', path: ms('vocal-log-system'), kind: 'server', start: 'bin/server.sh start', stop: 'bin/server.sh stop' },
+      { name: 'Life Compass', path: ms('life-compass-system'), kind: 'html', entry: 'life-compass.html' },
+      { name: 'Personal Insight', path: ms('personal-insight-system'), kind: 'html', entry: 'dashboard.html' },
+      { name: 'Self Exploration', path: ms('self-exploration-system'), kind: 'html', entry: 'self-exploration.html' },
+      { name: 'Social Thinking', path: ms('social-thinking-system'), kind: 'html', entry: 'social-thinking.html' },
+      { name: 'Book Insight', path: ms('book-insight-system'), kind: 'html', entry: 'mockup.html' },
+      { name: 'Career Manager', path: ms('career-manager-system'), kind: 'term' },
+      { name: 'Business OS', path: cp('coding-test-educator-business-OS'), kind: 'html', entry: 'dashboard.html' },
       {
-        name: '스터디 자료', path: cp('study-materials-system'), kind: 'server', url: 'http://127.0.0.1:8765/dashboard/index.html',
+        name: 'Study Materials', path: cp('study-materials-system'), kind: 'server', url: 'http://127.0.0.1:8765/dashboard/index.html',
         start: `mkdir -p ~/Library/Logs/my-system && python3 dashboard/build-dashboard.py >> ${smLog} 2>&1 && (nohup python3 dashboard/serve-dashboard.py < /dev/null >> ${smLog} 2>&1 &)`,
         stop: 'p=$(lsof -tiTCP:8765 -sTCP:LISTEN | head -1); [ -n "$p" ] && ps -o command= -p "$p" | grep -q serve-dashboard.py && kill "$p"; true',
       },
@@ -97,8 +97,73 @@ function systems() {
       start: s.kind === 'server' ? s.start || null : null,
       stop: s.kind === 'server' ? s.stop || null : null,
       exists: fs.existsSync(cwd),
+      // 선택 항목 (비우면 meta()가 자동으로 찾는다)
+      icon: s.icon || null, pinned: !!s.pinned, hidden: !!s.hidden, todo: s.todo || null, fresh: s.fresh || null,
     };
   });
+}
+
+/* ---------- 시스템별 자동 정보: 아이콘·이름·할 일·갱신 시각 ---------- */
+// 앱 전용 파일을 프로젝트에 요구하지 않는다. 대시보드 HTML과 흔한 파일 이름에서 읽어 온다
+
+// 대시보드의 얼굴이 되는 HTML (서버형은 public/index.html 등)
+function faceHtml(s) {
+  const tries = s.file ? [s.file] : ['public/index.html', 'dashboard/index.html', 'index.html'].map((f) => path.join(s.cwd, f));
+  return tries.find((f) => fs.existsSync(f)) || null;
+}
+function readHead(f) {
+  try { return fs.readFileSync(f, 'utf8').slice(0, 300000); } catch { return ''; }
+}
+// <link rel="icon" href="…"> → img src로 쓸 수 있는 URL (data: 그대로, 상대 경로는 file://)
+function faviconOf(htmlFile, html) {
+  for (const tag of html.match(/<link\b[^>]*>/gi) || []) {
+    if (!/rel\s*=\s*["'][^"']*icon/i.test(tag)) continue;
+    const href = (tag.match(/href\s*=\s*"([^"]*)"/i) || tag.match(/href\s*=\s*'([^']*)'/i) || [])[1];
+    if (!href) continue;
+    if (href.startsWith('data:')) return href;
+    if (/^(https?:)?\/\//i.test(href) || href.startsWith('/')) continue; // 서버 경로·웹은 건너뛴다
+    const f = path.join(path.dirname(htmlFile), href);
+    if (fs.existsSync(f)) return pathToFileURL(f).href;
+  }
+  return null;
+}
+// 대시보드가 스스로 쓰는 이름: 로고 옆 이름 → <title>(꼬리 " — Mockup" 등 제외) → 폴더 이름
+function nameOf(dir, html) {
+  const brand = html.match(/class="[^"]*\bbrand-name\b[^"]*"[^>]*>\s*([^<]+)/i);
+  if (brand && brand[1].trim()) return brand[1].trim();
+  const title = (html.match(/<title>([^<]*)<\/title>/i) || [])[1];
+  if (title && title.trim()) return title.split(/\s+[—–·|-]\s+/)[0].trim();
+  return dir.replace(/[-_]system$/i, '').split(/[-_]/).map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
+}
+function todoFile(s) {
+  if (s.todo) return path.join(s.cwd, s.todo);
+  try {
+    const f = fs.readdirSync(s.cwd).find((n) => /^to-?do.*\.md$/i.test(n));
+    return f ? path.join(s.cwd, f) : null;
+  } catch { return null; }
+}
+function meta(s) {
+  const face = faceHtml(s), html = face ? readHead(face) : '';
+  const tf = todoFile(s);
+  let todo = null;
+  if (tf) { try { todo = (fs.readFileSync(tf, 'utf8').match(/^\s*[-*] \[ \]/gm) || []).length; } catch {} }
+  // 갱신 시각: 지정한 파일, 없으면 대시보드 파일 (서버형은 기준이 없어 비운다)
+  const fresh = s.fresh ? path.join(s.cwd, s.fresh) : s.kind === 'html' ? s.file : null;
+  let updated = null;
+  if (fresh) { try { updated = fs.statSync(fresh).mtimeMs; } catch {} }
+  return { favicon: face ? faviconOf(face, html) : null, autoName: nameOf(s.dir, html), todo, updated };
+}
+
+// 선택 항목만 고친다. null이면 지운다
+const PATCHABLE = ['name', 'icon', 'pinned', 'hidden', 'todo', 'fresh'];
+function patch(p, fields) {
+  const s = data.systems.find((x) => samePath(fromTilde(x.path), p));
+  if (!s) return;
+  for (const [k, v] of Object.entries(fields)) {
+    if (!PATCHABLE.includes(k)) continue;
+    if (v == null || v === false || v === '') delete s[k]; else s[k] = v;
+  }
+  save();
 }
 
 function roots() {
@@ -166,4 +231,4 @@ function remove(p) {
   save();
 }
 
-module.exports = { init, systems, roots, addRoot, removeRoot, candidates, entries, upsert, remove, get file() { return file; } };
+module.exports = { init, systems, roots, addRoot, removeRoot, candidates, entries, upsert, remove, meta, patch, nameOf, readHead, get file() { return file; } };

@@ -1,13 +1,14 @@
-/* 렌더러: 탭 · 대시보드(webview) · 터미널(xterm) · ⌘K 팔레트 */
+/* 렌더러: 사이드바(내 시스템 = 탭) · 대시보드(webview) · 터미널(xterm)·채팅 · ⌘K 팔레트 */
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 let SYSTEMS = [];
 let byId = {};
+let META = {}; // 시스템 id → { favicon, autoName, todo, updated } (main이 파일에서 읽어 온다)
 
 /* 상태: 레이아웃·열린 탭은 localStorage에 (5단계에서 OneDrive 설정 파일로 이동 예정) */
 // pos: 터미널 배치 bottom | right | float. float: 플로팅 카드 위치·크기 (main 기준 px)
-const DEFAULT = { open: ['cashflow-system'], active: 'cashflow-system', term: true, pos: 'bottom', float: null, size: 280, termFont: 13, zoom: {}, theme: 'system', mode: 'term', chats: {}, chatSessions: {} };
+const DEFAULT = { open: ['cashflow-system'], active: 'cashflow-system', term: true, pos: 'bottom', float: null, size: 280, termFont: 13, zoom: {}, theme: 'system', mode: 'term', chats: {}, chatSessions: {}, side: true, showHidden: false };
 const st = (() => {
   try {
     const saved = JSON.parse(localStorage.getItem('shell-state') || 'null') || {};
@@ -18,8 +19,8 @@ const st = (() => {
 })();
 const save = () => {
   try {
-    const { open, active, term, pos, float, size, termFont, zoom, theme, mode, chats, chatSessions } = st;
-    localStorage.setItem('shell-state', JSON.stringify({ open, active, term, pos, float, size, termFont, zoom, theme, mode, chats, chatSessions }));
+    const { open, active, term, pos, float, size, termFont, zoom, theme, mode, chats, chatSessions, side, showHidden } = st;
+    localStorage.setItem('shell-state', JSON.stringify({ open, active, term, pos, float, size, termFont, zoom, theme, mode, chats, chatSessions, side, showHidden }));
   } catch {}
 };
 
@@ -27,16 +28,83 @@ const views = {};  // 탭 id → webview (탭 전환해도 상태 유지)
 const terms = {};  // 탭 id → { term, fit, host, dead }
 const busy = {};   // 탭 id → 출력이 멎으면 점을 끄는 타이머
 
-/* ---------- 탭 ---------- */
+/* ---------- 사이드바: 고정 · 시스템 · 숨김 (탭 역할도 한다) ---------- */
 
-function renderTabs() {
-  $('tabs').innerHTML = st.open.map((id, i) => {
-    const s = byId[id];
-    const kind = KIND_LABEL[s.kind] || '';
-    return `<div class="tab ${id === st.active ? 'on' : ''} ${busy[id] ? 'busy' : ''}" data-id="${id}" title="${esc(s.dir)}  ⌘${i + 1}">
-      <span class="dot"></span><span class="name">${esc(s.name)}</span>${kind ? `<span class="kind">${kind}</span>` : ''}
-      <span class="x" data-close="${id}">×</span></div>`;
-  }).join('');
+const STALE_DAYS = 7;
+// 아이콘: 직접 정한 것(이모지·글자) → 대시보드 자체 아이콘(파비콘) → 이름 첫 글자
+function iconHtml(s) {
+  if (s.icon) return `<span class="ico">${esc(s.icon)}</span>`;
+  const fav = META[s.id]?.favicon;
+  if (fav) return `<span class="ico"><img src="${esc(fav)}" alt=""></span>`;
+  return `<span class="ico letter">${esc((s.name || s.dir).trim().charAt(0).toUpperCase())}</span>`;
+}
+const isStale = (id) => META[id]?.updated && Date.now() - META[id].updated > STALE_DAYS * 86400000;
+// 고정 먼저, 그다음 나머지 (숨김 제외). ⌘1~9도 이 순서
+const sideOrder = () => [...SYSTEMS.filter((s) => s.pinned && !s.hidden), ...SYSTEMS.filter((s) => !s.pinned && !s.hidden)].map((s) => s.id);
+
+function sideItem(s) {
+  const m = META[s.id] || {};
+  const ind = [];
+  if (busy[s.id]) ind.push('<span class="st busy" title="작업 중"></span>');
+  else if (s.kind === 'server' && serverUp[s.id]) ind.push('<span class="st up" title="서버 켜짐"></span>');
+  else if (isStale(s.id)) ind.push(`<span class="st old" title="${Math.floor((Date.now() - m.updated) / 86400000)}일 전 갱신"></span>`);
+  if (m.todo) ind.push(`<span class="badge" title="할 일 ${m.todo}개">${m.todo}</span>`);
+  const n = sideOrder().indexOf(s.id);
+  const tip = `${s.dir}${n >= 0 && n < 9 ? `  ⌘${n + 1}` : ''}`;
+  return `<div class="si ${s.id === st.active ? 'on' : ''} ${st.open.includes(s.id) ? 'open' : ''} ${s.exists ? '' : 'missing'}" data-id="${s.id}" title="${esc(tip)}">
+    ${iconHtml(s)}<span class="nm">${esc(s.name)}</span><span class="ind">${ind.join('')}</span>
+    <button class="more" data-more="${s.id}" title="더 보기"><svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor"><circle cx="2.5" cy="6" r="1.2"/><circle cx="6" cy="6" r="1.2"/><circle cx="9.5" cy="6" r="1.2"/></svg></button></div>`;
+}
+function renderSide() {
+  const pinned = SYSTEMS.filter((s) => s.pinned && !s.hidden), rest = SYSTEMS.filter((s) => !s.pinned && !s.hidden), hidden = SYSTEMS.filter((s) => s.hidden);
+  const PLUS = '<svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M6 2v8M2 6h8"/></svg>';
+  $('sideList').innerHTML =
+    (pinned.length ? `<div class="sec"><span>고정</span></div>${pinned.map(sideItem).join('')}` : '') +
+    `<div class="sec"><span>시스템</span><button data-act="add" title="시스템 등록 (⌘K)">${PLUS}</button></div>${rest.map(sideItem).join('')}` +
+    (hidden.length ? `<div class="sec fold" data-act="fold"><span>${st.showHidden ? '▾' : '▸'}</span><span>숨김 ${hidden.length}</span></div>${st.showHidden ? hidden.map(sideItem).join('') : ''}` : '');
+  renderCur();
+}
+// 상단 바: 지금 보고 있는 시스템
+function renderCur() {
+  const s = byId[st.active];
+  $('curTitle').innerHTML = s ? `${iconHtml(s)}<span class="nm">${esc(s.name)}</span>${s.kind === 'server' ? `<span class="sub">서버${serverUp[s.id] ? ' · 켜짐' : ''}</span>` : ''}` : '';
+}
+function toggleSide(v = !st.side) {
+  st.side = v;
+  $('app').classList.toggle('side-off', !st.side);
+  save();
+}
+async function loadMeta() {
+  try { META = await window.shell.systemsMeta(); } catch { return; }
+  renderSide();
+}
+async function patchSystem(s, fields) {
+  setSystems(await window.shell.patchSystem(s.cwd, fields));
+  renderSide();
+}
+// 사이드바 항목의 ⋯ · 오른쪽 클릭
+async function systemMenu(s) {
+  const open = st.open.includes(s.id);
+  const id = await window.shell.menu([
+    { id: 'pin', label: s.pinned ? '고정 해제' : '고정' },
+    { id: 'hide', label: s.hidden ? '다시 보이기' : '숨기기' },
+    { type: 'separator' },
+    { id: 'rename', label: '이름 바꾸기…' },
+    { id: 'icon', label: '아이콘 바꾸기…' },
+    { id: 'entry', label: '열 파일 바꾸기…' },
+    { id: 'reveal', label: 'Finder에서 보기' },
+    { type: 'separator' },
+    ...(open ? [{ id: 'close', label: '닫기 (메모리에서 내리기)' }] : []),
+    { id: 'unregister', label: '등록 해제…' },
+  ]);
+  if (id === 'pin') patchSystem(s, { pinned: !s.pinned });
+  else if (id === 'hide') patchSystem(s, { hidden: !s.hidden });
+  else if (id === 'rename') renameSystem(s);
+  else if (id === 'icon') showText('아이콘: 이모지나 글자 1~2개 (비우면 대시보드 아이콘)', s.icon || '', (v) => patchSystem(s, { icon: v.slice(0, 4) || null }));
+  else if (id === 'entry') { openPalette(); pickEntry(s); }
+  else if (id === 'reveal') window.shell.reveal(s.cwd);
+  else if (id === 'close') closeTab(s.id);
+  else if (id === 'unregister') showList(`${s.name} 등록을 해제할까요? (폴더는 그대로)`, [{ group: '등록 해제', name: '해제', sub: s.cwdLabel, run: () => unregister(s) }]);
 }
 
 function activate(id) {
@@ -53,8 +121,7 @@ function closeTab(id) {
   st.open.splice(i, 1);
   dropView(id);
   if (terms[id]) { window.shell.ptyKill(id); terms[id].term.dispose(); terms[id].host.remove(); delete terms[id]; }
-  if (chats[id]) { window.shell.chatStop(id); chats[id].host.remove(); delete chats[id]; }
-  delete st.chats[id];
+  if (chats[id]) { window.shell.chatStop(id); chats[id].host.remove(); delete chats[id]; } // 대화 기록(st.chats)은 남겨 다시 열면 이어진다
   clearBusy(id);
   if (st.active === id) st.active = st.open[Math.max(0, i - 1)] || null;
   render();
@@ -66,7 +133,7 @@ function showView() {
   const s = byId[st.active];
   Object.values(views).forEach((v) => v.classList.remove('on'));
   $('empty').classList.remove('on');
-  if (!s) return emptyState(`<div><h2>열린 탭이 없어요</h2><p><kbd>⌘K</kbd> 로 시스템을 여세요.</p></div>`);
+  if (!s) return emptyState(`<div><h2>열린 시스템이 없어요</h2><p>왼쪽 목록에서 고르거나 <kbd>⌘K</kbd> 로 찾으세요.</p></div>`);
   if (!s.exists) {
     emptyState(`<div><h2>폴더를 찾을 수 없어요</h2><p>옮겼거나 이름이 바뀌었다면 등록을 해제하고 다시 등록하세요.</p><code>${esc(s.cwdLabel)}</code></div>`);
   } else if (s.kind === 'term') {
@@ -168,9 +235,10 @@ async function watchServers() {
     const up = !!(await window.shell.serverStatus(s.id, true));
     const was = serverUp[s.id];
     serverUp[s.id] = up;
+    if (was !== up) renderSide();
     if (was !== false || !up || !byId[s.id]) continue;
-    if (!st.open.includes(s.id)) { st.open.push(s.id); renderTabs(); save(); }
-    if (s.id !== st.active) toast(`<b>${esc(s.name)}</b> 서버가 켜졌어요 · 탭 ⌘${st.open.indexOf(s.id) + 1}`);
+    if (!st.open.includes(s.id)) { st.open.push(s.id); renderSide(); save(); }
+    if (s.id !== st.active) toast(`<b>${esc(s.name)}</b> 서버가 켜졌어요`);
   }
 }
 setInterval(() => {
@@ -986,8 +1054,8 @@ function markBusy(id) {
   if (id === st.active) return;
   const was = !!busy[id];
   clearTimeout(busy[id]);
-  busy[id] = setTimeout(() => { delete busy[id]; renderTabs(); }, 3000);
-  if (!was) renderTabs();
+  busy[id] = setTimeout(() => { delete busy[id]; renderSide(); }, 3000);
+  if (!was) renderSide();
 }
 function clearBusy(id) { clearTimeout(busy[id]); delete busy[id]; }
 
@@ -1022,7 +1090,7 @@ function clampFloat() {
   return (st.float = f);
 }
 
-function render() { renderTabs(); showView(); layout(); showTerm(); save(); }
+function render() { renderSide(); showView(); layout(); showTerm(); save(); }
 
 /* 터미널 카드 움직임: 켜고 끄기·위치 바꾸기를 부드럽게 */
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
@@ -1149,7 +1217,7 @@ function filter() {
   } else {
     const cmds = COMMANDS.filter((c) => !c.when || c.when());
     const systems = SYSTEMS.map((s) => ({
-      group: s.rootLabel, name: s.name, sub: s.dir + (st.open.includes(s.id) ? ' · 열림' : ''),
+      group: s.rootLabel, name: s.name, ico: iconHtml(s), sub: s.dir + (st.open.includes(s.id) ? ' · 열림' : '') + (s.hidden ? ' · 숨김' : ''),
       badge: !s.exists ? '폴더 없음' : KIND_LABEL[s.kind], run: () => activate(s.id),
     }));
     const cands = pal.candidates.map((c) => ({
@@ -1168,7 +1236,7 @@ function drawList() {
     if (x.group !== last) { html += `<div class="pgroup">${esc(x.group)}</div>`; last = x.group; }
     const badge = x.badge ? `<span class="badge">${esc(x.badge)}</span>` : '';
     const sub = x.hint ? `<kbd>${esc(x.hint)}</kbd>` : x.sub ? `<span class="s">${esc(x.sub)}</span>` : '';
-    html += `<div class="pitem ${i === pal.sel ? 'sel' : ''}" data-i="${i}"><span class="t">${esc(x.name)}</span>${badge}${sub}</div>`;
+    html += `<div class="pitem ${i === pal.sel ? 'sel' : ''}" data-i="${i}">${x.ico || ''}<span class="t">${esc(x.name)}</span>${badge}${sub}</div>`;
   });
   $('plist').innerHTML = html || '<div class="pgroup">결과 없음</div>';
   $('plist').querySelector('.sel')?.scrollIntoView({ block: 'nearest' });
@@ -1204,7 +1272,9 @@ async function pickEntry(target) {
 
 async function register(target, kind, entry) {
   const old = byId[target.id];
-  setSystems(await window.shell.upsertSystem({ path: target.cwd, name: target.name, kind, entry }));
+  const name = old ? old.name : (await window.shell.suggestName(target.cwd, entry)) || target.name;
+  setSystems(await window.shell.upsertSystem({ path: target.cwd, name, kind, entry }));
+  loadMeta();
   const s = SYSTEMS.find((x) => x.cwd === target.cwd);
   if (!s) return;
   // 열 파일이 바뀌었으면 기존 화면을 버리고 새로 연다
@@ -1217,7 +1287,7 @@ function renameSystem(s) {
   showText(`${s.dir} 의 새 이름`, s.name, async (v) => {
     if (!v) return;
     setSystems(await window.shell.upsertSystem({ path: s.cwd, name: v, kind: s.kind, entry: s.entry }));
-    renderTabs();
+    renderSide();
   });
 }
 
@@ -1244,12 +1314,23 @@ async function removeRoot() {
 
 /* ---------- 이벤트 ---------- */
 
-$('tabs').addEventListener('click', (e) => {
-  const c = e.target.closest('[data-close]');
-  if (c) return closeTab(c.dataset.close);
-  const t = e.target.closest('.tab');
-  if (t) activate(t.dataset.id);
+$('sideList').addEventListener('click', (e) => {
+  const more = e.target.closest('[data-more]');
+  if (more) return byId[more.dataset.more] && systemMenu(byId[more.dataset.more]);
+  const act = e.target.closest('[data-act]')?.dataset.act;
+  if (act === 'add') return openPalette();
+  if (act === 'fold') { st.showHidden = !st.showHidden; save(); return renderSide(); }
+  const it = e.target.closest('.si');
+  if (it) activate(it.dataset.id);
 });
+$('sideList').addEventListener('contextmenu', (e) => {
+  const it = e.target.closest('.si');
+  if (!it || !byId[it.dataset.id]) return;
+  e.preventDefault();
+  systemMenu(byId[it.dataset.id]);
+});
+$('sideSearch').onclick = openPalette;
+$('toggleSide').onclick = () => toggleSide();
 $('empty').addEventListener('click', (e) => {
   if (e.target.closest('[data-act="openTerm"]')) setTerm(true);
   if (e.target.closest('[data-act="recheck"]') && byId[st.active]) checkServer(byId[st.active]);
@@ -1302,7 +1383,8 @@ window.shell.onMenu((action, arg) => {
   else if (action === 'reload') reloadView(st.active);
   else if (action === 'devtools') views[st.active]?.openDevTools();
   else if (action === 'closeTab') { if (st.active) closeTab(st.active); }
-  else if (action === 'tab') { const id = st.open[arg]; if (id) activate(id); }
+  else if (action === 'tab') { const id = sideOrder()[arg]; if (id) activate(id); }
+  else if (action === 'toggleSide') toggleSide();
   else if (action === 'zoom') zoom(arg);
 });
 
@@ -1320,8 +1402,11 @@ window.shell.onPtyExit((id, code) => {
   if (id === st.active) $('termProj').classList.add('dead');
 });
 
+let metaTimer;
 window.shell.onFileChanged((id, name) => {
   reloadView(id, id === st.active ? `<b>${esc(name)}</b> 변경 감지 · 새로고침됨` : null);
+  clearTimeout(metaTimer);
+  metaTimer = setTimeout(loadMeta, 1500); // 갱신 시각·할 일 수가 바뀌었을 수 있다
 });
 
 // 경계 드래그로 크기 조절
@@ -1392,6 +1477,7 @@ new ResizeObserver(() => {
 
 (async () => {
   setTheme(st.theme);
+  toggleSide(st.side);
   document.querySelectorAll('#modeSeg button').forEach((b) => b.classList.toggle('on', b.dataset.mode === st.mode));
   $('term').classList.toggle('chat', st.mode === 'chat');
   $('termBody').style.setProperty('--chat-font', st.termFont + 'px');
@@ -1400,4 +1486,6 @@ new ResizeObserver(() => {
   if (!st.open.length) st.open = DEFAULT.open.filter((id) => byId[id]);
   if (!byId[st.active]) st.active = st.open[0] || null;
   render();
+  loadMeta();
+  setInterval(loadMeta, 60000); // 할 일 수·갱신 시각
 })();
