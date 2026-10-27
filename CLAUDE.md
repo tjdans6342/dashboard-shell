@@ -18,6 +18,7 @@
 ## 기술 구성
 
 - Electron (Chromium 렌더링 + Node). 대시보드는 `<webview>`로 띄우고 `nodeIntegration` 끔, `contextIsolation` 켬 (`will-attach-webview`에서 강제)
+  - 대시보드 안의 바깥 웹 링크(새 창·같은 창 모두)는 기본 브라우저로 연다(`setWindowOpenHandler`, `will-navigate`). 로컬 파일끼리·같은 서버 안의 이동은 그대로. 대시보드 자리를 웹사이트가 차지하지 않게(사용자 확인)
   - `WebContentsView`를 쓰지 않는 이유: DOM 위에 네이티브로 얹혀서 ⌘K 팔레트·토스트가 대시보드 아래로 가려진다
 - xterm.js + node-pty (VS Code 내장 터미널과 같은 기반). node-pty는 `@electron/rebuild` 필요
 - 앱 UI는 우선 vanilla JS. React 등은 필요해질 때 도입
