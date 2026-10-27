@@ -1478,8 +1478,12 @@ $('themeSeg').addEventListener('click', (e) => { const b = e.target.closest('but
 
 /* ---------- 확대·축소 ---------- */
 
+// 마지막으로 누른 곳: 채팅 말풍선처럼 포커스를 받지 않는 곳을 눌러도 ⌘+−가 그 영역을 따르게 (사용자 피드백)
+let lastZone = null;
+document.addEventListener('pointerdown', (e) => { lastZone = e.target.closest?.('#term') ? 'term' : 'app'; }, true);
 function zoom(dir) {
-  const inTerm = $('termBody').contains(document.activeElement);
+  const ae = document.activeElement;
+  const inTerm = $('termBody').contains(ae) || ((!ae || ae === document.body) && lastZone === 'term' && st.term);
   if (inTerm || !views[st.active]) {
     st.termFont = dir === 0 ? DEFAULT.termFont : Math.min(24, Math.max(9, st.termFont + dir));
     Object.values(terms).forEach((t) => { t.term.options.fontSize = st.termFont; });
