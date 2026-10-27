@@ -628,6 +628,12 @@ ipcMain.handle('server:start', (_e, id) => {
   return starting.get(id);
 });
 
+// 전체 보기에서 끄기(⌘⌫): 그 서버만 끈다
+ipcMain.handle('server:stop', async (_e, id) => {
+  const s = systemOf(id);
+  if (!s?.stop || !s.exists) return { ok: false };
+  return runIn(s.cwd, s.stop, 8000);
+});
 // 앱을 끌 때 켜져 있는 서버를 모두 끈다 (SwiftBar 대신 앱이 관리, 사용자 결정)
 function stopServers() {
   const list = settings.systems().filter((s) => s.kind === 'server' && s.stop && s.exists);
@@ -660,7 +666,7 @@ ipcMain.on('watch:stop', (_e, id) => stopWatch(id));
 /* ---------- 메뉴 (단축키는 accelerator로: 대시보드에 포커스가 있어도 동작) ---------- */
 
 // 바꿀 수 있는 단축키 (설정에서 고른다. 렌더러가 켜질 때·바뀔 때 keys:set으로 보낸다)
-const KEY_DEFAULT = { palette: 'Cmd+K', overview: 'Ctrl+Shift+Up', toggleTerm: 'Cmd+E', reload: 'Cmd+R', closeTab: 'Cmd+W' };
+const KEY_DEFAULT = { palette: 'Cmd+K', overview: 'Ctrl+Shift+Up', overviewClose: 'Ctrl+Shift+Down', toggleTerm: 'Cmd+E', reload: 'Cmd+R', closeTab: 'Cmd+W' };
 let userKeys = {};
 // 키를 고르는 동안: 메뉴 단축키를 잠시 빼고, 누른 키를 렌더러로 넘긴다 (페이지·메뉴에는 가지 않게)
 let recordingKeys = false;
@@ -692,6 +698,7 @@ function buildMenu() {
         { type: 'separator' },
         { label: '시스템 찾기…', accelerator: key('palette'), click: act('palette') },
         { label: '전체 보기', accelerator: key('overview'), click: act('overview') },
+        { label: '전체 보기 닫기', accelerator: key('overviewClose'), click: act('overviewClose') },
         { label: '터미널 켜고 끄기', accelerator: key('toggleTerm'), click: act('toggleTerm') },
         { type: 'separator' },
         { label: '새로고침', accelerator: key('reload'), click: act('reload') },

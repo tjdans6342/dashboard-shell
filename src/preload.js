@@ -22,6 +22,7 @@ contextBridge.exposeInMainWorld('shell', {
   reveal: (p) => ipcRenderer.invoke('shell:reveal', p),
   serverStatus: (id, light) => ipcRenderer.invoke('server:status', id, light),
   serverStart: (id) => ipcRenderer.invoke('server:start', id),
+  serverStop: (id) => ipcRenderer.invoke('server:stop', id),
 
   ptySpawn: (id, cols, rows, tone) => ipcRenderer.invoke('pty:spawn', id, cols, rows, tone),
   ptyWrite: (id, data) => ipcRenderer.send('pty:write', id, data),

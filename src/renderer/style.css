@@ -495,13 +495,14 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 .ov-grp .gh{display:flex;align-items:baseline;gap:7px;margin:0 2px 14px;font-size:13px;font-weight:600}
 .ov-grp .gh span{color:var(--ov-t3);font-weight:500}
 .ov-grp.out .gh,.ov-grp.temp .gh{color:var(--ov-t3)}
-.ov-row{display:flex;flex-wrap:wrap;gap:24px 22px;justify-content:center}
+.ov-row{display:flex;flex-wrap:wrap;gap:24px 22px;justify-content:center;align-items:flex-end;min-height:40px}
 .ov-empty{padding:18px;color:var(--ov-t3);font-size:12.5px}
 .ov-t{width:232px;display:flex;flex-direction:column;align-items:center;gap:10px;cursor:pointer;animation:ovrise .3s cubic-bezier(.2,.9,.25,1) both;animation-delay:calc(var(--i,0) * 18ms)}
 @keyframes ovrise{from{opacity:0;transform:translateY(10px) scale(.97)}}
 .ov-t.dim{opacity:.72}
-.ov-shot{position:relative;width:100%;aspect-ratio:16/10;border-radius:10px;overflow:hidden;background:#fff;
-  box-shadow:0 0 0 .5px rgba(0,0,0,.08),0 2px 4px rgba(0,0,0,.06),0 12px 28px rgba(0,0,0,.16);transition:transform .22s cubic-bezier(.2,.9,.25,1),box-shadow .22s}
+.ov-shot{position:relative;width:100%;height:145px;border-radius:10px;overflow:hidden;background:#fff;transform-origin:50% 100%;
+  box-shadow:0 0 0 .5px rgba(0,0,0,.08),0 2px 4px rgba(0,0,0,.06),0 12px 28px rgba(0,0,0,.16);
+  transition:transform .28s cubic-bezier(.2,.9,.25,1),box-shadow .22s,height .28s cubic-bezier(.2,.9,.25,1),filter .28s,opacity .28s}
 .ov-shot img{display:block;width:100%;height:100%;object-fit:cover;object-position:top}
 .ov-shot.ph{display:grid;place-items:center;align-content:center;gap:8px;background:var(--ov-pill)}
 .ov-shot.ph .ico{width:38px;height:38px;border-radius:10px;font-size:16px;box-shadow:0 2px 6px rgba(0,0,0,.1)}
@@ -513,10 +514,18 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 .ov-t .pill .nm{overflow:hidden;text-overflow:ellipsis}
 .ov-t .pill .rd{width:6px;height:6px;border-radius:50%;flex:none;background:#30a46c;margin-left:2px}
 .ov-t.off .pill .rd{background:transparent;box-shadow:inset 0 0 0 1.3px var(--ov-t3)}
-/* 꺼진 시스템: 썸네일을 흑백에 가깝게·흐리게. 켜진 것과 한눈에 구분되게 (사용자 피드백) */
-.ov-t.off .ov-shot{filter:grayscale(.85) brightness(1.04);opacity:.55}
+/* 꺼진 시스템: 노트북 화면을 덮은 것처럼 낮게 접혀 뒤로 눕고, 흑백에 가깝게. 켜면 펼쳐지며 열린다 (사용자 요청) */
+.ov-t.off .ov-shot{height:58px;transform:perspective(600px) rotateX(52deg);filter:grayscale(.85) brightness(1.04);opacity:.6;
+  box-shadow:0 0 0 .5px rgba(0,0,0,.1),0 8px 18px rgba(0,0,0,.1)}
+.ov-t.off .ov-shot.ph{gap:0}
+.ov-t.off .ov-shot.ph small{display:none}
+.ov-t.off .ov-shot.ph .ico{width:28px;height:28px}
 .ov-t.off .pill{color:var(--ov-t3)}
-.ov-t.off.sel .ov-shot{opacity:.85;filter:grayscale(.4)}
+.ov-t.off.sel .ov-shot{opacity:.9;filter:grayscale(.3);transform:perspective(600px) rotateX(40deg) translateY(-2px);box-shadow:0 0 0 3px #0a84ff,0 10px 22px rgba(0,0,0,.16)}
+/* 펼치기(열기)·접기(끄기) */
+.ov-t.off.unfolding .ov-shot{height:145px;transform:none;filter:none;opacity:1}
+.ov-t.folding .ov-shot{height:58px;transform:perspective(600px) rotateX(52deg);filter:grayscale(.85);opacity:.6}
+.ov-t.folding .pill{opacity:.6}
 .ov-head .lg{display:flex;align-items:center;gap:6px;margin-left:10px}
 .ov-head .lg .rd{width:6px;height:6px;border-radius:50%;background:#30a46c}
 .ov-t .pill .chip{font-size:10.5px;font-weight:600;padding:1px 6px;border-radius:6px;background:var(--ov-fill);color:var(--ov-t3)}
@@ -542,3 +551,18 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 .ov-chip.off .ico{opacity:.55;filter:saturate(.4)}
 .ov-chip.hidden{opacity:.6;border:1px dashed var(--ov-line)}
 .ov-chip.sel{box-shadow:0 0 0 2px #0a84ff}
+
+/* 끌어 정리: 잡은 카드는 떠올라 따라오고(ov-float), 원래 자리는 보이지 않는 빈자리(ov-slot) — Aside Tab Atlas와 같은 방식 */
+.ov-slot{visibility:hidden}
+.ov-float{position:fixed;left:0;top:0;z-index:20;margin:0;pointer-events:none;animation:none !important;scale:1;rotate:0deg;
+  transition:scale .22s cubic-bezier(.2,.9,.25,1),rotate .22s cubic-bezier(.2,.9,.25,1)}
+.ov-float.lifted{scale:1.07;rotate:-1.5deg}
+.ov-float .ov-shot{box-shadow:0 0 0 .5px rgba(0,0,0,.08),0 24px 48px rgba(0,0,0,.28),0 8px 16px rgba(0,0,0,.12)}
+.ov-float.ov-chip{box-shadow:0 0 0 .5px var(--ov-line),0 18px 36px rgba(0,0,0,.24)}
+.ov.dragging,.ov.dragging *{cursor:grabbing !important}
+.ov .drop-only{display:none}
+.ov.dragging .drop-only{display:block;padding:14px 18px;border-radius:10px;border:1.5px dashed var(--ov-line);color:var(--ov-t3);font-size:12.5px}
+.ov.dragging .ov-chips .drop-only{padding:5px 14px;border-radius:999px}
+.ov-grp.drop-into,.ov-shelf.drop-into{box-shadow:0 0 0 2px #0a84ff;background:rgba(10,132,255,.08)}
+.ov-shelf.drop-into{box-shadow:0 0 0 2px #e5484d;background:rgba(229,72,77,.07)}
+.ov-in:focus{outline:none}
