@@ -7,7 +7,7 @@ let byId = {};
 
 /* 상태: 레이아웃·열린 탭은 localStorage에 (5단계에서 OneDrive 설정 파일로 이동 예정) */
 // pos: 터미널 배치 bottom | right | float. float: 플로팅 카드 위치·크기 (main 기준 px)
-const DEFAULT = { open: ['cashflow-system'], active: 'cashflow-system', term: true, pos: 'bottom', float: null, size: 280, termFont: 13, zoom: {}, theme: 'system', mode: 'term' };
+const DEFAULT = { open: ['cashflow-system'], active: 'cashflow-system', term: true, pos: 'bottom', float: null, size: 280, termFont: 13, zoom: {}, theme: 'system', mode: 'term', chats: {} };
 const st = (() => {
   try {
     const saved = JSON.parse(localStorage.getItem('shell-state') || 'null') || {};
@@ -18,8 +18,8 @@ const st = (() => {
 })();
 const save = () => {
   try {
-    const { open, active, term, pos, float, size, termFont, zoom, theme, mode } = st;
-    localStorage.setItem('shell-state', JSON.stringify({ open, active, term, pos, float, size, termFont, zoom, theme, mode }));
+    const { open, active, term, pos, float, size, termFont, zoom, theme, mode, chats } = st;
+    localStorage.setItem('shell-state', JSON.stringify({ open, active, term, pos, float, size, termFont, zoom, theme, mode, chats }));
   } catch {}
 };
 
@@ -54,6 +54,7 @@ function closeTab(id) {
   dropView(id);
   if (terms[id]) { window.shell.ptyKill(id); terms[id].term.dispose(); terms[id].host.remove(); delete terms[id]; }
   if (chats[id]) { window.shell.chatStop(id); chats[id].host.remove(); delete chats[id]; }
+  delete st.chats[id];
   clearBusy(id);
   if (st.active === id) st.active = st.open[Math.max(0, i - 1)] || null;
   render();
@@ -353,9 +354,10 @@ function chatFor(s) {
   const c = {
     id: s.id, host, list: host.querySelector('.clist'), input: host.querySelector('textarea'), btn: host.querySelector('.cform > button'),
     pop: host.querySelector('.cpop'), strip: host.querySelector('.cattach'), attach: [], popItems: [], popSel: 0,
-    sessionId: null, sending: false, cur: null,
+    sessionId: st.chats[s.id] || null, sending: false, cur: null,
   };
   chats[s.id] = c;
+  if (c.sessionId) loadHistory(c);
   c.input.addEventListener('keydown', (e) => {
     if (e.isComposing) return;
     if (c.popItems.length) {
@@ -399,6 +401,57 @@ function chatFor(s) {
   });
   c.btn.onclick = () => (c.sending ? chatStop(s.id) : chatSend(s.id));
   return c;
+}
+
+// 앱을 다시 열면 지난 대화를 말풍선으로 되살리고, 다음 메시지는 같은 세션으로 이어간다
+async function loadHistory(c) {
+  const evs = await window.shell.chatHistory(c.sessionId);
+  if (!evs?.length) return;
+  const frag = document.createDocumentFragment();
+  const add = (cls, html) => { const el = document.createElement('div'); el.className = cls + ' old'; el.innerHTML = html; frag.appendChild(el); return el; };
+  const tools = {};
+  for (const e of evs) {
+    if (e.role === 'user') add('cmsg user', (e.images.length ? `<div class="cthumbs">${e.images.map((u) => `<img src="${u}">`).join('')}</div>` : '') + esc(e.text));
+    else if (e.role === 'ai') add('cmsg ai', md(e.text));
+    else if (e.role === 'tool') tools[e.id] = add('ctool', `<details><summary>${toolLabel(e)}</summary><pre class="cin">${esc(JSON.stringify(e.input, null, 2).slice(0, 4000))}</pre></details>`);
+    else if (e.role === 'result' && tools[e.id]) {
+      tools[e.id].classList.toggle('err', e.err);
+      tools[e.id].querySelector('details').insertAdjacentHTML('beforeend', `<pre>${esc(e.out)}</pre>`);
+    }
+  }
+  add('cnote', '지난 대화를 이어갑니다 · 처음부터 하려면 헤더의 <b>새 대화</b>');
+  c.list.querySelector('.cempty')?.remove();
+  c.list.prepend(frag);
+  c.list.scrollTop = c.list.scrollHeight;
+}
+
+function chatReset(id) {
+  const c = chats[id];
+  if (!c) return;
+  window.shell.chatStop(id);
+  c.sessionId = null;
+  c.cur = null;
+  delete st.chats[id];
+  save();
+  c.sending = false;
+  c.btn.textContent = '보내기';
+  c.btn.classList.remove('stop');
+  c.list.innerHTML = `<div class="cempty">새 대화를 시작합니다.</div>`;
+  c.input.focus();
+}
+
+// 같은 세션을 터미널의 claude로 넘긴다 (headless 세션은 --resume 목록에 안 보여서 id로 연다)
+function chatToTerminal(id) {
+  const c = chats[id];
+  if (!c?.sessionId) return toast('아직 이어갈 대화가 없어요');
+  window.shell.chatStop(id); // 같은 세션에 두 곳이 동시에 쓰지 않게
+  c.sending = false;
+  c.btn.textContent = '보내기';
+  c.btn.classList.remove('stop');
+  c.list.querySelector('.cthink')?.remove();
+  chatAdd(c, 'cnote', '터미널로 넘겼습니다. 여기서 다시 말하면 터미널에서 한 내용까지 이어집니다');
+  setMode('term');
+  setTimeout(() => window.shell.ptyWrite(id, `claude --resume ${c.sessionId}\r`), 400);
 }
 
 function growInput(c) { c.input.style.height = 'auto'; c.input.style.height = Math.min(c.input.scrollHeight, 160) + 'px'; }
@@ -606,6 +659,8 @@ function onChatEvent(id, o) {
   if (o.type === 'system' && o.subtype === 'init') {
     c.sessionId = o.session_id;
     // 다음부터는 첫 메시지 전에도 / 목록에 보이도록 기억해 둔다
+    st.chats[id] = o.session_id;
+    save();
     cmdCache.names = o.slash_commands || cmdCache.names;
     cmdCache.terminal = o.terminal_slash_commands || cmdCache.terminal;
     try { localStorage.setItem('chat-cmds', JSON.stringify(cmdCache)); } catch {}
@@ -686,6 +741,7 @@ function setMode(mode) {
   const changed = mode !== st.mode;
   st.mode = mode;
   document.querySelectorAll('#modeSeg button').forEach((b) => b.classList.toggle('on', b.dataset.mode === st.mode));
+  $('term').classList.toggle('chat', st.mode === 'chat');
   if (!st.term) return setTerm(true);
   showTerm(); save();
   // 터미널 ↔ 채팅은 살짝 겹쳐 바뀌게
@@ -844,6 +900,8 @@ const COMMANDS = [
   { name: '터미널 켜고 끄기', hint: '⇧⌘Space', run: () => setTerm(!st.term) },
   { name: '채팅으로 전환 (실험)', run: () => setMode('chat'), when: () => st.mode !== 'chat' },
   { name: '터미널로 전환', run: () => setMode('term'), when: () => st.mode === 'chat' },
+  { name: '새 채팅 대화', run: () => { setMode('chat'); chatReset(st.active); }, when: activeSys },
+  { name: '채팅 대화를 터미널에서 이어가기', run: () => chatToTerminal(st.active), when: () => chats[st.active]?.sessionId },
   { name: '터미널 위치: 아래', run: () => setPos('bottom') },
   { name: '터미널 위치: 오른쪽', run: () => setPos('right') },
   { name: '터미널 위치: 플로팅', run: () => setPos('float') },
@@ -1014,6 +1072,8 @@ $('empty').addEventListener('click', (e) => {
 $('openPalette').onclick = openPalette;
 $('toggleTerm').onclick = () => setTerm(!st.term);
 $('hideTerm').onclick = () => setTerm(false);
+$('chatNew').onclick = () => chatReset(st.active);
+$('chatToTerm').onclick = () => chatToTerminal(st.active);
 $('modeSeg').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) setMode(b.dataset.mode); });
 $('posSeg').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) setPos(b.dataset.pos); });
 $('scrim').addEventListener('mousedown', (e) => { if (e.target === $('scrim')) closePalette(); });
@@ -1121,6 +1181,7 @@ new ResizeObserver(() => {
 (async () => {
   setTheme(st.theme);
   document.querySelectorAll('#modeSeg button').forEach((b) => b.classList.toggle('on', b.dataset.mode === st.mode));
+  $('term').classList.toggle('chat', st.mode === 'chat');
   $('termBody').style.setProperty('--chat-font', st.termFont + 'px');
   setSystems(await window.shell.systems());
   st.open = st.open.filter((id) => byId[id]);

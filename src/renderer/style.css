@@ -114,6 +114,8 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 .term-head .seg button.on{background:var(--seg-on);color:var(--term-ink);box-shadow:0 0 0 1px var(--card-line)}
 .term-head button:hover{background:var(--card-hover);color:var(--term-ink)}
 .term-head .seg.mode button{width:auto;padding:0 8px;font-size:11px}
+.term-head .chat-only{display:none;white-space:nowrap}
+.term.chat .term-head .chat-only{display:block}
 .term-body{flex:1;min-height:0;position:relative}
 .term-body .xhost{position:absolute;inset:2px 6px 8px 14px;display:none}
 .term-body .xhost.on{display:block}
@@ -157,6 +159,7 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 .cnote{font-size:.86em;color:var(--term-dim);text-align:center}
 /* 새 말풍선은 아래에서 살짝 떠오르며 */
 .cmsg,.ctool,.cperm,.cnote{animation:cin .24s cubic-bezier(.2,.8,.2,1)}
+.clist .old{animation:none}
 @keyframes cin{from{opacity:0;transform:translateY(6px)}}
 @media (prefers-reduced-motion:reduce){.cmsg,.ctool,.cperm,.cnote{animation:none}}
 .cthumbs{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:4px}

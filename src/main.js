@@ -116,6 +116,9 @@ const cwdOf = (id) => { const s = systemOf(id); return s && fs.existsSync(s.cwd)
 function shellEnv() {
   const env = { ...process.env, LANG: 'ko_KR.UTF-8', TERM: 'xterm-256color', COLORTERM: 'truecolor' };
   for (const k of Object.keys(env)) if (k.startsWith('ELECTRON_')) delete env[k];
+  // Claude Code 안에서 npm start로 띄우면 그 세션의 값(CLAUDE_CODE_CHILD_SESSION 등)이 물려와
+  // 앱 안의 claude가 하위 세션으로 돌고 대화 기록을 남기지 않는다
+  for (const k of Object.keys(env)) if (/^(CLAUDECODE|CLAUDE_CODE_.*|CLAUDE_PID|CLAUDE_EFFORT)$/.test(k)) delete env[k];
   // npm start로 띄우면 npm이 넣은 값이 셸로 새어 나간다. 특히 EDITOR=vi 때문에 zsh가 vi 키 모드가 된다
   // (사용자가 직접 정한 EDITOR는 zsh -l이 rc 파일을 다시 읽으며 되살린다)
   if (env.npm_lifecycle_event || env.npm_config_cache) {
@@ -193,6 +196,52 @@ function chatProc(id, sessionId) {
 // content: 글자만이면 문자열, 이미지가 있으면 [{type:'image',…}, {type:'text',…}]
 ipcMain.on('chat:send', (_e, id, content, sessionId) => {
   chatProc(id, sessionId).stdin.write(JSON.stringify({ type: 'user', message: { role: 'user', content } }) + '\n');
+});
+
+// 저장된 대화 다시 보기: claude가 남긴 ~/.claude/projects/<폴더>/<세션id>.jsonl을 말풍선용으로 줄인다
+const stripTags = (s) => s.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, '').trim();
+ipcMain.handle('chat:history', (_e, sessionId) => {
+  if (!/^[0-9a-f-]{36}$/.test(sessionId || '')) return null;
+  const base = path.join(os.homedir(), '.claude', 'projects');
+  let file = null;
+  try {
+    for (const d of fs.readdirSync(base)) {
+      const f = path.join(base, d, sessionId + '.jsonl');
+      if (fs.existsSync(f)) { file = f; break; }
+    }
+  } catch {}
+  if (!file) return null;
+  const out = [];
+  for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
+    let o;
+    try { o = JSON.parse(line); } catch { continue; }
+    if ((o.type !== 'user' && o.type !== 'assistant') || o.isMeta || o.isSidechain) continue;
+    const content = o.message?.content;
+    if (typeof content === 'string') {
+      const cmd = content.match(/<command-name>(\/[^<]+)<\/command-name>/);
+      const args = content.match(/<command-args>([^<]*)<\/command-args>/);
+      const text = cmd ? `${cmd[1]} ${args ? args[1] : ''}`.trim() : stripTags(content);
+      if (text && !text.startsWith('<')) out.push({ role: 'user', text, images: [] });
+      continue;
+    }
+    if (!Array.isArray(content)) continue;
+    if (o.type === 'user') {
+      const text = content.filter((b) => b.type === 'text').map((b) => stripTags(b.text)).join('\n').trim();
+      const images = content.filter((b) => b.type === 'image' && b.source?.data).map((b) => `data:${b.source.media_type};base64,${b.source.data}`);
+      if (text || images.length) out.push({ role: 'user', text, images });
+      for (const b of content) {
+        if (b.type !== 'tool_result') continue;
+        const r = Array.isArray(b.content) ? b.content.map((x) => x.text || '').join('\n') : String(b.content ?? '');
+        out.push({ role: 'result', id: b.tool_use_id, out: r.slice(0, 4000), err: !!b.is_error });
+      }
+    } else {
+      for (const b of content) {
+        if (b.type === 'text' && b.text.trim()) out.push({ role: 'ai', text: b.text });
+        else if (b.type === 'tool_use') out.push({ role: 'tool', id: b.id, name: b.name, input: b.input });
+      }
+    }
+  }
+  return out.slice(-400);
 });
 
 // @ 자동완성용 파일 목록 (폴더는 끝에 /)
