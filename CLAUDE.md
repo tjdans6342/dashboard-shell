@@ -22,7 +22,8 @@
     - 같은 창 이동: 같은 출처·내 파일이면 그 자리, 바깥 웹이면 기본 브라우저(`will-navigate`)
     - 새 창(`setWindowOpenHandler`, webview에 `allowpopups` 필수. 없으면 조용히 막힌다): 내 시스템 안(`file:`·localhost)이면 대시보드 위 **미리보기** 카드(브라우저로 열기·닫기·esc, `plugins`로 PDF 뷰어), 바깥 웹이면 기본 브라우저
     - 다운로드: `~/Downloads`에 바로 저장(같은 이름이면 " (1)"), 토스트를 누르면 Finder에서 보기
-    - 인쇄·PDF 저장: 대시보드의 `window.print()`를 앱 인쇄 창(macOS 인쇄 · PDF로 저장)으로 잇는다(dom-ready에 `window.print`만 바꿔 console 신호 → `webview.print()`). 스크롤바 CSS 외에 대시보드에 넣는 유일한 코드
+    - 인쇄 = **PDF로 저장**: 대시보드의 `window.print()`·⌘P·오른쪽 클릭이 `printToPDF` → 저장 위치를 묻는다(기본 `~/Downloads`, 이름은 인쇄 중 바뀐 제목). 프린터가 없으면 Electron 인쇄 창이 "No printers available"로 조용히 실패해서다(브라우저와 다르다). 프린터가 있으면 오른쪽 클릭에 '인쇄…'를 따로 둔다. `beforeprint`·`afterprint`·`@media print`는 그대로 적용된다. `window.print` 바꾸기(dom-ready에 console 신호)는 스크롤바 CSS 외에 대시보드에 넣는 유일한 코드
+    - 미리보기가 열려 있으면 ⌘+−0은 미리보기 배율(저장 안 함). 같은 출처는 배율을 공유하므로 닫을 때 대시보드 배율을 되돌린다
     - 오른쪽 클릭: 앱 안 메뉴(링크 열기·주소 복사·이미지 저장·복사·붙여넣기·전체 선택·인쇄·새로고침·요소 검사). webview `context-menu`의 좌표는 이미 앱 창 기준
   - `WebContentsView`를 쓰지 않는 이유: DOM 위에 네이티브로 얹혀서 ⌘K 팔레트·토스트가 대시보드 아래로 가려진다
 - xterm.js + node-pty (VS Code 내장 터미널과 같은 기반). node-pty는 `@electron/rebuild` 필요
@@ -132,7 +133,7 @@
 | `⌘S` | 사이드바 접기·펴기 |
 | `⌘E` | 터미널 켜고 끄기 (앱 안에서만. 다른 앱에서도 뜨는 전역 창은 보류, 사용자 결정) |
 | `⌘R` | 새로고침 |
-| `⌘P` | 인쇄 · PDF로 저장 (지금 대시보드, 미리보기가 열려 있으면 그것) |
+| `⌘P` | PDF로 저장 (지금 대시보드, 미리보기가 열려 있으면 그것) |
 | `⌘,` | 설정 |
 | `⌘+` `⌘-` `⌘0` | 확대·축소 (터미널·채팅에 포커스가 있거나 마지막으로 누른 곳이 그 영역이면 글자 크기, 아니면 대시보드 배율 5%씩. `setZoomFactor`로 %를 저장한다. 확대 레벨은 1.2배씩이라 100→91→83이 된다) |
 

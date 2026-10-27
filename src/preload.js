@@ -60,6 +60,8 @@ contextBridge.exposeInMainWorld('shell', {
   onPreview: on('view:preview'),
   onPreviewClose: on('preview:close'),
   onDownload: on('download'),
+  savePdf: (guestId) => ipcRenderer.invoke('view:savePdf', guestId),
+  hasPrinter: () => ipcRenderer.invoke('print:has'),
   setKeys: (keys) => ipcRenderer.send('keys:set', keys),
   recordKeys: (on) => ipcRenderer.send('keys:record', on),
   onKeyRecorded: on('keys:recorded'),

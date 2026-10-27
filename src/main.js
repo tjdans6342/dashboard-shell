@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, dialog, ipcMain, nativeTheme, screen, session, shell } = require('electron');
+const { app, BrowserWindow, Menu, dialog, ipcMain, nativeTheme, screen, session, shell, webContents } = require('electron');
 const { spawn, execFileSync } = require('child_process');
 const fs = require('fs');
 const net = require('net');
@@ -656,7 +656,7 @@ function buildMenu() {
         { label: '터미널 켜고 끄기', accelerator: key('toggleTerm'), click: act('toggleTerm') },
         { type: 'separator' },
         { label: '새로고침', accelerator: key('reload'), click: act('reload') },
-        { label: '인쇄 · PDF로 저장…', accelerator: recordingKeys ? undefined : 'CmdOrCtrl+P', click: act('print') },
+        { label: 'PDF로 저장…', accelerator: recordingKeys ? undefined : 'CmdOrCtrl+P', click: act('print') },
         { type: 'separator' },
         // 포커스가 터미널이면 글자 크기, 아니면 대시보드 배율
         { label: '확대', accelerator: 'CmdOrCtrl+=', click: act('zoom', 1) },
@@ -710,6 +710,25 @@ function checkUpdate() {
   if (next > mine && next !== updateShown) { updateShown = next; send('update:ready'); }
 }
 ipcMain.on('update:check', checkUpdate);
+
+// PDF로 저장: 프린터가 없으면 Electron 인쇄 창이 "No printers available"로 조용히 실패한다(브라우저와 다르다).
+// 그래서 그 화면을 printToPDF로 만들어 저장 위치를 묻는다. 대시보드의 beforeprint·afterprint·@media print는 그대로 적용된다
+// 파일 이름: 인쇄 중 바뀐 제목(예: Vocal Log의 '노래 악보') → 지금 제목
+ipcMain.handle('view:savePdf', async (_e, guestId) => {
+  const g = webContents.fromId(guestId);
+  if (!g) return null;
+  let title = '';
+  const onTitle = (_ev, t) => { if (!title) title = t; };
+  g.on('page-title-updated', onTitle);
+  let data;
+  try { data = await g.printToPDF({ printBackground: true, preferCSSPageSize: true }); } finally { g.off('page-title-updated', onTitle); }
+  const name = `${(title || g.getTitle() || 'page').replace(/[\/:*?"<>|]/g, ' ').trim()}.pdf`;
+  const r = await dialog.showSaveDialog(win, { defaultPath: path.join(app.getPath('downloads'), name), filters: [{ name: 'PDF', extensions: ['pdf'] }] });
+  if (r.canceled || !r.filePath) return null;
+  fs.writeFileSync(r.filePath, data);
+  return r.filePath;
+});
+ipcMain.handle('print:has', async () => { try { return (await win.webContents.getPrintersAsync()).length > 0; } catch { return false; } });
 
 // 대시보드의 다운로드: ~/Downloads에 바로 저장한다(같은 이름이면 " (1)"). 끝나면 렌더러가 토스트로 알린다
 function setupDownloads() {
