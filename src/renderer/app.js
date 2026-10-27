@@ -6,15 +6,20 @@ let SYSTEMS = [];
 let byId = {};
 
 /* 상태: 레이아웃·열린 탭은 localStorage에 (5단계에서 OneDrive 설정 파일로 이동 예정) */
-const DEFAULT = { open: ['cashflow-system'], active: 'cashflow-system', term: true, right: false, size: 280 };
+// pos: 터미널 배치 bottom | right | float. float: 플로팅 카드 위치·크기 (main 기준 px)
+const DEFAULT = { open: ['cashflow-system'], active: 'cashflow-system', term: true, pos: 'bottom', float: null, size: 280, termFont: 13, zoom: {}, theme: 'system' };
 const st = (() => {
-  try { return { ...DEFAULT, ...JSON.parse(localStorage.getItem('shell-state') || 'null') }; }
-  catch { return { ...DEFAULT }; }
+  try {
+    const saved = JSON.parse(localStorage.getItem('shell-state') || 'null') || {};
+    if (!saved.pos && saved.right) saved.pos = 'right'; // 예전 저장값(right: true) 옮기기
+    delete saved.right;
+    return { ...DEFAULT, ...saved };
+  } catch { return { ...DEFAULT }; }
 })();
 const save = () => {
   try {
-    const { open, active, term, right, size } = st;
-    localStorage.setItem('shell-state', JSON.stringify({ open, active, term, right, size }));
+    const { open, active, term, pos, float, size, termFont, zoom, theme } = st;
+    localStorage.setItem('shell-state', JSON.stringify({ open, active, term, pos, float, size, termFont, zoom, theme }));
   } catch {}
 };
 
@@ -71,7 +76,18 @@ function showView() {
   } else {
     viewFor(s).classList.add('on');
   }
+  applyZoom(s.id);
+  refreshTint();
 }
+
+// 대시보드 기본 스크롤바(흰 트랙 + 회색 막대)가 터미널과의 사이에 벽처럼 보인다.
+// 파일은 그대로 두고 보이는 모양만 얇은 반투명 막대로 덧입힌다
+const DASH_SCROLLBAR_CSS = `
+  ::-webkit-scrollbar { width: 10px; height: 10px; background: transparent; }
+  ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: rgba(128, 128, 128, .28); border-radius: 10px; border: 3px solid transparent; background-clip: content-box; }
+  ::-webkit-scrollbar-thumb:hover { background-color: rgba(128, 128, 128, .55); }
+`;
 
 function viewFor(s, url = s.url) {
   if (views[s.id]) return views[s.id];
@@ -83,6 +99,10 @@ function viewFor(s, url = s.url) {
     if (e.errorCode === -3 || !e.isMainFrame) return;
     if (s.kind === 'server') checkServer(s); // 서버가 꺼졌을 수 있다
     else toast(`<b>${esc(s.entry)}</b> 를 열지 못했어요 (${esc(e.errorDescription)})`);
+  });
+  v.addEventListener('dom-ready', () => {
+    v.insertCSS(DASH_SCROLLBAR_CSS).catch(() => {});
+    if (st.active === s.id) { applyZoom(s.id); refreshTint(); }
   });
   views[s.id] = v;
   $('view').appendChild(v);
@@ -152,12 +172,68 @@ async function reloadView(id, toastHtml) {
 
 /* ---------- 터미널 ---------- */
 
-const XTERM_THEME = {
-  background: '#00000000', foreground: '#d6d6d0', cursor: '#d6d6d0', cursorAccent: '#1e1f22',
-  selectionBackground: '#4a5a7a88',
-  scrollbarSliderBackground: '#ffffff1a',
-  scrollbarSliderHoverBackground: '#ffffff33',
-  scrollbarSliderActiveBackground: '#ffffff4d',
+// 껍데기 톤에 맞춘 터미널 색. 라이트에서는 흰색 계열 글자도 읽히도록 어둡게 둔다
+const XTERM_THEMES = {
+  light: {
+    background: '#00000000', foreground: '#2a2a27', cursor: '#2a2a27', cursorAccent: '#fafaf9',
+    selectionBackground: '#3b6fd833',
+    black: '#2a2a27', red: '#c0392b', green: '#3d7d47', yellow: '#946200', blue: '#2f5fb3', magenta: '#8e3f99', cyan: '#1f7a83', white: '#6e6e67',
+    brightBlack: '#8d8d87', brightRed: '#d9473c', brightGreen: '#4a9555', brightYellow: '#a87412', brightBlue: '#3d72cc', brightMagenta: '#a24fae', brightCyan: '#2a8f99', brightWhite: '#55554f',
+    scrollbarSliderBackground: '#0000001a', scrollbarSliderHoverBackground: '#00000033', scrollbarSliderActiveBackground: '#0000004d',
+  },
+  dark: {
+    background: '#00000000', foreground: '#d6d6d0', cursor: '#d6d6d0', cursorAccent: '#1f1f22',
+    selectionBackground: '#6d95e844',
+    scrollbarSliderBackground: '#ffffff1a', scrollbarSliderHoverBackground: '#ffffff33', scrollbarSliderActiveBackground: '#ffffff4d',
+  },
+};
+const termTheme = () => XTERM_THEMES[$('term').dataset.tone === 'dark' ? 'dark' : 'light'];
+
+/* ---------- 틴트: 터미널이 지금 대시보드의 배경색을 따라간다 ---------- */
+
+// body → html → 오른쪽 아래 요소 순으로 투명하지 않은 배경색을 찾는다
+const SAMPLE_BG = `(() => {
+  const solid = (el) => { for (; el; el = el.parentElement) { const c = getComputedStyle(el).backgroundColor; if (c && c !== 'transparent' && !/,\\s*0\\)$/.test(c)) return c; } return null; };
+  return solid(document.body) || solid(document.documentElement) || solid(document.elementFromPoint(innerWidth - 24, innerHeight - 24));
+})()`;
+
+function toRgb(color) {
+  const probe = document.createElement('i');
+  probe.style.color = color;
+  document.body.appendChild(probe);
+  const m = getComputedStyle(probe).color.match(/[\d.]+/g) || [255, 255, 255];
+  probe.remove();
+  return m.slice(0, 3).map(Number);
+}
+
+function applyTint(color) {
+  const [r, g, b] = toRgb(color);
+  const tone = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255 < 0.5 ? 'dark' : 'light';
+  $('main').style.setProperty('--dash-bg', `rgb(${r}, ${g}, ${b})`);
+  $('main').style.setProperty('--grip', tone === 'dark' ? 'rgba(255,255,255,.28)' : 'rgba(0,0,0,.22)');
+  $('main').style.setProperty('--grip-strong', tone === 'dark' ? 'rgba(255,255,255,.5)' : 'rgba(0,0,0,.4)');
+  if ($('term').dataset.tone === tone) return;
+  $('term').dataset.tone = tone;
+  Object.values(terms).forEach((t) => { t.term.options.theme = termTheme(); });
+}
+
+async function refreshTint() {
+  const v = views[st.active];
+  let color = null;
+  if (v && v.classList.contains('on')) { try { color = await v.executeJavaScript(SAMPLE_BG); } catch {} }
+  if (v && v !== views[st.active]) return; // 그 사이 탭이 바뀜
+  applyTint(color || getComputedStyle(document.documentElement).getPropertyValue('--panel').trim());
+}
+// 대시보드 자체 테마 버튼으로 바뀌는 경우도 따라가도록 주기적으로 다시 읽는다
+setInterval(refreshTint, 1500);
+// 화면 모드가 바뀌면 바로 읽고, 색이 서서히 바뀌는 대시보드를 위해 몇 번 더 읽는다
+const refreshTintSoon = () => [0, 100, 300, 800].forEach((ms) => setTimeout(refreshTint, ms));
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', refreshTintSoon);
+
+// macOS 편집 키를 셸이 아는 신호로 바꾼다 (⌥←→ 단어 이동, ⌘←→ 줄 처음·끝, ⌥⌫ 단어 지우기, ⌘⌫ 줄 지우기)
+const MAC_KEYS = {
+  'alt+ArrowLeft': '\x1bb', 'alt+ArrowRight': '\x1bf', 'alt+Backspace': '\x17',
+  'meta+ArrowLeft': '\x01', 'meta+ArrowRight': '\x05', 'meta+Backspace': '\x15',
 };
 
 function termFor(s) {
@@ -167,13 +243,22 @@ function termFor(s) {
   $('termBody').appendChild(host);
   const term = new Terminal({
     fontFamily: 'ui-monospace, SFMono-Regular, Menlo, "Apple SD Gothic Neo", monospace',
-    fontSize: 13,
+    fontSize: st.termFont,
     lineHeight: 1.2,
     allowTransparency: true,
     cursorBlink: true,
     scrollback: 10000,
     macOptionIsMeta: false,
-    theme: XTERM_THEME,
+    minimumContrastRatio: 4.5, // 프로그램이 정한 색이 배경과 겹쳐도 읽히게
+    theme: termTheme(),
+  });
+  term.attachCustomKeyEventHandler((e) => {
+    if (e.type !== 'keydown' || e.isComposing) return true;
+    const seq = MAC_KEYS[`${e.metaKey ? 'meta' : e.altKey ? 'alt' : ''}+${e.key}`];
+    if (!seq || e.ctrlKey || e.shiftKey || (e.metaKey && e.altKey)) return true;
+    e.preventDefault();
+    if (!t.dead) window.shell.ptyWrite(s.id, seq);
+    return false;
   });
   const fit = new FitAddon.FitAddon();
   term.loadAddon(fit);
@@ -219,6 +304,45 @@ function showTerm() {
   safeFit(t);
 }
 
+/* ---------- 화면 모드 ---------- */
+
+const THEME_LABEL = { system: '시스템 설정 따르기', light: '라이트', dark: '다크' };
+function setTheme(mode, notify) {
+  if (!THEME_LABEL[mode]) mode = 'system';
+  st.theme = mode;
+  window.shell.setTheme(mode);
+  refreshTintSoon();
+  document.querySelectorAll('#themeSeg button').forEach((b) => b.classList.toggle('on', b.dataset.theme === mode));
+  save();
+  if (notify) toast(`화면 모드 <b>${THEME_LABEL[mode]}</b>`);
+}
+$('themeSeg').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) setTheme(b.dataset.theme); });
+
+/* ---------- 확대·축소 ---------- */
+
+function zoom(dir) {
+  const inTerm = $('termBody').contains(document.activeElement);
+  if (inTerm || !views[st.active]) {
+    st.termFont = dir === 0 ? DEFAULT.termFont : Math.min(24, Math.max(9, st.termFont + dir));
+    Object.values(terms).forEach((t) => { t.term.options.fontSize = st.termFont; });
+    safeFit(terms[st.active]);
+    toast(`터미널 글자 크기 <b>${st.termFont}</b>`);
+  } else {
+    const z = dir === 0 ? 0 : Math.min(5, Math.max(-5, (st.zoom[st.active] || 0) + dir * 0.5));
+    if (z) st.zoom[st.active] = z; else delete st.zoom[st.active];
+    applyZoom(st.active);
+    toast(`대시보드 배율 <b>${Math.round(Math.pow(1.2, z) * 100)}%</b>`);
+  }
+  save();
+}
+
+// 같은 출처(file:// 끼리 등)는 배율을 공유하므로 탭을 보여줄 때마다 그 탭 값으로 다시 맞춘다
+function applyZoom(id) {
+  const v = views[id];
+  if (!v) return;
+  try { v.setZoomLevel(st.zoom[id] || 0); } catch {} // 아직 로드 전이면 dom-ready에서 적용
+}
+
 function focusTerm() { const t = terms[st.active]; if (t && st.term) t.term.focus(); }
 
 function markBusy(id) {
@@ -234,11 +358,31 @@ function clearBusy(id) { clearTimeout(busy[id]); delete busy[id]; }
 
 function layout() {
   const m = $('main'), t = $('term');
-  m.classList.toggle('right', st.right);
+  m.classList.toggle('right', st.pos === 'right');
+  m.classList.toggle('float', st.pos === 'float');
   m.classList.toggle('hide-term', !st.term);
-  t.style.height = st.right ? '' : st.size + 'px';
-  t.style.width = st.right ? Math.max(st.size, 320) + 'px' : '';
+  if (st.pos === 'float') {
+    const f = clampFloat();
+    Object.assign(t.style, { left: f.x + 'px', top: f.y + 'px', width: f.w + 'px', height: f.h + 'px' });
+  } else {
+    Object.assign(t.style, { left: '', top: '' });
+    t.style.height = st.pos === 'right' ? '' : st.size + 'px';
+    t.style.width = st.pos === 'right' ? Math.max(st.size, 320) + 'px' : '';
+  }
   $('toggleTerm').classList.toggle('on', st.term);
+  document.querySelectorAll('#posSeg button').forEach((b) => b.classList.toggle('on', b.dataset.pos === st.pos));
+}
+
+// 플로팅 카드가 창 밖으로 나가지 않게 맞춘다. 처음엔 오른쪽 아래
+function clampFloat() {
+  const W = $('main').clientWidth, H = $('main').clientHeight;
+  const f = st.float || { w: Math.min(560, W - 32), h: Math.min(360, H - 32) };
+  if (f.x == null) { f.x = W - f.w - 16; f.y = H - f.h - 16; }
+  f.w = Math.min(Math.max(f.w, 320), W - 16);
+  f.h = Math.min(Math.max(f.h, 160), H - 16);
+  f.x = Math.min(Math.max(f.x, 8), W - f.w - 8);
+  f.y = Math.min(Math.max(f.y, 8), H - f.h - 8);
+  return (st.float = f);
 }
 
 function render() { renderTabs(); showView(); layout(); showTerm(); save(); }
@@ -248,7 +392,13 @@ function setTerm(v) {
   layout(); showTerm(); save();
   if (v) focusTerm();
 }
-function flipTerm() { st.right = !st.right; layout(); showTerm(); save(); }
+// 터미널 헤더의 세그먼트(아래·오른쪽·플로팅)에서 고른다
+function setPos(pos) {
+  st.pos = pos;
+  st.term = true;
+  layout(); showTerm(); save();
+  focusTerm();
+}
 
 let toastTimer;
 function toast(html) {
@@ -266,8 +416,10 @@ const pal = { mode: 'main', items: [], sel: 0, all: [], onSubmit: null, candidat
 const activeSys = () => byId[st.active];
 
 const COMMANDS = [
-  { name: '터미널 토글', hint: '⌘J', run: () => setTerm(!st.term) },
-  { name: '터미널 위치 전환 (아래 ⇄ 오른쪽)', hint: '⌘\\', run: flipTerm },
+  { name: '터미널 켜고 끄기', hint: '⇧⌘Space', run: () => setTerm(!st.term) },
+  { name: '터미널 위치: 아래', run: () => setPos('bottom') },
+  { name: '터미널 위치: 오른쪽', run: () => setPos('right') },
+  { name: '터미널 위치: 플로팅', run: () => setPos('float') },
   { name: '새로고침', hint: '⌘R', run: () => reloadView(st.active), when: () => views[st.active] },
   { name: '탭 닫기', hint: '⌘W', run: () => closeTab(st.active), when: activeSys },
   { name: '현재 시스템 이름 바꾸기', run: () => renameSystem(activeSys()), when: activeSys, keep: true },
@@ -275,6 +427,9 @@ const COMMANDS = [
   { name: '현재 시스템 등록 해제', run: () => unregister(activeSys()), when: activeSys },
   { name: '루트 폴더 추가…', run: addRoot },
   { name: '루트 폴더 제거', run: removeRoot, keep: true },
+  { name: '화면 모드: 시스템 설정 따르기', run: () => setTheme('system', true) },
+  { name: '화면 모드: 라이트', run: () => setTheme('light', true) },
+  { name: '화면 모드: 다크', run: () => setTheme('dark', true) },
   { name: '설정 파일 위치 열기', run: () => window.shell.revealSettings() },
 ].map((c) => ({ ...c, group: '명령' }));
 
@@ -431,7 +586,7 @@ $('empty').addEventListener('click', (e) => {
 $('openPalette').onclick = openPalette;
 $('toggleTerm').onclick = () => setTerm(!st.term);
 $('hideTerm').onclick = () => setTerm(false);
-$('flipTerm').onclick = flipTerm;
+$('posSeg').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) setPos(b.dataset.pos); });
 $('scrim').addEventListener('mousedown', (e) => { if (e.target === $('scrim')) closePalette(); });
 $('plist').addEventListener('click', (e) => { const it = e.target.closest('.pitem'); if (it) choose(+it.dataset.i); });
 $('q').addEventListener('input', filter);
@@ -452,11 +607,11 @@ $('q').addEventListener('keydown', (e) => {
 window.shell.onMenu((action, arg) => {
   if (action === 'palette') openPalette();
   else if (action === 'toggleTerm') setTerm(!st.term);
-  else if (action === 'flipTerm') flipTerm();
   else if (action === 'reload') reloadView(st.active);
   else if (action === 'devtools') views[st.active]?.openDevTools();
   else if (action === 'closeTab') { if (st.active) closeTab(st.active); }
   else if (action === 'tab') { const id = st.open[arg]; if (id) activate(id); }
+  else if (action === 'zoom') zoom(arg);
 });
 
 window.shell.onPtyData((id, data) => {
@@ -482,7 +637,7 @@ $('resizer').addEventListener('mousedown', (e) => {
   $('resizer').classList.add('drag');
   const r = $('main').getBoundingClientRect();
   const move = (ev) => {
-    st.size = st.right
+    st.size = st.pos === 'right'
       ? Math.min(Math.max(r.right - ev.clientX, 240), r.width - 300)
       : Math.min(Math.max(r.bottom - ev.clientY, 120), r.height - 160);
     layout();
@@ -498,6 +653,31 @@ $('resizer').addEventListener('mousedown', (e) => {
   document.addEventListener('mouseup', up);
 });
 
+// 플로팅: 헤더를 끌어 옮기고, 오른쪽 아래 모서리로 크기 조절
+function startFloatDrag(e, mode) {
+  e.preventDefault();
+  const f0 = { ...clampFloat() }, x0 = e.clientX, y0 = e.clientY;
+  document.body.classList.add('dragging', mode === 'move' ? 'moving' : 'sizing');
+  const move = (ev) => {
+    const dx = ev.clientX - x0, dy = ev.clientY - y0;
+    st.float = mode === 'move' ? { ...f0, x: f0.x + dx, y: f0.y + dy } : { ...f0, w: f0.w + dx, h: f0.h + dy };
+    layout();
+  };
+  const up = () => {
+    document.removeEventListener('mousemove', move);
+    document.removeEventListener('mouseup', up);
+    document.body.classList.remove('dragging', 'moving', 'sizing');
+    save();
+  };
+  document.addEventListener('mousemove', move);
+  document.addEventListener('mouseup', up);
+}
+document.querySelector('.term-head').addEventListener('mousedown', (e) => {
+  if (st.pos === 'float' && !e.target.closest('button')) startFloatDrag(e, 'move');
+});
+$('termGrip').addEventListener('mousedown', (e) => startFloatDrag(e, 'size'));
+window.addEventListener('resize', () => { if (st.pos === 'float') layout(); });
+
 // 터미널 영역 크기가 바뀌면 xterm·pty 크기도 맞춘다
 let fitRaf;
 new ResizeObserver(() => {
@@ -508,6 +688,7 @@ new ResizeObserver(() => {
 /* ---------- 시작 ---------- */
 
 (async () => {
+  setTheme(st.theme);
   setSystems(await window.shell.systems());
   st.open = st.open.filter((id) => byId[id]);
   if (!st.open.length) st.open = DEFAULT.open.filter((id) => byId[id]);

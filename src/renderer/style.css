@@ -3,7 +3,8 @@
   --bg:#f4f4f2; --chrome:#ebebe8; --panel:#fafaf9; --line:#d9d9d4;
   --ink:#1d1d1b; --ink-2:#55554f; --ink-3:#6e6e67;
   --tab-on:#ffffff; --hover:#e0e0dc; --focus:#3b6fd8;
-  --term-bg:#1e1f22; --term-ink:#d6d6d0; --term-dim:#8a8a84; --term-ok:#7fb48a;
+  /* 터미널도 껍데기와 같은 톤 (라이트/다크는 시스템 설정) */
+  --term-bg:#fafaf9; --term-ink:#2a2a27; --term-dim:#8d8d87; --term-ok:#5f9a6b;
   --dot:#3b6fd8; --shadow:0 12px 40px rgba(0,0,0,.18);
 }
 @media (prefers-color-scheme:dark){
@@ -11,17 +12,18 @@
     --bg:#1b1b1d; --chrome:#232326; --panel:#1f1f22; --line:#36363a;
     --ink:#ececea; --ink-2:#b4b4ae; --ink-3:#8d8d87;
     --tab-on:#2e2e32; --hover:#2b2b2f; --focus:#6d95e8;
-    --term-bg:#151517; --dot:#6d95e8; --shadow:0 12px 40px rgba(0,0,0,.5);
+    --term-bg:#1f1f22; --term-ink:#d6d6d0; --term-dim:#8a8a84; --term-ok:#7fb48a; --dot:#6d95e8; --shadow:0 12px 40px rgba(0,0,0,.5);
   }
 }
 *{box-sizing:border-box}
 html,body{height:100%;margin:0}
-body{background:var(--bg);color:var(--ink);font:13px/1.4 -apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo",sans-serif;overflow:hidden;user-select:none}
+html{background:transparent}
+body{background:transparent;color:var(--ink);font:13px/1.4 -apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo",sans-serif;overflow:hidden;user-select:none}
 button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);border:1px solid var(--line);border-radius:4px;padding:0 4px}
 
 /* 상단 바: 신호등(hiddenInset) 자리 + 탭 + 우측 버튼. 빈 곳을 끌면 창 이동 */
-.titlebar{height:40px;display:flex;align-items:center;gap:6px;padding:0 8px 0 12px;background:var(--chrome);border-bottom:1px solid var(--line);-webkit-app-region:drag}
+.titlebar{height:40px;display:flex;align-items:center;gap:6px;padding:0 8px 0 12px;background:color-mix(in srgb,var(--chrome) 72%,transparent);border-bottom:1px solid color-mix(in srgb,var(--line) 70%,transparent);-webkit-app-region:drag}
 .lights{width:66px;flex:none}
 .tabs{display:flex;gap:2px;flex:1;min-width:0;overflow:hidden}
 .tabs>*,.tool{-webkit-app-region:no-drag}
@@ -39,11 +41,18 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 .tool{height:28px;padding:0 8px;border-radius:7px;color:var(--ink-2);display:flex;align-items:center;gap:6px;white-space:nowrap}
 .tool:hover{background:var(--hover);color:var(--ink)}
 .tool.on{color:var(--ink)}
+/* 화면 모드: 시스템 · 라이트 · 다크 */
+.seg{display:flex;gap:1px;padding:2px;border-radius:8px;background:var(--hover);-webkit-app-region:no-drag;margin-right:2px}
+.seg button{width:26px;height:22px;border-radius:6px;color:var(--ink-3);display:flex;align-items:center;justify-content:center}
+.seg button:hover{color:var(--ink)}
+.seg button.on{background:var(--tab-on);color:var(--ink);box-shadow:0 0 0 1px var(--line)}
 
 /* 본문: 대시보드 + 터미널 */
 .main{height:calc(100% - 40px);display:flex;flex-direction:column}
 .main.right{flex-direction:row}
-.view{flex:1;min-height:0;min-width:0;position:relative;background:#fff}
+/* --dash-bg: 지금 보고 있는 대시보드의 배경색 (app.js가 읽어서 넣는다) */
+.main{--dash-bg:var(--panel)}
+.view{flex:1;min-height:0;min-width:0;position:relative;background:var(--dash-bg)}
 /* webview는 display:none이면 렌더링이 깨질 수 있어 visibility로 숨긴다 */
 .view webview{position:absolute;inset:0;width:100%;height:100%;border:0;background:#fff;visibility:hidden}
 .view webview.on{visibility:visible}
@@ -55,28 +64,61 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 .empty .btn:hover{background:var(--hover)}
 .empty code{font:12px ui-monospace,Menlo,monospace;color:var(--ink-3)}
 
-.resizer{flex:none;background:var(--line);position:relative;z-index:2}
-.main:not(.right) .resizer{height:1px;cursor:row-resize}
-.main.right .resizer{width:1px;cursor:col-resize}
-.resizer::after{content:"";position:absolute;inset:-3px}
-.resizer:hover,.resizer.drag{background:var(--focus)}
-.main.hide-term .resizer,.main.hide-term .term{display:none}
+/* 경계선 없이 잡는 영역만. 마우스를 올리면 터미널 카드 테두리가 조금 진해진다 (색은 대시보드 톤의 회색) */
+.main{position:relative;--grip:rgba(0,0,0,.22);--grip-strong:rgba(0,0,0,.4)}
+.resizer{flex:none;background:transparent;position:relative;z-index:2}
+.main:not(.right) .resizer{height:0;cursor:row-resize}
+.main.right .resizer{width:0;cursor:col-resize}
+.resizer::after{content:"";position:absolute} /* 잡는 영역 */
+.main:not(.right) .resizer::after{left:0;right:0;top:-5px;height:14px}
+.main.right .resizer::after{top:0;bottom:0;left:-5px;width:14px}
+.main:has(.resizer:hover) .term-card{border-color:var(--grip)}
+.main:has(.resizer.drag) .term-card{border-color:var(--grip-strong)}
+.main.hide-term .resizer,.main.hide-term .term,.main.float .resizer{display:none}
 .dragging webview{pointer-events:none}
 .dragging{cursor:row-resize}
 .dragging .main.right{cursor:col-resize}
 
-.term{flex:none;display:flex;flex-direction:column;background:var(--term-bg);color:var(--term-ink);min-height:0;min-width:0}
-.term-head{height:32px;flex:none;display:flex;align-items:center;gap:8px;padding:0 6px 0 12px;border-bottom:1px solid #2c2d31;font-size:12px}
-.term-head .proj{display:flex;align-items:center;gap:6px;color:#f0f0ea;font-weight:600;white-space:nowrap}
-.term-head .proj::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--term-ok)}
+/* 터미널: 대시보드 배경색으로 물든 반투명 영역 위에 유리 카드 */
+.term{flex:none;display:flex;flex-direction:column;min-height:0;min-width:0;color:var(--term-ink);
+  background:var(--dash-bg);padding:8px 10px 10px} /* 대시보드와 이음매가 생기지 않게 불투명 */
+.main.right .term{padding:10px 10px 10px 8px}
+.term[data-tone=light]{--term-ink:#2a2a27;--term-dim:rgba(0,0,0,.45);--card:rgba(255,255,255,.5);--card-line:rgba(0,0,0,.07);--card-hover:rgba(0,0,0,.06);--seg-on:rgba(255,255,255,.95);--float-line:rgba(0,0,0,.16);--float-shade:rgba(0,0,0,.035)}
+.term[data-tone=dark]{--term-ink:#dcdcd6;--term-dim:rgba(255,255,255,.45);--card:rgba(255,255,255,.045);--card-line:rgba(255,255,255,.08);--card-hover:rgba(255,255,255,.08);--seg-on:rgba(255,255,255,.14);--float-line:rgba(255,255,255,.17);--float-shade:rgba(255,255,255,.045)}
+.term-card{flex:1;min-height:0;display:flex;flex-direction:column;border-radius:12px;overflow:hidden;
+  background:var(--card);border:1px solid var(--card-line);box-shadow:0 1px 2px rgba(0,0,0,.04),0 10px 30px rgba(0,0,0,.07);
+  backdrop-filter:blur(24px) saturate(1.3);transition:border-color .15s}
+/* 플로팅: 대시보드 위에 떠 있는 유리 카드. 헤더를 끌어 옮기고 오른쪽 아래 모서리로 크기 조절 */
+.main.float .term{position:absolute;z-index:5;padding:0;background:transparent}
+.main.float .term-card{background:color-mix(in srgb,var(--dash-bg) 74%,transparent);backdrop-filter:blur(28px) saturate(1.5);
+  border-color:var(--float-line);box-shadow:inset 0 1px 0 var(--float-shade),0 2px 6px rgba(0,0,0,.1),0 10px 24px rgba(0,0,0,.16),0 28px 72px rgba(0,0,0,.3)}
+/* 배경색은 대시보드와 같으므로 테두리·그림자·헤더 띠로 떠 있는 창임을 드러낸다 */
+.main.float .term-head{cursor:grab;height:30px;background:var(--float-shade);border-bottom:1px solid var(--card-line)}
+.term-grip{display:none;position:absolute;right:2px;bottom:2px;width:14px;height:14px;cursor:nwse-resize;z-index:2}
+.main.float .term-grip{display:block}
+.term-card{position:relative}
+.dragging.moving,.dragging.moving *{cursor:grabbing !important}
+.dragging.sizing,.dragging.sizing *{cursor:nwse-resize !important}
+.term-head{height:28px;flex:none;display:flex;align-items:center;gap:8px;padding:0 6px 0 14px;font-size:11.5px}
+.term-head .proj{display:flex;align-items:center;gap:6px;color:var(--term-ink);font-weight:600;white-space:nowrap}
+.term-head .proj::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--term-ok)}
 .term-head .proj.dead::before{background:var(--term-dim)}
-.term-head .cwd{color:var(--term-dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;font:11px ui-monospace,Menlo,monospace;user-select:text}
-.term-head button{color:var(--term-dim);height:24px;padding:0 7px;border-radius:5px}
-.term-head button:hover{background:#2c2d31;color:#f0f0ea}
-.term-body{flex:1;min-height:0;position:relative;padding:8px 0 4px 12px}
-.term-body .xhost{position:absolute;inset:8px 4px 4px 12px;display:none}
+.term-head .cwd{color:var(--term-dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;font:10.5px ui-monospace,Menlo,monospace;user-select:text}
+.term-head button{color:var(--term-dim);height:20px;padding:0 7px;border-radius:5px;font-size:11px;opacity:0;transition:opacity .15s}
+.term-card:hover .term-head button{opacity:1}
+.term-head .seg{background:var(--card-hover);margin:0;opacity:0;transition:opacity .15s}
+.term-card:hover .term-head .seg{opacity:1}
+.term-head .seg button{width:24px;height:18px;padding:0;opacity:1;border-radius:5px;color:var(--term-dim)}
+.term-head .seg button:hover{background:transparent;color:var(--term-ink)}
+.term-head .seg button.on{background:var(--seg-on);color:var(--term-ink);box-shadow:0 0 0 1px var(--card-line)}
+.term-head button:hover{background:var(--card-hover);color:var(--term-ink)}
+.term-body{flex:1;min-height:0;position:relative}
+.term-body .xhost{position:absolute;inset:2px 6px 8px 14px;display:none}
 .term-body .xhost.on{display:block}
 .term-body .xterm-viewport{background:transparent !important}
+/* Chromium 기본 스크롤바가 흰 막대로 보인다. xterm 자체 슬라이더만 쓴다 */
+.term-body .xterm-viewport{scrollbar-width:none}
+.term-body .xterm-viewport::-webkit-scrollbar{display:none}
 
 /* ⌘K 팔레트 */
 .scrim{position:fixed;inset:0;background:rgba(0,0,0,.18);display:none;align-items:flex-start;justify-content:center;padding-top:12vh;z-index:10}

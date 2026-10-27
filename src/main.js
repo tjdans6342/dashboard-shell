@@ -49,7 +49,10 @@ function createWindow() {
     minHeight: 480,
     titleBarStyle: 'hiddenInset',
     trafficLightPosition: { x: 14, y: 13 },
-    backgroundColor: nativeTheme.shouldUseDarkColors ? '#1b1b1d' : '#f4f4f2',
+    // 반투명: 창 뒤 바탕화면이 흐리게 비친다. 상단 바·터미널 영역은 반투명 색만 칠한다
+    vibrancy: 'under-window',
+    visualEffectState: 'active',
+    backgroundColor: '#00000000',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       nodeIntegration: false,
@@ -97,6 +100,11 @@ ipcMain.handle('roots:add', async () => {
   return r.filePaths[0];
 });
 ipcMain.handle('roots:remove', (_e, p) => { settings.removeRoot(p); return settings.roots(); });
+// 화면 모드: 앱과 대시보드(prefers-color-scheme) 모두에 적용된다
+ipcMain.on('theme:set', (_e, mode) => {
+  if (!['system', 'light', 'dark'].includes(mode)) return;
+  nativeTheme.themeSource = mode;
+});
 ipcMain.handle('settings:reveal', () => shell.showItemInFolder(settings.file));
 
 /* ---------- 터미널 (zsh -l) ---------- */
@@ -107,6 +115,14 @@ ipcMain.handle('pty:spawn', (_e, id, cols, rows) => {
   const cwd = s && fs.existsSync(s.cwd) ? s.cwd : os.homedir();
   const env = { ...process.env, LANG: 'ko_KR.UTF-8', TERM: 'xterm-256color', COLORTERM: 'truecolor' };
   for (const k of Object.keys(env)) if (k.startsWith('ELECTRON_')) delete env[k];
+  // npm start로 띄우면 npm이 넣은 값이 셸로 새어 나간다. 특히 EDITOR=vi 때문에 zsh가 vi 키 모드가 된다
+  // (사용자가 직접 정한 EDITOR는 zsh -l이 rc 파일을 다시 읽으며 되살린다)
+  if (env.npm_lifecycle_event || env.npm_config_cache) {
+    for (const k of Object.keys(env)) if (/^npm_/i.test(k)) delete env[k];
+    delete env.EDITOR;
+    delete env.INIT_CWD;
+    env.PATH = (env.PATH || '').split(':').filter((p) => !p.includes('node_modules/.bin') && !p.includes('node-gyp-bin')).join(':');
+  }
 
   // Dock 실행 시 .zshrc PATH를 못 받으므로 login shell로 실행
   const p = pty.spawn('/bin/zsh', ['-l'], { name: 'xterm-256color', cols: cols || 80, rows: rows || 24, cwd, env });
@@ -252,10 +268,15 @@ function buildMenu() {
       label: '보기',
       submenu: [
         { label: '시스템 열기…', accelerator: 'CmdOrCtrl+K', click: act('palette') },
-        { label: '터미널 토글', accelerator: 'CmdOrCtrl+J', click: act('toggleTerm') },
-        { label: '터미널 위치 전환', accelerator: 'CmdOrCtrl+\\', click: act('flipTerm') },
+        { label: '터미널 켜고 끄기', accelerator: 'Shift+CmdOrCtrl+Space', click: act('toggleTerm') },
         { type: 'separator' },
         { label: '새로고침', accelerator: 'CmdOrCtrl+R', click: act('reload') },
+        { type: 'separator' },
+        // 포커스가 터미널이면 글자 크기, 아니면 대시보드 배율
+        { label: '확대', accelerator: 'CmdOrCtrl+=', click: act('zoom', 1) },
+        { label: '확대', accelerator: 'CmdOrCtrl+Plus', click: act('zoom', 1), visible: false, acceleratorWorksWhenHidden: true },
+        { label: '축소', accelerator: 'CmdOrCtrl+-', click: act('zoom', -1) },
+        { label: '실제 크기', accelerator: 'CmdOrCtrl+0', click: act('zoom', 0) },
         { label: '대시보드 개발자 도구', accelerator: 'Alt+CmdOrCtrl+I', click: act('devtools') },
         { label: '앱 개발자 도구', accelerator: 'Shift+Alt+CmdOrCtrl+I', click: () => win?.webContents.toggleDevTools() },
         { type: 'separator' },
