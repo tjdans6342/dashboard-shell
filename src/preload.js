@@ -28,6 +28,8 @@ contextBridge.exposeInMainWorld('shell', {
   ptyResize: (id, cols, rows) => ipcRenderer.send('pty:resize', id, cols, rows),
   ptyKill: (id) => ipcRenderer.send('pty:kill', id),
   ptyFg: (id) => ipcRenderer.invoke('pty:fg', id),
+  ptyClaude: (id) => ipcRenderer.invoke('pty:claude', id),
+  ptyExitClaude: (id, pid) => ipcRenderer.invoke('pty:exitClaude', id, pid),
   onPtyData: on('pty:data'),
   onPtyExit: on('pty:exit'),
 

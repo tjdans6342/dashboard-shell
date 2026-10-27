@@ -47,6 +47,9 @@ if (st.active) loadLayout(st.active);
 function syncModeUI() {
   document.querySelectorAll('#modeSeg button').forEach((b) => b.classList.toggle('on', b.dataset.mode === st.mode));
   $('term').classList.toggle('chat', st.mode === 'chat');
+  const to = st.mode === 'chat' ? '터미널' : '채팅';
+  $('moveSess').querySelector('.lbl').textContent = `${to}으로 옮기기`;
+  $('moveSess').title = `지금 대화를 ${to}으로 옮기기 (한 대화는 한쪽에서만 열린다)`;
 }
 
 const views = {};  // 탭 id → webview (탭 전환해도 상태 유지)
@@ -909,6 +912,42 @@ function openSession(id, sid) {
 }
 const chatReset = (id) => openSession(id, null);
 
+/* 대화 옮기기: 한 대화는 터미널과 채팅 중 한쪽에서만 열리게 (사용자 결정. 양쪽에서 이어 쓰면 대화가 갈라진다)
+   터미널의 claude는 ~/.claude/sessions/<pid>.json으로 세션 ID·작업 중 여부를 안다. 쉬는 중이면 자동으로 끈다(⌃C 두 번) */
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const isShell = (fg) => /^-?(zsh|bash|sh|fish)$/.test(fg || '');
+async function moveSession() {
+  if (st.mode === 'chat') return moveToTerm();
+  const id = st.active, info = await window.shell.ptyClaude(id);
+  if (!info) { toast('터미널에 켜진 Claude가 없어요 · 채팅으로만 바꿉니다'); return setMode('chat'); }
+  if (info.status === 'busy') return toast('Claude가 작업 중이에요 · 끝난 뒤 옮길 수 있어요');
+  if (!(await window.shell.ptyExitClaude(id, info.pid))) return toast('터미널의 Claude를 끄지 못했어요');
+  const has = (await window.shell.chatExists([info.sessionId])).length > 0;
+  setMode('chat');
+  if (!has) return toast('터미널 Claude를 껐어요 · 나눈 대화가 없어 새 대화로 시작합니다');
+  openSession(id, info.sessionId);
+  chatAdd(chats[id], 'cnote', '터미널에서 하던 대화를 옮겨 왔어요');
+}
+async function moveToTerm() {
+  const id = st.active, c = chats[id], sid = c?.sessionId;
+  if (!sid) { toast('채팅에 옮길 대화가 없어요 · 터미널로만 바꿉니다'); return setMode('term'); }
+  if (c.sending) return toast('답변이 끝난 뒤 옮길 수 있어요');
+  window.shell.chatStop(id);
+  setMode('term');
+  for (let i = 0; i < 40 && !(await window.shell.ptyFg(id)); i++) await sleep(100); // 처음 여는 터미널이면 셸이 뜰 때까지
+  const info = await window.shell.ptyClaude(id);
+  if (info?.sessionId === sid) return toast('이미 터미널에서 열려 있어요');
+  if (info) {
+    if (info.status === 'busy') return toast('터미널의 다른 Claude가 작업 중이에요 · 끝난 뒤 다시 눌러 주세요');
+    if (!(await window.shell.ptyExitClaude(id, info.pid))) return toast('터미널의 Claude를 끄지 못했어요');
+  }
+  const fg = await window.shell.ptyFg(id);
+  if (!isShell(fg)) return toast(`터미널에서 ${esc(fg || '다른 프로그램')}이(가) 실행 중이에요`);
+  window.shell.ptyWrite(id, `claude --resume ${sid}\r`);
+  chatAdd(c, 'cnote', '이 대화를 터미널로 옮겼어요 · 다시 여기서 이어가려면 <b>채팅으로 옮기기</b>');
+  focusTerm();
+}
+
 function relTime(t) {
   const m = Math.round((Date.now() - t) / 60000);
   if (m < 1) return '방금';
@@ -1115,6 +1154,13 @@ async function chatSend(id) {
   // 같은 대화를 터미널 등에서 이어갔으면 최신 기록을 다시 불러온 뒤 보낸다 (예전 기억으로 이어 쓰면 대화가 갈라진다)
   if (c.sessionId) {
     c.syncing = true;
+    // 이 대화가 지금 터미널에 열려 있으면 보내지 않는다 (한 대화는 한쪽에서만)
+    const tc = await window.shell.ptyClaude(id).catch(() => null);
+    if (tc?.sessionId === c.sessionId) {
+      c.syncing = false;
+      chatAdd(c, 'cnote warn', '이 대화는 지금 터미널에서 열려 있어요. 헤더의 <b>채팅으로 옮기기</b>로 가져온 뒤 이어가세요');
+      return;
+    }
     const stale = await window.shell.chatStale(id, c.sessionId).catch(() => false);
     if (stale) {
       c.list.innerHTML = '';
@@ -1657,6 +1703,8 @@ const activeSys = () => byId[st.active];
 
 const COMMANDS = [
   { name: '터미널 켜고 끄기', key: 'toggleTerm', run: () => setTerm(!st.term) },
+  { name: '지금 대화를 채팅으로 옮기기', run: () => moveSession(), when: () => st.mode !== 'chat' && activeSys() },
+  { name: '지금 대화를 터미널로 옮기기', run: () => moveSession(), when: () => st.mode === 'chat' && activeSys() },
   { name: '채팅으로 전환 (실험)', run: () => setMode('chat'), when: () => st.mode !== 'chat' },
   { name: '터미널로 전환', run: () => setMode('term'), when: () => st.mode === 'chat' },
   { name: '새 채팅 대화', run: () => { setMode('chat'); chatReset(st.active); }, when: activeSys },
@@ -2131,6 +2179,7 @@ $('openPalette').onclick = openPalette;
 $('toggleTerm').onclick = () => setTerm(!st.term);
 $('hideTerm').onclick = () => setTerm(false);
 $('chatNew').onclick = () => chatReset(st.active);
+$('moveSess').onclick = () => moveSession();
 $('chatList').onclick = (e) => { e.stopPropagation(); $('chatMenu').classList.contains('on') ? closeChatMenu() : openChatMenu(); };
 $('chatMenu').addEventListener('click', (e) => {
   const row = e.target.closest('.cmi'), act = e.target.closest('[data-act]')?.dataset.act;

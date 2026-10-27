@@ -1,5 +1,5 @@
 const { app, BrowserWindow, Menu, dialog, ipcMain, nativeTheme, screen, shell } = require('electron');
-const { spawn } = require('child_process');
+const { spawn, execFileSync } = require('child_process');
 const fs = require('fs');
 const net = require('net');
 const os = require('os');
@@ -183,6 +183,40 @@ ipcMain.handle('pty:spawn', (_e, id, cols, rows, tone) => {
 
 ipcMain.on('pty:write', (_e, id, data) => ptys.get(id)?.write(data));
 // 지금 터미널 맨 앞에서 돌고 있는 프로그램 이름 (셸 프롬프트면 zsh)
+// 터미널에서 돌고 있는 claude: 셸의 자손 프로세스 중 Claude Code가 ~/.claude/sessions/<pid>.json을 남긴 것
+// → { pid, sessionId, status('busy'|'idle') }. 대화를 터미널 ↔ 채팅으로 옮길 때 쓴다
+function ptyClaude(id) {
+  const p = ptys.get(id);
+  if (!p) return null;
+  let rows;
+  try { rows = execFileSync('ps', ['-A', '-o', 'pid=,ppid='], { encoding: 'utf8' }).trim().split('\n').map((l) => l.trim().split(/\s+/).map(Number)); } catch { return null; }
+  const kids = new Map();
+  for (const [pid, ppid] of rows) kids.set(ppid, [...(kids.get(ppid) || []), pid]);
+  const todo = [...(kids.get(p.pid) || [])];
+  while (todo.length) {
+    const pid = todo.shift();
+    try {
+      const info = JSON.parse(fs.readFileSync(path.join(os.homedir(), '.claude', 'sessions', `${pid}.json`), 'utf8'));
+      if (info.sessionId) return { pid, sessionId: info.sessionId, status: info.status || 'idle' };
+    } catch {}
+    todo.push(...(kids.get(pid) || []));
+  }
+  return null;
+}
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+ipcMain.handle('pty:claude', (_e, id) => ptyClaude(id));
+// 쉬는 중인 claude를 끈다: ⌃C 두 번(입력 중인 글이 있으면 첫 번째가 지운다). 대화는 기록 파일에 남는다
+ipcMain.handle('pty:exitClaude', async (_e, id, pid) => {
+  const p = ptys.get(id);
+  if (!p || !pid) return false;
+  for (let round = 0; round < 3 && alive(pid); round++) {
+    p.write('\x03');
+    await new Promise((r) => setTimeout(r, 150));
+    p.write('\x03');
+    for (let i = 0; i < 15 && alive(pid); i++) await new Promise((r) => setTimeout(r, 100));
+  }
+  return !alive(pid);
+});
 ipcMain.handle('pty:fg', (_e, id) => { try { return ptys.get(id)?.process || null; } catch { return null; } });
 ipcMain.on('pty:resize', (_e, id, cols, rows) => {
   if (cols > 0 && rows > 0) ptys.get(id)?.resize(cols, rows);
