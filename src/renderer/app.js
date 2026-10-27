@@ -582,6 +582,7 @@ const XTERM_THEMES = {
     scrollbarSliderBackground: '#ffffff1a', scrollbarSliderHoverBackground: '#ffffff33', scrollbarSliderActiveBackground: '#ffffff4d',
   },
 };
+const schemeReport = () => `\x1b[?997;${$('term').dataset.tone === 'dark' ? 1 : 2}n`;
 const termTheme = () => XTERM_THEMES[$('term').dataset.tone === 'dark' ? 'dark' : 'light'];
 
 /* ---------- 틴트: 터미널이 지금 대시보드의 배경색을 따라간다 ---------- */
@@ -613,6 +614,8 @@ function applyTint(color) {
   if ($('term').dataset.tone === tone) return;
   $('term').dataset.tone = tone;
   Object.values(terms).forEach((t) => { t.term.options.theme = termTheme(); });
+  // 알림을 켜 둔 프로그램(Claude Code 등)에 밝기가 바뀌었다고 알린다
+  for (const [id, t] of Object.entries(terms)) if (t.scheme && !t.dead) window.shell.ptyWrite(id, schemeReport());
 }
 
 async function refreshTint() {
@@ -679,6 +682,16 @@ function termFor(s) {
     const hex = (n) => Math.round(n).toString(16).padStart(2, '0').repeat(2);
     const [r, g, b] = toRgb(getComputedStyle($('main')).getPropertyValue('--dash-bg').trim() || '#fff');
     if (!t.dead) window.shell.ptyWrite(s.id, `\x1b]11;rgb:${hex(r)}/${hex(g)}/${hex(b)}\x1b\\`);
+    return true;
+  });
+  // 밝기 변경 알림(DEC 2031): 프로그램이 켜 두면 대시보드 톤이 바뀔 때 CSI ?997;1n(다크)·2n(라이트)을 보낸다.
+  // Claude Code 자동 테마가 이걸 듣고 켜진 채로 라이트·다크를 바꾼다. ?996n은 지금 값 질의
+  const only2031 = (params) => params.length === 1 && params[0] === 2031;
+  term.parser.registerCsiHandler({ prefix: '?', final: 'h' }, (params) => { if (!only2031(params)) return false; t.scheme = true; return true; });
+  term.parser.registerCsiHandler({ prefix: '?', final: 'l' }, (params) => { if (!only2031(params)) return false; t.scheme = false; return true; });
+  term.parser.registerCsiHandler({ prefix: '?', final: 'n' }, (params) => {
+    if (params.length !== 1 || params[0] !== 996) return false;
+    if (!t.dead) window.shell.ptyWrite(s.id, schemeReport());
     return true;
   });
   const fit = new FitAddon.FitAddon();

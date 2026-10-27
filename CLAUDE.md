@@ -50,7 +50,7 @@
 - **pty는 `zsh -l`(login shell)로 실행.** Dock에서 실행한 앱은 `.zshrc`의 PATH를 물려받지 못해 `claude`를 못 찾는다. `LANG=ko_KR.UTF-8`, `TERM=xterm-256color` 명시.
   - `npm start`로 띄우면 npm이 `EDITOR=vi`·`npm_*`·`node_modules/.bin` PATH를 넣는다. 그대로 넘기면 zsh가 vi 키 모드가 되므로 pty 환경에서 걷어 낸다
   - ⌥←→·⌘←→·⌥⌫·⌘⌫는 xterm에서 셸 신호(`ESC b` 등)로 바꿔 보낸다. ⇧↩는 ⌥↩와 같은 `ESC CR`(Claude Code·zsh 모두 줄바꿈. 그냥 두면 ↩과 같아 보내진다, 사용자 피드백)
-  - pty에 `COLORFGBG`(밝은 바탕 `0;15`, 어두운 바탕 `15;0`)를 넣는다. 켤 때 대시보드 톤 기준. xterm 테마 바탕이 투명이라 OSC 11 질의에 그대로 두면 검정으로 답하므로, 지금 대시보드 바탕색(`--dash-bg`)으로 대신 답한다. Claude Code 테마가 `dark`로 고정돼 있으면 밝은 터미널에서 입력 줄이 검은 띠로, 강조색이 흐리게 보인다 → `/theme`에서 Auto (match terminal)
+  - pty에 `COLORFGBG`(밝은 바탕 `0;15`, 어두운 바탕 `15;0`)를 넣는다. 켤 때 대시보드 톤 기준. xterm 테마 바탕이 투명이라 OSC 11 질의에 그대로 두면 검정으로 답하므로, 지금 대시보드 바탕색(`--dash-bg`)으로 대신 답한다. 밝기 변경 알림(DEC 2031)도 지원한다: 프로그램이 `CSI ?2031h`로 켜 두면 대시보드 톤이 바뀔 때 `CSI ?997;1n`(다크)·`2n`(라이트)을 보내고, `?996n` 질의에 답한다. Claude Code 자동 테마는 이걸 켜고 들어서 켜진 채로 바뀐다. Claude Code 테마가 `dark`로 고정돼 있으면 밝은 터미널에서 입력 줄이 검은 띠로, 강조색이 흐리게 보인다 → `/theme`에서 Auto (match terminal)
 - **xterm.js를 올리면 한글 IME 조합 입력을 다시 확인.** 6.0.0에서는 정상이다(자동화로 재현 불가 → 사용자가 직접 확인).
 - **서버형은 앱이 켜고 끈다** (SwiftBar 대신 앱으로 통합, 2026-10-27 사용자 결정). `settings.json`의 시스템 항목에 적힌 `start`/`stop` 셸 명령을 그 폴더에서 `zsh -l`로 실행한다. 서버 코드는 새로 만들지 않고 각 프로젝트의 `bin/*.sh`를 부른다
   - 탭을 열었는데 꺼져 있으면 `start`(실패하면 출력과 '다시 시도'). 앱을 끌 때 켜져 있는 서버를 모두 `stop`(최대 6초 기다림)
