@@ -372,7 +372,7 @@ function chatFor(s) {
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); chatSend(s.id); }
     else if (e.key === 'Escape') { e.preventDefault(); setTerm(false); }
   });
-  c.input.addEventListener('input', () => { growInput(c); updatePop(c); });
+  c.input.addEventListener('input', () => { growInput(c); updatePop(c); if (c.attach.length) drawAttach(c); });
   c.input.addEventListener('scroll', () => { c.hl.scrollTop = c.input.scrollTop; });
   c.input.addEventListener('click', () => updatePop(c));
   c.input.addEventListener('blur', () => setTimeout(() => closePop(c), 120));
@@ -447,7 +447,14 @@ async function loadHistory(c) {
   const add = (cls, html) => { const el = document.createElement('div'); el.className = cls + ' old'; el.innerHTML = html; frag.appendChild(el); return el; };
   const tools = {};
   for (const e of evs) {
-    if (e.role === 'user') add('cmsg user', (e.images.length ? `<div class="cthumbs">${e.images.map((u) => `<img src="${u}">`).join('')}</div>` : '') + esc(e.text));
+    if (e.role === 'user') {
+      // [Image #N]이 글에 있으면 그 자리에, 없으면(예전 방식) 위에 모아서
+      // 번호는 대화 전체에서 이어지므로, 이 메시지 안에서 나온 순서대로 이미지를 짝짓는다
+      let k = 0;
+      const html = userBubble(e.text, () => e.images[k++]);
+      const rest = e.images.slice(k);
+      add('cmsg user', (rest.length ? `<div class="cthumbs">${rest.map((u) => `<img src="${u}">`).join('')}</div>` : '') + html);
+    }
     else if (e.role === 'ai') add('cmsg ai', md(e.text));
     else if (e.role === 'out') add('cmsg ai cout', cmdCard(e.text));
     else if (e.role === 'note') add('cnote', esc(e.text));
@@ -519,7 +526,8 @@ function paintInput(c) {
   const v = c.input.value;
   c.hl.innerHTML = esc(v)
     .replace(/^(\/[\w:-]+)/, '<mark class="tcmd">$1</mark>')
-    .replace(/(^|\s)(@[^\s<]+)/g, '$1<mark class="tfile">$2</mark>') + '\n';
+    .replace(/(^|\s)(@[^\s<]+)/g, '$1<mark class="tfile">$2</mark>')
+    .replace(/\[Image #\d+\]/g, '<mark class="timg">$&</mark>') + '\n';
   c.hl.scrollTop = c.input.scrollTop;
 }
 function insertText(c, text) {
@@ -544,16 +552,53 @@ async function addImage(c, file) {
     URL.revokeObjectURL(url);
     const type = file.type === 'image/jpeg' ? 'image/jpeg' : 'image/png';
     const dataUrl = cv.toDataURL(type, 0.9);
-    c.attach.push({ media_type: type, data: dataUrl.split(',')[1], url: dataUrl });
+    // Claude Code처럼 커서 자리에 [Image #N]을 넣어 글 사이에서 가리킬 수 있게 한다
+    const n = (c.imgSeq = (c.imgSeq || 0) + 1);
+    c.attach.push({ n, media_type: type, data: dataUrl.split(',')[1], url: dataUrl });
+    const before = c.input.value.slice(0, c.input.selectionStart);
+    insertText(c, `${before && !/\s$/.test(before) ? ' ' : ''}[Image #${n}] `);
     drawAttach(c);
   } catch {
     toast('이미지를 읽지 못했어요');
   }
 }
+const imgToken = (n) => `[Image #${n}]`;
+// 글에서 표시를 지우면 그 이미지도 빠진다
 function drawAttach(c) {
-  c.strip.innerHTML = c.attach.map((a, i) => `<span class="cimg"><img src="${a.url}"><button data-i="${i}" title="빼기">×</button></span>`).join('');
+  c.attach = c.attach.filter((a) => c.input.value.includes(imgToken(a.n)));
+  c.strip.innerHTML = c.attach.map((a) => `<span class="cimg"><img src="${a.url}"><i>#${a.n}</i><button data-n="${a.n}" title="빼기 (글 속 표시도 지운다)">×</button></span>`).join('');
   c.strip.classList.toggle('on', c.attach.length > 0);
-  c.strip.querySelectorAll('button').forEach((b) => { b.onclick = () => { c.attach.splice(+b.dataset.i, 1); drawAttach(c); c.input.focus(); }; });
+  c.strip.querySelectorAll('button').forEach((b) => {
+    b.onclick = () => {
+      c.input.value = c.input.value.replace(new RegExp(`\\s?\\[Image #${b.dataset.n}\\]\\s?`), ' ').replace(/^ /, '');
+      growInput(c);
+      drawAttach(c);
+      c.input.focus();
+    };
+  });
+}
+// 글과 이미지를 쓴 순서대로: "이거 [Image #1] 처럼" → [글 "이거 [Image #1]", 이미지1, 글 " 처럼"]
+function chatContent(text, imgs) {
+  const byN = new Map(imgs.map((a) => [String(a.n), a]));
+  const out = [];
+  let buf = '';
+  for (const part of text.split(/(\[Image #\d+\])/)) {
+    const a = byN.get((part.match(/^\[Image #(\d+)\]$/) || [])[1]);
+    buf += part;
+    if (!a) continue;
+    if (buf.trim()) out.push({ type: 'text', text: buf });
+    out.push({ type: 'image', source: { type: 'base64', media_type: a.media_type, data: a.data } });
+    buf = '';
+  }
+  if (buf.trim()) out.push({ type: 'text', text: buf });
+  return out.some((b) => b.type === 'image') ? out : text;
+}
+// 말풍선: [Image #N] 자리에 그 이미지를 작게
+function userBubble(text, imgUrl) {
+  return esc(text).replace(/\[Image #(\d+)\]/g, (m, n) => {
+    const u = imgUrl(n); // 순서대로 짝짓는 쪽도 있으니 한 번만 부른다
+    return u ? `<span class="cinl"><img src="${u}"><i>#${n}</i></span>` : m;
+  });
 }
 
 /* @파일 · /명령 자동완성 */
@@ -646,24 +691,22 @@ function setSending(c, v) {
 
 function chatSend(id) {
   const c = chats[id], text = c.input.value.trim();
-  if ((!text && !c.attach.length) || c.sending) return;
+  if (!text || c.sending) return;
   const cmd = text.match(/^\/([\w:-]+)/);
   if (cmd && isTerminalOnly(cmd[1])) {
     chatAdd(c, 'cnote warn', `<b>/${esc(cmd[1])}</b> 은 터미널 화면이 필요한 명령이에요. 헤더에서 <b>터미널</b>로 바꿔 실행해 주세요`);
     return;
   }
-  const imgs = c.attach;
+  const imgs = c.attach.filter((a) => text.includes(imgToken(a.n)));
   c.attach = [];
-  drawAttach(c);
   c.input.value = '';
   growInput(c);
+  drawAttach(c);
   closePop(c);
-  chatAdd(c, 'cmsg user', (imgs.length ? `<div class="cthumbs">${imgs.map((a) => `<img src="${a.url}">`).join('')}</div>` : '') + esc(text));
+  chatAdd(c, 'cmsg user', userBubble(text, (n) => imgs.find((a) => String(a.n) === n)?.url));
   c.list.scrollTop = c.list.scrollHeight;
   setSending(c, true);
-  const content = imgs.length
-    ? [...imgs.map((a) => ({ type: 'image', source: { type: 'base64', media_type: a.media_type, data: a.data } })), ...(text ? [{ type: 'text', text }] : [])]
-    : text;
+  const content = chatContent(text, imgs);
   if (c.sessionId) touchSession(id, c.sessionId, text || '이미지');
   else c.pendingTitle = text || '이미지';
   window.shell.chatSend(id, content, c.sessionId);

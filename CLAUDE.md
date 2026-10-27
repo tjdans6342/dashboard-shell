@@ -119,7 +119,7 @@
   - 파일 수정은 자동 허용. 허용 목록에 없는 도구는 `control_request`(`can_use_tool`)로 오므로 허용·거부 카드를 띄우고 `control_response`로 답한다
   - 답변은 `content_block_delta`로 받아 프레임마다 조금씩 드러낸다(밀리면 빨리). 완성된 `assistant` 메시지가 최종 글. 도구 실행은 접히는 한 줄, 결과는 펼쳐서 본다
   - 기준(사용자 결정): 채팅 = 일상적인 요청(글·이미지·`@파일`·스킬/사용자 `/명령`), 터미널 = 설정·관리(`/login` `/resume` `/permissions` 등). init의 `terminal_slash_commands`와 고정 목록으로 거른다
-  - 이미지는 content 배열의 `image`(base64, 긴 변 1568px 이하). `@경로`는 claude가 내용을 붙여 준다. init은 첫 메시지 뒤에 오므로 `/` 목록은 `.claude/skills`·`commands`를 직접 읽고, 받은 `slash_commands`는 localStorage에 기억
+  - 이미지는 Claude Code처럼 커서 자리에 `[Image #N]` 표시로 넣고, 보낼 때 글과 이미지를 쓴 순서대로 content 배열에 섞는다(`"이거 [Image #1]"`, image, `" 처럼"`). 표시를 지우면 이미지도 빠진다. 말풍선·기록 복원에서도 그 자리에 작게 보인다(사용자 피드백: 이미지와 글이 따로 놀아 지시가 불명확). base64, 긴 변 1568px 이하. `@경로`는 claude가 내용을 붙여 준다. init은 첫 메시지 뒤에 오므로 `/` 목록은 `.claude/skills`·`commands`를 직접 읽고, 받은 `slash_commands`는 localStorage에 기억
   - 채팅 사용자는 터미널을 거의 안 쓴다는 전제(사용자 결정). 채팅 대화는 채팅 안에서 관리한다: 탭별 **대화 목록**(채팅으로 만든 세션만, 화면 상태 `chatSessions`), **새 대화**, 세션 ID 복사(터미널에서 `claude --resume <ID>`로 열 수 있음. headless 세션은 `--resume` 목록에는 안 보인다)
   - 다시 열면 `~/.claude/projects/*/<id>.jsonl`을 읽어 말풍선을 되살리고 다음 메시지는 `--resume`. `isCompactSummary`·`isMeta`는 숨기고, `system`의 `local_command`(명령 결과)·`compact_boundary`(요약 경계)는 결과 카드·안내로
   - 기본 명령 `/usage` `/context` `/compact` `/clear` `/model`은 headless에서도 된다. 결과는 `model: "<synthetic>"`인 assistant 메시지(결과 카드로), `/compact`는 `status: compacting` → `compact_boundary`(그 뒤 `isReplay` 메시지는 무시), `/clear`는 `conversation_reset` 후 새 세션 id

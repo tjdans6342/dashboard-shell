@@ -209,6 +209,8 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 .chl mark{background:none} /* 굵기·자간을 바꾸면 textarea 글자와 어긋난다 */
 .term[data-tone=light] .chl mark.tcmd{color:#3561c4}
 .term[data-tone=light] .chl mark.tfile{color:#1f7a5c}
+.term[data-tone=light] .chl mark.timg{color:#9a5b12}
+.term[data-tone=dark] .chl mark.timg{color:#f0b46a}
 .term[data-tone=dark] .chl mark.tcmd{color:#8eaefb}
 .term[data-tone=dark] .chl mark.tfile{color:#6fcfa6}
 .cform .cinput textarea{position:relative;word-break:break-word;color:transparent;caret-color:var(--term-ink)}
@@ -255,6 +257,10 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 .cattach{display:none;flex-basis:100%;gap:6px;padding:2px 0 6px}
 .cattach.on{display:flex}
 .cimg{position:relative}
+.cimg i{position:absolute;left:4px;bottom:3px;font:600 10px/1 ui-monospace,Menlo,monospace;color:#fff;background:#0009;padding:2px 4px;border-radius:4px;font-style:normal}
+.cinl{position:relative;display:inline-block;vertical-align:middle;margin:2px 2px}
+.cinl img{height:64px;max-width:140px;object-fit:cover;border-radius:7px;display:block;box-shadow:0 0 0 1px var(--card-line)}
+.cinl i{position:absolute;left:4px;bottom:3px;font:600 10px/1 ui-monospace,Menlo,monospace;color:#fff;background:#0009;padding:2px 4px;border-radius:4px;font-style:normal}
 .cimg img{height:52px;max-width:90px;object-fit:cover;border-radius:7px;display:block;box-shadow:0 0 0 1px var(--card-line)}
 .cimg button{position:absolute;top:-5px;right:-5px;width:16px;height:16px;border-radius:50%;background:var(--term-ink);color:var(--dash-bg);font-size:11px;line-height:16px;padding:0}
 .chost.drop .cform{box-shadow:0 0 0 2px var(--grip-strong)}

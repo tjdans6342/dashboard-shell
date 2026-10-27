@@ -264,7 +264,8 @@ ipcMain.handle('chat:history', (_e, sessionId) => {
     }
     if (!Array.isArray(content)) continue;
     if (o.type === 'user') {
-      const text = content.filter((b) => b.type === 'text').map((b) => stripTags(b.text)).join('\n').trim();
+      // 글 조각은 이미지 사이사이에 오므로 줄바꿈 없이 그대로 잇는다 ("이거 [Image #1]" + " 처럼")
+      const text = content.filter((b) => b.type === 'text').map((b) => stripTags(b.text)).join('').trim();
       const images = content.filter((b) => b.type === 'image' && b.source?.data).map((b) => `data:${b.source.media_type};base64,${b.source.data}`);
       if (text || images.length) out.push({ role: 'user', text, images });
       for (const b of content) {
