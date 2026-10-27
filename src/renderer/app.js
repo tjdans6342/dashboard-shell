@@ -1813,6 +1813,7 @@ function setTheme(mode, notify) {
   st.theme = mode;
   window.shell.setTheme(mode);
   refreshTintSoon();
+  document.querySelectorAll('#themeSeg button').forEach((b) => b.classList.toggle('on', b.dataset.theme === mode));
   if (setOpen()) renderSettings();
   save();
   if (notify) toast(`화면 모드 <b>${THEME_LABEL[mode]}</b>`);
@@ -2299,7 +2300,6 @@ const keyLabel = (acc) => acc.split('+').map((p) => KEY_SYM[p] || p).join('');
 function applyKeys() {
   window.shell.setKeys(Object.fromEntries(Object.keys(KEY_DEFAULT).map((a) => [a, keyOf(a)])));
   const k = (a) => keyLabel(keyOf(a));
-  $('openPalette').dataset.tip = `검색 ${k('palette')}`;
   $('ovHintClose').innerHTML = `<b>${k('overviewClose')} · esc</b> 닫기`;
   $('toggleTerm').dataset.tip = `터미널 ${k('toggleTerm')}`;
   $('hideTerm').dataset.tip = `숨기기 ${k('toggleTerm')}`;
@@ -2434,7 +2434,7 @@ $('empty').addEventListener('click', (e) => {
   if (e.target.closest('[data-act="recheck"]') && byId[st.active]) checkServer(byId[st.active]);
   if (e.target.closest('[data-act="restart"]') && byId[st.active]) { delete serverStart[st.active]; checkServer(byId[st.active]); }
 });
-$('openPalette').onclick = openPalette;
+$('themeSeg').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) setTheme(b.dataset.theme); });
 $('toggleTerm').onclick = () => setTerm(!st.term);
 $('hideTerm').onclick = () => setTerm(false);
 $('chatNew').onclick = () => chatReset(st.active);
