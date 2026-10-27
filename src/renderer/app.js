@@ -1051,21 +1051,16 @@ function chatFor(s) {
     }
     c.input.focus();
   });
-  // 복사: 말풍선에 마우스를 올리면 오른쪽 아래 복사 버튼 (답하는 중인 말풍선은 다 쓴 뒤에). 코드 블록은 오른쪽 위 '복사'
-  c.list.addEventListener('mouseover', (e) => {
-    const b = e.target.closest('.cmsg.ai:not(.cout), .cmsg.user');
-    if (!b || typing.has(b) || b.querySelector(':scope > .ccopy')) return;
-    b.insertAdjacentHTML('beforeend', `<button class="ccopy" type="button" title="복사"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><rect x="5.5" y="5.5" width="8" height="8" rx="1.8"/><path d="M10.5 5.5V4a1.5 1.5 0 0 0-1.5-1.5H4A1.5 1.5 0 0 0 2.5 4v5A1.5 1.5 0 0 0 4 10.5h1.5"/></svg></button>`);
-  });
   c.list.addEventListener('click', (e) => {
-    const cp = e.target.closest('.ccopy, .cpcopy');
+    const cp = e.target.closest('.cact button, .cpcopy');
     if (cp) {
-      const b = cp.closest('.cmsg');
-      const text = cp.classList.contains('cpcopy') ? cp.parentElement.querySelector('code').innerText : b.target ?? b.raw ?? b.innerText;
+      const msg = cp.closest('.cact')?.msg;
+      const text = cp.classList.contains('cpcopy') ? cp.parentElement.querySelector('code').innerText : msg?.target ?? msg?.raw ?? msg?.innerText ?? '';
       window.shell.copy(text);
       cp.classList.add('done');
+      cp.dataset.tip = '복사됨';
       if (cp.classList.contains('cpcopy')) cp.textContent = '복사됨';
-      setTimeout(() => { cp.classList.remove('done'); if (cp.classList.contains('cpcopy')) cp.textContent = '복사'; }, 1200);
+      setTimeout(() => { cp.classList.remove('done'); cp.dataset.tip = '복사'; if (cp.classList.contains('cpcopy')) cp.textContent = '복사'; }, 1400);
       return;
     }
     const m = e.target.closest('[data-model]');
@@ -1136,9 +1131,11 @@ async function loadHistory(c) {
       let k = 0;
       const html = userBubble(e.text, () => e.images[k++]);
       const rest = e.images.slice(k);
-      add('cmsg user', (rest.length ? `<div class="cthumbs">${rest.map((u) => `<img src="${u}">`).join('')}</div>` : '') + html).raw = e.text;
+      const um = add('cmsg user', (rest.length ? `<div class="cthumbs">${rest.map((u) => `<img src="${u}">`).join('')}</div>` : '') + html);
+      um.raw = e.text;
+      actRow(um);
     }
-    else if (e.role === 'ai') add('cmsg ai', md(e.text)).raw = e.text;
+    else if (e.role === 'ai') { const am = add('cmsg ai', md(e.text)); am.raw = e.text; actRow(am); }
     else if (e.role === 'out') add('cmsg ai cout', cmdCard(e.text));
     else if (e.role === 'note') add('cnote', esc(e.text));
     else if (e.role === 'tool') tools[e.id] = add('ctool', `<details><summary>${toolLabel(e)}</summary><pre class="cin">${esc(JSON.stringify(e.input, null, 2).slice(0, 4000))}</pre></details>`);
@@ -1149,6 +1146,7 @@ async function loadHistory(c) {
   }
   c.list.querySelector('.cempty')?.remove();
   c.list.prepend(frag);
+  markLastAct(c);
   c.list.scrollTop = c.list.scrollHeight;
 }
 
@@ -1419,12 +1417,29 @@ function chatScroll(c) {
   if (c.list.scrollHeight - c.list.scrollTop - c.list.clientHeight < 120) c.list.scrollTop = c.list.scrollHeight;
 }
 
+// 말풍선 아래 동작 줄 (Claude 앱처럼): 복사. 말풍선 밖 바로 아래 한 줄이라 클릭이 가려지지 않는다
+// 마우스를 올린 말풍선의 줄만 보이고, 마지막 답의 줄은 늘 보인다
+const COPY_SVG = '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><rect x="5.5" y="5.5" width="8" height="8" rx="1.8"/><path d="M10.5 5.5V4a1.5 1.5 0 0 0-1.5-1.5H4A1.5 1.5 0 0 0 2.5 4v5A1.5 1.5 0 0 0 4 10.5h1.5"/></svg>';
+function actRow(msg) {
+  const row = document.createElement('div');
+  row.className = `cact ${msg.classList.contains('user') ? 'user' : 'ai'}`;
+  row.innerHTML = `<button type="button" data-tip="복사" aria-label="복사">${COPY_SVG}</button>`;
+  row.msg = msg;
+  msg.after(row);
+  return row;
+}
+function markLastAct(c) {
+  c.list.querySelectorAll('.cact.last').forEach((r) => r.classList.remove('last'));
+  const rows = c.list.querySelectorAll('.cact.ai');
+  rows[rows.length - 1]?.classList.add('last');
+}
 function setSending(c, v) {
   c.sending = v;
   c.btn.textContent = v ? '중지' : '보내기';
   c.btn.classList.toggle('stop', v);
   c.list.querySelector('.cthink')?.remove();
   if (v) chatAdd(c, 'cthink', '<span></span><span></span><span></span>');
+  else markLastAct(c);
 }
 
 async function chatSend(id) {
@@ -1459,7 +1474,9 @@ async function chatSend(id) {
   growInput(c);
   drawAttach(c);
   closePop(c);
-  chatAdd(c, 'cmsg user', userBubble(text, (n) => imgs.find((a) => String(a.n) === n)?.url)).raw = text;
+  const um = chatAdd(c, 'cmsg user', userBubble(text, (n) => imgs.find((a) => String(a.n) === n)?.url));
+  um.raw = text;
+  actRow(um);
   c.list.scrollTop = c.list.scrollHeight;
   setSending(c, true);
   const content = chatContent(text, imgs);
@@ -1577,6 +1594,7 @@ function onChatEvent(id, o) {
   } else if (o.type === 'delta') {
     if (!c.cur) {
       c.cur = chatAdd(c, 'cmsg ai', '');
+      actRow(c.cur);
       c.cur.raw = '';
       const think = c.list.querySelector('.cthink');
       if (think) c.list.append(think); // 생각 중 표시는 항상 맨 아래
@@ -1609,7 +1627,8 @@ function onChatEvent(id, o) {
   } else if (o.type === 'assistant') {
     for (const b of o.message?.content || []) {
       if (b.type === 'text') {
-        typeInto(c, c.cur || chatAdd(c, 'cmsg ai', ''), b.text);
+        if (!c.cur) { c.cur = chatAdd(c, 'cmsg ai', ''); actRow(c.cur); }
+        typeInto(c, c.cur, b.text);
         c.cur = null;
       } else if (b.type === 'tool_use') {
         c.cur = null;

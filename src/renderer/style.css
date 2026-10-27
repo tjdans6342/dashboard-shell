@@ -584,17 +584,16 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 .ov-float.ov-grp{width:auto}
 .cdot{width:12px;height:12px;border-radius:50%;display:block}
 
-/* 복사 버튼: 말풍선은 마우스를 올리면 오른쪽 아래, 코드 블록은 오른쪽 위 */
-.cmsg.ai:not(.cout),.cmsg.user{position:relative}
-/* 답은 왼쪽 아래, 내 메시지는 오른쪽 아래. 말풍선 아래에 자리를 두어 다음 말풍선과 겹치지 않게 (예전엔 답의 버튼이 다음 내 메시지 위에 떠서 그 메시지 것처럼 보였다) */
-.cmsg.ai:not(.cout),.cmsg.user{margin-bottom:16px}
-.ccopy{position:absolute;left:-2px;bottom:-25px;width:24px;height:22px;border-radius:6px;display:none;align-items:center;justify-content:center;color:var(--term-dim);background:none}
-.cmsg.user .ccopy{left:auto;right:2px}
-/* 말풍선과 버튼 사이 빈 곳에서도 마우스가 말풍선 위로 쳐진다 (없으면 버튼으로 가는 도중 사라졌다, 사용자 피드백) */
-.cmsg.ai:not(.cout)::after,.cmsg.user::after{content:"";position:absolute;left:0;right:0;top:100%;height:28px}
-.cmsg:hover > .ccopy{display:flex}
-.ccopy:hover{color:var(--term-ink);background:var(--card-hover)}
-.ccopy.done{color:#30a46c;display:flex}
+/* 말풍선 아래 동작 줄 (Claude 앱처럼): 28px 아이콘 버튼, 올리면 옅은 배경과 이름표.
+   말풍선 밖의 실제 한 줄이라 클릭이 가려지지 않는다. 마우스를 올린 말풍선(또는 그 줄)과 마지막 답만 보인다 */
+.cact{display:flex;gap:2px;margin:-6px 0 0 -6px;height:28px;opacity:0;transition:opacity .12s}
+.cact.user{justify-content:flex-end;margin:-6px -4px 0 0}
+.cmsg:hover + .cact,.cact:hover,.cact.last,.cact:has(.done){opacity:1}
+.cact button{position:relative;width:28px;height:28px;border-radius:7px;display:flex;align-items:center;justify-content:center;color:var(--term-dim)}
+.cact button:hover{background:var(--card-hover);color:var(--term-ink)}
+.cact button.done{color:#30a46c}
+.cact button[data-tip]:hover::after{content:attr(data-tip);position:absolute;bottom:calc(100% + 6px);left:50%;transform:translateX(-50%);white-space:nowrap;padding:4px 8px;border-radius:6px;
+  font:11.5px -apple-system,"Apple SD Gothic Neo",sans-serif;color:#fff;background:rgba(20,20,22,.92);pointer-events:none;z-index:5}
 .cmsg.ai pre{position:relative}
 .cpcopy{position:absolute;top:5px;right:6px;padding:1px 7px;border-radius:5px;font:11px -apple-system,sans-serif;color:var(--term-dim);background:var(--dash-bg);box-shadow:0 0 0 1px var(--card-line);opacity:0;transition:opacity .12s}
 .cmsg.ai pre:hover .cpcopy,.cpcopy.done{opacity:1}
