@@ -7,11 +7,12 @@ const fs = require('fs');
 const path = require('path');
 
 const ROOT = path.join(__dirname, '..');
-const APP_NAME = 'Dashboard Shell';
+const APP_NAME = 'Garden';
 const TARGET = `/Applications/${APP_NAME}.app`;
+const LEGACY = '/Applications/Dashboard Shell.app'; // 이름을 바꾸기 전 설치본
 
-function running() {
-  try { execFileSync('pgrep', ['-f', `${TARGET}/Contents/MacOS/`]); return true; } catch { return false; }
+function running(app = TARGET) {
+  try { execFileSync('pgrep', ['-f', `${app}/Contents/MacOS/`]); return true; } catch { return false; }
 }
 
 (async () => {
@@ -33,11 +34,12 @@ function running() {
   console.log('빌드:', app);
 
   if (!process.argv.includes('--install')) return;
-  if (running()) {
+  if (running() || running(LEGACY)) {
     console.error(`${APP_NAME}이 실행 중이라 설치하지 않았습니다. 앱을 끄고 다시 실행하세요.`);
     process.exit(1);
   }
   fs.rmSync(TARGET, { recursive: true, force: true });
+  if (fs.existsSync(LEGACY)) { fs.rmSync(LEGACY, { recursive: true, force: true }); console.log('예전 설치본 정리:', LEGACY); }
   execFileSync('ditto', [app, TARGET]);
   console.log('설치:', TARGET);
 })().catch((err) => { console.error(err); process.exit(1); });

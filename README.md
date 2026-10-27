@@ -1,4 +1,6 @@
-# Dashboard Shell
+# Garden
+
+> 코드·저장소 이름은 `dashboard-shell`. 앱 이름만 Garden이다.
 
 개인 HTML 대시보드들을 한 창에서 열고, 내장 터미널에서 Claude Code·Codex를 실행해 바로 고칠 수 있는 macOS 데스크톱 앱. **터미널 달린 전용 브라우저.**
 
@@ -25,7 +27,7 @@ node-pty 관련 오류가 나면 `npm run rebuild`.
 ### .app으로 설치
 
 ```sh
-npm run install-app   # 빌드 → /Applications/Dashboard Shell.app (앱이 켜져 있으면 끄고 실행)
+npm run install-app   # 빌드 → /Applications/Garden.app (앱이 켜져 있으면 끄고 실행)
 npm run dist          # 빌드만 (out/)
 ```
 

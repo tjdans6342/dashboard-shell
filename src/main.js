@@ -7,6 +7,10 @@ const path = require('path');
 const pty = require('node-pty');
 const settings = require('./settings');
 
+// 보이는 이름은 Garden(2026-10-27 사용자 결정)이지만 저장 폴더는 예전 이름 그대로 둔다.
+// 이름을 따라 바뀌면 창 위치·채팅 대화 목록 같은 화면 상태가 새 폴더로 가며 사라진다
+if (app.getName() === 'Garden') app.setPath('userData', path.join(app.getPath('appData'), 'dashboard-shell'));
+
 const systemOf = (id) => settings.systems().find((s) => s.id === id);
 const ptys = new Map();     // 탭 id → pty
 const chats = new Map();    // 탭 id → claude headless 프로세스 (채팅 모드)

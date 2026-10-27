@@ -1,4 +1,6 @@
-# Dashboard Shell
+# Garden (코드명 dashboard-shell)
+
+앱 이름은 **Garden**(2026-10-27 사용자 결정: 시스템을 매일 보고 가꾸는 곳, 직관적이고 목적이 드러나는 이름). 저장소·`package.json`의 `name`·`userData` 폴더·OneDrive 설정 폴더(`.dashboard-shell`)는 예전 이름 그대로 둔다. `productName`이 Garden이면 `main.js`가 `userData`를 `dashboard-shell`로 고정한다(이름을 따라 바뀌면 화면 상태가 사라진다)
 
 개인 HTML 대시보드들을 한 창에서 열고, 내장 터미널에서 Claude Code·Codex를 실행해 바로 고칠 수 있는 macOS 데스크톱 앱. 한 줄로 **"터미널 달린 전용 브라우저"**.
 
@@ -74,7 +76,7 @@
 ## 실행과 화면 확인
 
 - `npm install`(postinstall에서 node-pty를 Electron용으로 리빌드) → `npm start`
-- `.app`: `npm run dist`(빌드만, `out/`) / `npm run install-app`(빌드 후 `/Applications/Dashboard Shell.app`에 설치). `@electron/packager`, asar 없이, ad-hoc 서명
+- `.app`: `npm run dist`(빌드만, `out/`) / `npm run install-app`(빌드 후 `/Applications/Garden.app`에 설치, 예전 `Dashboard Shell.app`이 있으면 지운다). `@electron/packager`, asar 없이, ad-hoc 서명
   - **앱 코드(`src/` 등)를 commit하면 `npm run install-app`까지 한다.** 앱이 실행 중이면 설치를 건너뛰므로, 사용자에게 앱을 끄라고 알리고 다시 설치한다
   - `npm start`와 `.app`은 같은 `userData`(`~/Library/Application Support/dashboard-shell`)를 쓴다
 - 실행 방법·단축키·구조·진행 상황이 바뀌면 `README.md`도 함께 갱신한다
