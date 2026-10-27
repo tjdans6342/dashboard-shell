@@ -109,9 +109,8 @@ ipcMain.handle('systems:upsert', (_e, item) => { settings.upsert(item); return s
 ipcMain.handle('systems:remove', (_e, p) => { settings.remove(p); return settings.systems(); });
 ipcMain.handle('systems:meta', () => Object.fromEntries(settings.systems().filter((s) => s.exists).map((s) => [s.id, settings.meta(s)])));
 ipcMain.handle('systems:patch', (_e, p, fields) => { settings.patch(p, fields); return settings.systems(); });
-ipcMain.handle('systems:reorder', (_e, paths) => { settings.reorder(paths); return settings.systems(); });
-ipcMain.handle('groups:get', () => settings.groups());
-ipcMain.handle('groups:set', (_e, list, rename) => { settings.setGroups(list, rename); return { groups: settings.groups(), systems: settings.systems() }; });
+ipcMain.handle('sidebar:get', () => settings.sidebar());
+ipcMain.handle('sidebar:set', (_e, tree) => { settings.setSidebar(tree); return settings.sidebar(); });
 // 이름이 없을 때: 고른 HTML에서 대시보드 자체 이름을 읽어 온다
 ipcMain.handle('systems:suggestName', (_e, dir, entry) => settings.nameOf(path.basename(dir), entry ? settings.readHead(path.join(dir, entry)) : ''));
 // 작은 메뉴(사이드바 항목 등): [{id, label} | {type:'separator'}] → 고른 id

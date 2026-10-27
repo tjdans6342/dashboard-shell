@@ -63,8 +63,23 @@ function init(fallbackDir) {
   }
   data.roots = Array.isArray(data.roots) ? data.roots : [];
   data.systems = Array.isArray(data.systems) ? data.systems : [];
-  data.groups = Array.isArray(data.groups) ? data.groups : []; // 사이드바 그룹(분류) 순서
+  if (!Array.isArray(data.sidebar)) migrateSidebar();
   return file;
+}
+
+// 사이드바 구성(사용자가 가져다 놓은 것만): [{ path } | { folder, open, items: [{ path }] }]
+// 예전 고정·그룹·숨김에서 한 번 옮긴다: 고정 → 맨 위, 그룹 → 폴더, 나머지 → 그 아래, 숨김 → 빼 둔다
+function migrateSidebar() {
+  const sys = data.systems;
+  const groups = Array.isArray(data.groups) ? data.groups : [];
+  data.sidebar = [
+    ...sys.filter((s) => s.pinned && !s.hidden).map((s) => ({ path: s.path })),
+    ...groups.map((g) => ({ folder: g, open: true, items: sys.filter((s) => s.group === g && !s.pinned && !s.hidden).map((s) => ({ path: s.path })) })),
+    ...sys.filter((s) => !s.pinned && !s.hidden && !groups.includes(s.group)).map((s) => ({ path: s.path })),
+  ];
+  for (const s of sys) { delete s.pinned; delete s.hidden; delete s.group; }
+  delete data.groups;
+  save();
 }
 
 function save() {
@@ -99,7 +114,7 @@ function systems() {
       stop: s.kind === 'server' ? s.stop || null : null,
       exists: fs.existsSync(cwd),
       // 선택 항목 (비우면 meta()가 자동으로 찾는다)
-      icon: s.icon || null, pinned: !!s.pinned, hidden: !!s.hidden, fresh: s.fresh || null, group: s.group || null,
+      icon: s.icon || null, fresh: s.fresh || null,
     };
   });
 }
@@ -146,21 +161,17 @@ function meta(s) {
 }
 
 // 선택 항목만 고친다. null이면 지운다
-const PATCHABLE = ['name', 'icon', 'pinned', 'hidden', 'fresh', 'group'];
-// 사이드바에서 끌어 옮긴 순서대로 (경로 목록). 목록에 없는 것은 뒤에 그대로
-function reorder(paths) {
-  const at = (s) => { const i = paths.findIndex((p) => samePath(fromTilde(s.path), p)); return i < 0 ? Infinity : i; };
-  data.systems = data.systems.map((s, i) => [s, i]).sort((a, b) => at(a[0]) - at(b[0]) || a[1] - b[1]).map((x) => x[0]);
-  save();
+const PATCHABLE = ['name', 'icon', 'fresh'];
+
+// 사이드바: 화면에는 절대 경로로 주고, 저장은 ~/ 경로로. 등록이 해제된 시스템은 빠진다
+const known = (p) => data.systems.some((s) => samePath(fromTilde(s.path), fromTilde(p)));
+function sidebar() {
+  const sys = (e) => (known(e.path) ? [{ path: fromTilde(e.path) }] : []);
+  return data.sidebar.flatMap((e) => (e.folder != null ? [{ folder: e.folder, open: e.open !== false, items: (e.items || []).flatMap(sys) }] : sys(e)));
 }
-const groups = () => [...data.groups];
-// 그룹 목록을 통째로. 없어진 그룹에 있던 시스템은 그룹에서 뺀다, 이름이 바뀐 것은 rename으로
-function setGroups(list, rename = {}) {
-  data.groups = [...new Set(list.map((g) => String(g).trim()).filter(Boolean))];
-  for (const s of data.systems) {
-    if (s.group && rename[s.group]) s.group = rename[s.group];
-    if (s.group && !data.groups.includes(s.group)) delete s.group;
-  }
+function setSidebar(tree) {
+  const sys = (e) => ({ path: toTilde(e.path) });
+  data.sidebar = tree.map((e) => (e.folder != null ? { folder: String(e.folder), open: e.open !== false, items: (e.items || []).map(sys) } : sys(e)));
   save();
 }
 function patch(p, fields) {
@@ -228,7 +239,7 @@ function upsert({ path: p, name, kind, entry }) {
   const item = { name, path: toTilde(p), kind, ...(kind === 'html' ? { entry } : {}) };
   const i = data.systems.findIndex((s) => samePath(fromTilde(s.path), p));
   if (i >= 0) data.systems[i] = { ...data.systems[i], ...item };
-  else data.systems.push(item);
+  else { data.systems.push(item); data.sidebar.push({ path: item.path }); } // 새로 등록하면 사이드바 맨 아래에 놓는다
   if (kind !== 'html' && i >= 0) delete data.systems[i].entry;
   save();
 }
@@ -238,4 +249,4 @@ function remove(p) {
   save();
 }
 
-module.exports = { init, systems, roots, addRoot, removeRoot, candidates, entries, upsert, remove, meta, patch, reorder, groups, setGroups, nameOf, readHead, get file() { return file; } };
+module.exports = { init, systems, roots, addRoot, removeRoot, candidates, entries, upsert, remove, meta, patch, sidebar, setSidebar, nameOf, readHead, get file() { return file; } };
