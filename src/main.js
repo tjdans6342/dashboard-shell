@@ -107,6 +107,21 @@ ipcMain.handle('systems:candidates', () => settings.candidates());
 ipcMain.handle('systems:entries', (_e, dir) => settings.entries(dir));
 ipcMain.handle('systems:upsert', (_e, item) => { settings.upsert(item); return settings.systems(); });
 ipcMain.handle('systems:remove', (_e, p) => { settings.remove(p); return settings.systems(); });
+ipcMain.handle('systems:meta', () => Object.fromEntries(settings.systems().filter((s) => s.exists).map((s) => [s.id, settings.meta(s)])));
+ipcMain.handle('systems:patch', (_e, p, fields) => { settings.patch(p, fields); return settings.systems(); });
+ipcMain.handle('sidebar:get', () => settings.sidebar());
+ipcMain.handle('sidebar:set', (_e, tree) => { settings.setSidebar(tree); return settings.sidebar(); });
+// 이름이 없을 때: 고른 HTML에서 대시보드 자체 이름을 읽어 온다
+ipcMain.handle('systems:suggestName', (_e, dir, entry) => settings.nameOf(path.basename(dir), entry ? settings.readHead(path.join(dir, entry)) : ''));
+// 작은 메뉴(사이드바 항목 등): [{id, label} | {type:'separator'}] → 고른 id
+ipcMain.handle('ui:menu', (_e, items) => new Promise((resolve) => {
+  let picked = null;
+  const build = (list) => list.map((x) => (x.type === 'separator' ? x
+    : x.submenu ? { label: x.label, submenu: build(x.submenu) }
+    : { label: x.label, type: x.checked != null ? 'checkbox' : 'normal', checked: !!x.checked, enabled: x.enabled !== false, click: () => { picked = x.id; } }));
+  const m = Menu.buildFromTemplate(build(items));
+  m.popup({ window: win, callback: () => setTimeout(() => resolve(picked), 0) });
+}));
 
 ipcMain.handle('roots:list', () => settings.roots());
 ipcMain.handle('roots:add', async () => {
@@ -122,6 +137,7 @@ ipcMain.on('theme:set', (_e, mode) => {
   nativeTheme.themeSource = mode;
 });
 ipcMain.handle('settings:reveal', () => shell.showItemInFolder(settings.file));
+ipcMain.handle('shell:reveal', (_e, p) => { if (fs.existsSync(p)) shell.openPath(p); });
 
 /* ---------- 터미널 (zsh -l) ---------- */
 
@@ -159,6 +175,8 @@ ipcMain.handle('pty:spawn', (_e, id, cols, rows) => {
 });
 
 ipcMain.on('pty:write', (_e, id, data) => ptys.get(id)?.write(data));
+// 지금 터미널 맨 앞에서 돌고 있는 프로그램 이름 (셸 프롬프트면 zsh)
+ipcMain.handle('pty:fg', (_e, id) => { try { return ptys.get(id)?.process || null; } catch { return null; } });
 ipcMain.on('pty:resize', (_e, id, cols, rows) => {
   if (cols > 0 && rows > 0) ptys.get(id)?.resize(cols, rows);
 });
@@ -489,7 +507,7 @@ ipcMain.on('watch:stop', (_e, id) => stopWatch(id));
 function buildMenu() {
   const act = (action, arg) => () => send('menu', action, arg);
   const tabItems = Array.from({ length: 9 }, (_, i) => ({
-    label: `탭 ${i + 1}`, accelerator: `CmdOrCtrl+${i + 1}`, click: act('tab', i),
+    label: `시스템 ${i + 1}`, accelerator: `CmdOrCtrl+${i + 1}`, click: act('tab', i), // 사이드바 순서(고정 먼저)
   }));
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     { role: 'appMenu' },
@@ -497,7 +515,8 @@ function buildMenu() {
     {
       label: '보기',
       submenu: [
-        { label: '시스템 열기…', accelerator: 'CmdOrCtrl+K', click: act('palette') },
+        { label: '시스템 찾기…', accelerator: 'CmdOrCtrl+K', click: act('palette') },
+        { label: '사이드바', accelerator: 'CmdOrCtrl+S', click: act('toggleSide') },
         { label: '터미널 켜고 끄기', accelerator: 'Shift+CmdOrCtrl+Space', click: act('toggleTerm') },
         { type: 'separator' },
         { label: '새로고침', accelerator: 'CmdOrCtrl+R', click: act('reload') },
@@ -526,8 +545,11 @@ function buildMenu() {
 }
 
 app.whenReady().then(() => {
-  // npm start로 띄울 때도 Dock에 Garden 아이콘 (.app은 패키징 때 icon.icns가 들어간다)
-  if (!app.isPackaged) app.dock?.setIcon(path.join(__dirname, '..', 'build', 'icon', 'icon-1024.png'));
+  // Dock 아이콘: 켜져 있는 동안 화면 모드(라이트·다크)를 따른다. 꺼져 있을 때는 .icns의 라이트 (사용자 결정)
+  // .icns는 macOS 모드를 따라 바뀌지 않는다 (그러려면 Icon Composer의 .icon이 필요)
+  const dockIcon = () => app.dock?.setIcon(path.join(__dirname, 'icons', nativeTheme.shouldUseDarkColors ? 'dock-dark.png' : 'dock-light.png'));
+  dockIcon();
+  nativeTheme.on('updated', dockIcon);
   settings.init(app.getPath('userData'));
   buildMenu();
   createWindow();

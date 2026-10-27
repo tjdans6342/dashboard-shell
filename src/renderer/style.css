@@ -22,22 +22,96 @@ body{background:transparent;color:var(--ink);font:13px/1.4 -apple-system,BlinkMa
 button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);border:1px solid var(--line);border-radius:4px;padding:0 4px}
 
-/* 상단 바: 신호등(hiddenInset) 자리 + 탭 + 우측 버튼. 빈 곳을 끌면 창 이동 */
-.titlebar{height:40px;display:flex;align-items:center;gap:6px;padding:0 8px 0 12px;background:color-mix(in srgb,var(--chrome) 72%,transparent);border-bottom:1px solid color-mix(in srgb,var(--line) 70%,transparent);-webkit-app-region:drag}
-.lights{width:66px;flex:none}
-.tabs{display:flex;gap:2px;flex:1;min-width:0;overflow:hidden}
-.tabs>*,.tool{-webkit-app-region:no-drag}
-.tab{display:flex;align-items:center;gap:6px;height:28px;padding:0 8px 0 10px;border-radius:7px;color:var(--ink-2);white-space:nowrap;max-width:200px;min-width:0;cursor:default}
-.tab:hover{background:var(--hover)}
-.tab.on{background:var(--tab-on);color:var(--ink);box-shadow:0 0 0 1px var(--line)}
-.tab .name{overflow:hidden;text-overflow:ellipsis}
-.tab .dot{width:6px;height:6px;border-radius:50%;background:var(--dot);flex:none;display:none}
-.tab.busy .dot{display:block;animation:pulse 1.2s infinite}
-.tab .x{opacity:0;width:16px;height:16px;border-radius:4px;line-height:16px;text-align:center;color:var(--ink-3)}
-.tab:hover .x,.tab.on .x{opacity:1}
-.tab .x:hover{background:var(--hover)}
-.tab .kind{font-size:10px;color:var(--ink-3)}
+/* 뼈대: 왼쪽 사이드바(내 시스템 = 탭) + 오른쪽(얇은 상단 바 + 대시보드·터미널) */
+.app{display:flex;height:100%}
+.col{flex:1;min-width:0;display:flex;flex-direction:column}
 @keyframes pulse{50%{opacity:.3}}
+
+/* 사이드바: 창 vibrancy가 비치는 반투명. 접으면(⌘B) 왼쪽으로 밀려 사라진다 */
+/* 사이드바·상단 바는 지금 시스템(대시보드)의 배경색을 따른다. 글자색은 그 밝기에 맞춘다 */
+.app{--sys-bg:var(--chrome)}
+.app[data-tone=light] :is(.side,.titlebar){--ink:#1d1d1b;--ink-2:#55554f;--ink-3:#6e6e67;--line:#00000017;--hover:#0000000f;--tab-on:#ffffffd9;--panel:#fafaf9}
+.app[data-tone=dark] :is(.side,.titlebar){--ink:#ececea;--ink-2:#b4b4ae;--ink-3:#8d8d87;--line:#ffffff1c;--hover:#ffffff14;--tab-on:#ffffff1f;--panel:#1f1f22}
+.app{--side-w:232px}
+.side{position:relative;width:var(--side-w);flex:none;display:flex;flex-direction:column;overflow:hidden;color:var(--ink);
+  background:color-mix(in srgb,var(--sys-bg) 94%,var(--ink));border-right:1px solid var(--line);
+  transition:margin-left .24s cubic-bezier(.2,.8,.2,1),background-color .3s}
+.app.side-off .side{margin-left:calc(-1 * var(--side-w) - 1px)}
+/* 오른쪽 경계를 끌어 폭 조절, 더블클릭이면 기본 폭. 올리면 경계선이 진해진다 */
+.side-grip{position:absolute;top:0;right:0;bottom:0;width:6px;cursor:col-resize;z-index:5;-webkit-app-region:no-drag}
+.side-grip:hover,.side-grip.drag{box-shadow:inset -3px 0 0 -1px var(--ink-3)}
+.app.side-drag .side{transition:none}
+.app.side-drag,.app.side-drag *{cursor:col-resize !important}
+.side-top{height:40px;flex:none;display:flex;align-items:center;justify-content:flex-end;padding:0 12px;-webkit-app-region:drag}
+.brand{display:flex;align-items:center;gap:6px;font-weight:650;font-size:12.5px;color:var(--ink-2)}
+.side-list{flex:1;min-height:0;overflow-y:auto;padding:0 8px 8px;scrollbar-width:none}
+.side-list>.sec:first-child{margin-top:0}
+.side-list::-webkit-scrollbar{display:none}
+/* 폴더 줄: 누르면 접고 편다. 올리면 ＋(넣기)·⋯ */
+.fo{height:30px;display:flex;align-items:center;gap:7px;padding:0 4px 0 6px;border-radius:7px;color:var(--ink);cursor:default}
+.fo:hover{background:var(--hover)}
+.fo .chev{flex:none;transform:rotate(90deg);transition:transform .15s;color:var(--ink-3)}
+.fo.folded .chev{transform:none}
+.fo .ico{color:var(--ink-2)}
+.fo .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500}
+.fo .cnt{font-size:11px;color:var(--ink-3)}
+.fo .acts{display:none;gap:1px}
+.fo:hover .acts{display:flex}
+.fo .acts button{width:22px;height:22px;border-radius:5px;display:flex;align-items:center;justify-content:center;color:var(--ink-3)}
+.fo .acts button:hover{background:color-mix(in srgb,var(--ink) 8%,transparent);color:var(--ink)}
+.si.child,.hint.child{margin-left:20px}
+/* 열림: 사이드바에 놓지 않고 ⌘K로 연 것 */
+.sec{display:flex;align-items:baseline;gap:8px;height:26px;margin-top:10px;padding:6px 8px 0;font-size:11px;font-weight:600;color:var(--ink-3);border-top:1px solid var(--line)}
+.sec .tip{font-weight:400;opacity:.8}
+.hint{margin:2px 2px 4px;padding:6px 10px;border-radius:7px;border:1px dashed var(--line);font-size:11.5px;color:var(--ink-3)}
+/* 끌어 옮기기: 끄는 항목(ghost)이 위아래로 따라오고, 다른 줄이 비켜나 빈자리(.ph)가 생긴다 */
+.ghost{position:fixed;z-index:50;pointer-events:none;background:var(--tab-on,#fff);box-shadow:0 0 0 1px var(--line),0 10px 28px rgba(0,0,0,.2);border-radius:7px;
+  font:13px/1.4 -apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo",sans-serif;color:var(--ink);transform:scale(1.03);transition:transform .12s}
+.ph{height:30px;border-radius:7px;background:color-mix(in srgb,var(--focus) 10%,transparent);box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--focus) 45%,transparent)}
+.ph.child{margin-left:20px}
+.fo.drop-into{background:color-mix(in srgb,var(--focus) 16%,transparent);box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--focus) 55%,transparent)}
+.out{margin:10px 2px 4px;padding:8px 10px;border-radius:7px;border:1px dashed var(--line);font-size:11.5px;color:var(--ink-3);text-align:center;transition:background .12s,color .12s}
+.out.drop-into{background:color-mix(in srgb,#d2584a 12%,transparent);border-color:color-mix(in srgb,#d2584a 50%,transparent);color:var(--ink)}
+.app.item-drag,.app.item-drag *{cursor:grabbing !important}
+/* 앱 틀 크기 (설정): 사이드바·상단 바만. 대시보드 배율과는 따로 */
+.side,.titlebar{zoom:var(--ui,1)}
+.si{height:30px;display:flex;align-items:center;gap:9px;padding:0 6px 0 8px;border-radius:7px;color:var(--ink);cursor:default}
+.si:hover{background:var(--hover)}
+.si.on{background:var(--tab-on);box-shadow:0 0 0 1px var(--line);font-weight:600}
+.si.missing{opacity:.45}
+.ico{width:18px;height:18px;flex:none;display:flex;align-items:center;justify-content:center;border-radius:5px;overflow:hidden;font-size:13px;line-height:1}
+.ico img{width:18px;height:18px;object-fit:contain}
+.ico.letter{background:color-mix(in srgb,var(--ink) 9%,transparent);font-size:10.5px;font-weight:700;color:var(--ink-2)}
+.si .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* 이름 옆 작은 점 = 지금 열려 있는(메모리에 올라간) 시스템 */
+.si.open:not(.on) .nm::after{content:"";display:inline-block;width:4px;height:4px;border-radius:50%;background:var(--ink-3);margin-left:6px;vertical-align:2px}
+.si .ind{display:flex;align-items:center;gap:5px;flex:none}
+.st{width:6px;height:6px;border-radius:50%;flex:none}
+.st.up{background:var(--term-ok)}
+.st.old{background:#c9822b}
+.st.busy{background:var(--dot);animation:pulse 1.2s infinite}
+.si .more{display:none;width:20px;height:20px;border-radius:5px;align-items:center;justify-content:center;color:var(--ink-3);flex:none}
+.si:hover .more{display:flex}
+.si:hover .ind{display:none}
+.si .more:hover{background:color-mix(in srgb,var(--ink) 8%,transparent);color:var(--ink)}
+.side-foot{flex:none;display:flex;align-items:center;gap:2px;padding:8px 10px;border-top:1px solid var(--line)}
+.side-foot .sp{flex:1}
+/* 아래쪽 버튼의 툴팁은 위로 */
+.side-foot .tool[data-tip]:hover::after{top:auto;bottom:calc(100% + 6px)}
+.side-foot .tool{-webkit-app-region:no-drag}
+/* 상단 바의 검색은 사이드바를 접었을 때만 */
+.titlebar .only-off{display:none}
+.app.side-off .titlebar .only-off{display:flex}
+
+/* 상단 바: 지금 시스템 + 도구. 빈 곳을 끌면 창 이동. 사이드바를 접으면 신호등 자리를 비운다 */
+.titlebar{height:40px;flex:none;display:flex;align-items:center;gap:6px;padding:0 8px;color:var(--ink);background:color-mix(in srgb,var(--sys-bg) 97%,var(--ink));
+  border-bottom:1px solid var(--line);-webkit-app-region:drag;transition:padding-left .24s cubic-bezier(.2,.8,.2,1),background-color .3s}
+.app.side-off .titlebar{padding-left:82px}
+.titlebar .tool{-webkit-app-region:no-drag}
+.cur{display:flex;align-items:center;gap:8px;min-width:0;font-weight:600;color:var(--ink);white-space:nowrap}
+.cur .nm{overflow:hidden;text-overflow:ellipsis}
+.cur .sub{font-weight:400;color:var(--ink-3);font-size:12px}
+.sp{flex:1}
 .tool{height:28px;padding:0 8px;border-radius:7px;color:var(--ink-2);display:flex;align-items:center;gap:6px;white-space:nowrap}
 .tool:hover{background:var(--hover);color:var(--ink)}
 .tool.on{color:var(--ink)}
@@ -46,15 +120,16 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 .tool[data-tip]{position:relative}
 .tool[data-tip]:hover::after{content:attr(data-tip);position:absolute;top:calc(100% + 6px);right:0;white-space:nowrap;padding:4px 8px;border-radius:6px;
   font-size:11.5px;color:var(--ink);background:var(--panel);box-shadow:0 0 0 1px var(--line),0 4px 14px rgba(0,0,0,.14);z-index:20;pointer-events:none;animation:tipin .12s ease-out}
+#toggleSide[data-tip]:hover::after{left:0;right:auto}
 @keyframes tipin{from{opacity:0;transform:translateY(-2px)}}
 /* 화면 모드: 시스템 · 라이트 · 다크 */
-.seg{display:flex;gap:1px;padding:2px;border-radius:8px;background:var(--hover);-webkit-app-region:no-drag;margin-right:2px}
+.seg{display:flex;gap:1px;padding:2px;border-radius:8px;background:var(--hover);-webkit-app-region:no-drag}
 .seg button{width:26px;height:22px;border-radius:6px;color:var(--ink-3);display:flex;align-items:center;justify-content:center}
 .seg button:hover{color:var(--ink)}
 .seg button.on{background:var(--tab-on);color:var(--ink);box-shadow:0 0 0 1px var(--line)}
 
 /* 본문: 대시보드 + 터미널 */
-.main{height:calc(100% - 40px);display:flex;flex-direction:column}
+.main{flex:1;min-height:0;display:flex;flex-direction:column}
 .main.right{flex-direction:row}
 /* --dash-bg: 지금 보고 있는 대시보드의 배경색 (app.js가 읽어서 넣는다) */
 .main{--dash-bg:var(--panel)}
@@ -295,6 +370,7 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 .palette input{width:100%;border:0;border-bottom:1px solid var(--line);background:transparent;color:var(--ink);font:15px -apple-system,"Apple SD Gothic Neo",sans-serif;padding:14px 16px;outline:none}
 .plist{max-height:50vh;overflow:auto;padding:6px}
 .pgroup{font-size:11px;color:var(--ink-3);padding:8px 10px 4px}
+.pitem .ico{margin-right:8px}
 .pitem{display:flex;align-items:center;gap:10px;padding:7px 10px;border-radius:7px}
 .pitem.sel{background:var(--hover)}
 .pitem .t{flex:1}
