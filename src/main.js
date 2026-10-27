@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, dialog, ipcMain, nativeTheme, screen, session, shell, webContents } = require('electron');
+const { app, BrowserWindow, Menu, clipboard, dialog, ipcMain, nativeTheme, screen, session, shell, webContents } = require('electron');
 const { spawn, execFileSync } = require('child_process');
 const fs = require('fs');
 const net = require('net');
@@ -153,6 +153,8 @@ function previewAction(w, action, arg) {
   else { win?.focus(); send('menu', action, arg); }
 }
 ipcMain.on('view:open', (_e, url) => openLink(url));
+// 복사: navigator.clipboard는 창에 포커스가 없으면 거절돼서 main의 clipboard로
+ipcMain.on('clip:write', (_e, text) => clipboard.writeText(String(text ?? '')));
 ipcMain.on('shell:showItem', (_e, p) => { if (p && fs.existsSync(p)) shell.showItemInFolder(p); });
 
 app.on('web-contents-created', (_e, contents) => {

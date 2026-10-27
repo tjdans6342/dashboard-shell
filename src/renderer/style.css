@@ -583,3 +583,18 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 .ov-grp .gh .gdot{width:8px;height:8px;border-radius:50%;background:rgb(var(--tint));align-self:center}
 .ov-float.ov-grp{width:auto}
 .cdot{width:12px;height:12px;border-radius:50%;display:block}
+
+/* 말풍선 아래 동작 줄 (Claude 앱처럼): 28px 아이콘 버튼, 올리면 옅은 배경과 이름표.
+   말풍선 밖의 실제 한 줄이라 클릭이 가려지지 않는다. 마우스를 올린 말풍선(또는 그 줄)과 마지막 답만 보인다 */
+.cact{display:flex;gap:2px;margin:-6px 0 0 -6px;height:28px;opacity:0;transition:opacity .12s}
+.cact.user{justify-content:flex-end;margin:-6px -4px 0 0}
+.cmsg:hover + .cact,.cact:hover,.cact.last,.cact:has(.done){opacity:1}
+.cact button{position:relative;width:28px;height:28px;border-radius:7px;display:flex;align-items:center;justify-content:center;color:var(--term-dim)}
+.cact button:hover{background:var(--card-hover);color:var(--term-ink)}
+.cact button.done{color:#30a46c}
+.cact button[data-tip]:hover::after{content:attr(data-tip);position:absolute;bottom:calc(100% + 6px);left:50%;transform:translateX(-50%);white-space:nowrap;padding:4px 8px;border-radius:6px;
+  font:11.5px -apple-system,"Apple SD Gothic Neo",sans-serif;color:#fff;background:rgba(20,20,22,.92);pointer-events:none;z-index:5}
+.cmsg.ai pre{position:relative}
+.cpcopy{position:absolute;top:5px;right:6px;padding:1px 7px;border-radius:5px;font:11px -apple-system,sans-serif;color:var(--term-dim);background:var(--dash-bg);box-shadow:0 0 0 1px var(--card-line);opacity:0;transition:opacity .12s}
+.cmsg.ai pre:hover .cpcopy,.cpcopy.done{opacity:1}
+.cpcopy.done{color:#30a46c}

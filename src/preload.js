@@ -57,6 +57,7 @@ contextBridge.exposeInMainWorld('shell', {
   onMenu: on('menu'),
   openLink: (url) => ipcRenderer.send('view:open', url),
   showItem: (p) => ipcRenderer.send('shell:showItem', p),
+  copy: (text) => ipcRenderer.send('clip:write', text),
   onPdfSaved: on('pdf:saved'),
   onDownload: on('download'),
   savePdf: (guestId) => ipcRenderer.invoke('view:savePdf', guestId),
