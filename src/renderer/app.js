@@ -128,7 +128,7 @@ function renderSide() {
   if (temp.length) parts.push(temp.map((id) => dockItem(id, true)).join(''));
   $('dock').innerHTML = `<button class="d home" id="dockHome" aria-label="전체 보기">${GARDEN_MARK}</button><span class="sep"></span>${parts.join('<span class="sep"></span>')}<button class="d add" id="dockAdd" aria-label="추가">${PLUS}</button>`;
   $('dock').querySelector('.d.on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-  if (ovOpen()) renderOverview();
+  if (ovOpen()) { if (ovSig() === ovSigLast) ovPatch(); else renderOverview(); }
 }
 let dockDrag = null, dockDirty = false;
 // 마우스를 올리면 이름 · 단축키 · 상태 (즉시, title은 늦게 뜬다)
@@ -167,13 +167,31 @@ const OV_TINTS = ['48,164,108', '94,92,230', '214,140,40', '10,132,255', '200,80
 let ovSel = null, ovShowHidden = false;
 function ovTile(id, i, extra = '') {
   const s = byId[id], stt = statusOf(id), th = THUMBS[id];
-  const shot = th ? `<div class="ov-shot"><img src="${th}" alt=""></div>`
+  const shot = th ? `<div class="ov-shot"><img src="${th}" alt="" draggable="false"></div>` // 이미지 기본 끌기가 카드 드래그를 가로챈다
     : `<div class="ov-shot ph">${iconHtml(s)}<small>${s.kind === 'term' ? '터미널 전용' : s.exists ? '아직 안 봄' : '폴더 없음'}</small></div>`;
   const chip = stt.text && stt.cls !== '' ? `<span class="chip ${stt.cls}">${esc(stt.text)}</span>` : stt.text && s.kind !== 'html' ? `<span class="chip">${esc(stt.text)}</span>` : '';
   const off = !isOn(id);
   return `<div class="ov-t ${id === st.active ? 'cur' : ''} ${id === ovSel ? 'sel' : ''} ${off ? 'off' : ''} ${extra}" data-id="${id}" style="--i:${i}">${shot}<div class="pill"><i class="rd"></i>${iconHtml(s)}<span class="nm">${esc(s.name)}</span>${chip}</div></div>`;
 }
+// 구조(구역·순서·보관함)가 그대로면 다시 그리지 않고 상태만 바꾼다. 다시 그리면 썸네일을 전부 다시 읽어 끄기가 버벅였다
+let ovSigLast = '';
+const ovSig = () => JSON.stringify([TREE, tempIds(), SYSTEMS.map((s) => [s.id, s.name, s.icon, s.hidden, inTree(s.id)]), ovShowHidden, Object.keys(THUMBS).length]);
+function ovPatch() {
+  for (const t of $('ovIn').querySelectorAll('.ov-t, .ov-chip')) {
+    const id = t.dataset.id;
+    if (!byId[id]) continue;
+    t.classList.toggle('off', !isOn(id));
+    t.classList.toggle('cur', id === st.active);
+    t.classList.remove('folding');
+    const chip = t.querySelector('.pill .chip'), stt = statusOf(id);
+    if (chip) { chip.className = `chip ${stt.cls}`; chip.textContent = stt.text; }
+  }
+  const on = SYSTEMS.filter((s) => isOn(s.id)).length;
+  const lg = $('ovIn').querySelector('.ov-head .lg');
+  if (lg) lg.innerHTML = `<i class="rd"></i>켜짐 ${on} · 꺼짐 ${SYSTEMS.length - on}`;
+}
 function renderOverview() {
+  ovSigLast = ovSig();
   let i = 0, html = '', loose = [];
   const group = (title, ids, cls, attrs = '', tint) => {
     if (!ids.length && cls !== 'folder' && cls !== 'loose') return '';

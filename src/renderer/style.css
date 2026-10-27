@@ -503,7 +503,10 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 .ov-t.dim{opacity:.72}
 .ov-shot{position:relative;width:100%;height:145px;border-radius:10px;overflow:hidden;background:#fff;transform-origin:50% 100%;
   box-shadow:0 0 0 .5px rgba(0,0,0,.08),0 2px 4px rgba(0,0,0,.06),0 12px 28px rgba(0,0,0,.16);
-  transition:transform .28s cubic-bezier(.2,.9,.25,1),box-shadow .22s,height .28s cubic-bezier(.2,.9,.25,1),filter .28s,opacity .28s}
+  transition:transform .28s cubic-bezier(.2,.9,.25,1),box-shadow .22s,height .28s cubic-bezier(.2,.9,.25,1),opacity .28s}
+/* 흑백 필터는 서서히 걸지 않는다 (큰 이미지에 필터 전환은 무거워 버벅인다) */
+.ov-shot img{-webkit-user-drag:none;user-select:none}
+.ov-t.folding .ov-shot,.ov-t.unfolding .ov-shot{will-change:transform,height}
 .ov-shot img{display:block;width:100%;height:100%;object-fit:cover;object-position:top}
 .ov-shot.ph{display:grid;place-items:center;align-content:center;gap:8px;background:var(--ov-pill)}
 .ov-shot.ph .ico{width:38px;height:38px;border-radius:10px;font-size:16px;box-shadow:0 2px 6px rgba(0,0,0,.1)}
