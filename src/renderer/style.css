@@ -28,14 +28,18 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 @keyframes pulse{50%{opacity:.3}}
 
 /* 사이드바: 창 vibrancy가 비치는 반투명. 접으면(⌘B) 왼쪽으로 밀려 사라진다 */
-.side{width:232px;flex:none;display:flex;flex-direction:column;overflow:hidden;
-  background:color-mix(in srgb,var(--chrome) 86%,transparent);border-right:1px solid color-mix(in srgb,var(--line) 70%,transparent);
-  transition:margin-left .24s cubic-bezier(.2,.8,.2,1)}
+/* 사이드바·상단 바는 지금 시스템(대시보드)의 배경색을 따른다. 글자색은 그 밝기에 맞춘다 */
+.app{--sys-bg:var(--chrome)}
+.app[data-tone=light] :is(.side,.titlebar){--ink:#1d1d1b;--ink-2:#55554f;--ink-3:#6e6e67;--line:#00000017;--hover:#0000000f;--tab-on:#ffffffd9;--panel:#fafaf9}
+.app[data-tone=dark] :is(.side,.titlebar){--ink:#ececea;--ink-2:#b4b4ae;--ink-3:#8d8d87;--line:#ffffff1c;--hover:#ffffff14;--tab-on:#ffffff1f;--panel:#1f1f22}
+.side{width:232px;flex:none;display:flex;flex-direction:column;overflow:hidden;color:var(--ink);
+  background:color-mix(in srgb,var(--sys-bg) 94%,var(--ink));border-right:1px solid var(--line);
+  transition:margin-left .24s cubic-bezier(.2,.8,.2,1),background-color .3s}
 .app.side-off .side{margin-left:-233px}
 .side-top{height:40px;flex:none;display:flex;align-items:center;justify-content:flex-end;padding:0 12px;-webkit-app-region:drag}
 .brand{display:flex;align-items:center;gap:6px;font-weight:650;font-size:12.5px;color:var(--ink-2)}
 .side-q{margin:2px 10px 6px;height:30px;flex:none;border-radius:8px;display:flex;align-items:center;gap:8px;padding:0 10px;color:var(--ink-3);
-  background:color-mix(in srgb,var(--panel) 70%,transparent);box-shadow:0 0 0 1px var(--line)}
+  background:var(--hover);box-shadow:0 0 0 1px var(--line)}
 .side-q:hover{color:var(--ink-2)}
 .side-q span{flex:1;text-align:left}
 .side-list{flex:1;min-height:0;overflow-y:auto;padding:0 8px 8px;scrollbar-width:none}
@@ -63,11 +67,11 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 .si:hover .more{display:flex}
 .si:hover .ind{display:none}
 .si .more:hover{background:color-mix(in srgb,var(--ink) 8%,transparent);color:var(--ink)}
-.side-foot{flex:none;display:flex;align-items:center;padding:8px 10px;border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
+.side-foot{flex:none;display:flex;align-items:center;padding:8px 10px;border-top:1px solid var(--line)}
 
 /* 상단 바: 지금 시스템 + 도구. 빈 곳을 끌면 창 이동. 사이드바를 접으면 신호등 자리를 비운다 */
-.titlebar{height:40px;flex:none;display:flex;align-items:center;gap:6px;padding:0 8px;background:color-mix(in srgb,var(--chrome) 72%,transparent);
-  border-bottom:1px solid color-mix(in srgb,var(--line) 70%,transparent);-webkit-app-region:drag;transition:padding-left .24s cubic-bezier(.2,.8,.2,1)}
+.titlebar{height:40px;flex:none;display:flex;align-items:center;gap:6px;padding:0 8px;color:var(--ink);background:color-mix(in srgb,var(--sys-bg) 97%,var(--ink));
+  border-bottom:1px solid var(--line);-webkit-app-region:drag;transition:padding-left .24s cubic-bezier(.2,.8,.2,1),background-color .3s}
 .app.side-off .titlebar{padding-left:82px}
 .titlebar .tool{-webkit-app-region:no-drag}
 .cur{display:flex;align-items:center;gap:8px;min-width:0;font-weight:600;color:var(--ink);white-space:nowrap}

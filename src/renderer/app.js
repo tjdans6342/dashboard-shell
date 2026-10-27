@@ -8,7 +8,7 @@ let META = {}; // 시스템 id → { favicon, autoName, updated } (main이 파�
 
 /* 상태: 레이아웃·열린 탭은 localStorage에 (5단계에서 OneDrive 설정 파일로 이동 예정) */
 // pos: 터미널 배치 bottom | right | float. float: 플로팅 카드 위치·크기 (main 기준 px)
-const DEFAULT = { open: ['cashflow-system'], active: 'cashflow-system', term: true, pos: 'bottom', float: null, size: 280, termFont: 13, zoom: {}, theme: 'system', mode: 'term', chats: {}, chatSessions: {}, side: true, showHidden: false };
+const DEFAULT = { open: ['cashflow-system'], active: 'cashflow-system', term: true, pos: 'bottom', float: null, size: 280, termFont: 13, zoom: {}, theme: 'system', mode: 'term', chats: {}, chatSessions: {}, side: true, showHidden: false, layouts: {} };
 const st = (() => {
   try {
     const saved = JSON.parse(localStorage.getItem('shell-state') || 'null') || {};
@@ -17,12 +17,29 @@ const st = (() => {
     return { ...DEFAULT, ...saved };
   } catch { return { ...DEFAULT }; }
 })();
+// 터미널 위치·크기·형식(터미널/채팅)은 시스템마다 따로 (사용자 결정). st.pos 등은 '지금 시스템'의 값이고, 저장할 때 layouts에 넣는다
+const LAYOUT_KEYS = ['pos', 'size', 'float', 'mode'];
+const LAYOUT_DEFAULT = { pos: 'bottom', size: 280, float: null, mode: 'term' };
+function loadLayout(id) {
+  const l = { ...LAYOUT_DEFAULT, ...(st.layouts[id] || {}) };
+  for (const k of LAYOUT_KEYS) st[k] = l[k];
+}
 const save = () => {
   try {
-    const { open, active, term, pos, float, size, termFont, zoom, theme, mode, chats, chatSessions, side, showHidden } = st;
-    localStorage.setItem('shell-state', JSON.stringify({ open, active, term, pos, float, size, termFont, zoom, theme, mode, chats, chatSessions, side, showHidden }));
+    if (st.active) st.layouts[st.active] = Object.fromEntries(LAYOUT_KEYS.map((k) => [k, st[k]]));
+    const { open, active, termFont, zoom, theme, chats, chatSessions, side, showHidden, layouts } = st;
+    localStorage.setItem('shell-state', JSON.stringify({ open, active, termFont, zoom, theme, chats, chatSessions, side, showHidden, layouts }));
   } catch {}
 };
+// 시작하자마자 지금 시스템의 배치를 올린다. 시작 중에 save()가 먼저 불려 기본값으로 덮어쓰지 않게
+// (예전처럼 앱 전체 하나로 저장된 값이 있으면 지금 시스템의 배치로 옮긴다)
+if (st.active && !st.layouts[st.active]) st.layouts[st.active] = Object.fromEntries(LAYOUT_KEYS.map((k) => [k, st[k] ?? LAYOUT_DEFAULT[k]]));
+if (st.active) loadLayout(st.active);
+// 터미널/채팅 버튼을 지금 시스템의 형식에 맞춘다
+function syncModeUI() {
+  document.querySelectorAll('#modeSeg button').forEach((b) => b.classList.toggle('on', b.dataset.mode === st.mode));
+  $('term').classList.toggle('chat', st.mode === 'chat');
+}
 
 const views = {};  // 탭 id → webview (탭 전환해도 상태 유지)
 const terms = {};  // 탭 id → { term, fit, host, dead }
@@ -113,7 +130,10 @@ function activate(id) {
   if (hiding) { hiding.cancel(); hiding = null; }
   st.term = !!termShown[id];
   if (!st.open.includes(id)) st.open.push(id);
+  if (st.active && st.active !== id) save(); // 떠나는 시스템의 배치를 남긴다
   st.active = id;
+  loadLayout(id);
+  syncModeUI();
   clearBusy(id);
   render();
 }
@@ -310,6 +330,9 @@ function applyTint(color) {
   $('main').style.setProperty('--dash-bg', `rgb(${r}, ${g}, ${b})`);
   $('main').style.setProperty('--grip', tone === 'dark' ? 'rgba(255,255,255,.28)' : 'rgba(0,0,0,.22)');
   $('main').style.setProperty('--grip-strong', tone === 'dark' ? 'rgba(255,255,255,.5)' : 'rgba(0,0,0,.4)');
+  // 사이드바·상단 바도 지금 시스템 색으로 (글자색은 그 배경의 밝기에 맞춘다)
+  $('app').style.setProperty('--sys-bg', `rgb(${r}, ${g}, ${b})`);
+  $('app').dataset.tone = tone;
   if ($('term').dataset.tone === tone) return;
   $('term').dataset.tone = tone;
   Object.values(terms).forEach((t) => { t.term.options.theme = termTheme(); });
@@ -352,6 +375,14 @@ function termFor(s) {
   });
   term.attachCustomKeyEventHandler((e) => {
     if (e.type !== 'keydown' || e.isComposing) return true;
+    if (e.key === 'Escape' && !e.metaKey && !e.altKey && !e.ctrlKey && !e.shiftKey) {
+      (async () => {
+        const fg = t.dead ? 'zsh' : await window.shell.ptyFg(s.id);
+        if (/^-?(zsh|bash|sh|fish)$/.test(fg || '')) setTerm(false);
+        else window.shell.ptyWrite(s.id, '\x1b');
+      })();
+      return false;
+    }
     const seq = MAC_KEYS[`${e.metaKey ? 'meta' : e.altKey ? 'alt' : ''}+${e.key}`];
     if (!seq || e.ctrlKey || e.shiftKey || (e.metaKey && e.altKey)) return true;
     e.preventDefault();
@@ -990,8 +1021,7 @@ function setMode(mode) {
   mode = mode === 'chat' ? 'chat' : 'term';
   const changed = mode !== st.mode;
   st.mode = mode;
-  document.querySelectorAll('#modeSeg button').forEach((b) => b.classList.toggle('on', b.dataset.mode === st.mode));
-  $('term').classList.toggle('chat', st.mode === 'chat');
+  syncModeUI();
   if (!st.term) return setTerm(true);
   showTerm(); save();
   // 터미널 ↔ 채팅은 살짝 겹쳐 바뀌게
@@ -1335,6 +1365,12 @@ $('sideList').addEventListener('contextmenu', (e) => {
   systemMenu(byId[it.dataset.id]);
 });
 $('sideSearch').onclick = openPalette;
+// 채팅: 입력창이 아니어도(말풍선을 눌렀을 때 등) esc로 닫는다
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || e.isComposing || !st.term || st.mode !== 'chat' || $('scrim').classList.contains('on')) return;
+  if (document.activeElement === chats[st.active]?.input) return; // 입력창은 자동완성 닫기부터 처리한다
+  setTerm(false);
+});
 $('toggleSide').onclick = () => toggleSide();
 $('empty').addEventListener('click', (e) => {
   if (e.target.closest('[data-act="openTerm"]')) setTerm(true);
@@ -1484,13 +1520,13 @@ new ResizeObserver(() => {
   setTheme(st.theme);
   toggleSide(st.side);
   st.term = false; // 앱을 켤 때 터미널은 닫힌 채로
-  document.querySelectorAll('#modeSeg button').forEach((b) => b.classList.toggle('on', b.dataset.mode === st.mode));
-  $('term').classList.toggle('chat', st.mode === 'chat');
   $('termBody').style.setProperty('--chat-font', st.termFont + 'px');
   setSystems(await window.shell.systems());
   st.open = st.open.filter((id) => byId[id]);
   if (!st.open.length) st.open = DEFAULT.open.filter((id) => byId[id]);
   if (!byId[st.active]) st.active = st.open[0] || null;
+  if (st.active) loadLayout(st.active);
+  syncModeUI();
   render();
   loadMeta();
   setInterval(loadMeta, 60000); // 할 일 수·갱신 시각

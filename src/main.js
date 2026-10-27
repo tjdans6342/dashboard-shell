@@ -170,6 +170,8 @@ ipcMain.handle('pty:spawn', (_e, id, cols, rows) => {
 });
 
 ipcMain.on('pty:write', (_e, id, data) => ptys.get(id)?.write(data));
+// 지금 터미널 맨 앞에서 돌고 있는 프로그램 이름 (셸 프롬프트면 zsh)
+ipcMain.handle('pty:fg', (_e, id) => { try { return ptys.get(id)?.process || null; } catch { return null; } });
 ipcMain.on('pty:resize', (_e, id, cols, rows) => {
   if (cols > 0 && rows > 0) ptys.get(id)?.resize(cols, rows);
 });
