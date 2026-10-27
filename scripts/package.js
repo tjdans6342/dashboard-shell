@@ -1,6 +1,7 @@
 // .app 빌드 → ad-hoc 서명 → /Applications 설치
 //   node scripts/package.js           빌드만 (out/)
-//   node scripts/package.js --install 빌드 후 /Applications에 설치 (실행 중이면 중단)
+//   node scripts/package.js --install 빌드 후 /Applications에 설치
+//     앱이 실행 중이면 옆에 새 버전을 준비만 해 두고(STAGE), 앱이 '다시 시작' 버튼을 띄운다. 누르면 앱이 끝난 뒤 바꿔 끼우고 다시 연다
 const { packager } = require('@electron/packager');
 const { execFileSync } = require('child_process');
 const fs = require('fs');
@@ -10,6 +11,7 @@ const ROOT = path.join(__dirname, '..');
 const APP_NAME = 'Garden';
 const TARGET = `/Applications/${APP_NAME}.app`;
 const LEGACY = '/Applications/Dashboard Shell.app'; // 이름을 바꾸기 전 설치본
+const STAGE = `/Applications/.${APP_NAME}-update.app`; // 실행 중일 때 준비해 두는 새 버전 (main.js와 같은 경로)
 
 function running(app = TARGET) {
   try { execFileSync('pgrep', ['-f', `${app}/Contents/MacOS/`]); return true; } catch { return false; }
@@ -30,13 +32,22 @@ function running(app = TARGET) {
     ignore: [/^\/out($|\/)/, /^\/design($|\/)/, /^\/scripts($|\/)/, /^\/build($|\/)/, /^\/\.git/, /^\/(README|CLAUDE)\.md$/],
   });
   const app = path.join(outDir, `${APP_NAME}.app`);
+  // 빌드 시각: 실행 중인 앱이 설치본과 비교해 새 버전인지 안다
+  fs.writeFileSync(path.join(app, 'Contents', 'Resources', 'app', 'build.json'), JSON.stringify({ builtAt: Date.now() }));
   // Apple Silicon은 서명 없는 바이너리를 실행하지 않으므로 ad-hoc 서명
   execFileSync('codesign', ['--force', '--deep', '--sign', '-', app], { stdio: 'inherit' });
   console.log('빌드:', app);
 
   if (!process.argv.includes('--install')) return;
-  if (running() || running(LEGACY)) {
-    console.error(`${APP_NAME}이 실행 중이라 설치하지 않았습니다. 앱을 끄고 다시 실행하세요.`);
+  if (running(app)) console.warn('주의: 빌드 폴더(out/)의 앱이 실행 중이었습니다. /Applications의 Garden을 쓰세요.');
+  fs.rmSync(STAGE, { recursive: true, force: true });
+  if (running()) {
+    execFileSync('ditto', [app, STAGE]);
+    console.log(`실행 중이라 새 버전을 준비해 뒀습니다: ${STAGE} (앱의 '다시 시작'을 누르면 바뀝니다)`);
+    return;
+  }
+  if (running(LEGACY)) {
+    console.error('예전 Dashboard Shell이 실행 중이라 설치하지 않았습니다. 끄고 다시 실행하세요.');
     process.exit(1);
   }
   fs.rmSync(TARGET, { recursive: true, force: true });

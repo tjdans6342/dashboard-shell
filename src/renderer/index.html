@@ -21,7 +21,7 @@
   </div>
     <span class="sp"></span>
     <button class="tool" id="sideAdd" data-tip="추가 · 새 폴더" aria-label="추가"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3v10M3 8h10"/></svg></button>
-    <button class="tool" id="sideSettings" data-tip="설정" aria-label="설정"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg></button>
+    <button class="tool" id="sideSettings" data-tip="설정 ⌘," aria-label="설정"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg></button>
     <button class="tool" id="openPalette" data-tip="검색 ⌘K" aria-label="검색"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5l3 3"/></svg></button>
   </div>
 </aside>
@@ -30,8 +30,9 @@
   <button class="tool" id="toggleSide" data-tip="사이드바 ⌘S" aria-label="사이드바"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2"/><path d="M6 3v10"/></svg></button>
   <div class="cur" id="curTitle"></div>
   <div class="sp"></div>
+  <button class="upd" id="updateBtn" hidden title="새 버전이 설치됐어요. 누르면 앱을 다시 시작해요 (열린 탭·배치는 그대로)"><span class="dot"></span>새 버전 · 다시 시작</button>
   <button class="tool only-off" id="openPalette2" data-tip="검색 ⌘K" aria-label="검색"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5l3 3"/></svg></button>
-  <button class="tool" id="toggleTerm" data-tip="터미널 ⇧⌘Space" aria-label="터미널"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2"/><path d="M4.5 6.5l2 1.5-2 1.5M8.5 10h3"/></svg></button>
+  <button class="tool" id="toggleTerm" data-tip="터미널 ⌘E" aria-label="터미널"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2"/><path d="M4.5 6.5l2 1.5-2 1.5M8.5 10h3"/></svg></button>
 </div>
 
 <div class="main" id="main">
@@ -55,7 +56,7 @@
           <button data-pos="right" title="오른쪽"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><rect x="2" y="2.5" width="12" height="11" rx="2"/><path d="M9.5 3v10"/><rect x="10.2" y="3.2" width="2.6" height="9.6" rx=".6" fill="currentColor" stroke="none"/></svg></button>
           <button data-pos="float" title="플로팅 (헤더를 끌어 옮기기)"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><rect x="2" y="2.5" width="12" height="11" rx="2"/><rect x="7.5" y="7.5" width="5" height="4.5" rx="1" fill="currentColor" stroke="none"/></svg></button>
         </div>
-        <button id="hideTerm" title="숨기기 ⇧⌘Space"><svg class="ic" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6l4 4 4-4"/></svg><span class="lbl">숨기기</span></button>
+        <button id="hideTerm" title="숨기기 ⌘E"><svg class="ic" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6l4 4 4-4"/></svg><span class="lbl">숨기기</span></button>
       </div>
       <div class="term-body" id="termBody"></div>
       <div class="cmenu" id="chatMenu"></div>
@@ -73,6 +74,13 @@
     <input id="q" placeholder="시스템 이름으로 열기, 또는 '>' 로 명령" autocomplete="off" spellcheck="false">
     <div class="plist" id="plist"></div>
     <div class="pfoot"><span>↑↓ 이동</span><span>↵ 열기</span><span>esc 닫기</span></div>
+  </div>
+</div>
+<!-- 설정 (⚙︎ · ⌘,): 터미널 처음 위치·형식, 단축키, 화면 -->
+<div class="scrim set-scrim" id="setScrim">
+  <div class="setp" id="setPanel" tabindex="-1" role="dialog" aria-label="설정">
+    <div class="setp-head"><b>설정</b><span class="sp"></span><button class="tool" id="setClose" aria-label="닫기"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg></button></div>
+    <div class="setp-body" id="setBody"></div>
   </div>
 </div>
 <div class="toast" id="toast"></div>
