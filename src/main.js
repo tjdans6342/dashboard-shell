@@ -200,16 +200,21 @@ ipcMain.on('chat:send', (_e, id, content, sessionId) => {
 
 // 저장된 대화 다시 보기: claude가 남긴 ~/.claude/projects/<폴더>/<세션id>.jsonl을 말풍선용으로 줄인다
 const stripTags = (s) => s.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, '').trim();
-ipcMain.handle('chat:history', (_e, sessionId) => {
+function sessionFile(sessionId) {
   if (!/^[0-9a-f-]{36}$/.test(sessionId || '')) return null;
   const base = path.join(os.homedir(), '.claude', 'projects');
-  let file = null;
   try {
     for (const d of fs.readdirSync(base)) {
       const f = path.join(base, d, sessionId + '.jsonl');
-      if (fs.existsSync(f)) { file = f; break; }
+      if (fs.existsSync(f)) return f;
     }
   } catch {}
+  return null;
+}
+// Claude Code가 오래된 기록(기본 30일)을 지우므로, 목록에서 기록이 남은 것만 고른다
+ipcMain.handle('chat:exists', (_e, ids) => (ids || []).filter((id) => sessionFile(id)));
+ipcMain.handle('chat:history', (_e, sessionId) => {
+  const file = sessionFile(sessionId);
   if (!file) return null;
   const out = [];
   for (const line of fs.readFileSync(file, 'utf8').split('\n')) {

@@ -121,7 +121,7 @@
   - 기본 명령 `/usage` `/context` `/compact` `/clear` `/model`은 headless에서도 된다. 결과는 `model: "<synthetic>"`인 assistant 메시지(결과 카드로), `/compact`는 `status: compacting` → `compact_boundary`(그 뒤 `isReplay` 메시지는 무시), `/clear`는 `conversation_reset` 후 새 세션 id
   - 기본 명령 결과는 영어 고정 문구라 읽어서 한국어 상태 카드로(`/usage` 사용률 막대·초기화 시각, `/context` 사용률, `/model` 현재 모델·바꾸기 버튼). 원문은 접어 둔다. 채팅 답변처럼 보이지 않게(사용자 피드백)
   - 입력창의 `/명령`·`@파일`은 글자색으로 표시(Claude Code·Codex 방식, 사용자 결정). textarea 뒤 같은 글자 배치의 층이 글자를 그리고 textarea는 글자만 투명(커서·선택·한글 조합은 textarea). 굵기·자간을 바꾸면 어긋난다
-  - 대화 목록에서 빼도 기록 파일(`~/.claude/projects/…`)은 남는다
+  - 대화 목록에서 빼도 기록 파일(`~/.claude/projects/…`)은 남는다. 반대로 Claude Code는 목록과 상관없이 마지막 대화 후 30일(기본 `cleanupPeriodDays`) 지난 기록을 지우므로, 기록이 없어진 대화는 목록을 열 때 자동으로 빠지고 지금 대화였다면 새 대화로 시작한다(사용자 결정)
   - 채팅·터미널 스크롤바도 대시보드처럼 얇은 반투명 막대(트랙 없음)
   - pty·채팅 환경에서 `CLAUDECODE`·`CLAUDE_CODE_*`도 걷어 낸다. Claude Code 안에서 `npm start`하면 물려받아 하위 세션으로 돌고 대화 기록이 저장되지 않는다
   - `esc`는 채팅에서만 숨기기. 터미널에서는 Claude Code가 esc를 중단·되감기에 쓰므로 가로채지 않는다

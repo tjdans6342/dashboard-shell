@@ -426,7 +426,17 @@ function touchSession(id, sid, title) {
 async function loadHistory(c) {
   const sid = c.sessionId;
   const evs = await window.shell.chatHistory(sid);
-  if (c.sessionId !== sid || !evs?.length) return;
+  if (c.sessionId !== sid) return;
+  if (!evs) {
+    // 기록이 지워진 대화(Claude Code는 기본 30일 지난 기록을 지운다): 목록에서 빼고 새 대화로
+    st.chatSessions[c.id] = sessionsOf(c.id).filter((x) => x.id !== sid);
+    c.sessionId = null;
+    delete st.chats[c.id];
+    save();
+    c.list.innerHTML = `<div class="cempty">지난 대화 기록이 만료되어 새 대화로 시작합니다.</div>`;
+    return;
+  }
+  if (!evs.length) return;
   const e0 = sessionsOf(c.id).find((x) => x.id === sid);
   const first = evs.find((e) => e.role === 'user' && e.text && !e.text.startsWith('/'));
   if (first && (!e0 || !e0.title)) {
@@ -479,9 +489,14 @@ function relTime(t) {
   if (m < 1440) return `${Math.round(m / 60)}시간 전`;
   return `${Math.round(m / 1440)}일 전`;
 }
-function openChatMenu() {
+async function openChatMenu() {
   const menu = $('chatMenu'), c = chats[st.active];
   if (!c) return;
+  // 기록 파일이 지워진 대화는 목록에서 뺀다 (지금 대화는 첫 답 전이라 파일이 아직 없을 수 있어 남긴다)
+  const all = sessionsOf(st.active);
+  const alive = new Set(await window.shell.chatExists(all.map((x) => x.id)));
+  const kept = all.filter((x) => alive.has(x.id) || x.id === c.sessionId);
+  if (kept.length !== all.length) { st.chatSessions[st.active] = kept; save(); }
   const list = sessionsOf(st.active).filter((x) => x.title || x.id === c.sessionId);
   menu.innerHTML = `<div class="cmi new" data-act="new">＋ 새 대화</div>` + (list.length
     ? list.map((x) => `<div class="cmi ${x.id === c.sessionId ? 'on' : ''}" data-sid="${x.id}">
