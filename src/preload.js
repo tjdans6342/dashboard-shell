@@ -31,14 +31,15 @@ contextBridge.exposeInMainWorld('shell', {
   onPtyData: on('pty:data'),
   onPtyExit: on('pty:exit'),
 
-  chatSend: (id, content, sessionId) => ipcRenderer.send('chat:send', id, content, sessionId),
+  chatSend: (id, content, sessionId, opts) => ipcRenderer.send('chat:send', id, content, sessionId, opts),
+  chatUsage: () => ipcRenderer.invoke('chat:usage'),
   chatFiles: (id) => ipcRenderer.invoke('chat:files', id),
   chatHistory: (sessionId) => ipcRenderer.invoke('chat:history', sessionId),
   chatExists: (ids) => ipcRenderer.invoke('chat:exists', ids),
   chatCommands: (id) => ipcRenderer.invoke('chat:commands', id),
   pathForFile: (file) => webUtils.getPathForFile(file),
   chatStop: (id) => ipcRenderer.send('chat:stop', id),
-  chatReply: (id, requestId, allow, input) => ipcRenderer.send('chat:reply', id, requestId, allow, input),
+  chatReply: (id, requestId, allow, input, message) => ipcRenderer.send('chat:reply', id, requestId, allow, input, message),
   onChatEvent: on('chat:event'),
   onChatExit: on('chat:exit'),
 

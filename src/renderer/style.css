@@ -454,3 +454,39 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 .upd[hidden]{display:none}
 .upd:hover{background:color-mix(in srgb,var(--focus) 22%,transparent)}
 .upd .dot{width:6px;height:6px;border-radius:50%;background:var(--focus)}
+
+/* 채팅 하단: 모드 · 모델·노력 · 사용량 링 */
+.cfoot{position:relative;display:flex;align-items:center;gap:2px;margin:5px 2px -4px;font-size:12px}
+.cfb{height:24px;padding:0 8px;border-radius:6px;color:var(--term-dim);white-space:nowrap}
+.cfb:hover{background:var(--card-hover);color:var(--term-ink)}
+.cfb span{margin-left:3px;opacity:.75}
+.cfb.plan{color:#3b6fd8}
+.cfb.danger{color:var(--danger)}
+.cring{width:26px;height:24px;border-radius:6px;display:flex;align-items:center;justify-content:center;color:#3b6fd8}
+.cring:hover{background:var(--card-hover)}
+.cring .trk{fill:none;stroke:var(--card-line);stroke-width:2.2}
+.cring .val{fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;transition:stroke-dasharray .4s}
+.cring.warn{color:#c98a1b}
+.cring.full{color:var(--danger)}
+.cring.loading svg{animation:spin 1.2s linear infinite}
+.cring.loading .trk{stroke-dasharray:10 31;stroke:var(--term-dim)}
+.cupop{position:absolute;right:0;bottom:calc(100% + 8px);width:min(340px,calc(100vw - 32px));display:none;padding:12px 14px 10px;border-radius:12px;z-index:4;
+  background:var(--dash-bg);box-shadow:0 0 0 1px var(--card-line),0 10px 32px rgba(0,0,0,.18);color:var(--term-ink);animation:cin .14s ease-out}
+.cupop.on{display:block}
+.cuhead{display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;color:var(--term-dim)}
+.cuhead button{font-size:12px;color:var(--term-ink);padding:2px 6px;border-radius:5px}
+.cuhead button:hover{background:var(--card-hover)}
+.curow{padding:6px 0}
+.cutop{display:flex;justify-content:space-between;gap:10px;margin-bottom:5px}
+.cur{color:var(--term-dim);white-space:nowrap}
+.cur b{color:var(--term-ink);font-weight:600}
+.cubar{height:5px;border-radius:3px;background:var(--card-line);overflow:hidden}
+.cubar i{display:block;height:100%;border-radius:3px;background:#3b6fd8}
+.cuempty{padding:8px 0;color:var(--term-dim)}
+.cufoot{margin-top:4px;font-size:11px;color:var(--term-dim);text-align:right}
+/* 계획 확인 카드 */
+.cplanbody{max-height:340px;overflow:auto;padding:8px 10px;border-radius:8px;background:var(--card);box-shadow:0 0 0 1px var(--card-line);white-space:pre-wrap;line-height:1.55}
+/* 작은 메뉴: 두 줄 항목 (제목 + 설명) */
+.cm-t.two{display:flex;flex-direction:column;gap:1px;padding:2px 0}
+.cm-d{font-size:11.5px;color:var(--ink-3)}
+.cm-i.danger .cm-d{color:inherit;opacity:.75}

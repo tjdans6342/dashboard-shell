@@ -195,11 +195,16 @@ ipcMain.on('pty:kill', (_e, id) => {
 /* ---------- 채팅 모드 (실험): claude headless를 stream-json으로 주고받는다 ---------- */
 
 // 탭마다 프로세스 하나를 띄워 두고 메시지를 한 줄씩 보낸다. 끊긴 뒤에는 session id로 이어간다
-// 파일 수정은 자동 허용(acceptEdits). 그 밖에 허용 목록에 없는 도구는 --permission-prompt-tool stdio로
-// control_request(can_use_tool)가 오고, 화면의 허용·거부 카드가 control_response로 답한다
-function chatProc(id, sessionId) {
+// 모드(권한)·모델·노력은 채팅 하단에서 고른다(opts). 바꾸면 프로세스를 내렸다가 다음 메시지에 새 옵션 + --resume으로 이어간다
+// 허용 목록에 없는 도구는 --permission-prompt-tool stdio로 control_request(can_use_tool)가 오고, 화면의 허용·거부 카드가 control_response로 답한다
+const CHAT_PERMS = ['auto', 'manual', 'acceptEdits', 'plan', 'bypassPermissions'];
+const CHAT_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+function chatProc(id, sessionId, opts = {}) {
   if (chats.has(id)) return chats.get(id);
-  const args = 'claude -p --input-format stream-json --output-format stream-json --verbose --include-partial-messages --permission-mode acceptEdits --permission-prompt-tool stdio';
+  const perm = CHAT_PERMS.includes(opts.perm) ? opts.perm : 'acceptEdits';
+  let args = `claude -p --input-format stream-json --output-format stream-json --verbose --include-partial-messages --permission-mode ${perm} --permission-prompt-tool stdio`;
+  if (/^[\w.-]{1,40}$/.test(opts.model || '')) args += ` --model ${opts.model}`;
+  if (CHAT_EFFORTS.includes(opts.effort)) args += ` --effort ${opts.effort}`;
   const resume = /^[0-9a-f-]{36}$/.test(sessionId || '') ? ` --resume ${sessionId}` : '';
   const p = spawn('/bin/zsh', ['-l', '-c', 'exec ' + args + resume], { cwd: cwdOf(id), env: shellEnv() });
   let buf = '', err = '';
@@ -231,8 +236,8 @@ function chatProc(id, sessionId) {
   return p;
 }
 // content: 글자만이면 문자열, 이미지가 있으면 [{type:'image',…}, {type:'text',…}]
-ipcMain.on('chat:send', (_e, id, content, sessionId) => {
-  chatProc(id, sessionId).stdin.write(JSON.stringify({ type: 'user', message: { role: 'user', content } }) + '\n');
+ipcMain.on('chat:send', (_e, id, content, sessionId, opts) => {
+  chatProc(id, sessionId, opts || {}).stdin.write(JSON.stringify({ type: 'user', message: { role: 'user', content } }) + '\n');
 });
 
 // 저장된 대화 다시 보기: claude가 남긴 ~/.claude/projects/<폴더>/<세션id>.jsonl을 말풍선용으로 줄인다
@@ -270,6 +275,7 @@ ipcMain.handle('chat:history', (_e, sessionId) => {
   const file = sessionFile(sessionId);
   if (!file) return null;
   const out = [];
+  let lastModel = null;
   for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
     let o;
     try { o = JSON.parse(line); } catch { continue; }
@@ -307,13 +313,16 @@ ipcMain.handle('chat:history', (_e, sessionId) => {
         out.push({ role: 'result', id: b.tool_use_id, out: r.slice(0, 4000), err: !!b.is_error });
       }
     } else {
+      if (o.message?.model && o.message.model !== '<synthetic>') lastModel = o.message.model;
       for (const b of content) {
         if (b.type === 'text' && b.text.trim()) out.push({ role: 'ai', text: b.text });
         else if (b.type === 'tool_use') out.push({ role: 'tool', id: b.id, name: b.name, input: b.input });
       }
     }
   }
-  return out.slice(-400);
+  const res = out.slice(-400);
+  if (lastModel) res.push({ role: 'model', model: lastModel }); // 채팅 하단에 이 대화의 모델을 보여준다
+  return res;
 });
 
 // @ 자동완성용 파일 목록 (폴더는 끝에 /)
@@ -358,10 +367,22 @@ ipcMain.handle('chat:commands', (_e, id) => {
   }
   return out;
 });
-ipcMain.on('chat:reply', (_e, id, requestId, allow, input) => {
-  const response = allow ? { behavior: 'allow', updatedInput: input } : { behavior: 'deny', message: '사용자가 거부했습니다' };
+ipcMain.on('chat:reply', (_e, id, requestId, allow, input, message) => {
+  const response = allow ? { behavior: 'allow', updatedInput: input } : { behavior: 'deny', message: message || '사용자가 거부했습니다' };
   chats.get(id)?.stdin.write(JSON.stringify({ type: 'control_response', response: { subtype: 'success', request_id: requestId, response } }) + '\n');
 });
+// 사용량 한도: 대화와 따로 /usage를 실행해 원문을 돌려준다 (모델 호출 없음, 기록 안 남김)
+ipcMain.handle('chat:usage', () => new Promise((resolve) => {
+  const p = spawn('/bin/zsh', ['-l', '-c', 'exec claude -p --no-session-persistence --output-format json /usage'], { cwd: os.homedir(), env: shellEnv() });
+  let out = '';
+  const timer = setTimeout(() => p.kill(), 30000);
+  p.stdout.on('data', (d) => { out += d; });
+  p.on('error', () => resolve(null));
+  p.on('exit', () => {
+    clearTimeout(timer);
+    try { resolve(String(JSON.parse(out).result || '')); } catch { resolve(null); }
+  });
+}));
 ipcMain.on('chat:stop', (_e, id) => {
   const p = chats.get(id);
   if (!p) return;
