@@ -545,8 +545,11 @@ function buildMenu() {
 }
 
 app.whenReady().then(() => {
-  // npm start로 띄울 때도 Dock에 Garden 아이콘 (.app은 패키징 때 icon.icns가 들어간다)
-  if (!app.isPackaged) app.dock?.setIcon(path.join(__dirname, '..', 'build', 'icon', 'icon-1024.png'));
+  // Dock 아이콘: 켜져 있는 동안 화면 모드(라이트·다크)를 따른다. 꺼져 있을 때는 .icns의 라이트 (사용자 결정)
+  // .icns는 macOS 모드를 따라 바뀌지 않는다 (그러려면 Icon Composer의 .icon이 필요)
+  const dockIcon = () => app.dock?.setIcon(path.join(__dirname, 'icons', nativeTheme.shouldUseDarkColors ? 'dock-dark.png' : 'dock-light.png'));
+  dockIcon();
+  nativeTheme.on('updated', dockIcon);
   settings.init(app.getPath('userData'));
   buildMenu();
   createWindow();
