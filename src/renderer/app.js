@@ -2034,9 +2034,10 @@ function openPalette() {
   // 루트 폴더 아래 아직 등록 안 한 폴더는 열 때마다 다시 찾는다
   window.shell.candidates().then((c) => { pal.candidates = c; if (pal.mode === 'main') filter(); });
 }
-function closePalette() { $('scrim').classList.remove('on'); }
+function closePalette() { $('scrim').classList.remove('on'); if (ovOpen()) $('ovIn').focus(); }
 
 function setPalette(mode, placeholder, value = '') {
+  $('scrim').classList.add('on'); // 오른쪽 클릭 메뉴에서 바로 부를 때는 팔레트가 닫혀 있다
   pal.mode = mode;
   $('q').placeholder = placeholder;
   $('q').value = value;
@@ -2494,7 +2495,7 @@ $('plist').addEventListener('click', (e) => { const it = e.target.closest('.pite
 $('q').addEventListener('input', filter);
 $('q').addEventListener('keydown', (e) => {
   if (e.isComposing) return; // 한글 조합 중 Enter 무시
-  if (e.key === 'Escape') return closePalette();
+  if (e.key === 'Escape') { e.stopPropagation(); return closePalette(); } // 전체 보기까지 닫히지 않게
   if (pal.mode === 'text') {
     if (e.key === 'Enter') { closePalette(); pal.onSubmit($('q').value.trim()); }
     return;
