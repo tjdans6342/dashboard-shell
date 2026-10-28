@@ -677,7 +677,7 @@ ipcMain.on('watch:stop', (_e, id) => stopWatch(id));
 /* ---------- 메뉴 (단축키는 accelerator로: 대시보드에 포커스가 있어도 동작) ---------- */
 
 // 바꿀 수 있는 단축키 (설정에서 고른다. 렌더러가 켜질 때·바뀔 때 keys:set으로 보낸다)
-const KEY_DEFAULT = { palette: 'Cmd+K', overview: 'Ctrl+Shift+Up', overviewClose: 'Ctrl+Shift+Down', toggleTerm: 'Cmd+E', reload: 'Cmd+R', closeTab: 'Cmd+W' };
+const KEY_DEFAULT = { palette: 'Cmd+K', overview: 'Ctrl+Cmd+Up', overviewClose: 'Ctrl+Cmd+Down', toggleTerm: 'Cmd+E', reload: 'Cmd+R', closeTab: 'Cmd+W' };
 let userKeys = {};
 // 키를 고르는 동안: 메뉴 단축키를 잠시 빼고, 누른 키를 렌더러로 넘긴다 (페이지·메뉴에는 가지 않게)
 let recordingKeys = false;

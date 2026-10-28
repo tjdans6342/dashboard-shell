@@ -14,7 +14,7 @@ const st = (() => {
     const saved = JSON.parse(localStorage.getItem('shell-state') || 'null') || {};
     if (!saved.pos && saved.right) saved.pos = 'right'; // 예전 저장값(right: true) 옮기기
     delete saved.right;
-    if (saved.keys) delete saved.keys.toggleSide; // 사이드바를 없애며 ⌘S는 없앴다 (전체 보기는 ⌃⇧↑)
+    if (saved.keys) delete saved.keys.toggleSide; // 사이드바를 없애며 ⌘S는 없앴다 (전체 보기는 ⌃⌘↑)
     // 처음 위치·형식이 설정으로 생기기 전의 배치: 예전 기본값(아래·터미널)과 같은 값은 '따로 정하지 않음'으로 본다
     if (!saved.defs) for (const l of Object.values(saved.layouts || {})) { if (l.pos === 'bottom') delete l.pos; if (l.mode === 'term') delete l.mode; }
     return { ...DEFAULT, ...saved, defs: { pos: 'bottom', mode: 'term', ...saved.defs } };
@@ -268,7 +268,7 @@ $('ov').addEventListener('mouseover', (e) => {
 // 방향키: 좌우 = 순서대로, 위아래 = 화면에서 가장 가까운 윗줄·아랫줄 카드
 document.addEventListener('keydown', (e) => {
   if (!ovOpen() || ovDrag?.active || cmenu || setOpen() || $('scrim').classList.contains('on') || e.isComposing) return;
-  // ⌃⇧↑·⌃⇧↓ 같은 조합은 메뉴 단축키로 보낸다 (화면이 키를 처리하면 macOS에서 메뉴 단축키가 실행되지 않는다)
+  // ⌃⌘↑·⌃⌘↓ 같은 조합은 메뉴 단축키로 보낸다 (화면이 키를 처리하면 macOS에서 메뉴 단축키가 실행되지 않는다)
   if (e.key.startsWith('Arrow') && (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey)) return;
   const tiles = [...$('ov').querySelectorAll('.ov-t, .ov-chip')];
   let k = tiles.findIndex((t) => t.dataset.id === ovSel);
@@ -2318,7 +2318,7 @@ window.addEventListener('blur', () => closeMenu(null));
 window.addEventListener('resize', () => closeMenu(null));
 
 /* ---------- 단축키 (설정에서 바꾼다. 메뉴 accelerator는 main이 이 값으로 다시 만든다) ---------- */
-const KEY_DEFAULT = { palette: 'Cmd+K', overview: 'Ctrl+Shift+Up', overviewClose: 'Ctrl+Shift+Down', toggleTerm: 'Cmd+E', reload: 'Cmd+R', closeTab: 'Cmd+W' };
+const KEY_DEFAULT = { palette: 'Cmd+K', overview: 'Ctrl+Cmd+Up', overviewClose: 'Ctrl+Cmd+Down', toggleTerm: 'Cmd+E', reload: 'Cmd+R', closeTab: 'Cmd+W' };
 const KEY_NAMES = { palette: '시스템 찾기', overview: '전체 보기 열기·닫기', overviewClose: '전체 보기 닫기', toggleTerm: '터미널 켜고 끄기', reload: '새로고침', closeTab: '탭 닫기' };
 // 바꿀 수 없는 키: 앱·macOS·터미널 편집이 이미 쓴다
 const KEY_TAKEN = {
