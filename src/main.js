@@ -530,6 +530,20 @@ ipcMain.handle('chat:usage', () => new Promise((resolve) => {
     try { resolve(String(JSON.parse(out).result || '')); } catch { resolve(null); }
   });
 }));
+// 컨텍스트 구성: 대화를 갈래로 열어(--fork-session) /context만 실행한다. 기록을 남기지 않아 원래 대화는 그대로 (모델 호출 없음, 약 6초)
+ipcMain.handle('chat:context', (_e, id, sessionId, model) => new Promise((resolve) => {
+  if (!/^[0-9a-f-]{36}$/.test(sessionId || '')) return resolve(null);
+  const m = /^[\w.-]{1,40}$/.test(model || '') ? ` --model ${model}` : '';
+  const p = spawn('/bin/zsh', ['-l', '-c', `exec claude -p --resume ${sessionId} --fork-session --no-session-persistence --output-format json${m} /context`], { cwd: cwdOf(id), env: shellEnv(), stdio: ['ignore', 'pipe', 'ignore'] });
+  let out = '';
+  const timer = setTimeout(() => p.kill(), 30000);
+  p.stdout.on('data', (d) => { out += d; });
+  p.on('error', () => resolve(null));
+  p.on('exit', () => {
+    clearTimeout(timer);
+    try { resolve(String(JSON.parse(out).result || '')); } catch { resolve(null); }
+  });
+}));
 ipcMain.on('chat:stop', (_e, id) => {
   const p = chats.get(id);
   if (!p) return;

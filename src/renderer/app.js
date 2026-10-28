@@ -1012,7 +1012,7 @@ function chatFor(s) {
       이미지는 붙여넣거나 끌어다 놓고, <kbd>@</kbd> 로 파일, <kbd>/</kbd> 로 스킬을 고릅니다.<br>파일 수정은 자동으로 허용되고, 명령 실행처럼 권한이 필요한 작업은 여기서 물어봅니다.</div></div>
     <div class="cbox"><div class="cpop"></div><div class="cqueue"></div>
       <div class="cform"><div class="cattach"></div><div class="cinput"><div class="chl"></div><textarea rows="1" placeholder="무엇을 할까요?  ↵ 보내기 · esc 숨기기"></textarea></div><button type="button">보내기</button></div>
-      <div class="cfoot"><button type="button" class="cfb" data-cf="perm"></button><span class="sp"></span><button type="button" class="cfb" data-cf="model"></button><button type="button" class="cctx" data-cf="ctx" hidden></button><button type="button" class="cring" data-cf="usage" title="사용량 한도"></button><div class="cupop"></div></div></div>`;
+      <div class="cfoot"><button type="button" class="cfb" data-cf="perm"></button><span class="sp"></span><button type="button" class="cfb" data-cf="model"></button><button type="button" class="cctx" data-cf="ctx" hidden></button><button type="button" class="cring" data-cf="usage" title="사용량 한도"></button><div class="cupop" data-pop="usage"></div><div class="cupop" data-pop="ctx"></div></div></div>`;
   $('termBody').appendChild(host);
   const c = {
     id: s.id, host, list: host.querySelector('.clist'), input: host.querySelector('textarea'), btn: host.querySelector('.cform > button'),
@@ -1084,7 +1084,7 @@ function chatFor(s) {
     if (!b) return;
     if (b.dataset.cf === 'perm') permMenu(c);
     else if (b.dataset.cf === 'model') modelMenu(c);
-    else if (b.dataset.cf === 'ctx') ctxMenu(c);
+    else if (b.dataset.cf === 'ctx') toggleCtx(c);
     else toggleUsage(c);
   });
   c.qbox.addEventListener('click', (e) => { if (e.target.closest('[data-now]')) sendNow(c); });
@@ -1592,17 +1592,62 @@ function drawCtx(c) {
   b.classList.toggle('danger', pct >= 90);
   b.dataset.tip = `컨텍스트 ${kTok(c.ctx)} / ${kTok(win)} 토큰`;
 }
-async function ctxMenu(c) {
-  const id = await popMenu([
-    { type: 'header', label: `컨텍스트 ${c.host.querySelector('[data-cf="ctx"]').textContent} · ${kTok(c.ctx)} / ${kTok(ctxWinOf(c.model))} 토큰` },
-    { id: 'compact', label: '요약하기', sub: '/compact · 지난 대화를 줄여 공간을 비워요', icon: 'pencil' },
-    { id: 'new', label: '새 대화', icon: 'plus' },
-  ]);
-  if (id === 'compact') {
-    if (c.sending) return toast('답이 끝난 뒤에 요약할 수 있어요');
-    c.input.value = '/compact';
-    chatSend(c.id);
-  } else if (id === 'new') chatReset(c.id);
+// 누르면 /context처럼 무엇이 컨텍스트를 차지하는지. 대화와 따로 읽어 오고(chat:context), 같은 상태면 다시 읽지 않는다
+const CTX_CAT = {
+  'System prompt': ['시스템 프롬프트', '#8e8e93'], 'System tools': ['기본 도구', '#5b8def'], 'MCP tools': ['MCP 도구', '#2fa4a9'],
+  'MCP server instructions': ['MCP 안내', '#7cc4c0'], 'Custom agents': ['에이전트', '#d46a9f'], 'Memory files': ['메모리 파일', '#e0953a'],
+  'Skills': ['스킬', '#9a6ad6'], 'Messages': ['대화', '#4caf6e'],
+};
+const tokNum = (t) => parseFloat(t) * ({ k: 1e3, m: 1e6 }[t.slice(-1).toLowerCase()] || 1);
+function parseContext(text) {
+  const tot = text.match(/\*\*Tokens:\*\*\s*([\d.]+[km]?)\s*\/\s*([\d.]+[km]?)\s*\((\d+)%\)/i);
+  if (!tot) return null;
+  const rows = [...text.matchAll(/^\| ([^|\n]+?) \| ([\d.]+[km]?) \| ([\d.]+)% \|$/gm)]
+    .filter((r) => !/deferred/i.test(r[1])).map((r) => ({ name: r[1], tok: r[2], n: tokNum(r[2]), pct: +r[3] }));
+  const up = (t) => t.replace(/m$/, 'M');
+  return { used: up(tot[1]), win: up(tot[2]), pct: +tot[3], rows };
+}
+function drawCtxPop(c) {
+  const p = c.host.querySelector('.cupop[data-pop="ctx"]'), d = c.ctxInfo?.data;
+  const head = d ? `<b>${d.pct}%</b> · ${esc(d.used)} / ${esc(d.win)} 토큰` : c.ctx ? `${esc(c.host.querySelector('[data-cf="ctx"]').textContent)} · ${kTok(c.ctx)} / ${kTok(ctxWinOf(c.model))} 토큰` : '';
+  let body;
+  if (!d) body = `<div class="cuempty">${c.ctxInfo?.loading ? '구성을 읽는 중…' : '구성을 읽지 못했어요'}</div>`;
+  else {
+    const free = d.rows.find((r) => r.name === 'Free space'), buf = d.rows.find((r) => r.name === 'Autocompact buffer');
+    const used = d.rows.filter((r) => r !== free && r !== buf && r.n > 0);
+    const color = (r) => (CTX_CAT[r.name] || [0, '#a0a0a8'])[1];
+    body = `<div class="ccbar">${used.map((r) => `<i style="flex:${r.pct};background:${color(r)}"></i>`).join('')}${free ? `<s style="flex:${free.pct}"></s>` : ''}${buf ? `<u style="flex:${buf.pct}"></u>` : ''}</div>
+      ${used.map((r) => `<div class="ccrow"><i style="background:${color(r)}"></i><span>${esc((CTX_CAT[r.name] || [r.name])[0])}</span><b>${esc(r.tok)}</b><em>${r.pct}%</em></div>`).join('')}
+      ${free ? `<div class="ccrow"><i class="free"></i><span>남은 공간</span><b>${esc(free.tok)}</b><em>${free.pct}%</em></div>` : ''}
+      ${buf ? `<div class="ccrow"><i class="buf"></i><span>자동 요약 여유분</span><b>${esc(buf.tok)}</b><em>${buf.pct}%</em></div>` : ''}
+      ${free && buf ? `<div class="cufoot ccnote">남은 공간이 다 차면 Claude가 지난 대화를 자동으로 요약해요</div>` : ''}`;
+  }
+  p.innerHTML = `<div class="cuhead"><span>컨텍스트</span><span class="cur">${head}${d && c.ctxInfo.loading ? ' · 새로 읽는 중…' : ''}</span></div>${body}`;
+}
+async function loadCtxInfo(c) {
+  const key = `${c.sessionId}:${c.ctx}`;
+  if (c.ctxInfo?.loading || (c.ctxInfo?.key === key && c.ctxInfo.data)) return;
+  c.ctxInfo = { ...c.ctxInfo, key, loading: true };
+  drawCtxPop(c);
+  const text = await window.shell.chatContext(c.id, c.sessionId, chatOpts(c.id).model);
+  const data = text && parseContext(text);
+  c.ctxInfo = { key, loading: false, data: data || (c.ctxInfo.key === key ? null : c.ctxInfo.data) };
+  if (!data) c.ctxInfo.key = null; // 실패하면 다음에 열 때 다시
+  drawCtxPop(c);
+}
+function toggleCtx(c) {
+  const p = c.host.querySelector('.cupop[data-pop="ctx"]');
+  c.host.querySelector('.cupop[data-pop="usage"]').classList.remove('on');
+  if (p.classList.toggle('on')) {
+    drawCtxPop(c);
+    loadCtxInfo(c);
+    const close = (e) => {
+      if (e.target.closest?.('.cupop[data-pop="ctx"], .cctx')) return;
+      p.classList.remove('on');
+      document.removeEventListener('mousedown', close, true);
+    };
+    setTimeout(() => document.addEventListener('mousedown', close, true));
+  }
 }
 
 // 답변을 받은 대로 한꺼번에 찍지 않고 프레임마다 조금씩 드러낸다. 밀린 글자가 많으면 빨리
@@ -1914,7 +1959,7 @@ async function loadUsage() {
     usage.rows = [...text.matchAll(USAGE_RE)].map((r) => ({ label: r[1] === 'session' ? '세션 한도' : `주간 · ${r[2] === 'all models' ? '모든 모델' : r[2] || ''}`, pct: +r[3], reset: r[4] ? koReset(r[4].trim()) : '' }));
     usage.at = Date.now();
   }
-  Object.values(chats).forEach((c) => { drawRing(c); if (c.host.querySelector('.cupop.on')) drawUsage(c); });
+  Object.values(chats).forEach((c) => { drawRing(c); if (c.host.querySelector('.cupop[data-pop="usage"].on')) drawUsage(c); });
 }
 function drawRing(c) {
   const b = c.host.querySelector('.cring');
@@ -1927,7 +1972,7 @@ function drawRing(c) {
   b.title = usage.rows.length ? `사용량 한도 · 가장 높은 것 ${pct}%` : '사용량 한도';
 }
 function drawUsage(c) {
-  const p = c.host.querySelector('.cupop');
+  const p = c.host.querySelector('.cupop[data-pop="usage"]');
   const ago = usage.at ? Math.round((Date.now() - usage.at) / 60000) : null;
   p.innerHTML = `<div class="cuhead"><span>플랜 사용량 한도</span><button type="button" data-cu="refresh">${usage.loading ? '확인 중…' : '새로 고침'}</button></div>
     ${usage.rows.length ? usage.rows.map((r) => `<div class="curow"><div class="cutop"><span>${esc(r.label)}</span><span class="cur">${r.reset ? esc(r.reset) + ' 초기화 · ' : ''}<b>${r.pct}%</b></span></div><div class="cubar"><i style="width:${Math.min(100, r.pct)}%"></i></div></div>`).join('')
@@ -1935,13 +1980,14 @@ function drawUsage(c) {
     ${ago != null ? `<div class="cufoot">${ago < 1 ? '방금' : ago + '분 전'} 확인</div>` : ''}`;
 }
 function toggleUsage(c) {
-  const p = c.host.querySelector('.cupop');
+  const p = c.host.querySelector('.cupop[data-pop="usage"]');
+  c.host.querySelector('.cupop[data-pop="ctx"]').classList.remove('on');
   if (p.classList.toggle('on')) {
     drawUsage(c);
     if (Date.now() - usage.at > 60000) loadUsage();
     const close = (e) => {
       if (e.target.closest?.('.cupop [data-cu]')) return loadUsage();
-      if (e.target.closest?.('.cupop, .cring')) return;
+      if (e.target.closest?.('.cupop[data-pop="usage"], .cring')) return;
       p.classList.remove('on');
       document.removeEventListener('mousedown', close, true);
     };
