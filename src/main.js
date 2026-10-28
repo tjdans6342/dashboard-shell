@@ -314,7 +314,8 @@ const CHAT_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 function chatProc(id, sessionId, opts = {}) {
   if (chats.has(id)) return chats.get(id);
   const perm = CHAT_PERMS.includes(opts.perm) ? opts.perm : 'acceptEdits';
-  let args = `claude -p --input-format stream-json --output-format stream-json --verbose --include-partial-messages --permission-mode ${perm} --permission-prompt-tool stdio`;
+  // --replay-user-messages: 답하는 중에 보낸 메시지가 실제로 전달될 때(다음 틈) 다시 알려 준다 → 화면의 '대기 중'을 푼다
+  let args = `claude -p --input-format stream-json --output-format stream-json --verbose --include-partial-messages --replay-user-messages --permission-mode ${perm} --permission-prompt-tool stdio`;
   if (/^[\w.-]{1,40}$/.test(opts.model || '')) args += ` --model ${opts.model}`;
   if (CHAT_EFFORTS.includes(opts.effort)) args += ` --effort ${opts.effort}`;
   const resume = /^[0-9a-f-]{36}$/.test(sessionId || '') ? ` --resume ${sessionId}` : '';
@@ -343,8 +344,9 @@ function chatProc(id, sessionId, opts = {}) {
   p.stderr.on('data', (d) => { err = (err + d).slice(-2000); });
   p.stdin.on('error', () => {}); // 이미 끝난 프로세스에 쓰면 EPIPE
   p.on('exit', (code) => {
-    if (chats.get(id) === p) { chats.delete(id); chatBusy.delete(id); }
-    send('chat:exit', id, code, err.trim());
+    const current = chats.get(id) === p; // 화면에서 끈 것(중지·바로 보내기)은 이미 새 프로세스로 넘어갔을 수 있다
+    if (current) { chats.delete(id); chatBusy.delete(id); }
+    send('chat:exit', id, code, err.trim(), current);
   });
   p.on('error', (e) => send('chat:exit', id, -1, e.message));
   chats.set(id, p);
@@ -392,7 +394,7 @@ ipcMain.handle('chat:history', (_e, sessionId) => {
   const file = sessionFile(sessionId);
   if (!file) return null;
   const out = [];
-  let lastModel = null;
+  let lastModel = null, ctx = 0; // ctx: 마지막 답 때 컨텍스트에 든 토큰
   for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
     let o;
     try { o = JSON.parse(line); } catch { continue; }
@@ -430,7 +432,11 @@ ipcMain.handle('chat:history', (_e, sessionId) => {
         out.push({ role: 'result', id: b.tool_use_id, out: r.slice(0, 4000), err: !!b.is_error });
       }
     } else {
-      if (o.message?.model && o.message.model !== '<synthetic>') lastModel = o.message.model;
+      if (o.message?.model && o.message.model !== '<synthetic>') {
+        lastModel = o.message.model;
+        const u = o.message.usage;
+        if (u) ctx = (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0);
+      }
       for (const b of content) {
         if (b.type === 'text' && b.text.trim()) out.push({ role: 'ai', text: b.text });
         else if (b.type === 'tool_use') out.push({ role: 'tool', id: b.id, name: b.name, input: b.input });
@@ -438,6 +444,7 @@ ipcMain.handle('chat:history', (_e, sessionId) => {
     }
   }
   const res = out.slice(-400);
+  if (ctx) res.push({ role: 'ctx', tokens: ctx });
   if (lastModel) res.push({ role: 'model', model: lastModel }); // 채팅 하단에 이 대화의 모델을 보여준다
   return res;
 });
@@ -527,6 +534,7 @@ ipcMain.on('chat:stop', (_e, id) => {
   const p = chats.get(id);
   if (!p) return;
   chats.delete(id);
+  chatBusy.delete(id);
   p.kill();
 });
 

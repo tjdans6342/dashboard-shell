@@ -1010,14 +1010,14 @@ function chatFor(s) {
   host.className = 'chost';
   host.innerHTML = `<div class="clist"><div class="cempty">이 폴더(<b>${esc(s.dir)}</b>)에서 Claude Code에게 말로 요청하세요.<br>
       이미지는 붙여넣거나 끌어다 놓고, <kbd>@</kbd> 로 파일, <kbd>/</kbd> 로 스킬을 고릅니다.<br>파일 수정은 자동으로 허용되고, 명령 실행처럼 권한이 필요한 작업은 여기서 물어봅니다.</div></div>
-    <div class="cbox"><div class="cpop"></div>
+    <div class="cbox"><div class="cpop"></div><div class="cqueue"></div>
       <div class="cform"><div class="cattach"></div><div class="cinput"><div class="chl"></div><textarea rows="1" placeholder="무엇을 할까요?  ↵ 보내기 · esc 숨기기"></textarea></div><button type="button">보내기</button></div>
-      <div class="cfoot"><button type="button" class="cfb" data-cf="perm"></button><span class="sp"></span><button type="button" class="cfb" data-cf="model"></button><button type="button" class="cring" data-cf="usage" title="사용량 한도"></button><div class="cupop"></div></div></div>`;
+      <div class="cfoot"><button type="button" class="cfb" data-cf="perm"></button><span class="sp"></span><button type="button" class="cfb" data-cf="model"></button><button type="button" class="cctx" data-cf="ctx" hidden></button><button type="button" class="cring" data-cf="usage" title="사용량 한도"></button><div class="cupop"></div></div></div>`;
   $('termBody').appendChild(host);
   const c = {
     id: s.id, host, list: host.querySelector('.clist'), input: host.querySelector('textarea'), btn: host.querySelector('.cform > button'),
     pop: host.querySelector('.cpop'), strip: host.querySelector('.cattach'), hl: host.querySelector('.chl'), attach: [], popItems: [], popSel: 0,
-    sessionId: st.chats[s.id] || null, sending: false, cur: null,
+    sessionId: st.chats[s.id] || null, sending: false, cur: null, queue: [], qbox: host.querySelector('.cqueue'), ctx: null,
   };
   chats[s.id] = c;
   if (c.sessionId) loadHistory(c);
@@ -1084,8 +1084,10 @@ function chatFor(s) {
     if (!b) return;
     if (b.dataset.cf === 'perm') permMenu(c);
     else if (b.dataset.cf === 'model') modelMenu(c);
+    else if (b.dataset.cf === 'ctx') ctxMenu(c);
     else toggleUsage(c);
   });
+  c.qbox.addEventListener('click', (e) => { if (e.target.closest('[data-now]')) sendNow(c); });
   drawFoot(c);
   if (Date.now() - usage.at > 5 * 60000) loadUsage();
   return c;
@@ -1121,7 +1123,10 @@ async function loadHistory(c) {
     return;
   }
   const m = evs.at(-1)?.role === 'model' && evs.pop();
-  if (m && !c.model) { c.model = m.model; drawFoot(c); }
+  if (m && !c.model) c.model = m.model;
+  const cx = evs.at(-1)?.role === 'ctx' && evs.pop();
+  if (cx) c.ctx = cx.tokens;
+  drawFoot(c);
   if (!evs.length) return;
   const e0 = sessionsOf(c.id).find((x) => x.id === sid);
   const first = evs.find((e) => e.role === 'user' && e.text && !e.text.startsWith('/'));
@@ -1166,6 +1171,8 @@ function openSession(id, sid) {
   typing.forEach((el) => { if (el.chat === c) typing.delete(el); });
   c.sessionId = sid || null;
   c.cur = null;
+  c.ctx = null;
+  dropQueue(c);
   c.sending = false;
   c.btn.textContent = '보내기';
   c.btn.classList.remove('stop');
@@ -1445,6 +1452,7 @@ function setSending(c, v) {
   c.sending = v;
   c.btn.textContent = v ? '중지' : '보내기';
   c.btn.classList.toggle('stop', v);
+  c.input.placeholder = v ? '진행 중에도 보낼 수 있어요  ↵ 보내기 · esc 숨기기' : '무엇을 할까요?  ↵ 보내기 · esc 숨기기';
   c.list.querySelector('.cthink')?.remove();
   if (v) chatAdd(c, 'cthink', '<span></span><span></span><span></span>');
   else markLastAct(c);
@@ -1452,7 +1460,8 @@ function setSending(c, v) {
 
 async function chatSend(id) {
   const c = chats[id], text = c.input.value.trim();
-  if (!text || c.sending || c.syncing) return;
+  if (!text || c.syncing) return;
+  if (c.sending) return chatQueue(c, text);
   // 같은 대화를 터미널 등에서 이어갔으면 최신 기록을 다시 불러온 뒤 보낸다 (예전 기억으로 이어 쓰면 대화가 갈라진다)
   if (c.sessionId) {
     c.syncing = true;
@@ -1495,9 +1504,105 @@ async function chatSend(id) {
 function chatStop(id) {
   const c = chats[id];
   window.shell.chatStop(id);
+  endPerms(c);
   c.cur = null;
   setSending(c, false);
   chatAdd(c, 'cnote', '중지했습니다. 이어서 말하면 같은 대화로 계속합니다');
+  unqueue(c);
+}
+// 끈 claude에는 허용·거부를 답할 수 없다
+function endPerms(c) {
+  c.list.querySelectorAll('.cperm .cbtns').forEach((b) => { b.outerHTML = '<div class="cdesc">대화가 끝나 답할 수 없습니다</div>'; });
+}
+
+/* 답하는 중에 보내기 (Claude Code의 대기 메시지): 바로 claude에 써 두면 다음 틈(도구 실행이 끝난 직후 등)에 지금 작업으로 끼어든다.
+   전달되면 --replay-user-messages로 다시 오므로 그때 '대기 중'을 풀고 대화 흐름의 그 자리에 말풍선을 놓는다.
+   '바로 보내기' = 지금 작업을 멈추고(프로세스를 내리고) 대기 메시지를 --resume으로 곧장 보낸다 */
+const contentText = (ct) => (typeof ct === 'string' ? ct : (ct || []).filter((b) => b.type === 'text').map((b) => b.text).join(''));
+function chatQueue(c, text) {
+  if (text.startsWith('/')) return toast('/명령은 답이 끝난 뒤에 보낼 수 있어요');
+  const imgs = c.attach.filter((a) => text.includes(imgToken(a.n)));
+  c.attach = [];
+  c.input.value = '';
+  growInput(c);
+  drawAttach(c);
+  closePop(c);
+  const content = chatContent(text, imgs);
+  const el = document.createElement('div');
+  el.className = 'cq';
+  el.innerHTML = `<div class="cmsg user">${userBubble(text, (n) => imgs.find((a) => String(a.n) === n)?.url)}</div>
+    <div class="cqs"><span>대기 중 · 다음 틈에 전달돼요</span><button type="button" data-now>바로 보내기</button></div>`;
+  c.qbox.append(el);
+  c.queue.push({ el, text, imgs, content, key: contentText(content) });
+  window.shell.chatSend(c.id, content, c.sessionId, chatOpts(c.id));
+}
+// 전달된 대기 메시지를 대화 흐름의 지금 자리에 놓는다
+function placeQueued(c, q) {
+  q.el.remove();
+  const um = chatAdd(c, 'cmsg user', userBubble(q.text, (n) => q.imgs.find((a) => String(a.n) === n)?.url));
+  um.raw = q.text;
+  actRow(um);
+  c.cur = null; // 이어지는 답은 새 말풍선으로
+  const think = c.list.querySelector('.cthink');
+  if (think) c.list.append(think);
+  c.list.scrollTop = c.list.scrollHeight;
+}
+function sendNow(c) {
+  const items = c.queue.splice(0);
+  if (!items.length) return;
+  window.shell.chatStop(c.id);
+  endPerms(c);
+  typing.forEach((el) => { if (el.chat === c) { el.innerHTML = md(el.target); typing.delete(el); } });
+  c.cur = null;
+  chatAdd(c, 'cnote', '하던 작업을 멈추고 바로 보냈어요');
+  items.forEach((q) => placeQueued(c, q));
+  // 여러 개면 하나로 합쳐 보낸다 (프로세스를 새로 띄우므로 한 번에 한 메시지)
+  const content = items.length === 1 ? items[0].content
+    : items.every((q) => typeof q.content === 'string') ? items.map((q) => q.content).join('\n\n')
+    : items.flatMap((q, i) => [...(i ? [{ type: 'text', text: '\n\n' }] : []), ...(typeof q.content === 'string' ? [{ type: 'text', text: q.content }] : q.content)]);
+  setSending(c, true);
+  window.shell.chatSend(c.id, content, c.sessionId, chatOpts(c.id));
+}
+// 중지·종료로 전달되지 못한 대기 메시지는 입력창에 돌려놓는다
+function unqueue(c) {
+  const items = c.queue.splice(0);
+  if (!items.length) return;
+  items.forEach((q) => q.el.remove());
+  c.input.value = [...items.map((q) => q.text), c.input.value].filter(Boolean).join('\n');
+  c.attach.push(...items.flatMap((q) => q.imgs));
+  drawAttach(c);
+  growInput(c);
+  chatAdd(c, 'cnote', '전달되지 못한 메시지는 입력창에 돌려놨어요');
+}
+function dropQueue(c) {
+  c.queue.splice(0).forEach((q) => q.el.remove());
+}
+
+/* 컨텍스트: 마지막 답 때 컨텍스트에 든 토큰 / 모델의 컨텍스트 크기(result의 modelUsage.contextWindow, 모델별로 기억) */
+const ctxWin = (() => { try { return JSON.parse(localStorage.getItem('ctx-win') || '{}'); } catch { return {}; } })();
+const ctxWinOf = (model) => model && (ctxWin[model] || ctxWin[model.replace(/\[.*\]$/, '')]);
+const kTok = (n) => (n >= 1e6 ? +(n / 1e6).toFixed(1) + 'M' : Math.round(n / 1000) + 'k');
+function drawCtx(c) {
+  const b = c.host.querySelector('[data-cf="ctx"]'), win = ctxWinOf(c.model);
+  b.hidden = !(c.ctx && win);
+  if (b.hidden) return;
+  const pct = Math.min(100, Math.max(1, Math.round((c.ctx / win) * 100)));
+  b.textContent = pct + '%';
+  b.classList.toggle('warn', pct >= 70 && pct < 90);
+  b.classList.toggle('danger', pct >= 90);
+  b.dataset.tip = `컨텍스트 ${kTok(c.ctx)} / ${kTok(win)} 토큰`;
+}
+async function ctxMenu(c) {
+  const id = await popMenu([
+    { type: 'header', label: `컨텍스트 ${c.host.querySelector('[data-cf="ctx"]').textContent} · ${kTok(c.ctx)} / ${kTok(ctxWinOf(c.model))} 토큰` },
+    { id: 'compact', label: '요약하기', sub: '/compact · 지난 대화를 줄여 공간을 비워요', icon: 'pencil' },
+    { id: 'new', label: '새 대화', icon: 'plus' },
+  ]);
+  if (id === 'compact') {
+    if (c.sending) return toast('답이 끝난 뒤에 요약할 수 있어요');
+    c.input.value = '/compact';
+    chatSend(c.id);
+  } else if (id === 'new') chatReset(c.id);
 }
 
 // 답변을 받은 대로 한꺼번에 찍지 않고 프레임마다 조금씩 드러낸다. 밀린 글자가 많으면 빨리
@@ -1585,7 +1690,12 @@ function onChatEvent(id, o) {
   const c = chats[id];
   if (!c) return;
   if (id !== st.active) markBusy(id);
-  if (o.isReplay) return; // /compact 뒤에 지난 메시지를 다시 흘려보내는 것
+  if (o.isReplay) {
+    // 답하는 중에 보낸 메시지가 전달됐다 (그 밖의 다시 보내기는 /compact 뒤 지난 메시지 등이라 무시)
+    const i = o.type === 'user' ? c.queue.findIndex((q) => q.key === contentText(o.message?.content)) : -1;
+    if (i >= 0) placeQueued(c, c.queue.splice(i, 1)[0]);
+    return;
+  }
   if (o.type === 'system' && o.subtype === 'init') {
     // --resume으로 이어도 id가 바뀌면 목록의 같은 대화를 새 id로 옮긴다
     const e = c.sessionId && c.sessionId !== o.session_id && !c.resetPending && sessionsOf(id).find((x) => x.id === c.sessionId);
@@ -1615,6 +1725,7 @@ function onChatEvent(id, o) {
     const m = o.compact_metadata || {};
     const k = (n) => (n >= 1000 ? (n / 1000).toFixed(1) + 'k' : n);
     const text = `대화를 요약했습니다${m.pre_tokens ? ` (${k(m.pre_tokens)} → ${k(m.post_tokens)} 토큰)` : ''}`;
+    if (m.post_tokens) { c.ctx = m.post_tokens; drawCtx(c); }
     if (c.compactNote) c.compactNote.textContent = text; else chatAdd(c, 'cnote', text);
     c.compactNote = null;
     c.afterCompact = true;
@@ -1622,6 +1733,8 @@ function onChatEvent(id, o) {
     // /clear: 지금 대화는 목록에 남기고 화면만 새로
     c.resetPending = true;
     c.cur = null;
+    c.ctx = null;
+    drawCtx(c);
     c.list.innerHTML = `<div class="cnote">새 대화로 비웠습니다 · 지난 대화는 <b>대화 목록</b>에 있어요</div>`;
     setSending(c, true);
   } else if (o.type === 'assistant' && o.message?.model === '<synthetic>') {
@@ -1633,6 +1746,8 @@ function onChatEvent(id, o) {
     if (think) c.list.append(think);
     chatScroll(c);
   } else if (o.type === 'assistant') {
+    const u = o.message?.usage;
+    if (u && !o.parent_tool_use_id) { c.ctx = (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0); drawCtx(c); }
     for (const b of o.message?.content || []) {
       if (b.type === 'text') {
         if (!c.cur) { c.cur = chatAdd(c, 'cmsg ai', ''); actRow(c.cur); }
@@ -1682,7 +1797,16 @@ function onChatEvent(id, o) {
   } else if (o.type === 'result') {
     c.cur = null;
     c.afterCompact = false;
-    setSending(c, false);
+    // 이 대화 모델의 컨텍스트 크기 (보조로 쓴 다른 모델은 건너뛴다)
+    const mu = Object.entries(o.modelUsage || {}).filter(([, v]) => v.contextWindow);
+    const hit = mu.find(([k]) => c.model?.startsWith(k)) || mu.sort((a, b) => (b[1].cacheReadInputTokens + b[1].inputTokens) - (a[1].cacheReadInputTokens + a[1].inputTokens))[0];
+    if (hit && c.model && ctxWin[c.model] !== hit[1].contextWindow) {
+      ctxWin[c.model] = hit[1].contextWindow;
+      try { localStorage.setItem('ctx-win', JSON.stringify(ctxWin)); } catch {}
+    }
+    drawCtx(c);
+    // 답이 거의 끝날 때 보낸 대기 메시지는 끼어들 틈이 없어 다음 답으로 이어진다 → 계속 진행 중
+    if (!c.queue.length) setSending(c, false);
     const denied = o.permission_denials || [];
     if (denied.length) chatAdd(c, 'cnote warn', `실행하지 않은 작업: ${denied.map((d) => esc(d.tool_name)).join(', ')}`);
     else if (o.is_error) chatAdd(c, 'cnote warn', esc(o.result || o.subtype || '오류'));
@@ -1717,6 +1841,7 @@ function drawFoot(c) {
   pb.classList.toggle('plan', perm === 'plan');
   const name = o.model && !c.model?.includes(o.model) ? MODELS.find(([v]) => v === o.model)?.[1] || o.model : modelName(c.model) || '기본 모델';
   foot.querySelector('[data-cf="model"]').innerHTML = `${esc(name)}${o.effort ? ` <span>${EFFORTS.find(([v]) => v === o.effort)[1]}</span>` : ''}`;
+  drawCtx(c);
   drawRing(c);
 }
 // 바꾸기: 답하는 중에는 막는다. 쉬는 중이면 프로세스만 내려 두고(다음 메시지에 --resume) 안내를 남긴다
@@ -1824,14 +1949,15 @@ function toggleUsage(c) {
   }
 }
 
-function onChatExit(id, code, err) {
+function onChatExit(id, code, err, current) {
   const c = chats[id];
-  if (!c) return;
-  c.list.querySelectorAll('.cperm .cbtns').forEach((b) => { b.outerHTML = '<div class="cdesc">대화가 끝나 답할 수 없습니다</div>'; });
+  if (!c || current === false) return; // 화면에서 끈 것 (중지·바로 보내기·옵션 바꾸기)
+  endPerms(c);
   if (!c.sending) return;
   c.cur = null;
   setSending(c, false);
   chatAdd(c, 'cnote warn', `Claude가 종료되었습니다 (${code})${err ? '<pre>' + esc(err) + '</pre>' : ''}`);
+  unqueue(c);
 }
 
 // 아래 터미널 영역을 터미널로 쓸지 채팅으로 쓸지
