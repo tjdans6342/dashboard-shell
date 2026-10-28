@@ -78,10 +78,11 @@
   - 무엇을 열지(루트 폴더·시스템별 열 HTML·표시 이름): `# JSM/My System/.dashboard-shell/settings.json` (OneDrive 백업, 사용자 결정). 패키징하면 앱이 소스 폴더와 끊기므로 이 저장소에는 두지 않는다
   - 화면 상태(창 크기·위치, 터미널 크기·위치, 마지막 탭): 기기마다 다르므로 앱 내부(`userData`)
 - **이 프로젝트는 commit·push를 Claude가 알아서 한다** (사용자 결정, 전역 규칙의 예외)
-  - **잘게 commit하고, push할 때 기능 단위로 합친다**(2026-10-28 사용자 결정. 피드백마다 commit·push하니 이틀에 47개로 기록이 너무 잘게 쪼개졌다)
+  - **main은 기능 단위 merge commit, 자잘한 과정은 그 곁가지로 남긴다**(2026-10-28 사용자 결정. 피드백마다 commit·push하니 이틀에 70개로 기록이 너무 잘게 쪼개졌다. 지우지 않고 정리된 줄을 따로 보이게)
     - 고치고 동작을 확인하면 commit하고 `npm run install-app`. 이 commit은 **push하지 않고** 로컬에만 둔다(되돌릴 지점용)
-    - 사용자가 써 보고 괜찮다고 하거나 다른 주제로 넘어가면, 아직 push하지 않은 그 기능의 commit들을 하나로 합쳐(`git reset --soft <origin/main>` 후 다시 commit 등) push한다. 올리기 전이라 force push가 필요 없다
-    - 이미 push한 commit은 합치지 않는다(force push가 필요하므로 먼저 확인받는다)
+    - 사용자가 써 보고 괜찮다고 하거나 다른 주제로 넘어가면 그 기능을 merge commit 하나로 묶어 push한다: `git branch -f wip HEAD && git reset --hard origin/main && git merge --no-ff wip -m "<기능 요약>"` (`wip`은 로컬 임시 이름, 다음에 다시 덮어쓴다). 기존 commit은 그대로라 force push가 필요 없다
+    - 정리된 기록은 `git log --first-parent`로 본다(GitHub 기록 화면은 곁가지까지 모두 보여 준다)
+    - 2026-10-28 이전 70개는 한 줄로 이어져 있어서, 그 위에 묶음별 merge commit 14개를 사다리 모양으로 얹었다(force push 없이). 정리 전 상태는 로컬 태그 `backup-before-merge-history`
     - 검증 안 된 중간 상태는 commit하지 않는다
   - commit·push할 때마다 응답에 commit 메시지 요약을 남긴다
   - force push·히스토리 수정·브랜치 삭제 등 되돌리기 어려운 작업은 먼저 확인받는다
