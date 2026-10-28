@@ -78,8 +78,15 @@
   - 무엇을 열지(루트 폴더·시스템별 열 HTML·표시 이름): `# JSM/My System/.dashboard-shell/settings.json` (OneDrive 백업, 사용자 결정). 패키징하면 앱이 소스 폴더와 끊기므로 이 저장소에는 두지 않는다
   - 화면 상태(창 크기·위치, 터미널 크기·위치, 마지막 탭): 기기마다 다르므로 앱 내부(`userData`)
 - **이 프로젝트는 commit·push를 Claude가 알아서 한다** (사용자 결정, 전역 규칙의 예외)
-  - 작업 단위가 끝나고 동작을 확인했을 때 commit하고 바로 push. 검증 안 된 중간 상태는 올리지 않는다
-  - commit할 때마다 응답에 commit 메시지 요약을 남긴다
+  - **main은 기능 단위 commit 하나씩, 자잘한 과정은 `history/detail` 브랜치에**(2026-10-28 사용자 결정. 피드백마다 commit·push하니 이틀에 70개로 기록이 너무 잘게 쪼개졌다. GitHub main 목록에 기능 단위만 보이게. merge commit으로 곁가지를 다는 방식은 GitHub 목록이 가지를 그리지 않고 전부 일렬로 늘어놓아 오히려 길어져서 버렸다)
+    - 고치고 동작을 확인하면 main에 commit하고 `npm run install-app`. 이 commit은 **push하지 않고** 로컬에만 둔다(되돌릴 지점용)
+    - 사용자가 써 보고 괜찮다고 하거나 다른 주제로 넘어가면 올린다. 두 줄의 코드(tree)는 늘 같으므로 rebase가 충돌하지 않는다
+      1. `git branch -f history/detail HEAD && git rebase -q --onto origin/history/detail origin/main history/detail && git push origin history/detail` (자잘한 commit을 상세 줄 끝에 이어 붙인다)
+      2. `git checkout -q main && git reset --soft origin/main && git commit` (메시지: 기능 요약 + 본문에 상세 줄의 commit 번호·제목 목록) `&& git push`
+      3. 두 브랜치의 tree가 같은지 확인: `git diff --quiet main history/detail`
+    - 이미 push한 main을 고쳐 쓰는 것(force push)은 먼저 확인받는다. 2026-10-28 정리 전 상태는 로컬 태그 `backup-before-merge-history`(일직선 70개)·`backup-ladder`(merge commit 사다리)
+    - 검증 안 된 중간 상태는 commit하지 않는다
+  - commit·push할 때마다 응답에 commit 메시지 요약을 남긴다
   - force push·히스토리 수정·브랜치 삭제 등 되돌리기 어려운 작업은 먼저 확인받는다
 - 대상 프로젝트들은 OneDrive 백업만 한다. **Git을 도입하지 않는다** (사용자 결정, 개인 데이터 포함). `git init`을 제안하지 말 것
 - 앱 코드를 OneDrive에 두지 않는 이유: `node_modules`가 크고, 파일이 "클라우드에만" 상태가 되면 앱이 깨진다
