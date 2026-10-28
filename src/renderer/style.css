@@ -406,6 +406,9 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 .seg.wide button{width:auto;height:24px;padding:0 10px;gap:5px;font-size:12px;color:var(--ink-2)}
 .seg.wide button svg{width:13px;height:13px}
 .seg.wide button.on{color:var(--ink)}
+.seg.wide button[data-tip]{position:relative}
+.seg.wide button[data-tip]:hover::after{content:attr(data-tip);position:absolute;bottom:calc(100% + 6px);left:50%;transform:translateX(-50%);white-space:nowrap;padding:4px 8px;border-radius:6px;
+  font:11.5px -apple-system,"Apple SD Gothic Neo",sans-serif;color:#fff;background:rgba(20,20,22,.92);pointer-events:none;z-index:5}
 /* 설정 묶음 안: 묶음 바탕과 겹치지 않게 대비를 따로 */
 .sgroup .seg{background:color-mix(in srgb,var(--ink) 7%,transparent)}
 @media (prefers-color-scheme:dark){.sgroup .seg button.on,.sgroup .kchip{background:color-mix(in srgb,var(--ink) 13%,var(--panel))}}

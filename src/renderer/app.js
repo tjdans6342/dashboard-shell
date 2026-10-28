@@ -8,7 +8,7 @@ let META = {}; // 시스템 id → { favicon, autoName, updated } (main이 파�
 
 /* 상태: 레이아웃·열린 탭은 localStorage에 (5단계에서 OneDrive 설정 파일로 이동 예정) */
 // pos: 터미널 배치 bottom | right | float. float: 플로팅 카드 위치·크기 (main 기준 px)
-const DEFAULT = { open: ['cashflow-system'], active: 'cashflow-system', term: true, pos: 'bottom', float: null, size: 280, termFont: 13, zoom: {}, theme: 'system', mode: 'term', chats: {}, chatSessions: {}, ui: 1, layouts: {}, defs: null, keys: {}, chatOpts: {} };
+const DEFAULT = { open: ['cashflow-system'], active: 'cashflow-system', term: true, pos: 'bottom', float: null, size: 280, termFont: 13, zoom: {}, theme: 'system', mode: 'term', chats: {}, chatSessions: {}, ui: 1, layouts: {}, defs: null, keys: {}, chatOpts: {}, last: {} };
 const st = (() => {
   try {
     const saved = JSON.parse(localStorage.getItem('shell-state') || 'null') || {};
@@ -17,33 +17,41 @@ const st = (() => {
     if (saved.keys) delete saved.keys.toggleSide; // 사이드바를 없애며 ⌘S는 없앴다 (전체 보기는 ⌘↑)
     // 처음 위치·형식이 설정으로 생기기 전의 배치: 예전 기본값(아래·터미널)과 같은 값은 '따로 정하지 않음'으로 본다
     if (!saved.defs) for (const l of Object.values(saved.layouts || {})) { if (l.pos === 'bottom') delete l.pos; if (l.mode === 'term') delete l.mode; }
-    return { ...DEFAULT, ...saved, defs: { pos: 'bottom', mode: 'term', ...saved.defs } };
+    return { ...DEFAULT, ...saved, defs: { pos: 'auto', mode: 'auto', ...saved.defs } };
   } catch { return { ...DEFAULT }; }
 })();
 // 터미널 위치·크기·형식(터미널/채팅)은 시스템마다 따로 (사용자 결정). st.pos 등은 '지금 시스템'의 값이고, 저장할 때 layouts에 넣는다
 // 위치·형식은 설정의 '처음 위치·형식'(st.defs)과 다를 때만 저장한다. 같으면 기본값을 따라가서, 기본값을 바꾸면 함께 바뀐다
+// 적응형(auto): 따로 바꾸지 않은 시스템은 마지막으로 쓴 위치·형식(st.last)을 따르고, 시스템에서 바꾼 것만 저장한다
 const LAYOUT_KEYS = ['pos', 'size', 'float', 'mode'];
 const DEF_KEYS = ['pos', 'mode'];
 const LAYOUT_DEFAULT = { pos: 'bottom', size: 280, float: null, mode: 'term' };
+const defOf = (k) => (st.defs[k] === 'auto' ? st.last[k] || LAYOUT_DEFAULT[k] : st.defs[k]);
+// 직접 바꿨을 때: 마지막으로 쓴 값으로 기억하고, 이 시스템의 값으로 굳힌다
+function pinLayout(k, v) {
+  st.last[k] = v;
+  if (st.active) (st.layouts[st.active] ||= {})[k] = v;
+}
 function loadLayout(id) {
-  const l = { ...LAYOUT_DEFAULT, ...st.defs, ...(st.layouts[id] || {}) };
+  const l = { ...LAYOUT_DEFAULT, pos: defOf('pos'), mode: defOf('mode'), ...(st.layouts[id] || {}) };
   for (const k of LAYOUT_KEYS) st[k] = l[k];
 }
 const save = () => {
   try {
     if (st.active) {
-      const l = Object.fromEntries(LAYOUT_KEYS.map((k) => [k, st[k]]));
-      for (const k of DEF_KEYS) if (l[k] === st.defs[k]) delete l[k];
+      const l = Object.fromEntries(LAYOUT_KEYS.map((k) => [k, st[k]])), prev = st.layouts[st.active] || {};
+      for (const k of DEF_KEYS) if (st.defs[k] === 'auto' ? !(k in prev) : l[k] === st.defs[k]) delete l[k];
       st.layouts[st.active] = l;
     }
-    const { open, active, termFont, zoom, theme, chats, chatSessions, ui, layouts, defs, keys, chatOpts } = st;
-    localStorage.setItem('shell-state', JSON.stringify({ open, active, termFont, zoom, theme, chats, chatSessions, ui, layouts, defs, keys, chatOpts }));
+    const { open, active, termFont, zoom, theme, chats, chatSessions, ui, layouts, defs, keys, chatOpts, last } = st;
+    localStorage.setItem('shell-state', JSON.stringify({ open, active, termFont, zoom, theme, chats, chatSessions, ui, layouts, defs, keys, chatOpts, last }));
   } catch {}
 };
 // 시작하자마자 지금 시스템의 배치를 올린다. 시작 중에 save()가 먼저 불려 기본값으로 덮어쓰지 않게
 // (예전처럼 앱 전체 하나로 저장된 값이 있으면 지금 시스템의 배치로 옮긴다)
 if (st.active && !st.layouts[st.active]) st.layouts[st.active] = Object.fromEntries(LAYOUT_KEYS.filter((k) => !DEF_KEYS.includes(k)).map((k) => [k, st[k] ?? LAYOUT_DEFAULT[k]]));
 if (st.active) loadLayout(st.active);
+if (!st.last.pos) st.last = { pos: st.pos, mode: st.mode }; // 적응형의 첫 기준: 지금 시스템의 배치
 // 터미널/채팅 버튼을 지금 시스템의 형식에 맞춘다
 function syncModeUI() {
   document.querySelectorAll('#modeSeg button').forEach((b) => b.classList.toggle('on', b.dataset.mode === st.mode));
@@ -1827,8 +1835,9 @@ function onChatExit(id, code, err) {
 }
 
 // 아래 터미널 영역을 터미널로 쓸지 채팅으로 쓸지
-function setMode(mode) {
+function setMode(mode, byDefault) {
   mode = mode === 'chat' ? 'chat' : 'term';
+  if (!byDefault) pinLayout('mode', mode);
   const changed = mode !== st.mode;
   st.mode = mode;
   syncModeUI();
@@ -1977,7 +1986,8 @@ function setTerm(v) {
   hiding.onfinish = done;
 }
 // 터미널 헤더의 세그먼트(아래·오른쪽·플로팅)에서 고른다
-function setPos(pos) {
+function setPos(pos, byDefault) {
+  if (!byDefault) pinLayout('pos', pos);
   if (hiding) { hiding.cancel(); hiding = null; }
   if (st.active) termShown[st.active] = true;
   morphTerm(() => { st.pos = pos; st.term = true; layout(); showTerm(); save(); });
@@ -2207,6 +2217,7 @@ const MI = {
   plus: '<path d="M8 3v10M3 8h10"/>',
   search: '<circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5l3 3"/>',
   check: '<path d="M3.5 8.5l3 3 6-7"/>',
+  auto: '<path d="M7 2.5l1.2 3.3 3.3 1.2-3.3 1.2L7 11.5 5.8 8.2 2.5 7l3.3-1.2zM12.25 10.5v3.5M10.5 12.25H14"/>',
   chev: '<path d="M6 3.5L10.5 8 6 12.5"/>',
 };
 const mi = (name) => `<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">${MI[name] || ''}</svg>`;
@@ -2367,8 +2378,9 @@ function closeSettings() {
   if (rec) stopRec();
   $('setScrim').classList.remove('on');
 }
+const AUTO_TIP = '마지막으로 쓴 위치·형식을 따라가요';
 function seg(name, opts, cur) {
-  return `<div class="seg wide" data-seg="${name}">${opts.map(([v, label, icon]) => `<button data-v="${v}" class="${String(v) === String(cur) ? 'on' : ''}">${icon || ''}${label}</button>`).join('')}</div>`;
+  return `<div class="seg wide" data-seg="${name}">${opts.map(([v, label, icon, tip]) => `<button data-v="${v}" class="${String(v) === String(cur) ? 'on' : ''}"${tip ? ` data-tip="${tip}"` : ''}>${icon || ''}${label}</button>`).join('')}</div>`;
 }
 function renderSettings() {
   const own = Object.values(st.layouts).filter((l) => DEF_KEYS.some((k) => k in l)).length;
@@ -2383,10 +2395,10 @@ function renderSettings() {
   $('setBody').innerHTML = `
     <div class="sh">터미널</div>
     <div class="sgroup">
-      <div class="srow"><span class="sl">처음 위치</span>${seg('pos', [['bottom', '아래', POS_ICON.bottom], ['right', '오른쪽', POS_ICON.right], ['float', '플로팅', POS_ICON.float]], st.defs.pos)}</div>
-      <div class="srow"><span class="sl">처음 형식</span>${seg('mode', [['term', '터미널'], ['chat', '채팅']], st.defs.mode)}</div>
+      <div class="srow"><span class="sl">처음 위치</span>${seg('pos', [['auto', '적응형', mi('auto'), AUTO_TIP], ['bottom', '아래', POS_ICON.bottom], ['right', '오른쪽', POS_ICON.right], ['float', '플로팅', POS_ICON.float]], st.defs.pos)}</div>
+      <div class="srow"><span class="sl">처음 형식</span>${seg('mode', [['auto', '적응형', mi('auto'), AUTO_TIP], ['term', '터미널'], ['chat', '채팅']], st.defs.mode)}</div>
     </div>
-    <p class="snote">시스템마다 터미널 헤더에서 따로 바꾼 위치·형식은 그대로 둬요.${own ? ` 따로 정한 시스템 ${own}개 · <button class="slink" id="defsAll">모두 이 기본값으로</button>` : ''}</p>
+    <p class="snote">${st.defs.pos === 'auto' || st.defs.mode === 'auto' ? '적응형: 처음 여는 시스템은 마지막으로 쓴 위치·형식으로 열려요. ' : ''}시스템마다 터미널 헤더에서 따로 바꾼 위치·형식은 그대로 둬요.${own ? ` 따로 정한 시스템 ${own}개 · <button class="slink" id="defsAll">모두 이 기본값으로</button>` : ''}</p>
     <div class="sh">단축키</div>
     <div class="sgroup">${Object.keys(KEY_DEFAULT).map(keyRow).join('')}</div>
     <p class="snote">키를 누르고 새 조합을 누르세요 (esc = 취소). 시스템 1~9 <kbd>⌘1</kbd>~<kbd>⌘9</kbd>와 확대·축소 <kbd>⌘+</kbd><kbd>⌘-</kbd><kbd>⌘0</kbd>는 고정</p>
@@ -2400,8 +2412,9 @@ function renderSettings() {
 // 처음 위치·형식: 지금 시스템이 따로 정하지 않았으면 바로 따른다
 function applyDefs(force) {
   const l = st.layouts[st.active] || {};
-  if (st.active && (force || !('pos' in l)) && st.pos !== st.defs.pos) { if (st.term) setPos(st.defs.pos); else { st.pos = st.defs.pos; layout(); } }
-  if (st.active && (force || !('mode' in l)) && st.mode !== st.defs.mode) { if (st.term) setMode(st.defs.mode); else { st.mode = st.defs.mode; syncModeUI(); } }
+  const pos = defOf('pos'), mode = defOf('mode');
+  if (st.active && (force || !('pos' in l)) && st.pos !== pos) { if (st.term) setPos(pos, true); else { st.pos = pos; layout(); } }
+  if (st.active && (force || !('mode' in l)) && st.mode !== mode) { if (st.term) setMode(mode, true); else { st.mode = mode; syncModeUI(); } }
   save();
 }
 $('setBody').addEventListener('click', (e) => {
