@@ -430,7 +430,8 @@ ipcMain.handle('chat:history', (_e, sessionId) => {
       for (const b of content) {
         if (b.type !== 'tool_result') continue;
         const r = Array.isArray(b.content) ? b.content.map((x) => x.text || '').join('\n') : String(b.content ?? '');
-        out.push({ role: 'result', id: b.tool_use_id, out: r.slice(0, 4000), err: !!b.is_error });
+        const images = Array.isArray(b.content) ? b.content.filter((x) => x.type === 'image' && x.source?.data).map((x) => `data:${x.source.media_type};base64,${x.source.data}`) : [];
+        out.push({ role: 'result', id: b.tool_use_id, out: r.slice(0, 4000), err: !!b.is_error, images });
       }
     } else {
       if (o.message?.model && o.message.model !== '<synthetic>') {
