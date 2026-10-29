@@ -596,6 +596,7 @@ async function systemMenu(s) {
 
 function activate(id) {
   if (!byId[id]) return;
+  if (id !== st.active) closeFind();
   if (hiding) { hiding.cancel(); hiding = null; }
   st.term = !!termShown[id];
   if (!st.open.includes(id)) st.open.push(id);
@@ -670,8 +671,57 @@ function makeView(url) {
   });
   v.addEventListener('console-message', (e) => { if (e.message === PRINT_SIGNAL) savePdf(v); });
   v.addEventListener('context-menu', (e) => viewMenu(v, e.params));
+  v.addEventListener('found-in-page', (e) => findResult(v, e.result));
   return v;
 }
+/* ⌘F 찾기: 지금 대시보드에서 글자 찾기. 브라우저처럼 ↩ 다음 · ⇧↩ 이전 · ⌘G/⇧⌘G · esc 닫기 */
+let findView = null;
+function openFind() {
+  const v = views[st.active];
+  if (!v) return toast('찾을 화면이 없어요');
+  if (findView && findView !== v) closeFind();
+  $('find').hidden = false;
+  $('findIn').focus();
+  $('findIn').select();
+  if ($('findIn').value) findStep(0);
+}
+function findStep(dir) {
+  const v = views[st.active], q = $('findIn').value;
+  if ($('find').hidden) return openFind();
+  if (!v) return;
+  if (!q) { v.stopFindInPage('clearSelection'); findView = null; return findCount(''); }
+  // 새 검색어면 처음부터(findNext: true), 같은 검색어면 다음·이전으로
+  const fresh = findView !== v || v.findQ !== q;
+  findView = v;
+  v.findQ = q;
+  v.findInPage(q, { forward: dir >= 0, findNext: fresh });
+}
+function findResult(v, r) {
+  if (v !== findView || !r.finalUpdate) return;
+  findCount(r.matches ? `${r.activeMatchOrdinal}/${r.matches}` : '없음', !r.matches);
+}
+function findCount(text, none) {
+  $('findCount').textContent = text;
+  $('find').classList.toggle('none', !!none);
+}
+function closeFind() {
+  if (findView) { try { findView.stopFindInPage('keepSelection'); } catch {} findView.findQ = null; }
+  findView = null;
+  findCount('');
+  if ($('find').hidden) return;
+  $('find').hidden = true;
+  if (document.activeElement === $('findIn')) views[st.active]?.focus();
+}
+$('findIn').addEventListener('input', () => findStep(1));
+$('findIn').addEventListener('keydown', (e) => {
+  if (e.isComposing) return;
+  if (e.key === 'Enter') { e.preventDefault(); findStep(e.shiftKey ? -1 : 1); }
+  else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeFind(); }
+});
+$('findPrev').addEventListener('click', () => findStep(-1));
+$('findNext').addEventListener('click', () => findStep(1));
+$('findClose').addEventListener('click', closeFind);
+
 // 인쇄 요청(window.print·⌘P·메뉴) = PDF로 저장. 프린터가 있으면 메뉴에 '인쇄…'를 따로 둔다
 function savePdf(v) {
   if (v) window.shell.savePdf(v.getWebContentsId()).catch(() => {});
@@ -2506,7 +2556,7 @@ const KEY_NAMES = { palette: '시스템 찾기', overview: '전체 보기 열기
 // 바꿀 수 없는 키: 앱·macOS·터미널 편집이 이미 쓴다
 const KEY_TAKEN = {
   ...Object.fromEntries(Array.from({ length: 9 }, (_, i) => [`Cmd+${i + 1}`, '시스템 1~9'])),
-  'Cmd+=': '확대', 'Cmd+-': '축소', 'Cmd+0': '실제 크기', 'Cmd+,': '설정', 'Cmd+P': '인쇄',
+  'Cmd+=': '확대', 'Cmd+-': '축소', 'Cmd+0': '실제 크기', 'Cmd+,': '설정', 'Cmd+P': '인쇄', 'Cmd+F': '찾기', 'Cmd+G': '다음 찾기', 'Shift+Cmd+G': '이전 찾기',
   'Cmd+Q': '앱 끝내기', 'Cmd+H': '가리기', 'Alt+Cmd+H': '다른 앱 가리기', 'Cmd+M': '최소화', 'Ctrl+Cmd+F': '전체 화면',
   'Cmd+C': '복사', 'Cmd+V': '붙여넣기', 'Cmd+X': '잘라내기', 'Cmd+A': '전체 선택', 'Cmd+Z': '실행 취소', 'Shift+Cmd+Z': '다시 실행', 'Shift+Alt+Cmd+V': '서식 없이 붙여넣기',
   'Alt+Cmd+I': '대시보드 개발자 도구', 'Shift+Alt+Cmd+I': '앱 개발자 도구',
@@ -2705,6 +2755,7 @@ window.shell.onMenu((action, arg) => {
   else if (action === 'overview') toggleOverview();
   else if (action === 'overviewClose') closeOverview();
   else if (action === 'zoom') zoom(arg);
+  else if (action === 'find') arg ? findStep(arg) : openFind();
 });
 
 window.shell.onPtyData((id, data) => {

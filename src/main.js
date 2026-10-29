@@ -149,6 +149,7 @@ function previewAction(w, action, arg) {
   if (action === 'print') savePdfOf(wc);
   else if (action === 'closeTab') w.close();
   else if (action === 'reload') wc.reload();
+  else if (action === 'find') return; // 미리보기 창(PDF 뷰어 등)에는 찾기 막대가 없다
   else if (action === 'zoom') wc.setZoomFactor(arg === 0 ? 1 : Math.min(3, Math.max(0.3, wc.getZoomFactor() + arg * 0.1)));
   else { win?.focus(); send('menu', action, arg); }
 }
@@ -736,6 +737,9 @@ function buildMenu() {
         { type: 'separator' },
         { label: '새로고침', accelerator: key('reload'), click: act('reload') },
         { label: 'PDF로 저장…', accelerator: recordingKeys ? undefined : 'CmdOrCtrl+P', click: act('print') },
+        { label: '찾기…', accelerator: recordingKeys ? undefined : 'CmdOrCtrl+F', click: act('find', 0) },
+        { label: '다음 찾기', accelerator: recordingKeys ? undefined : 'CmdOrCtrl+G', click: act('find', 1) },
+        { label: '이전 찾기', accelerator: recordingKeys ? undefined : 'Shift+CmdOrCtrl+G', click: act('find', -1) },
         { type: 'separator' },
         // 포커스가 터미널이면 글자 크기, 아니면 대시보드 배율
         { label: '확대', accelerator: 'CmdOrCtrl+=', click: act('zoom', 1) },
