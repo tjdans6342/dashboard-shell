@@ -736,6 +736,8 @@ function buildMenu() {
         { label: '터미널 켜고 끄기', accelerator: key('toggleTerm'), click: act('toggleTerm') },
         { type: 'separator' },
         { label: '새로고침', accelerator: key('reload'), click: act('reload') },
+        // 브라우저 습관대로 ⌘⇧R도 (⌘R이 이미 캐시를 무시하고 다시 읽으므로 같은 동작)
+        { label: '새로고침', accelerator: recordingKeys ? undefined : 'Shift+CmdOrCtrl+R', click: act('reload'), visible: false, acceleratorWorksWhenHidden: true },
         { label: 'PDF로 저장…', accelerator: recordingKeys ? undefined : 'CmdOrCtrl+P', click: act('print') },
         { label: '찾기…', accelerator: recordingKeys ? undefined : 'CmdOrCtrl+F', click: act('find', 0) },
         { label: '다음 찾기', accelerator: recordingKeys ? undefined : 'CmdOrCtrl+G', click: act('find', 1) },
