@@ -1797,7 +1797,7 @@ function onChatEvent(id, o) {
     if (e) e.id = o.session_id;
     c.resetPending = false;
     c.sessionId = o.session_id;
-    if (o.model) { c.model = o.model; drawFoot(c); }
+    if (o.model) { c.model = o.model; learnModel(o.model); drawFoot(c); }
     touchSession(id, o.session_id, c.pendingTitle);
     c.pendingTitle = null;
     // 다음부터는 첫 메시지 전에도 / 목록에 보이도록 기억해 둔다
@@ -1920,6 +1920,15 @@ const PERMS = [
 ];
 const PERM_NAMES = { ...Object.fromEntries(PERMS.map(([v, n]) => [v, n])), bypassPermissions: '권한 무시' };
 const MODELS = [['opus', 'Opus'], ['fable', 'Fable'], ['sonnet', 'Sonnet'], ['haiku', 'Haiku']];
+// 별칭이 가리키는 실제 버전 이름: 써 본 모델의 init에서 배워 기억한다 (처음엔 2026-10 기준 최신)
+const modelVer = (() => { try { return { opus: 'Opus 5.5', fable: 'Fable 5.1', sonnet: 'Sonnet 5.5', haiku: 'Haiku 5.5', ...JSON.parse(localStorage.getItem('model-ver') || '{}') }; } catch { return {}; } })();
+const aliasName = (v) => modelVer[v] || MODELS.find(([a]) => a === v)?.[1] || v;
+function learnModel(m) {
+  const a = MODELS.find(([v]) => String(m || '').includes(`-${v}-`))?.[0], n = modelName(m);
+  if (!a || !n || modelVer[a] === n) return;
+  modelVer[a] = n;
+  try { localStorage.setItem('model-ver', JSON.stringify(Object.fromEntries(MODELS.map(([v]) => [v, modelVer[v]])))); } catch {}
+}
 const EFFORTS = [['low', '낮음'], ['medium', '보통'], ['high', '높음'], ['xhigh', '매우 높음'], ['max', '최대']];
 const chatOpts = (id) => (st.chatOpts[id] ||= {});
 // claude-opus-5-5 → Opus 5.5
@@ -1934,7 +1943,7 @@ function drawFoot(c) {
   pb.textContent = PERM_NAMES[perm];
   pb.classList.toggle('danger', perm === 'bypassPermissions');
   pb.classList.toggle('plan', perm === 'plan');
-  const name = o.model && !c.model?.includes(o.model) ? MODELS.find(([v]) => v === o.model)?.[1] || o.model : modelName(c.model) || '기본 모델';
+  const name = o.model && !c.model?.includes(o.model) ? aliasName(o.model) : modelName(c.model) || '기본 모델';
   foot.querySelector('[data-cf="model"]').innerHTML = `${esc(name)}${o.effort ? ` <span>${EFFORTS.find(([v]) => v === o.effort)[1]}</span>` : ''}`;
   drawCtx(c);
   drawRing(c);
@@ -1961,21 +1970,24 @@ async function permMenu(c) {
   ]);
   if (id) setChatOpt(c, 'perm', id === 'acceptEdits' ? null : id, `다음 메시지부터 <b>${PERM_NAMES[id]}</b> 모드`);
 }
+// Claude 앱처럼: 모델(숫자 키 1~4) · 노력은 하위 메뉴, 체크는 오른쪽
 async function modelMenu(c) {
   const o = chatOpts(c.id);
+  const effortName = (v) => EFFORTS.find(([x]) => x === v)?.[1] || '기본';
   const id = await popMenu([
-    { type: 'header', label: '모델' },
-    { id: 'm:', label: '기본', desc: 'Claude Code 설정을 따름', checked: !o.model },
-    ...MODELS.map(([v, n]) => ({ id: 'm:' + v, label: n, sub: c.model?.includes(v) ? modelName(c.model) : '', checked: o.model === v })),
+    { id: 'm:', label: '기본', desc: `Claude Code 설정을 따름${!o.model && c.model ? ' · ' + modelName(c.model) : ''}`, rcheck: !o.model },
     { type: 'separator' },
-    { label: '노력', hint: o.effort ? EFFORTS.find(([v]) => v === o.effort)[1] : '기본', submenu: [
-      { id: 'e:', label: '기본', checked: !o.effort },
+    ...MODELS.map(([v], i) => ({ id: 'm:' + v, label: aliasName(v), key: String(i + 1), rcheck: o.model === v })),
+    { type: 'separator' },
+    { label: '노력', value: effortName(o.effort), submenu: [
+      { type: 'note', label: '높을수록 더 꼼꼼하게 답하지만, 시간이 더 걸리고 사용량 한도를 더 빨리 씁니다.' },
+      { id: 'e:', label: '기본', desc: 'Claude Code 설정을 따름', rcheck: !o.effort },
       { type: 'separator' },
-      ...EFFORTS.map(([v, n]) => ({ id: 'e:' + v, label: n, checked: o.effort === v })),
+      ...EFFORTS.map(([v, n]) => ({ id: 'e:' + v, label: n, rcheck: o.effort === v, badge: v === 'max' ? { text: '사용량 많음', warn: true } : null })),
     ] },
   ]);
-  if (id?.startsWith('m:')) setChatOpt(c, 'model', id.slice(2), `다음 메시지부터 <b>${esc(MODELS.find(([v]) => v === id.slice(2))?.[1] || '기본 모델')}</b>`);
-  else if (id?.startsWith('e:')) setChatOpt(c, 'effort', id.slice(2), `다음 메시지부터 노력 <b>${EFFORTS.find(([v]) => v === id.slice(2))?.[1] || '기본'}</b>`);
+  if (id?.startsWith('m:')) setChatOpt(c, 'model', id.slice(2), `다음 메시지부터 <b>${esc(id.length > 2 ? aliasName(id.slice(2)) : '기본 모델')}</b>`);
+  else if (id?.startsWith('e:')) setChatOpt(c, 'effort', id.slice(2), `다음 메시지부터 노력 <b>${effortName(id.slice(2))}</b>`);
 }
 // 계획 모드: 계획을 보여주고 진행·다듬기를 고른다. 진행하면 이 대화의 모드는 편집 자동 수락으로
 function planCard(c, o) {
@@ -2441,6 +2453,7 @@ const MI = {
   check: '<path d="M3.5 8.5l3 3 6-7"/>',
   auto: '<path d="M7 2.5l1.2 3.3 3.3 1.2-3.3 1.2L7 11.5 5.8 8.2 2.5 7l3.3-1.2zM12.25 10.5v3.5M10.5 12.25H14"/>',
   chev: '<path d="M6 3.5L10.5 8 6 12.5"/>',
+  warn: '<path d="M8 2.5l6 10.5H2zM8 6.75v2.75M8 11.25h.01"/>',
 };
 const mi = (name) => `<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">${MI[name] || ''}</svg>`;
 // 메뉴를 어디에 띄울지: 버튼을 눌렀으면 그 버튼 아래, 오른쪽 클릭이면 커서 자리
@@ -2459,7 +2472,7 @@ function popMenu(items) {
     back.addEventListener('mousedown', (e) => { e.preventDefault(); closeMenu(null); });
     back.addEventListener('contextmenu', (e) => { e.preventDefault(); closeMenu(null); });
     const a = lastPt.el?.isConnected ? lastPt.el.getBoundingClientRect() : null;
-    menuLevel(items, a ? { x: a.left, y: a.bottom + 4, flipY: a.top - 4 } : { x: lastPt.x + 2, y: lastPt.y + 2, flipY: lastPt.y - 2 }, 0);
+    menuLevel(items, a ? { x: a.left, y: a.bottom + 4, flipX: a.right, flipY: a.top - 4 } : { x: lastPt.x + 2, y: lastPt.y + 2, flipY: lastPt.y - 2 }, 0);
   });
 }
 function closeMenu(id) {
@@ -2475,22 +2488,27 @@ function menuLevel(items, pos, depth, from = -1) {
   const L = cmenu.levels;
   while (L.length > depth) L.pop().el.remove();
   const lead = items.some((x) => x.icon || x.ico || x.checked != null);
+  const rck = items.some((x) => x.rcheck != null); // 체크를 오른쪽에 (Claude 앱의 모델 메뉴처럼)
   const el = document.createElement('div');
   el.className = 'cm';
   el.tabIndex = -1;
   el.innerHTML = items.map((x, i) => {
     if (x.type === 'separator') return '<div class="cm-sep"></div>';
     if (x.type === 'header') return `<div class="cm-head">${esc(x.label)}</div>`;
+    if (x.type === 'note') return `<div class="cm-note">${esc(x.label)}</div>`;
     const l = !lead ? '' : `<span class="cm-l">${x.checked ? mi('check') : x.ico || (x.icon ? mi(x.icon) : '')}</span>`;
     const cls = ['cm-i', x.enabled === false && 'off', x.danger && 'danger', x.submenu && 'sub'].filter(Boolean).join(' ');
-    const t = x.desc ? `<span class="cm-t two"><span>${esc(x.label)}</span><span class="cm-d">${esc(x.desc)}</span></span>` : `<span class="cm-t">${esc(x.label)}${x.sub ? `<small>${esc(x.sub)}</small>` : ''}</span>`;
-    return `<div class="${cls}" data-i="${i}">${l}${t}${x.hint ? `<kbd>${esc(x.hint)}</kbd>` : ''}${x.submenu ? `<span class="cm-r">${mi('chev')}</span>` : ''}</div>`;
+    const badge = x.badge ? `<em class="cm-b${x.badge.warn ? ' warn' : ''}">${x.badge.warn ? mi('warn') : ''}${esc(x.badge.text)}</em>` : '';
+    const t = x.desc ? `<span class="cm-t two"><span>${esc(x.label)}${badge}</span><span class="cm-d">${esc(x.desc)}</span></span>` : `<span class="cm-t">${esc(x.label)}${badge}${x.sub ? `<small>${esc(x.sub)}</small>` : ''}</span>`;
+    const v = x.value != null || x.key ? `<span class="cm-v">${esc(x.value ?? x.key)}</span>` : '';
+    const ck = rck && !x.submenu ? `<span class="cm-ck">${x.rcheck ? mi('check') : ''}</span>` : '';
+    return `<div class="${cls}" data-i="${i}">${l}${t}${x.hint ? `<kbd>${esc(x.hint)}</kbd>` : ''}${x.rcheck ? '' : v}${ck}${x.submenu ? `<span class="cm-r">${mi('chev')}</span>` : ''}</div>`;
   }).join('');
   document.body.append(el);
   const lv = { el, items, sel: -1, from };
   L.push(lv);
   // 화면 밖으로 나가지 않게: 아래가 모자라면 위로, 오른쪽이 모자라면 왼쪽으로 펼친다
-  const r = el.getBoundingClientRect();
+  const r = { width: el.offsetWidth, height: el.offsetHeight }; // getBoundingClientRect는 열리는 애니메이션(scale .97)만큼 작게 잰다
   let x = pos.x, y = pos.y, up = false;
   if (x + r.width > innerWidth - 8) x = pos.flipX != null ? pos.flipX - r.width : innerWidth - 8 - r.width;
   if (y + r.height > innerHeight - 8) { y = pos.flipY != null ? pos.flipY - r.height : innerHeight - 8 - r.height; up = true; }
@@ -2543,6 +2561,7 @@ document.addEventListener('keydown', (e) => {
   else if (k === 'ArrowRight') { if (lv.items[lv.sel]?.submenu) menuPick(d, lv.sel); }
   else if (k === 'ArrowLeft') { if (d > 0) { L.pop().el.remove(); L[d - 1].el.focus(); } }
   else if (k === 'Enter' || k === ' ') { if (lv.sel >= 0) menuPick(d, lv.sel); }
+  else if (!e.metaKey && !e.ctrlKey && lv.items.some((x) => x.key === k)) menuPick(d, lv.items.findIndex((x) => x.key === k));
   else return;
   e.preventDefault();
   e.stopPropagation();

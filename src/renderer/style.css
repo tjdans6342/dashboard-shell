@@ -388,6 +388,13 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 .cm-r{display:flex;margin-left:8px;margin-right:-3px;color:var(--ink-3)}
 .cm-r svg{width:13px;height:13px}
 .cm-sep{height:1px;background:var(--line);margin:4px 8px}
+.cm-note{max-width:250px;padding:6px 8px 4px;font-size:11.5px;line-height:1.45;color:var(--ink-3);white-space:normal}
+.cm-v{margin-left:14px;color:var(--ink-3);font-variant-numeric:tabular-nums}
+.cm-ck{width:16px;height:16px;flex:none;margin-left:14px;display:flex;align-items:center;justify-content:center;color:var(--ink-2)}
+.cm-b{display:inline-flex;align-items:center;gap:3px;margin-left:7px;padding:0 6px;height:17px;border-radius:9px;font-style:normal;font-size:10.5px;vertical-align:1px;
+  color:var(--ink-3);box-shadow:inset 0 0 0 1px var(--line)}
+.cm-b.warn{color:#c98a1b;background:color-mix(in srgb,#f0a020 13%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,#f0a020 40%,transparent)}
+.cm-b svg{width:11px;height:11px}
 @media (prefers-reduced-motion:reduce){.cm{animation:none}}
 
 /* 설정 창 */
