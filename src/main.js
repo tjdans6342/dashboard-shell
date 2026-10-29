@@ -774,6 +774,7 @@ app.whenReady().then(() => {
   nativeTheme.on('updated', dockIcon);
   settings.init(app.getPath('userData'));
   setupDownloads();
+  setupLocalCache();
   buildMenu();
   createWindow();
   if (app.isPackaged) setInterval(checkUpdate, 5000);
@@ -837,6 +838,20 @@ ipcMain.handle('thumb:all', () => {
   return out;
 });
 ipcMain.handle('print:has', async () => { try { return (await win.webContents.getPrintersAsync()).length > 0; } catch { return false; } });
+
+// 내 서버(localhost)의 응답은 쓰기 전에 매번 바뀌었는지 묻게 한다(no-cache, 안 바뀌었으면 304로 가볍다).
+// 서버가 Cache-Control을 안 주면 Chromium이 오래된 파일을 한동안 묻지도 않고 캐시에서 써서,
+// 고친 그림(JS가 나중에 넣는 이미지는 ⌘R로도 안 바뀐다)이 브라우저와 달리 옛것으로 보였다(study-materials, 사용자 피드백)
+function setupLocalCache() {
+  const ses = session.fromPartition('persist:dashboards');
+  ses.clearCache().catch(() => {}); // 이미 휴리스틱으로 '신선'하게 들어 있는 옛 응답을 버린다
+  ses.webRequest.onHeadersReceived({ urls: ['http://127.0.0.1/*', 'http://localhost/*', 'http://127.0.0.1:*/*', 'http://localhost:*/*'] }, (d, cb) => {
+    const h = { ...d.responseHeaders };
+    for (const k of Object.keys(h)) if (k.toLowerCase() === 'cache-control') delete h[k];
+    h['Cache-Control'] = ['no-cache'];
+    cb({ responseHeaders: h });
+  });
+}
 
 // 대시보드의 다운로드: ~/Downloads에 바로 저장한다(같은 이름이면 " (1)"). 끝나면 렌더러가 토스트로 알린다
 function setupDownloads() {

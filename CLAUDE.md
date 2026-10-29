@@ -69,6 +69,7 @@
   - 명령: self-care `bin/selfcare.sh start|stop`, vocal-log `bin/server.sh start|stop`, study-materials는 예전 SwiftBar 플러그인(`self-care-system/swiftbar/my-system.10s.sh`)의 `study_materials_start/stop`과 같은 명령(빌드 → `serve-dashboard.py`, 로그 `~/Library/Logs/my-system/`)
   - SwiftBar를 같이 켜 둬도 같은 스크립트·같은 pid 확인을 쓰므로 이중으로 뜨지 않는다
   - study-materials는 고정 포트라 포트에 다른 프로세스가 있으면 켜진 것으로 보인다. stop은 `serve-dashboard.py`만 끈다
+- **내 서버(localhost) 응답은 `Cache-Control: no-cache`로 바꿔 받는다**(`setupLocalCache`, 켤 때 대시보드 캐시도 비운다). 서버가 캐시 헤더를 안 주면 Chromium이 옛 파일을 묻지도 않고 써서, 고친 그림이 브라우저와 달리 옛것으로 보였다(study-materials의 SVG, 2026-10-29). JS가 나중에 넣는 이미지는 ⌘R(캐시 무시)로도 안 바뀐다. 안 바뀌었으면 304라 가볍다
 - **파일 감시는 좁게.** OneDrive 동기화 이벤트가 섞이므로 연 파일(서버형은 `public/`)만 보고 `node_modules`는 제외, debounce 적용.
 
 ## 저장 위치와 백업
