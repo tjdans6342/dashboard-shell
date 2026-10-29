@@ -26,6 +26,15 @@
 <div class="main" id="main">
   <div class="view" id="view">
     <div class="empty" id="empty"></div>
+    <!-- ⌘F 찾기: 지금 대시보드 안 글자 (webview findInPage) -->
+    <div class="find" id="find" hidden>
+      <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg>
+      <input id="findIn" placeholder="이 화면에서 찾기" autocomplete="off" spellcheck="false">
+      <span class="fcount" id="findCount"></span>
+      <button id="findPrev" data-tip="이전 ⇧↩" aria-label="이전"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10l4-4 4 4"/></svg></button>
+      <button id="findNext" data-tip="다음 ↩" aria-label="다음"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6l4 4 4-4"/></svg></button>
+      <button id="findClose" data-tip="닫기 esc" aria-label="닫기"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg></button>
+    </div>
   </div>
   <div class="resizer" id="resizer"></div>
   <div class="term" id="term" data-tone="light">
