@@ -1129,7 +1129,18 @@ function chatFor(s) {
     }
     const m = e.target.closest('[data-model]');
     if (m && !c.sending) { c.input.value = `/model ${m.dataset.model}`; chatSend(s.id); }
+     const pic = e.target.closest('img.cpic');
+    if (pic && /^file:/.test(pic.src)) window.shell.openLink(pic.src);
   });
+  // 경로가 틀린 그림은 깨진 아이콘 대신 경로를 글로
+  c.list.addEventListener('error', (e) => {
+    const pic = e.target;
+    if (!pic.matches?.('img.cpic') || !/^file:/.test(pic.src)) return;
+    const t = document.createElement('span');
+    t.className = 'cpicbad';
+    t.textContent = '그림을 찾지 못했어요: ' + decodeURIComponent(new URL(pic.src).pathname);
+    pic.replaceWith(t);
+  }, true);
   c.pop.addEventListener('mousedown', (e) => {
     const it = e.target.closest('.cpi');
     if (it) { e.preventDefault(); pickPop(c, +it.dataset.i); }
@@ -1204,13 +1215,13 @@ async function loadHistory(c) {
       um.raw = e.text;
       actRow(um);
     }
-    else if (e.role === 'ai') { const am = add('cmsg ai', md(e.text)); am.raw = e.text; actRow(am); }
+    else if (e.role === 'ai') { const am = add('cmsg ai', md(e.text, chatBase(c))); am.raw = e.text; actRow(am); }
     else if (e.role === 'out') add('cmsg ai cout', cmdCard(e.text));
     else if (e.role === 'note') add('cnote', esc(e.text));
     else if (e.role === 'tool') tools[e.id] = add('ctool', `<details><summary>${toolLabel(e)}</summary><pre class="cin">${esc(JSON.stringify(e.input, null, 2).slice(0, 4000))}</pre></details>`);
     else if (e.role === 'result' && tools[e.id]) {
       tools[e.id].classList.toggle('err', e.err);
-      tools[e.id].querySelector('details').insertAdjacentHTML('beforeend', `<pre>${esc(e.out)}</pre>`);
+      tools[e.id].querySelector('details').insertAdjacentHTML('beforeend', `${e.out ? `<pre>${esc(e.out)}</pre>` : ''}${toolPics(e.images)}`);
     }
   }
   c.list.querySelector('.cempty')?.remove();
@@ -1608,7 +1619,7 @@ function sendNow(c) {
   if (!items.length) return;
   window.shell.chatStop(c.id);
   endPerms(c);
-  typing.forEach((el) => { if (el.chat === c) { el.innerHTML = md(el.target); typing.delete(el); } });
+  typing.forEach((el) => { if (el.chat === c) { el.innerHTML = md(el.target, chatBase(c)); typing.delete(el); } });
   c.cur = null;
   chatAdd(c, 'cnote', '하던 작업을 멈추고 바로 보냈어요');
   items.forEach((q) => placeQueued(c, q));
@@ -1719,7 +1730,7 @@ function typeTick() {
   for (const el of typing) {
     const left = el.target.length - el.shown;
     if (left > 0) el.shown += Math.max(2, Math.ceil(left / 12));
-    el.innerHTML = md(el.target.slice(0, el.shown));
+    el.innerHTML = md(el.target.slice(0, el.shown), chatBase(el.chat));
     chatScroll(el.chat);
     if (el.shown >= el.target.length) typing.delete(el);
   }
@@ -1727,29 +1738,44 @@ function typeTick() {
 }
 
 // 간단한 마크다운: 코드 블록·표·인라인 코드·굵게·제목·목록. 나머지는 줄바꿈 그대로
-const mdInline = (s) => esc(s).replace(/`([^`\n]+)`/g, '<code>$1</code>').replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>');
+const mdSpan = (s) => esc(s).replace(/`([^`\n]+)`/g, '<code>$1</code>').replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>');
+const mdInline = (s, base) => s.split(/(!\[[^\]\n]*\]\((?:<[^>\n]+>|[^)\n]+)\))/).map((p, i) => (i % 2 ? mdImg(p, base) : mdSpan(p))).join('');
+// 답 속 그림 ![설명](경로): 상대 경로는 그 시스템 폴더 기준, ~는 홈. 누르면 미리보기 창
+function imgSrc(src, base = '') {
+  src = src.trim().replace(/^<(.*)>$/, '$1').replace(/\s+"[^"]*"$/, '');
+  if (/^(https?|file|data):/i.test(src)) return src;
+  try { src = decodeURIComponent(src); } catch {}
+  if (src.startsWith('~/')) src = (base.match(/^\/Users\/[^/]+/) || [''])[0] + src.slice(1);
+  else if (!src.startsWith('/')) src = base + '/' + src;
+  return 'file://' + src.split('/').map(encodeURIComponent).join('/');
+}
+function mdImg(p, base) {
+  const [, alt, src] = p.match(/^!\[([^\]]*)\]\((.+)\)$/);
+  return `<img class="cpic" src="${esc(imgSrc(src, base))}" alt="${esc(alt)}" title="${esc(alt)}">`;
+}
+const chatBase = (c) => byId[c.id]?.cwd || '';
 const isRow = (l) => /^\s*\|.*\|\s*$/.test(l);
 const cells = (l) => l.trim().slice(1, -1).split('|').map((c) => c.trim());
-function mdText(part) {
+function mdText(part, base) {
   const lines = part.split('\n'), out = [];
   for (let i = 0; i < lines.length; i++) {
     if (isRow(lines[i]) && isRow(lines[i + 1] || '') && /^[\s|:-]+$/.test(lines[i + 1])) {
       const head = cells(lines[i]), body = [];
       for (i += 2; i < lines.length && isRow(lines[i]); i++) body.push(cells(lines[i]));
       i--;
-      out.push(`<table><tr>${head.map((c) => `<th>${mdInline(c)}</th>`).join('')}</tr>${body.map((r) => `<tr>${r.map((c) => `<td>${mdInline(c)}</td>`).join('')}</tr>`).join('')}</table>`);
+      out.push(`<table><tr>${head.map((c) => `<th>${mdInline(c, base)}</th>`).join('')}</tr>${body.map((r) => `<tr>${r.map((c) => `<td>${mdInline(c, base)}</td>`).join('')}</tr>`).join('')}</table>`);
       continue;
     }
     const l = lines[i];
     const h = l.match(/^#{1,4} (.+)$/);
-    out.push(h ? `<b class="ch">${mdInline(h[1])}</b>` : mdInline(l.replace(/^(\s*)[-*] /, '$1• ')));
+    out.push(h ? `<b class="ch">${mdInline(h[1], base)}</b>` : mdInline(l.replace(/^(\s*)[-*] /, '$1• '), base));
   }
   return out.join('\n').replace(/\n?(<table>.*?<\/table>)\n?/gs, '$1');
 }
-function md(text) {
+function md(text, base) {
   return text.replace(/\n{3,}/g, '\n\n').split(/```[^\n]*\n?/).map((part, i) => {
     if (i % 2) return `<pre><button class="cpcopy" type="button">복사</button><code>${esc(part.replace(/\n$/, ''))}</code></pre>`;
-    return mdText(part);
+    return mdText(part, base);
   }).join('');
 }
 
@@ -1781,6 +1807,8 @@ function cmdCard(text) {
   return md(text);
 }
 
+// 도구 결과 속 그림(Read로 연 png 등)
+const toolPics = (urls) => (urls?.length ? `<div class="cthumbs">${urls.map((u) => `<img class="cpic" src="${u}">`).join('')}</div>` : '');
 function toolLabel(t) {
   const i = t.input || {};
   const arg = i.command || i.file_path || i.pattern || i.url || i.query || i.description || '';
@@ -1872,7 +1900,8 @@ function onChatEvent(id, o) {
       if (!el) continue;
       const out = Array.isArray(b.content) ? b.content.map((x) => x.text || '').join('\n') : String(b.content ?? '');
       el.classList.toggle('err', !!b.is_error);
-      el.querySelector('details').insertAdjacentHTML('beforeend', `<pre>${esc(out.slice(0, 4000))}${out.length > 4000 ? '\n…' : ''}</pre>`);
+      const pics = Array.isArray(b.content) ? b.content.filter((x) => x.type === 'image' && x.source?.data).map((x) => `data:${x.source.media_type};base64,${x.source.data}`) : [];
+      el.querySelector('details').insertAdjacentHTML('beforeend', `${out || !pics.length ? `<pre>${esc(out.slice(0, 4000))}${out.length > 4000 ? '\n…' : ''}</pre>` : ''}${toolPics(pics)}`);
     }
   } else if (o.type === 'control_request' && o.request?.subtype === 'can_use_tool' && o.request.tool_name === 'ExitPlanMode') {
     planCard(c, o);

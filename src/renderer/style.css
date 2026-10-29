@@ -631,6 +631,10 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 .cact button[data-tip]:hover::after{content:attr(data-tip);position:absolute;bottom:calc(100% + 6px);left:50%;transform:translateX(-50%);white-space:nowrap;padding:4px 8px;border-radius:6px;
   font:11.5px -apple-system,"Apple SD Gothic Neo",sans-serif;color:#fff;background:rgba(20,20,22,.92);pointer-events:none;z-index:5}
 .cmsg.ai pre{position:relative}
+.cmsg.ai img.cpic{display:block;max-width:100%;max-height:420px;margin:6px 0;border-radius:8px;box-shadow:0 0 0 1px var(--card-line);cursor:zoom-in;background:#fff}
+.ctool img.cpic{max-width:240px;max-height:180px;border-radius:6px;box-shadow:0 0 0 1px var(--card-line);background:#fff}
+.ctool .cthumbs{margin:6px 0 2px}
+.cpicbad{display:inline-block;font-size:.88em;color:var(--term-dim)}
 .cpcopy{position:absolute;top:5px;right:6px;padding:1px 7px;border-radius:5px;font:11px -apple-system,sans-serif;color:var(--term-dim);background:var(--dash-bg);box-shadow:0 0 0 1px var(--card-line);opacity:0;transition:opacity .12s}
 .cmsg.ai pre:hover .cpcopy,.cpcopy.done{opacity:1}
 .cpcopy.done{color:#30a46c}
