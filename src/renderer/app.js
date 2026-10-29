@@ -561,6 +561,10 @@ function removeFromTree(id) {
 async function systemMenu(s) {
   const open = st.open.includes(s.id), placed = inTree(s.id);
   const folders = TREE.map((e, i) => [e, i]).filter(([e]) => e.folder != null);
+  // 링크: 열려 있으면 지금 보는 주소, 아니면 처음 여는 주소 (서버형은 켜져 있을 때만 안다)
+  let link = '';
+  try { link = views[s.id]?.getURL() || ''; } catch {}
+  if (!link) link = s.kind === 'server' ? (await window.shell.serverStatus(s.id, false)) || '' : s.url || '';
   const id = await popMenu([
     { type: 'header', label: s.name },
     placed ? { id: 'out', label: '독에서 빼기', sub: '전체 보기에는 남아요', icon: 'panelOut' } : { id: 'in', label: '독에 놓기', icon: 'panelIn' },
@@ -576,6 +580,7 @@ async function systemMenu(s) {
     { id: 'icon', label: '아이콘 바꾸기…', icon: 'smile' },
     { id: 'entry', label: '열 파일 바꾸기…', icon: 'file', sub: s.entry || '' },
     { id: 'reveal', label: 'Finder에서 보기', icon: 'reveal' },
+    link ? { id: 'link', label: '링크 복사', icon: 'link', sub: /^https?:/.test(link) ? link.replace(/^https?:\/\//, '') : '' } : { label: '링크 복사', icon: 'link', sub: '서버가 꺼져 있어요', enabled: false },
     { type: 'separator' },
     ...(open || isOn(s.id) ? [{ id: 'close', label: '끄기', sub: '화면·터미널을 닫아요', icon: 'x' }] : []),
     ...(!placed ? [s.hidden ? { id: 'unhide', label: '숨김 해제', sub: '보관함에 다시 보여요' } : { id: 'hide', label: '숨기기', sub: '전체 보기에서도 감춤 · ⌘K로는 열려요' }] : []),
@@ -589,6 +594,7 @@ async function systemMenu(s) {
   else if (id === 'icon') showText('아이콘: 이모지나 글자 1~2개 (비우면 대시보드 아이콘)', s.icon || '', (v) => patchSystem(s, { icon: v.slice(0, 4) || null }));
   else if (id === 'entry') { openPalette(); pickEntry(s); }
   else if (id === 'reveal') window.shell.reveal(s.cwd);
+  else if (id === 'link') { window.shell.copy(link); toast('링크를 복사했어요'); }
   else if (id === 'close') closeTab(s.id);
   else if (id === 'hide' || id === 'unhide') patchSystem(s, { hidden: id === 'hide' });
   else if (id === 'unregister') showList(`${s.name} 등록을 해제할까요? (폴더는 그대로)`, [{ group: '등록 해제', name: '해제', sub: s.cwdLabel, run: () => unregister(s) }]);
@@ -2453,6 +2459,7 @@ const MI = {
   check: '<path d="M3.5 8.5l3 3 6-7"/>',
   auto: '<path d="M7 2.5l1.2 3.3 3.3 1.2-3.3 1.2L7 11.5 5.8 8.2 2.5 7l3.3-1.2zM12.25 10.5v3.5M10.5 12.25H14"/>',
   chev: '<path d="M6 3.5L10.5 8 6 12.5"/>',
+  link: '<path d="M6.75 9.25a2.75 2.75 0 0 0 3.9 0l2-2a2.75 2.75 0 0 0-3.9-3.9l-.6.6M9.25 6.75a2.75 2.75 0 0 0-3.9 0l-2 2a2.75 2.75 0 0 0 3.9 3.9l.6-.6"/>',
   warn: '<path d="M8 2.5l6 10.5H2zM8 6.75v2.75M8 11.25h.01"/>',
 };
 const mi = (name) => `<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">${MI[name] || ''}</svg>`;
