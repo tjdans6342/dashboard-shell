@@ -2582,7 +2582,7 @@ const KEY_NAMES = { palette: '시스템 찾기', overview: '전체 보기 열기
 // 바꿀 수 없는 키: 앱·macOS·터미널 편집이 이미 쓴다
 const KEY_TAKEN = {
   ...Object.fromEntries(Array.from({ length: 9 }, (_, i) => [`Cmd+${i + 1}`, '시스템 1~9'])),
-  'Cmd+=': '확대', 'Cmd+-': '축소', 'Cmd+0': '실제 크기', 'Cmd+,': '설정', 'Cmd+P': '인쇄', 'Cmd+F': '찾기', 'Cmd+G': '다음 찾기', 'Shift+Cmd+G': '이전 찾기',
+  'Cmd+=': '확대', 'Cmd+-': '축소', 'Cmd+0': '실제 크기', 'Cmd+,': '설정', 'Cmd+P': '인쇄', 'Cmd+F': '찾기', 'Shift+Cmd+R': '새로고침', 'Cmd+G': '다음 찾기', 'Shift+Cmd+G': '이전 찾기',
   'Cmd+Q': '앱 끝내기', 'Cmd+H': '가리기', 'Alt+Cmd+H': '다른 앱 가리기', 'Cmd+M': '최소화', 'Ctrl+Cmd+F': '전체 화면',
   'Cmd+C': '복사', 'Cmd+V': '붙여넣기', 'Cmd+X': '잘라내기', 'Cmd+A': '전체 선택', 'Cmd+Z': '실행 취소', 'Shift+Cmd+Z': '다시 실행', 'Shift+Alt+Cmd+V': '서식 없이 붙여넣기',
   'Alt+Cmd+I': '대시보드 개발자 도구', 'Shift+Alt+Cmd+I': '앱 개발자 도구',
