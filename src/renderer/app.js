@@ -128,23 +128,25 @@ async function pollClaude() {
   let list = [];
   try { list = await window.shell.claudeStatus(); } catch {}
   const next = {};
-  const put = (id, st, why, since, detail) => {
+  // sids: 지금 돌고 있는 세션 ID들 (로그 카드에서 '지금' 줄을 찾는다)
+  const put = (id, st, why, since, detail, sid) => {
     const o = next[id];
-    if (!o || (st === 'wait' && o.st !== 'wait')) next[id] = { st, why, since, detail };
+    if (!o || (st === 'wait' && o.st !== 'wait')) next[id] = { st, why, since, detail, sids: [...(o?.sids || [])] };
     else if (st === o.st && since < o.since) o.since = since;
+    if (sid) next[id].sids.push(sid);
   };
   for (const x of list) {
     const id = x.termId || sysOfCwd(x.cwd);
     if (!id || (x.status !== 'busy' && x.status !== 'waiting')) continue;
     const where = x.termId ? terms[x.termId]?.title || x.name || '터미널' : `Garden 밖 터미널${x.name ? ' · ' + x.name : ''}`;
-    put(id, x.status === 'waiting' ? 'wait' : 'busy', WAIT_WHY[x.waitingFor] || '기다림', x.since, where);
+    put(id, x.status === 'waiting' ? 'wait' : 'busy', WAIT_WHY[x.waitingFor] || '기다림', x.since, where, x.sessionId);
   }
   for (const [id, c] of Object.entries(chats)) {
     if (!c.sending) continue;
     const card = c.list.querySelector('.cperm .cbtns');
     const what = c.lastAsk ? `채팅 · ${c.lastAsk}` : '채팅';
-    if (card) put(id, 'wait', card.closest('.cplan') ? '계획 확인 기다림' : '허락 기다림', c.busySince, what);
-    else put(id, 'busy', '', c.busySince || Date.now(), what);
+    if (card) put(id, 'wait', card.closest('.cplan') ? '계획 확인 기다림' : '허락 기다림', c.busySince, what, c.sessionId);
+    else put(id, 'busy', '', c.busySince || Date.now(), what, c.sessionId);
   }
   for (const id of new Set([...Object.keys(CL), ...Object.keys(next)])) {
     const was = CL[id]?.st, now = next[id]?.st, s = byId[id];
@@ -156,12 +158,12 @@ async function pollClaude() {
       if (document.hasFocus()) setTimeout(() => islOpen(id, 4000), 650);
       else { window.shell.bounce(); popLater = id; }
     } else if (was && !now) {
-      logWork(id, CL[id]);
       if (id !== st.active) {
         unseen[id] = `${CL[id].detail} · ${agoMin(CL[id].since)} 걸림`;
         fresh[id] = Date.now();
         setTimeout(() => $('dock').querySelector(`.d[data-id="${id}"]`)?.classList.remove('fresh'), 900);
         if (document.hasFocus()) islOpen(id, 3000);
+        delete LOGS[id]; // 방금 끝난 줄이 로그에 들어가게
       }
     }
   }
@@ -176,34 +178,114 @@ async function pollClaude() {
 const fresh = {};       // 시스템 id → 막 끝난 시각 (초록 고리 채우기를 한 번만)
 const grown = {};       // 시스템 id → 섬이 된 시각 (늘어나는 움직임을 한 번만)
 const bigUntil = {};    // 시스템 id → 펼쳐 두는 시각
-const doneIsl = {};     // 시스템 id → 끝남을 섬으로 보여 주는 시각
 const bigT = {};
 let islHover = null, popLater = null;
 const WAIT_SHORT = { '허락 기다림': '허락', '답 기다림': '답', '선택 기다림': '선택', '확인 기다림': '확인', '계획 확인 기다림': '계획' };
 const clock = (t) => { const x = Math.max(0, Math.floor((Date.now() - t) / 1000)); return x < 3600 ? `${Math.floor(x / 60)}:${String(x % 60).padStart(2, '0')}` : `${Math.floor(x / 3600)}시간+`; };
-setInterval(() => $('dock').querySelectorAll('.isl time').forEach((t) => { t.textContent = clock(+t.dataset.since); }), 1000);
+setInterval(() => $('dock').querySelectorAll('.d time[data-since]').forEach((t) => { t.textContent = clock(+t.dataset.since); }), 1000);
 const dockEl = (id) => $('dock').querySelector(`.d[data-id="${id}"]`);
 const isBig = (id) => islHover === id || Date.now() < (bigUntil[id] || 0);
 // 펼친 섬은 독 아래로 자라므로 그동안 독의 넘침을 보이게 한다(평소엔 가로 스크롤이라 잘린다)
 const syncTall = () => $('dock').classList.toggle('tall', !!$('dock').querySelector('.d.big, .d.shrink'));
+
+/* 작업 로그: 그 시스템의 "요청 → 마지막 답"을 시간순으로 쌓아 보인다(사용자 결정: 항목별 카드보다 로그). 지금 시스템 것만 상단 바 '작업 로그'로
+   (아이콘마다 펼치면 난잡하다, 사용자 피드백). 대화 기록 파일에서 읽으므로(main claude:log) Garden 밖 터미널·지난 일도 보인다. 진행 중이면 맨 위 줄이 '지금 ▸ 도구' */
+const LOGS = {};        // 시스템 id → { at, turns }
+const LOG_DAYS = 3, CARD_W = 240;
+const durTxt = (ms) => { const m = Math.round(ms / 60000); return m < 1 ? '1분 안' : m < 60 ? `${m}분` : `${Math.floor(m / 60)}시간 ${m % 60}분`; };
+const hhmm = (t) => new Date(t).toTimeString().slice(0, 5);
+function whenTxt(t) {
+  const d0 = new Date().setHours(0, 0, 0, 0);
+  if (t >= d0) return hhmm(t);
+  if (t >= d0 - 86400000) return `어제 ${hhmm(t)}`;
+  const d = new Date(t);
+  return `${d.getMonth() + 1}/${d.getDate()}`;
+}
+const chatSids = (id) => new Set((st.chatSessions[id] || []).map((x) => x.id));
+function logRows(id, turns, live) {
+  const chat = chatSids(id), sids = new Set(live ? CL[id]?.sids || [] : []), seen = new Set();
+  return turns.map((x) => {
+    // 지금 = 돌고 있는 세션의 가장 최근 요청 (세션마다 하나)
+    const now = sids.has(x.sid) && !seen.has(x.sid);
+    if (sids.has(x.sid)) seen.add(x.sid);
+    const sub = now ? `▸ ${esc(x.tool || '생각하는 중')}` : x.reply ? `→ ${esc(x.reply)}` : '';
+    return `<span class="lg ${now ? 'now' : ''}"><time>${now ? '지금' : whenTxt(x.at)}</time><span class="lg-t"><b>${esc(x.ask)}</b>${sub ? `<small>${sub}</small>` : ''}</span><em>${chat.has(x.sid) ? '채팅 · ' : ''}${now ? clock(x.at) : durTxt(x.end - x.at)}</em></span>`;
+  }).join('');
+}
+// 상태 한 줄 (섬 카드·로그 머리)
+function stateHtml(id) {
+  const stt = statusOf(id), c = CL[id] || {};
+  return stt.cls === 'wait' ? `<span class="ib-s wait">${esc(WAIT_SAY[c.why] || '기다려요')} · <time data-since="${c.since}">${clock(c.since)}</time></span>`
+    : stt.cls === 'busy' && c.since ? `<span class="ib-s busy">작업 중 · <time data-since="${c.since}">${clock(c.since)}</time></span>`
+    : stt.cls === 'done' ? '<span class="ib-s done">끝났어요</span>' : '';
+}
+// 섬 카드: 이름 / 상태 / 하는 일 (기다림·끝남일 때 그 아이콘에서)
+function cardHtml(id) {
+  const s = byId[id], stt = statusOf(id), c = CL[id] || {};
+  const detail = stt.cls === 'done' ? unseen[id] : c.detail;
+  return `<span class="ib-h"><b>${esc(s.name)}</b></span><span class="ib-st">${stateHtml(id)}</span>${detail ? `<span class="ib-d">${esc(detail)}</span>` : ''}${stt.cls === 'wait' ? '<span class="ib-go">눌러서 이동</span>' : ''}`;
+}
+// 펼친 카드 내용을 채우고 높이를 맞춘다
+function cardFill(id) {
+  const d = dockEl(id);
+  if (!d) return;
+  const box = d.querySelector('.ib-in');
+  box.innerHTML = cardHtml(id);
+  d.style.setProperty('--ih', box.offsetHeight + 'px');
+}
+async function loadLog(id, fresh) {
+  if (!fresh && LOGS[id] && Date.now() - LOGS[id].at < 5000) return;
+  const cwd = byId[id]?.cwd;
+  if (!cwd) return;
+  try {
+    const r = await window.shell.claudeLog([cwd], Date.now() - LOG_DAYS * 86400000, 30);
+    LOGS[id] = { at: Date.now(), turns: r[cwd] || [] };
+  } catch { LOGS[id] = { at: Date.now(), turns: [] }; }
+  if (logOpen() && id === st.active) drawLog();
+}
+/* 상단 바 '작업 로그': 지금 시스템의 로그. 열어 둔 동안 3초마다 다시 읽어 '지금' 줄이 따라간다 */
+const logOpen = () => $('logPop').classList.contains('on');
+function drawLog() {
+  const id = st.active, s = byId[id];
+  if (!s) return;
+  const L = LOGS[id], stt = statusOf(id);
+  const live = stt.cls === 'wait' || stt.cls === 'busy';
+  const body = !L ? '<span class="lg-e">불러오는 중…</span>' : L.turns.length ? logRows(id, L.turns, live) : `<span class="lg-e">최근 ${LOG_DAYS}일 동안 이 폴더에서 Claude와 나눈 대화가 없어요</span>`;
+  const keep = $('logPop').querySelector('.lp-log')?.scrollTop || 0;
+  $('logPop').innerHTML = `<div class="lp-h">${iconHtml(s)}<b>${esc(s.name)}</b>${stateHtml(id)}</div><div class="lp-log">${body}</div><div class="lp-f">최근 ${LOG_DAYS}일 · 요청 → 마지막 답 · Garden 밖 터미널 포함</div>`;
+  $('logPop').querySelector('.lp-log').scrollTop = keep;
+}
+let logTimer = 0;
+function setLog(on) {
+  $('logPop').classList.toggle('on', on);
+  $('openLog').classList.toggle('on', on);
+  clearInterval(logTimer);
+  if (!on) return;
+  drawLog();
+  loadLog(st.active, true);
+  logTimer = setInterval(() => { if (logOpen()) loadLog(st.active, true); }, 3000);
+}
+$('openLog').addEventListener('click', () => setLog(!logOpen()));
+document.addEventListener('mousedown', (e) => { if (logOpen() && !e.target.closest('#logPop, #openLog')) setLog(false); });
+window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && logOpen()) { setLog(false); e.stopPropagation(); } }, true);
 function islSet(id) {
   const d = dockEl(id);
   if (!d) return;
   const on = isBig(id);
   if (d.classList.contains('big') === on) return;
+  if (on) {
+    // 아이콘은 하나: 그 자리에서 카드 머리(왼쪽 위)로 옮겨 간다. 카드는 아이콘을 가운데로 두고 양옆·아래로 자란다
+    d.style.setProperty('--tx', (-(CARD_W - d.offsetWidth) / 2 + 8) + 'px');
+    cardFill(id);
+    dockTip(null);
+  }
   d.classList.toggle('big', on);
   d.classList.toggle('shrink', !on);
-  if (on) { dockTip(null); d.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' }); }
   syncTall();
-  if (!on) setTimeout(() => {
-    d.classList.remove('shrink'); syncTall();
-    if (Date.now() >= (doneIsl[id] || 0) && d.classList.contains('cl-done')) renderSide(); // 끝남 섬은 다시 아이콘으로
-  }, 520);
+  if (!on) setTimeout(() => { d.classList.remove('shrink'); syncTall(); }, 520);
 }
-// ms 동안 펼친다. 끝남은 먼저 작은 섬으로 그린 뒤 펼친다(바로 펼친 채로 그리면 자라는 움직임이 없다)
 function islOpen(id, ms) {
   clearTimeout(bigT[id]);
-  if (statusOf(id).cls === 'done' && !dockEl(id)?.classList.contains('isl')) { doneIsl[id] = Date.now() + ms + 600; renderSide(); }
   requestAnimationFrame(() => requestAnimationFrame(() => { bigUntil[id] = Date.now() + ms; islSet(id); }));
   bigT[id] = setTimeout(() => islSet(id), ms + 40);
 }
@@ -211,25 +293,26 @@ window.addEventListener('focus', () => {
   const id = popLater; popLater = null;
   if (id && CL[id]?.st === 'wait') setTimeout(() => islOpen(id, 4000), 400);
 });
-// 작업 기록: Claude가 끝낼 때마다 (Garden이 켜져 있는 동안만). 이 기기에만, 7일치
-let WORK = [];
-try { WORK = JSON.parse(localStorage.getItem('work-log') || '[]'); } catch {}
-function logWork(id, o) {
-  const now = Date.now();
-  WORK.push({ id, what: o.detail || '', ms: now - (o.since || now), at: now });
-  WORK = WORK.filter((w) => now - w.at < 7 * 86400000).slice(-300);
-  try { localStorage.setItem('work-log', JSON.stringify(WORK)); } catch {}
-  if (ovOpen()) renderOverview();
-}
-const hhmm = (t) => new Date(t).toTimeString().slice(0, 5);
-const durTxt = (ms) => { const m = Math.round(ms / 60000); return m < 1 ? '1분 안' : m < 60 ? `${m}분` : `${Math.floor(m / 60)}시간 ${m % 60}분`; };
-let ovAllWork = false;
+
+/* 전체 보기 '오늘 한 일': 모든 시스템의 오늘 로그(요청 → 마지막 답). 열 때 읽는다 */
+let ovAllWork = false, OVLOG = null;
 function workToday() {
-  const d0 = new Date().setHours(0, 0, 0, 0);
-  const rows = WORK.filter((w) => w.at >= d0 && byId[w.id]).reverse();
-  if (!rows.length) return '';
+  if (!OVLOG?.length) return '';
+  const rows = OVLOG;
   const more = rows.length > 8 ? `<button class="ov-more" id="ovMore">${ovAllWork ? '접기' : `${rows.length - 8}개 더 보기`}</button>` : '';
-  return `<section class="ov-log"><div class="gh">오늘 한 일<span>${rows.length}개 · Garden이 켜져 있는 동안</span>${more}</div>${(ovAllWork ? rows : rows.slice(0, 8)).map((w) => `<button class="ov-w" data-go="${w.id}"><time>${hhmm(w.at)}</time>${iconHtml(byId[w.id])}<b>${esc(byId[w.id].name)}</b><span class="wd">${esc(w.what)}</span><em>${durTxt(w.ms)}</em></button>`).join('')}</section>`;
+  return `<section class="ov-log"><div class="gh">오늘 한 일<span>${rows.length}개</span>${more}</div>${(ovAllWork ? rows : rows.slice(0, 8)).map((w) => `<button class="ov-w" data-go="${w.id}"><time>${hhmm(w.at)}</time>${iconHtml(byId[w.id])}<b>${esc(byId[w.id].name)}</b><span class="wd">${esc(w.ask)}${w.reply ? ` <i>→ ${esc(w.reply)}</i>` : ''}</span><em>${durTxt(w.end - w.at)}</em></button>`).join('')}</section>`;
+}
+async function loadOvLog() {
+  const list = SYSTEMS.filter((x) => x.exists && x.cwd);
+  try {
+    const r = await window.shell.claudeLog(list.map((x) => x.cwd), new Date().setHours(0, 0, 0, 0), 50);
+    OVLOG = list.flatMap((x) => (r[x.cwd] || []).map((w) => ({ ...w, id: x.id }))).sort((a, b) => b.at - a.at);
+  } catch { OVLOG = []; }
+  const old = $('ovIn')?.querySelector('.ov-log');
+  if (!ovOpen()) return;
+  const html = workToday();
+  if (old) old.outerHTML = html || '';
+  else if (html) renderOverview();
 }
 // 제목 옆 요약: 누를 때마다 그 상태의 다음 카드로
 const OV_SUM = [['wait', '기다림'], ['done', '끝남'], ['busy', '작업 중']];
@@ -256,22 +339,17 @@ function dockItem(id, temp) {
   const badge = ['up', 'old'].includes(stt.cls) ? `<span class="st ${stt.cls}"></span>` : '';
   const mark = cl === 'done' ? '<span class="cb">✓</span>' : '';
   const flash = cl === 'done' && Date.now() - (fresh[id] || 0) < 900 ? 'fresh' : '';
-  // 기다림 = 섬(끝남도 막 끝난 동안은 섬). 셋 넘게 기다리면 독이 길어지므로 글자를 빼고 점 · 시간만.
-  // .ibox = 섬의 모양 하나(작은 알약 ↔ 펼친 카드, 버튼은 투명). 아이콘은 버튼의 것을 그대로 카드 머리로 옮긴다
+  // 기다림 = 작은 섬(● 허락 0:32). 셋 넘게 기다리면 독이 길어지므로 글자를 빼고 점 · 시간만.
+  // .ibox = 모양 하나(아이콘·섬 ↔ 펼친 로그 카드, 버튼은 투명). 아이콘은 버튼의 것을 그대로 카드 머리로 옮긴다
   let isl = '';
   const c = CL[id] || {};
   if (cl === 'wait') {
     const tight = Object.values(CL).filter((x) => x.st === 'wait').length > 3;
-    const t = `<time data-since="${c.since || Date.now()}">${clock(c.since || Date.now())}</time>`;
-    isl = `<span class="iw"><i></i>${tight ? '' : `<b>${esc(WAIT_SHORT[c.why] || '기다림')}</b>`}${t}</span>`
-      + `<span class="ibox"><span class="ib-in"><span class="ib-h"><b>${esc(s.name)}</b></span><span class="wait">${esc(WAIT_SAY[c.why] || '기다려요')}</span><small>${esc(c.detail || '')}</small><span class="ib-f">${t}<em class="wait">이동</em></span></span></span>`;
-  } else if (cl === 'done' && Date.now() < (doneIsl[id] || 0)) {
-    isl = `<span class="iw"><i class="ok"></i><b class="ok">끝남</b></span>`
-      + `<span class="ibox"><span class="ib-in"><span class="ib-h"><b>${esc(s.name)}</b></span><span class="done">끝났어요</span><small>${esc(unseen[id] || '')}</small><span class="ib-f"><em>보기</em></span></span></span>`;
+    isl = `<span class="iw"><i></i>${tight ? '' : `<b>${esc(WAIT_SHORT[c.why] || '기다림')}</b>`}<time data-since="${c.since || Date.now()}">${clock(c.since || Date.now())}</time></span>`;
   }
   const grow = cl === 'wait' && Date.now() - (grown[id] || 0) < 900 ? 'grow' : '';
-  const big = isl && isBig(id) ? 'big' : '';
-  return `<button class="d ${on ? 'on' : ''} ${temp ? 'temp' : ''} ${isOn(id) ? 'run' : 'off'} ${s.exists ? '' : 'missing'} ${cl ? 'cl-' + cl : ''} ${isl ? 'isl' : ''} ${flash} ${grow} ${big}" data-id="${id}" aria-label="${esc(s.name)}"><i class="ring"></i>${iconHtml(s)}${isl}${badge}${mark}<i class="rd"></i></button>`;
+  const big = isBig(id) ? 'big' : '';
+  return `<button class="d ${on ? 'on' : ''} ${temp ? 'temp' : ''} ${isOn(id) ? 'run' : 'off'} ${s.exists ? '' : 'missing'} ${cl ? 'cl-' + cl : ''} ${isl ? 'isl' : ''} ${flash} ${grow} ${big}" data-id="${id}" aria-label="${esc(s.name)}"><i class="ring"></i><span class="ibox"><span class="ib-in"></span></span>${iconHtml(s)}${isl}${badge}${mark}<i class="rd"></i></button>`;
 }
 // 이름은 renderSide 그대로 (여러 곳에서 부른다)
 function renderSide() {
@@ -290,6 +368,7 @@ function renderSide() {
   if (temp.length) parts.push(temp.map((id) => dockItem(id, true)).join(''));
   $('dock').innerHTML = `<button class="d home" id="dockHome" aria-label="전체 보기">${GARDEN_MARK}</button><span class="sep"></span>${parts.join('<span class="sep"></span>')}<button class="d add" id="dockAdd" aria-label="추가">${PLUS}</button>`;
   $('dock').querySelector('.d.on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  $('dock').querySelectorAll('.d.big').forEach((d) => { d.style.setProperty('--tx', (-(CARD_W - d.offsetWidth) / 2 + 8) + 'px'); cardFill(d.dataset.id); });
   if (ovOpen()) { if (ovSig() === ovSigLast) ovPatch(); else renderOverview(); }
 }
 let dockDrag = null, dockDirty = false;
@@ -404,6 +483,7 @@ async function openOverview() {
   $('ovIn').focus({ preventScroll: true }); // 대시보드(webview)에 포커스가 있으면 방향키·esc가 그쪽으로 간다
   $('app').classList.add('ov-on');
   renderSide();
+  loadOvLog();
 }
 // immediate: 다른 시스템으로 갈 때는 바로 닫는다 (애니메이션 없이)
 function closeOverview(immediate) {
@@ -780,6 +860,7 @@ function activate(id) {
   clearBusy(id);
   delete unseen[id];
   render();
+  if (logOpen()) setLog(true); // 열어 둔 작업 로그는 새 시스템 것으로
   setTimeout(() => { if (st.active === id) captureThumb(id); }, 2500); // 전체 보기 카드용
 }
 
@@ -2626,7 +2707,11 @@ $('dock').addEventListener('click', (e) => {
   dockTip(null);
   if (b.id === 'dockHome') return toggleOverview();
   if (b.id === 'dockAdd') return addMenu();
-  if (byId[b.dataset.id]) { closeOverview(true); activate(b.dataset.id); if (b.classList.contains('cl-wait')) setTerm(true); }
+  if (byId[b.dataset.id]) {
+    // 펼친 카드를 누르면 접고 그 시스템으로 (기다림이면 터미널·채팅도)
+    if (islHover === b.dataset.id) { islHover = null; bigUntil[b.dataset.id] = 0; islSet(b.dataset.id); }
+    closeOverview(true); activate(b.dataset.id); if (b.classList.contains('cl-wait')) setTerm(true);
+  }
 });
 $('dock').addEventListener('contextmenu', (e) => {
   const b = e.target.closest('.d[data-id]');
@@ -2637,9 +2722,9 @@ $('dock').addEventListener('contextmenu', (e) => {
 });
 $('dock').addEventListener('mouseover', (e) => {
   const d = e.target.closest('.d');
-  // 섬에 올리면 그 자리에서 펼치고, 다른 데로 옮기면 접는다
+  // 기다리는 섬에 올리면 그 자리에서 펼치고, 다른 데로 옮기면 접는다. 나머지 아이콘은 이름표
   const id = d?.classList.contains('isl') ? d.dataset.id : null;
-  if (islHover !== id) { const was = islHover; islHover = id; if (was) islSet(was); if (id) islSet(id); }
+  if (islHover !== id) { const was = islHover; islHover = id; if (was) islSet(was); if (id && !dockDrag) islSet(id); }
   if (id) return;
   dockTip(d);
 });
