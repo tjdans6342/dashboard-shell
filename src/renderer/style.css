@@ -71,15 +71,35 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 @property --ra{syntax:"<angle>";inherits:false;initial-value:0deg}
 .dock .d.cl-busy .ring{opacity:1;background:conic-gradient(from var(--ra),transparent 0 35%,#2f86ff 80%,#7ab4ff);animation:ringSpin 1.4s linear infinite}
 @keyframes ringSpin{to{--ra:360deg}}
-.dock .d.cl-wait .ico{animation:hop 1.5s cubic-bezier(.3,0,.3,1) infinite;box-shadow:0 0 0 1.5px #ff6a3d,0 0 7px 1px rgba(255,106,61,.6)}
-@keyframes hop{0%,55%,100%{transform:translateY(0)}20%{transform:translateY(-3.5px)}38%{transform:translateY(0)}46%{transform:translateY(-1.2px)}}
+/* 기다림 = 섬: 아이콘이 검은 알약으로 늘어나 '● 허락 · 0:32'. 처음 한 번만 늘어나는 움직임 */
+.dock .d.isl{overflow:hidden;max-width:118px;transition:max-width .55s cubic-bezier(.3,1.15,.4,1),background .12s;background:#000;color:#fff;justify-content:flex-start;gap:6px;padding:0 10px 0 4px;border-radius:14px;box-shadow:0 0 0 1px rgba(255,106,61,.55),0 0 10px rgba(255,106,61,.28)}
+.dock .d.isl:hover{background:#1c1c1e}
+.dock .d.isl .iw{display:flex;align-items:center;gap:5px;font-size:11.5px;font-weight:600}
+.dock .d.isl .iw i{width:6px;height:6px;border-radius:50%;background:#ff6a3d;animation:pulse 1.1s infinite}
+.dock .d.isl .iw b{font-weight:600;color:#ff9d7a}
+.dock .d.isl time{font-variant-numeric:tabular-nums;color:#ffffffc0}
+.dock .d.isl.grow{animation:islGrow .55s cubic-bezier(.3,1.3,.4,1)}
+.dock .d.isl.grow .iw{animation:islText .5s .15s both}
+@keyframes islGrow{from{max-width:28px}to{max-width:118px}}
+/* 넓게: 작은 내용 대신 '이름 / 허락을 기다려요 · 하는 일  [이동]' */
+.dock .d.isl .ix{display:none;align-items:center;gap:12px;padding-left:4px}
+.dock .d.isl.wide{max-width:460px;padding-right:4px}
+.dock .d.isl.wide .iw{display:none}
+.dock .d.isl.wide .ix{display:flex;animation:islText .35s .12s both}
+.dock .d.isl .ixt{display:flex;align-items:baseline;gap:8px;min-width:0}
+.dock .d.isl .ixt b{font-size:12px;font-weight:600;color:#fff}
+.dock .d.isl .ixt small{font-size:11.5px;font-weight:500;color:#ffffffa0;max-width:260px;overflow:hidden;text-overflow:ellipsis}
+.dock .d.isl .ixt small i{font-style:normal;color:#ff9d7a;font-weight:600}
+.dock .d.isl .ix em{font-style:normal;font-size:11.5px;font-weight:600;padding:3px 10px;border-radius:10px;background:#ff6a3d;color:#fff}
+@keyframes islText{from{opacity:0}}
+.dock .d.isl.on .rd{background:#fff}
+.dock .d.isl .ico,.dock .d.isl.off:not(.on) .ico{opacity:1;filter:none}
 .dock .d.fresh .ring{opacity:1;background:conic-gradient(#30a46c var(--ra),transparent 0);animation:ringFill .7s ease-out forwards}
 @keyframes ringFill{from{--ra:0deg}to{--ra:360deg}}
 .dock .d.fresh .ico{animation:iconPop .5s cubic-bezier(.3,1.6,.4,1)}
 @keyframes iconPop{40%{transform:scale(1.18)}}
 .dock .d .cb{position:absolute;top:0;right:0;width:11px;height:11px;border-radius:50%;display:grid;place-items:center;font-size:7.5px;font-weight:800;line-height:1;color:#fff;
   box-shadow:0 0 0 1.5px var(--sys-bg);animation:cbIn .45s cubic-bezier(.3,1.8,.4,1)}
-.dock .d.cl-wait .cb{background:#ff6a3d}
 .dock .d.cl-done .cb{background:#30a46c}
 @keyframes cbIn{from{transform:scale(0)}}
 /* 말풍선: 그 아이콘 아래에서 가운데부터 늘어난다 */

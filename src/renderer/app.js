@@ -150,9 +150,13 @@ async function pollClaude() {
     const was = CL[id]?.st, now = next[id]?.st, s = byId[id];
     if (!s || was === now) continue;
     if (now === 'wait') {
-      // Garden이 앞에 없으면 Dock에서 튀고, 돌아오면 그 아이콘에서 말풍선 (지금 보는 시스템이면 필요 없다)
-      if (!document.hasFocus()) { window.shell.bounce(); popLater = id; }
-      else if (id !== st.active) dockPop(id, 'wait', 5000);
+      // 독에서 그 아이콘이 섬으로 늘어나 풀릴 때까지 남는다. Garden이 앞에 없으면 Dock도 튄다
+      // 처음엔 섬이 넓게 펼쳐져 무엇을 기다리는지 4초 보여 주고, 다시 작은 섬(● 허락 0:32)으로
+      grown[id] = Date.now();
+      wideUntil[id] = Date.now() + 4600;
+      setTimeout(() => islWide(id, true), 600);
+      setTimeout(() => { if (islHover !== id) islWide(id, false); }, 4600);
+      if (!document.hasFocus()) window.shell.bounce();
     } else if (was && !now) {
       logWork(id, CL[id]);
       if (id !== st.active) {
@@ -169,10 +173,23 @@ async function pollClaude() {
   if (changed) renderSide();
   if (dockPopId && !['wait', 'done'].includes(statusOf(dockPopId).cls)) hideDockPop();
 }
-// 상태가 바뀌는 순간 그 독 아이콘 아래에서 검은 말풍선이 늘어났다 줄어든다(다이내믹 아일랜드처럼, 사용자 결정). 누르면 그 시스템으로.
-// 허락 기다림은 아이콘이 계속 튀므로 말풍선은 잠깐만. Garden이 앞에 없을 때 시작된 기다림은 돌아올 때 보여 준다
+// 다이내믹 아일랜드처럼(사용자 결정): 나를 기다리는 시스템은 독 아이콘이 검은 섬(아이콘 · ● 허락 · 0:32)으로 늘어나 풀릴 때까지 남는다.
+// 기다림이 시작되면 섬이 옆으로 넓게 펼쳐져 4초 알려 주고, 마우스를 올리면 다시 넓어진다. 끝난 순간에는 그 아이콘 아래에서 말풍선이 잠깐. 누르면 그 시스템으로
 const fresh = {};       // 시스템 id → 막 끝난 시각 (초록 고리 채우기를 한 번만)
-let popLater = null, dockPopId = null, dockPopT = 0;
+const grown = {};       // 시스템 id → 섬이 된 시각 (늘어나는 움직임을 한 번만)
+const wideUntil = {};   // 시스템 id → 섬을 넓게 펼쳐 두는 시각 (기다림이 시작된 직후)
+let islHover = null;
+// 섬을 옆으로 넓혀 '이름 · 허락을 기다려요 · 하는 일 [이동]'을 보이거나 다시 줄인다 (아래로 떨어지지 않고 그 자리에서, 사용자 피드백)
+function islWide(id, on) {
+  const d = $('dock').querySelector(`.d.isl[data-id="${id}"]`);
+  if (!d) return;
+  d.classList.toggle('wide', on);
+  if (on) d.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' });
+}
+const WAIT_SHORT = { '허락 기다림': '허락', '답 기다림': '답', '선택 기다림': '선택', '확인 기다림': '확인', '계획 확인 기다림': '계획' };
+const clock = (t) => { const x = Math.max(0, Math.floor((Date.now() - t) / 1000)); return x < 3600 ? `${Math.floor(x / 60)}:${String(x % 60).padStart(2, '0')}` : `${Math.floor(x / 3600)}시간+`; };
+setInterval(() => $('dock').querySelectorAll('.isl time').forEach((t) => { t.textContent = clock(+t.dataset.since); }), 1000);
+let dockPopId = null, dockPopT = 0;
 function dockPop(id, kind, ms) {
   const s = byId[id], el = $('dock').querySelector(`.d[data-id="${id}"]`), p = $('dockPop');
   if (!s || !el) return;
@@ -206,10 +223,6 @@ $('dockPop').addEventListener('click', () => {
   if (ovOpen()) closeOverview(true);
   activate(id);
   if (wait) setTerm(true);
-});
-window.addEventListener('focus', () => {
-  const id = popLater; popLater = null;
-  if (id && id !== st.active && CL[id]?.st === 'wait') setTimeout(() => dockPop(id, 'wait', 5000), 300);
 });
 // 작업 기록: Claude가 끝낼 때마다 (Garden이 켜져 있는 동안만). 이 기기에만, 7일치
 let WORK = [];
@@ -254,9 +267,18 @@ function dockItem(id, temp) {
   // Claude 상태는 아이콘 자체로(사용자 결정): 작업 중 = 도는 파란 고리, 허락 기다림 = 통통 튀기 + 주황 빛 + !, 끝남(안 봄) = 초록 고리가 한 번 채워지고 ✓
   const cl = ['busy', 'wait', 'done'].includes(stt.cls) ? stt.cls : '';
   const badge = ['up', 'old'].includes(stt.cls) ? `<span class="st ${stt.cls}"></span>` : '';
-  const mark = cl === 'wait' ? '<span class="cb">!</span>' : cl === 'done' ? '<span class="cb">✓</span>' : '';
+  const mark = cl === 'done' ? '<span class="cb">✓</span>' : '';
   const flash = cl === 'done' && Date.now() - (fresh[id] || 0) < 900 ? 'fresh' : '';
-  return `<button class="d ${on ? 'on' : ''} ${temp ? 'temp' : ''} ${isOn(id) ? 'run' : 'off'} ${s.exists ? '' : 'missing'} ${cl ? 'cl-' + cl : ''} ${flash}" data-id="${id}" aria-label="${esc(s.name)}"><i class="ring"></i>${iconHtml(s)}${badge}${mark}<i class="rd"></i></button>`;
+  // 기다림 = 섬. 셋 넘게 기다리면 독이 길어지므로 글자를 빼고 점 · 시간만
+  let isl = '';
+  if (cl === 'wait') {
+    const tight = Object.values(CL).filter((c) => c.st === 'wait').length > 3;
+    const c = CL[id] || {};
+    isl = `<span class="iw"><i></i>${tight ? '' : `<b>${esc(WAIT_SHORT[c.why] || '기다림')}</b>`}<time data-since="${c.since || Date.now()}">${clock(c.since || Date.now())}</time></span>`
+      + `<span class="ix"><span class="ixt"><b>${esc(s.name)}</b><small><i>${esc(WAIT_SAY[c.why] || '기다려요')}</i>${c.detail ? ' · ' + esc(c.detail) : ''}</small></span><em>이동</em></span>`;
+  }
+  const grow = cl === 'wait' && Date.now() - (grown[id] || 0) < 900 ? 'grow' : (cl === 'wait' && (Date.now() < (wideUntil[id] || 0) || islHover === id) ? 'wide' : '');
+  return `<button class="d ${on ? 'on' : ''} ${temp ? 'temp' : ''} ${isOn(id) ? 'run' : 'off'} ${s.exists ? '' : 'missing'} ${cl ? 'cl-' + cl : ''} ${isl ? 'isl' : ''} ${flash} ${grow}" data-id="${id}" aria-label="${esc(s.name)}"><i class="ring"></i>${iconHtml(s)}${isl}${badge}${mark}<i class="rd"></i></button>`;
 }
 // 이름은 renderSide 그대로 (여러 곳에서 부른다)
 function renderSide() {
@@ -2612,7 +2634,7 @@ $('dock').addEventListener('click', (e) => {
   dockTip(null);
   if (b.id === 'dockHome') return toggleOverview();
   if (b.id === 'dockAdd') return addMenu();
-  if (byId[b.dataset.id]) { closeOverview(true); activate(b.dataset.id); }
+  if (byId[b.dataset.id]) { closeOverview(true); activate(b.dataset.id); if (b.classList.contains('isl')) setTerm(true); }
 });
 $('dock').addEventListener('contextmenu', (e) => {
   const b = e.target.closest('.d[data-id]');
@@ -2621,8 +2643,18 @@ $('dock').addEventListener('contextmenu', (e) => {
   dockTip(null);
   systemMenu(byId[b.dataset.id]);
 });
-$('dock').addEventListener('mouseover', (e) => dockTip(e.target.closest('.d')));
-$('dock').addEventListener('mouseleave', () => dockTip(null));
+$('dock').addEventListener('mouseover', (e) => {
+  const d = e.target.closest('.d');
+  const id = d?.classList.contains('isl') ? d.dataset.id : null;
+  if (islHover && islHover !== id) islWide(islHover, Date.now() < (wideUntil[islHover] || 0));
+  islHover = id;
+  if (id) { dockTip(null); return islWide(id, true); }
+  dockTip(d);
+});
+$('dock').addEventListener('mouseleave', () => {
+  dockTip(null);
+  if (islHover) { islWide(islHover, Date.now() < (wideUntil[islHover] || 0)); islHover = null; }
+});
 $('dock').addEventListener('wheel', (e) => { $('dock').scrollLeft += e.deltaY; }, { passive: true }); // 넘치면 휠로 옆으로
 /* ---------- 작은 메뉴 (⋯ · 오른쪽 클릭 · ＋) ----------
    네이티브 메뉴 대신 앱 화면 안에 그린다 (앱 톤과 따로 논다는 사용자 피드백).
