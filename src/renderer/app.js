@@ -257,17 +257,17 @@ function dockItem(id, temp) {
   const mark = cl === 'done' ? '<span class="cb">✓</span>' : '';
   const flash = cl === 'done' && Date.now() - (fresh[id] || 0) < 900 ? 'fresh' : '';
   // 기다림 = 섬(끝남도 막 끝난 동안은 섬). 셋 넘게 기다리면 독이 길어지므로 글자를 빼고 점 · 시간만.
-  // .ibox = 펼쳤을 때의 둥근 사각형(섬 자리에서 아래로 자란다)
+  // .ibox = 섬의 모양 하나(작은 알약 ↔ 펼친 카드, 버튼은 투명). 아이콘은 버튼의 것을 그대로 카드 머리로 옮긴다
   let isl = '';
   const c = CL[id] || {};
   if (cl === 'wait') {
     const tight = Object.values(CL).filter((x) => x.st === 'wait').length > 3;
     const t = `<time data-since="${c.since || Date.now()}">${clock(c.since || Date.now())}</time>`;
     isl = `<span class="iw"><i></i>${tight ? '' : `<b>${esc(WAIT_SHORT[c.why] || '기다림')}</b>`}${t}</span>`
-      + `<span class="ibox"><span class="ib-in"><span class="ib-h">${iconHtml(s)}<b>${esc(s.name)}</b></span><span class="wait">${esc(WAIT_SAY[c.why] || '기다려요')}</span><small>${esc(c.detail || '')}</small><span class="ib-f">${t}<em class="wait">이동</em></span></span></span>`;
+      + `<span class="ibox"><span class="ib-in"><span class="ib-h"><b>${esc(s.name)}</b></span><span class="wait">${esc(WAIT_SAY[c.why] || '기다려요')}</span><small>${esc(c.detail || '')}</small><span class="ib-f">${t}<em class="wait">이동</em></span></span></span>`;
   } else if (cl === 'done' && Date.now() < (doneIsl[id] || 0)) {
     isl = `<span class="iw"><i class="ok"></i><b class="ok">끝남</b></span>`
-      + `<span class="ibox"><span class="ib-in"><span class="ib-h">${iconHtml(s)}<b>${esc(s.name)}</b></span><span class="done">끝났어요</span><small>${esc(unseen[id] || '')}</small><span class="ib-f"><em>보기</em></span></span></span>`;
+      + `<span class="ibox"><span class="ib-in"><span class="ib-h"><b>${esc(s.name)}</b></span><span class="done">끝났어요</span><small>${esc(unseen[id] || '')}</small><span class="ib-f"><em>보기</em></span></span></span>`;
   }
   const grow = cl === 'wait' && Date.now() - (grown[id] || 0) < 900 ? 'grow' : '';
   const big = isl && isBig(id) ? 'big' : '';
