@@ -1681,7 +1681,7 @@ function drawCtxPop(c) {
   if (!d) body = `<div class="cuempty">${c.ctxInfo?.loading ? '구성을 읽는 중…' : '구성을 읽지 못했어요'}</div>`;
   else {
     const free = d.rows.find((r) => r.name === 'Free space'), buf = d.rows.find((r) => r.name === 'Autocompact buffer');
-    const used = d.rows.filter((r) => r !== free && r !== buf && r.n > 0);
+    const used = d.rows.filter((r) => r !== free && r !== buf && r.n > 0).sort((a, b) => b.n - a.n); // 많이 쓴 것부터(막대도 같은 순서)
     const color = (r) => (CTX_CAT[r.name] || [0, '#a0a0a8'])[1];
     body = `<div class="ccbar">${used.map((r) => `<i style="flex:${r.pct};background:${color(r)}"></i>`).join('')}${free ? `<s style="flex:${free.pct}"></s>` : ''}${buf ? `<u style="flex:${buf.pct}"></u>` : ''}</div>
       ${used.map((r) => `<div class="ccrow"><i style="background:${color(r)}"></i><span>${esc((CTX_CAT[r.name] || [r.name])[0])}</span><b>${esc(r.tok)}</b><em>${r.pct}%</em></div>`).join('')}
