@@ -346,7 +346,8 @@ function logTool(x) {
   if (m) return `${m[1].replace(/^claude_ai_|^claude-in-/, '')} · ${m[2].replace(/^browser_/, '').replace(/_/g, ' ')}`;
   return n;
 }
-function logTurns(file, since) {
+// 세션 하나: { sid, title(/rename), turns(오래된 것부터) }
+function logSession(file, since) {
   const sid = path.basename(file, '.jsonl');
   let txt = '';
   try {
@@ -356,12 +357,13 @@ function logTurns(file, since) {
     fs.closeSync(fd);
     txt = buf.toString('utf8');
     if (size > LOG_TAIL) txt = txt.slice(txt.indexOf('\n') + 1);
-  } catch { return []; }
+  } catch { return null; }
   const turns = [];
-  let cur = null;
+  let cur = null, title = '';
   for (const line of txt.split('\n')) {
     let o;
     try { o = JSON.parse(line); } catch { continue; }
+    if (o.type === 'custom-title' && o.customTitle) { title = o.customTitle; continue; }
     if (o.isSidechain || o.isMeta || o.isCompactSummary) continue;
     const t = Date.parse(o.timestamp) || 0;
     if (o.type === 'user') {
@@ -369,6 +371,7 @@ function logTurns(file, since) {
       if (Array.isArray(c) && c.some((x) => x.type === 'tool_result')) continue;
       const ask = logAsk(c);
       if (!ask || o.isReplay) continue;
+      if (/^\[Request interrupted/.test(ask)) { if (cur && !cur.reply) cur.reply = '(중단함)'; continue; } // 중단은 앞 요청에 붙인다
       cur = { sid, at: t, end: t, ask, reply: '', tool: '', tools: 0 };
       turns.push(cur);
     } else if (o.type === 'assistant' && cur && o.message?.model !== '<synthetic>') {
@@ -379,19 +382,37 @@ function logTurns(file, since) {
       cur.end = t;
     }
   }
-  return turns.filter((x) => x.at >= since);
+  const kept = turns.filter((x) => x.at >= since);
+  return kept.length ? { sid, title, turns: kept } : null;
 }
-// cwds의 since 이후 작업 로그 (최근 것부터, 폴더마다 최대 limit줄)
-ipcMain.handle('claude:log', (_e, cwds, since = 0, limit = 40) => {
-  const base = path.join(os.homedir(), '.claude', 'projects'), out = {};
-  for (const cwd of cwds || []) {
-    const dir = path.join(base, logSlug(cwd));
-    let files = [];
+// 그 시스템의 기록 폴더들: 그 폴더 + 하위 폴더에서 켠 세션(이름이 slug-로 시작하는 폴더 중 기록의 cwd가 정말 그 아래인 것)
+function logDirs(cwd) {
+  const base = path.join(os.homedir(), '.claude', 'projects'), slug = logSlug(cwd), out = [];
+  let names = [];
+  try { names = fs.readdirSync(base); } catch { return out; }
+  for (const n of names) {
+    if (n === slug) { out.push(path.join(base, n)); continue; }
+    if (!n.startsWith(slug + '-')) continue;
     try {
-      files = fs.readdirSync(dir).filter((f) => f.endsWith('.jsonl')).map((f) => ({ f: path.join(dir, f), m: fs.statSync(path.join(dir, f)).mtimeMs }))
-        .filter((x) => x.m >= since).sort((a, b) => b.m - a.m).slice(0, 8);
+      const d = path.join(base, n), f = fs.readdirSync(d).find((x) => x.endsWith('.jsonl'));
+      const head = f && fs.readFileSync(path.join(d, f), 'utf8').slice(0, 65536);
+      const m = head && head.match(/"cwd":"((?:[^"\\]|\\.)*)"/);
+      const c = m && JSON.parse(`"${m[1]}"`);
+      if (c && c.startsWith(cwd + '/')) out.push(d);
     } catch {}
-    out[cwd] = files.flatMap((x) => logTurns(x.f, since)).sort((a, b) => b.at - a.at).slice(0, limit);
+  }
+  return out;
+}
+// cwds의 since 이후 작업 로그: 폴더마다 세션 목록(최근 것부터, 최대 limit개). 세션의 turns는 오래된 것부터
+ipcMain.handle('claude:log', (_e, cwds, since = 0, limit = 10) => {
+  const out = {};
+  for (const cwd of cwds || []) {
+    const files = [];
+    for (const dir of logDirs(cwd)) {
+      try { for (const f of fs.readdirSync(dir)) if (f.endsWith('.jsonl')) { const p = path.join(dir, f), m = fs.statSync(p).mtimeMs; if (m >= since) files.push({ p, m }); } } catch {}
+    }
+    out[cwd] = files.sort((a, b) => b.m - a.m).slice(0, limit).map((x) => logSession(x.p, since)).filter(Boolean)
+      .sort((a, b) => b.turns[b.turns.length - 1].at - a.turns[a.turns.length - 1].at);
   }
   return out;
 });

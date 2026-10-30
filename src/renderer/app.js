@@ -120,6 +120,7 @@ function statusOf(id) {
    '안 봄'은 그 시스템을 열면 풀린다 */
 let CL = {};          // 시스템 id → { st: 'wait'|'busy', why, since, detail }
 const unseen = {};    // 시스템 id → 끝난 일 (그 시스템을 열 때까지)
+const SIDKIND = {};   // 세션 id → '터미널' | 'Garden 밖' (켜져 있을 때 본 것, 작업 로그의 세션 이름표)
 const agoMin = (t) => { const m = Math.floor((Date.now() - t) / 60000); return m < 1 ? '방금' : m < 60 ? `${m}분` : `${Math.floor(m / 60)}시간 ${m % 60}분`; };
 const WAIT_WHY = { 'permission prompt': '허락 기다림', 'input needed': '답 기다림', 'dialog open': '선택 기다림', 'goal proposal': '확인 기다림' };
 const WAIT_SAY = { '허락 기다림': '허락을 기다려요', '답 기다림': '답을 기다려요', '선택 기다림': '선택을 기다려요', '확인 기다림': '확인을 기다려요', '계획 확인 기다림': '계획 확인을 기다려요' };
@@ -128,13 +129,14 @@ async function pollClaude() {
   let list = [];
   try { list = await window.shell.claudeStatus(); } catch {}
   const next = {};
-  // sids: 지금 돌고 있는 세션 ID들 (로그 카드에서 '지금' 줄을 찾는다)
+  // sids: 지금 돌고 있는 세션 ID들 (작업 로그에서 '지금' 줄을 찾는다)
   const put = (id, st, why, since, detail, sid) => {
     const o = next[id];
     if (!o || (st === 'wait' && o.st !== 'wait')) next[id] = { st, why, since, detail, sids: [...(o?.sids || [])] };
     else if (st === o.st && since < o.since) o.since = since;
     if (sid) next[id].sids.push(sid);
   };
+  for (const x of list) if (x.sessionId) SIDKIND[x.sessionId] = x.termId ? '터미널' : 'Garden 밖';
   for (const x of list) {
     const id = x.termId || sysOfCwd(x.cwd);
     if (!id || (x.status !== 'busy' && x.status !== 'waiting')) continue;
@@ -192,7 +194,8 @@ const syncTall = () => $('dock').classList.toggle('tall', !!$('dock').querySelec
    (아이콘마다 펼치면 난잡하다, 사용자 피드백). 대화 기록 파일에서 읽으므로(main claude:log) Garden 밖 터미널·지난 일도 보인다. 진행 중이면 맨 위 줄이 '지금 ▸ 도구' */
 const LOGS = {};        // 시스템 id → { at, turns }
 const LOG_DAYS = 3, CARD_W = 240;
-const durTxt = (ms) => { const m = Math.round(ms / 60000); return m < 1 ? '1분 안' : m < 60 ? `${m}분` : `${Math.floor(m / 60)}시간 ${m % 60}분`; };
+// 걸린 시간: 1m … 59m, 1h+ (한 시간 넘는 건 자세할 필요 없다, 사용자 결정)
+const durTxt = (ms) => { const m = Math.max(1, Math.round(ms / 60000)); return m < 60 ? `${m}m` : '1h+'; };
 const hhmm = (t) => new Date(t).toTimeString().slice(0, 5);
 function whenTxt(t) {
   const d0 = new Date().setHours(0, 0, 0, 0);
@@ -202,14 +205,26 @@ function whenTxt(t) {
   return `${d.getMonth() + 1}/${d.getDate()}`;
 }
 const chatSids = (id) => new Set((st.chatSessions[id] || []).map((x) => x.id));
-function logRows(id, turns, live) {
-  const chat = chatSids(id), sids = new Set(live ? CL[id]?.sids || [] : []), seen = new Set();
-  return turns.map((x) => {
-    // 지금 = 돌고 있는 세션의 가장 최근 요청 (세션마다 하나)
-    const now = sids.has(x.sid) && !seen.has(x.sid);
-    if (sids.has(x.sid)) seen.add(x.sid);
-    const sub = now ? `▸ ${esc(x.tool || '생각하는 중')}` : x.reply ? `→ ${esc(x.reply)}` : '';
-    return `<span class="lg ${now ? 'now' : ''}"><time>${now ? '지금' : whenTxt(x.at)}</time><span class="lg-t"><b>${esc(x.ask)}</b>${sub ? `<small>${sub}</small>` : ''}</span><em>${chat.has(x.sid) ? '채팅 · ' : ''}${now ? clock(x.at) : durTxt(x.end - x.at)}</em></span>`;
+// 세션별로 묶는다: 돌고 있는 세션이 위에서 펼쳐져 있고, 끝난 세션은 접힌 한 줄(누르면 펼침). 세션 안은 최근 요청부터
+const logFold = {};     // 세션 id → true 펼침 / false 접음 (사용자가 누른 것)
+function sessLabel(id, ses) {
+  const chat = (st.chatSessions[id] || []).find((x) => x.id === ses.sid);
+  const kind = chat ? '채팅' : SIDKIND[ses.sid] || '터미널';
+  const first = ses.turns[0]?.ask || '';
+  return { kind, name: ses.title || chat?.title || first };
+}
+function logRows(id, sessions, live) {
+  const sids = new Set(live ? CL[id]?.sids || [] : []);
+  const order = [...sessions].sort((a, b) => (sids.has(b.sid) ? 1 : 0) - (sids.has(a.sid) ? 1 : 0));
+  return order.map((ses, i) => {
+    const on = sids.has(ses.sid), lab = sessLabel(id, ses), last = ses.turns[ses.turns.length - 1];
+    const open = logFold[ses.sid] ?? (on || (i === 0 && !sids.size));
+    const rows = !open ? '' : [...ses.turns].reverse().map((x, j) => {
+      const now = on && j === 0; // 돌고 있는 세션의 마지막 요청 = 지금
+      const sub = now ? `▸ ${esc(x.tool || '생각하는 중')}` : x.reply ? `→ ${esc(x.reply)}` : '';
+      return `<span class="lg ${now ? 'now' : ''}"><time>${now ? '지금' : whenTxt(x.at)}</time><span class="lg-t"><b>${esc(x.ask)}</b>${sub ? `<small>${sub}</small>` : ''}</span><em>${durTxt((now ? Date.now() : x.end) - x.at)}</em></span>`;
+    }).join('');
+    return `<div class="ls ${open ? 'open' : ''} ${on ? 'live' : ''}"><button class="ls-h" data-sid="${ses.sid}"><i class="ls-a"></i><span class="ls-k">${esc(lab.kind)}</span><span class="ls-n">${esc(lab.name)}</span><em>${on ? '지금' : whenTxt(last.at)} · ${ses.turns.length}</em></button>${rows}</div>`;
   }).join('');
 }
 // 상태 한 줄 (섬 카드·로그 머리)
@@ -238,9 +253,9 @@ async function loadLog(id, fresh) {
   const cwd = byId[id]?.cwd;
   if (!cwd) return;
   try {
-    const r = await window.shell.claudeLog([cwd], Date.now() - LOG_DAYS * 86400000, 30);
-    LOGS[id] = { at: Date.now(), turns: r[cwd] || [] };
-  } catch { LOGS[id] = { at: Date.now(), turns: [] }; }
+    const r = await window.shell.claudeLog([cwd], Date.now() - LOG_DAYS * 86400000, 10);
+    LOGS[id] = { at: Date.now(), sessions: r[cwd] || [] };
+  } catch { LOGS[id] = { at: Date.now(), sessions: [] }; }
   if (logOpen() && id === st.active) drawLog();
 }
 /* 상단 바 '작업 로그': 지금 시스템의 로그. 열어 둔 동안 3초마다 다시 읽어 '지금' 줄이 따라간다 */
@@ -250,9 +265,9 @@ function drawLog() {
   if (!s) return;
   const L = LOGS[id], stt = statusOf(id);
   const live = stt.cls === 'wait' || stt.cls === 'busy';
-  const body = !L ? '<span class="lg-e">불러오는 중…</span>' : L.turns.length ? logRows(id, L.turns, live) : `<span class="lg-e">최근 ${LOG_DAYS}일 동안 이 폴더에서 Claude와 나눈 대화가 없어요</span>`;
+  const body = !L ? '<span class="lg-e">불러오는 중…</span>' : L.sessions.length ? logRows(id, L.sessions, live) : `<span class="lg-e">최근 ${LOG_DAYS}일 동안 이 폴더에서 Claude와 나눈 대화가 없어요</span>`;
   const keep = $('logPop').querySelector('.lp-log')?.scrollTop || 0;
-  $('logPop').innerHTML = `<div class="lp-h">${iconHtml(s)}<b>${esc(s.name)}</b>${stateHtml(id)}</div><div class="lp-log">${body}</div><div class="lp-f">최근 ${LOG_DAYS}일 · 요청 → 마지막 답 · Garden 밖 터미널 포함</div>`;
+  $('logPop').innerHTML = `<div class="lp-h">${iconHtml(s)}<b>${esc(s.name)}</b>${stateHtml(id)}</div><div class="lp-log">${body}</div><div class="lp-f">최근 ${LOG_DAYS}일 · 세션별 요청 → 마지막 답 · Garden 밖·하위 폴더 포함</div>`;
   $('logPop').querySelector('.lp-log').scrollTop = keep;
 }
 let logTimer = 0;
@@ -266,6 +281,12 @@ function setLog(on) {
   logTimer = setInterval(() => { if (logOpen()) loadLog(st.active, true); }, 3000);
 }
 $('openLog').addEventListener('click', () => setLog(!logOpen()));
+$('logPop').addEventListener('click', (e) => {
+  const h = e.target.closest('.ls-h');
+  if (!h) return;
+  logFold[h.dataset.sid] = !h.parentElement.classList.contains('open');
+  drawLog();
+});
 document.addEventListener('mousedown', (e) => { if (logOpen() && !e.target.closest('#logPop, #openLog')) setLog(false); });
 window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && logOpen()) { setLog(false); e.stopPropagation(); } }, true);
 function islSet(id) {
@@ -306,7 +327,7 @@ async function loadOvLog() {
   const list = SYSTEMS.filter((x) => x.exists && x.cwd);
   try {
     const r = await window.shell.claudeLog(list.map((x) => x.cwd), new Date().setHours(0, 0, 0, 0), 50);
-    OVLOG = list.flatMap((x) => (r[x.cwd] || []).map((w) => ({ ...w, id: x.id }))).sort((a, b) => b.at - a.at);
+    OVLOG = list.flatMap((x) => (r[x.cwd] || []).flatMap((ses) => ses.turns.map((w) => ({ ...w, id: x.id })))).sort((a, b) => b.at - a.at);
   } catch { OVLOG = []; }
   const old = $('ovIn')?.querySelector('.ov-log');
   if (!ovOpen()) return;
