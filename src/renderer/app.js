@@ -150,13 +150,11 @@ async function pollClaude() {
     const was = CL[id]?.st, now = next[id]?.st, s = byId[id];
     if (!s || was === now) continue;
     if (now === 'wait') {
-      // 독에서 그 아이콘이 섬으로 늘어나 풀릴 때까지 남는다. Garden이 앞에 없으면 Dock도 튄다
-      // 처음엔 섬이 넓게 펼쳐져 무엇을 기다리는지 4초 보여 주고, 다시 작은 섬(● 허락 0:32)으로
+      // 독에서 그 아이콘이 섬으로 늘어나 풀릴 때까지 남는다. 처음엔 섬이 크게 펼쳐져 무엇을 기다리는지 4초 보여 준다.
+      // Garden이 앞에 없으면 Dock이 튀고, 돌아왔을 때 펼친다
       grown[id] = Date.now();
-      wideUntil[id] = Date.now() + 4600;
-      setTimeout(() => islWide(id, true), 600);
-      setTimeout(() => { if (islHover !== id) islWide(id, false); }, 4600);
-      if (!document.hasFocus()) window.shell.bounce();
+      if (document.hasFocus()) setTimeout(() => dockPop(id, 'wait', 4000), 650);
+      else { window.shell.bounce(); popLater = id; }
     } else if (was && !now) {
       logWork(id, CL[id]);
       if (id !== st.active) {
@@ -174,48 +172,54 @@ async function pollClaude() {
   if (dockPopId && !['wait', 'done'].includes(statusOf(dockPopId).cls)) hideDockPop();
 }
 // 다이내믹 아일랜드처럼(사용자 결정): 나를 기다리는 시스템은 독 아이콘이 검은 섬(아이콘 · ● 허락 · 0:32)으로 늘어나 풀릴 때까지 남는다.
-// 기다림이 시작되면 섬이 옆으로 넓게 펼쳐져 4초 알려 주고, 마우스를 올리면 다시 넓어진다. 끝난 순간에는 그 아이콘 아래에서 말풍선이 잠깐. 누르면 그 시스템으로
+// 섬은 그 자리에서 너비·높이가 함께 커지는 둥근 사각형으로 펼쳐진다(옆으로만 넓히니 너무 길어졌다, 사용자 피드백). 기다림이 시작될 때 4초,
+// 섬에 마우스를 올리는 동안. 끝난 순간에는 그 아이콘에서 같은 모양으로 3초. 누르면 그 시스템으로(기다림은 터미널·채팅도 연다)
 const fresh = {};       // 시스템 id → 막 끝난 시각 (초록 고리 채우기를 한 번만)
 const grown = {};       // 시스템 id → 섬이 된 시각 (늘어나는 움직임을 한 번만)
-const wideUntil = {};   // 시스템 id → 섬을 넓게 펼쳐 두는 시각 (기다림이 시작된 직후)
-let islHover = null;
-// 섬을 옆으로 넓혀 '이름 · 허락을 기다려요 · 하는 일 [이동]'을 보이거나 다시 줄인다 (아래로 떨어지지 않고 그 자리에서, 사용자 피드백)
-function islWide(id, on) {
-  const d = $('dock').querySelector(`.d.isl[data-id="${id}"]`);
-  if (!d) return;
-  d.classList.toggle('wide', on);
-  if (on) d.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' });
-}
 const WAIT_SHORT = { '허락 기다림': '허락', '답 기다림': '답', '선택 기다림': '선택', '확인 기다림': '확인', '계획 확인 기다림': '계획' };
 const clock = (t) => { const x = Math.max(0, Math.floor((Date.now() - t) / 1000)); return x < 3600 ? `${Math.floor(x / 60)}:${String(x % 60).padStart(2, '0')}` : `${Math.floor(x / 3600)}시간+`; };
-setInterval(() => $('dock').querySelectorAll('.isl time').forEach((t) => { t.textContent = clock(+t.dataset.since); }), 1000);
-let dockPopId = null, dockPopT = 0;
+setInterval(() => document.querySelectorAll('#dock .isl time, #dockPop time').forEach((t) => { t.textContent = clock(+t.dataset.since); }), 1000);
+const POP_W = 312;
+let popLater = null, dockPopId = null, dockPopT = 0;
+const dockEl = (id) => $('dock').querySelector(`.d[data-id="${id}"]`);
+// 펼치기: 그 아이콘(섬)의 자리·크기에서 시작해 아래·옆으로 커진다. ms 0 = 저절로 닫지 않음(마우스를 올린 동안)
 function dockPop(id, kind, ms) {
-  const s = byId[id], el = $('dock').querySelector(`.d[data-id="${id}"]`), p = $('dockPop');
+  const s = byId[id], el = dockEl(id), p = $('dockPop');
   if (!s || !el) return;
-  const c = CL[id];
-  const line = kind === 'wait' ? `<span class="wait">${esc(WAIT_SAY[c?.why] || '기다려요')}</span>${c?.detail ? ' · ' + esc(c.detail) : ''}`
-    : `<span class="done">끝났어요</span> · ${esc(unseen[id] || '')}`;
-  p.innerHTML = `<span class="dp-t"><b>${esc(s.name)}</b><small>${line}</small></span><em class="${kind}">${kind === 'wait' ? '이동' : '보기'}</em>`;
+  clearTimeout(dockPopT);
+  if (dockPopId === id && p.classList.contains('open')) { if (ms) dockPopT = setTimeout(hideDockPop, ms); return; }
+  const c = CL[id] || {};
+  const body = kind === 'wait'
+    ? `<span class="wait">${esc(WAIT_SAY[c.why] || '기다려요')}</span><small>${c.detail ? esc(c.detail) + ' · ' : ''}<time data-since="${c.since || Date.now()}">${clock(c.since || Date.now())}</time></small>`
+    : `<span class="done">끝났어요</span><small>${esc(unseen[id] || '')}</small>`;
+  p.innerHTML = `<div class="dp-in">${iconHtml(s)}<div class="dp-t"><b>${esc(s.name)}</b>${body}</div><em class="${kind}">${kind === 'wait' ? '이동' : '보기'}</em></div>`;
   p.dataset.id = id; p.dataset.kind = kind;
-  p.classList.remove('out'); p.classList.add('on');
   dockPopId = id;
   dockTip(null);
-  const r = el.getBoundingClientRect(), w = p.offsetWidth;
-  p.style.left = Math.max(8, Math.min(innerWidth - w - 8, r.left + r.width / 2 - w / 2)) + 'px';
-  p.style.top = (r.bottom + 8) + 'px';
-  p.style.animation = 'none'; void p.offsetWidth; p.style.animation = '';
-  clearTimeout(dockPopT);
-  dockPopT = setTimeout(hideDockPop, ms);
+  const r = el.getBoundingClientRect();
+  p.classList.remove('open');
+  p.classList.add('on');
+  p.style.transition = 'none';
+  Object.assign(p.style, { left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px', borderRadius: r.height / 2 + 'px' });
+  const h = p.firstChild.offsetHeight;
+  void p.offsetWidth;
+  p.style.transition = '';
+  Object.assign(p.style, { left: Math.max(8, Math.min(innerWidth - POP_W - 8, r.left + r.width / 2 - POP_W / 2)) + 'px', width: POP_W + 'px', height: h + 'px', borderRadius: '24px' });
+  p.classList.add('open');
+  if (ms) dockPopT = setTimeout(hideDockPop, ms);
 }
+// 접기: 다시 그 아이콘(섬) 자리로 줄어든 뒤 사라진다
 function hideDockPop() {
-  const p = $('dockPop');
+  const p = $('dockPop'), el = dockEl(dockPopId);
   clearTimeout(dockPopT);
   dockPopId = null;
   if (!p.classList.contains('on')) return;
-  p.classList.add('out');
-  dockPopT = setTimeout(() => p.classList.remove('on', 'out'), 220);
+  p.classList.remove('open');
+  if (el) { const r = el.getBoundingClientRect(); Object.assign(p.style, { left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px', borderRadius: r.height / 2 + 'px' }); }
+  dockPopT = setTimeout(() => p.classList.remove('on'), 380);
 }
+$('dockPop').addEventListener('mouseenter', () => clearTimeout(dockPopT));
+$('dockPop').addEventListener('mouseleave', () => { clearTimeout(dockPopT); dockPopT = setTimeout(hideDockPop, 250); });
 $('dockPop').addEventListener('click', () => {
   const id = $('dockPop').dataset.id, wait = $('dockPop').dataset.kind === 'wait';
   hideDockPop();
@@ -223,6 +227,10 @@ $('dockPop').addEventListener('click', () => {
   if (ovOpen()) closeOverview(true);
   activate(id);
   if (wait) setTerm(true);
+});
+window.addEventListener('focus', () => {
+  const id = popLater; popLater = null;
+  if (id && CL[id]?.st === 'wait') setTimeout(() => dockPop(id, 'wait', 4000), 400);
 });
 // 작업 기록: Claude가 끝낼 때마다 (Garden이 켜져 있는 동안만). 이 기기에만, 7일치
 let WORK = [];
@@ -274,10 +282,9 @@ function dockItem(id, temp) {
   if (cl === 'wait') {
     const tight = Object.values(CL).filter((c) => c.st === 'wait').length > 3;
     const c = CL[id] || {};
-    isl = `<span class="iw"><i></i>${tight ? '' : `<b>${esc(WAIT_SHORT[c.why] || '기다림')}</b>`}<time data-since="${c.since || Date.now()}">${clock(c.since || Date.now())}</time></span>`
-      + `<span class="ix"><span class="ixt"><b>${esc(s.name)}</b><small><i>${esc(WAIT_SAY[c.why] || '기다려요')}</i>${c.detail ? ' · ' + esc(c.detail) : ''}</small></span><em>이동</em></span>`;
+    isl = `<span class="iw"><i></i>${tight ? '' : `<b>${esc(WAIT_SHORT[c.why] || '기다림')}</b>`}<time data-since="${c.since || Date.now()}">${clock(c.since || Date.now())}</time></span>`;
   }
-  const grow = cl === 'wait' && Date.now() - (grown[id] || 0) < 900 ? 'grow' : (cl === 'wait' && (Date.now() < (wideUntil[id] || 0) || islHover === id) ? 'wide' : '');
+  const grow = cl === 'wait' && Date.now() - (grown[id] || 0) < 900 ? 'grow' : '';
   return `<button class="d ${on ? 'on' : ''} ${temp ? 'temp' : ''} ${isOn(id) ? 'run' : 'off'} ${s.exists ? '' : 'missing'} ${cl ? 'cl-' + cl : ''} ${isl ? 'isl' : ''} ${flash} ${grow}" data-id="${id}" aria-label="${esc(s.name)}"><i class="ring"></i>${iconHtml(s)}${isl}${badge}${mark}<i class="rd"></i></button>`;
 }
 // 이름은 renderSide 그대로 (여러 곳에서 부른다)
@@ -2645,15 +2652,14 @@ $('dock').addEventListener('contextmenu', (e) => {
 });
 $('dock').addEventListener('mouseover', (e) => {
   const d = e.target.closest('.d');
-  const id = d?.classList.contains('isl') ? d.dataset.id : null;
-  if (islHover && islHover !== id) islWide(islHover, Date.now() < (wideUntil[islHover] || 0));
-  islHover = id;
-  if (id) { dockTip(null); return islWide(id, true); }
+  // 섬에 올리면 그 자리에서 펼치고, 다른 아이콘으로 옮기면 접는다
+  if (d?.classList.contains('isl')) return dockPop(d.dataset.id, 'wait', 0);
+  if (dockPopId && $('dockPop').dataset.kind === 'wait') hideDockPop();
   dockTip(d);
 });
 $('dock').addEventListener('mouseleave', () => {
   dockTip(null);
-  if (islHover) { islWide(islHover, Date.now() < (wideUntil[islHover] || 0)); islHover = null; }
+  if (dockPopId && $('dockPop').dataset.kind === 'wait') { clearTimeout(dockPopT); dockPopT = setTimeout(hideDockPop, 250); }
 });
 $('dock').addEventListener('wheel', (e) => { $('dock').scrollLeft += e.deltaY; }, { passive: true }); // 넘치면 휠로 옆으로
 /* ---------- 작은 메뉴 (⋯ · 오른쪽 클릭 · ＋) ----------
