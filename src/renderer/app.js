@@ -68,7 +68,7 @@ const termShown = {};
 
 /* ---------- 상단 독: 내 시스템 (탭 역할) ----------
    사이드바 대신 상단 바 가운데의 아이콘 줄 (2026-10-28 사용자 결정: 세로 목록·글자 탭은 브라우저처럼 보인다).
-   지금 보는 것만 이름이 펼쳐지고, 나머지는 마우스를 올리면 이름·단축키·상태. 맨 왼쪽 로고 = 전체 보기 */
+   모두 아이콘만(지금 보는 것은 바탕으로 표시, 2026-10-31 사용자 결정), 마우스를 올리면 이름·단축키·상태. 맨 왼쪽 로고 = 전체 보기 */
 
 const STALE_DAYS = 7;
 // 아이콘: 직접 정한 것(이모지·글자) → 대시보드 자체 아이콘(파비콘) → 이름 첫 글자(이름으로 정한 색, 글자 아이콘끼리도 구분되게)
@@ -150,39 +150,67 @@ async function pollClaude() {
     const was = CL[id]?.st, now = next[id]?.st, s = byId[id];
     if (!s || was === now) continue;
     if (now === 'wait') {
-      // Garden이 앞에 없으면 Dock에서 튀고, 돌아오면 화면 안 카드로 (지금 보는 시스템이면 카드는 필요 없다)
-      if (!document.hasFocus()) window.shell.bounce();
-      if (id !== st.active || !document.hasFocus()) attn.add(id);
+      // Garden이 앞에 없으면 Dock에서 튀고, 돌아오면 그 아이콘에서 말풍선 (지금 보는 시스템이면 필요 없다)
+      if (!document.hasFocus()) { window.shell.bounce(); popLater = id; }
+      else if (id !== st.active) dockPop(id, 'wait', 5000);
     } else if (was && !now) {
       logWork(id, CL[id]);
       if (id !== st.active) {
         unseen[id] = `${CL[id].detail} · ${agoMin(CL[id].since)} 걸림`;
-        toast(`<b>${esc(s.name)}</b> · Claude가 끝냈어요`, () => activate(id));
+        fresh[id] = Date.now();
+        setTimeout(() => $('dock').querySelector(`.d[data-id="${id}"]`)?.classList.remove('fresh'), 900);
+        if (document.hasFocus()) dockPop(id, 'done', 3000);
       }
     }
   }
   const sig = (o) => JSON.stringify(Object.entries(o).map(([k, v]) => [k, v.st, v.why, v.detail, agoMin(v.since)]));
   const changed = sig(CL) !== sig(next);
   CL = next;
-  drawAttn();
   if (changed) renderSide();
+  if (dockPopId && !['wait', 'done'].includes(statusOf(dockPopId).cls)) hideDockPop();
 }
-// 허락 기다림 카드: 닫거나, 그 시스템으로 가거나, 기다림이 풀릴 때까지 남는다
-const attn = new Set();
-function drawAttn() {
-  for (const id of attn) if (CL[id]?.st !== 'wait' || (id === st.active && document.hasFocus())) attn.delete(id);
-  const el = $('attn');
-  el.classList.toggle('on', attn.size > 0);
-  if (!attn.size) return;
-  el.innerHTML = [...attn].map((id) => `<button class="at-i" data-id="${id}">${iconHtml(byId[id])}<span class="at-t"><span><b>${esc(byId[id].name)}</b> · Claude가 ${esc(WAIT_SAY[CL[id].why] || '기다려요')}</span><small>${esc(CL[id].detail || '')}</small></span><em>이동</em></button>`).join('') + '<button class="at-x" aria-label="닫기">×</button>';
+// 상태가 바뀌는 순간 그 독 아이콘 아래에서 검은 말풍선이 늘어났다 줄어든다(다이내믹 아일랜드처럼, 사용자 결정). 누르면 그 시스템으로.
+// 허락 기다림은 아이콘이 계속 튀므로 말풍선은 잠깐만. Garden이 앞에 없을 때 시작된 기다림은 돌아올 때 보여 준다
+const fresh = {};       // 시스템 id → 막 끝난 시각 (초록 고리 채우기를 한 번만)
+let popLater = null, dockPopId = null, dockPopT = 0;
+function dockPop(id, kind, ms) {
+  const s = byId[id], el = $('dock').querySelector(`.d[data-id="${id}"]`), p = $('dockPop');
+  if (!s || !el) return;
+  const c = CL[id];
+  const line = kind === 'wait' ? `<span class="wait">${esc(WAIT_SAY[c?.why] || '기다려요')}</span>${c?.detail ? ' · ' + esc(c.detail) : ''}`
+    : `<span class="done">끝났어요</span> · ${esc(unseen[id] || '')}`;
+  p.innerHTML = `<span class="dp-t"><b>${esc(s.name)}</b><small>${line}</small></span><em class="${kind}">${kind === 'wait' ? '이동' : '보기'}</em>`;
+  p.dataset.id = id; p.dataset.kind = kind;
+  p.classList.remove('out'); p.classList.add('on');
+  dockPopId = id;
+  dockTip(null);
+  const r = el.getBoundingClientRect(), w = p.offsetWidth;
+  p.style.left = Math.max(8, Math.min(innerWidth - w - 8, r.left + r.width / 2 - w / 2)) + 'px';
+  p.style.top = (r.bottom + 8) + 'px';
+  p.style.animation = 'none'; void p.offsetWidth; p.style.animation = '';
+  clearTimeout(dockPopT);
+  dockPopT = setTimeout(hideDockPop, ms);
 }
-$('attn').addEventListener('click', (e) => {
-  const b = e.target.closest('.at-i');
-  if (b) { attn.delete(b.dataset.id); if (ovOpen()) closeOverview(true); activate(b.dataset.id); setTerm(true); }
-  else if (e.target.closest('.at-x')) attn.clear();
-  drawAttn();
+function hideDockPop() {
+  const p = $('dockPop');
+  clearTimeout(dockPopT);
+  dockPopId = null;
+  if (!p.classList.contains('on')) return;
+  p.classList.add('out');
+  dockPopT = setTimeout(() => p.classList.remove('on', 'out'), 220);
+}
+$('dockPop').addEventListener('click', () => {
+  const id = $('dockPop').dataset.id, wait = $('dockPop').dataset.kind === 'wait';
+  hideDockPop();
+  if (!byId[id]) return;
+  if (ovOpen()) closeOverview(true);
+  activate(id);
+  if (wait) setTerm(true);
 });
-window.addEventListener('focus', drawAttn);
+window.addEventListener('focus', () => {
+  const id = popLater; popLater = null;
+  if (id && id !== st.active && CL[id]?.st === 'wait') setTimeout(() => dockPop(id, 'wait', 5000), 300);
+});
 // 작업 기록: Claude가 끝낼 때마다 (Garden이 켜져 있는 동안만). 이 기기에만, 7일치
 let WORK = [];
 try { WORK = JSON.parse(localStorage.getItem('work-log') || '[]'); } catch {}
@@ -222,9 +250,13 @@ const GARDEN_MARK = '<svg width="15" height="15" viewBox="0 0 256 256"><g fill="
 const PLUS = '<svg width="13" height="13" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M6 2v8M2 6h8"/></svg>';
 function dockItem(id, temp) {
   const s = byId[id], on = id === st.active, stt = statusOf(id);
-  // 아래 점 = 켜짐 (macOS Dock처럼). 오른쪽 위 점 = 상태 (작업 중·서버·오래됨)
-  const badge = ['busy', 'wait', 'done', 'up', 'old'].includes(stt.cls) ? `<span class="st ${stt.cls}"></span>` : '';
-  return `<button class="d ${on ? 'on' : ''} ${temp ? 'temp' : ''} ${isOn(id) ? 'run' : 'off'} ${s.exists ? '' : 'missing'}" data-id="${id}" aria-label="${esc(s.name)}">${iconHtml(s)}${on ? `<span class="nm">${esc(s.name)}</span>` : ''}${badge}<i class="rd"></i></button>`;
+  // 아래 점 = 켜짐 (macOS Dock처럼). 오른쪽 위 점 = 서버·오래됨.
+  // Claude 상태는 아이콘 자체로(사용자 결정): 작업 중 = 도는 파란 고리, 허락 기다림 = 통통 튀기 + 주황 빛 + !, 끝남(안 봄) = 초록 고리가 한 번 채워지고 ✓
+  const cl = ['busy', 'wait', 'done'].includes(stt.cls) ? stt.cls : '';
+  const badge = ['up', 'old'].includes(stt.cls) ? `<span class="st ${stt.cls}"></span>` : '';
+  const mark = cl === 'wait' ? '<span class="cb">!</span>' : cl === 'done' ? '<span class="cb">✓</span>' : '';
+  const flash = cl === 'done' && Date.now() - (fresh[id] || 0) < 900 ? 'fresh' : '';
+  return `<button class="d ${on ? 'on' : ''} ${temp ? 'temp' : ''} ${isOn(id) ? 'run' : 'off'} ${s.exists ? '' : 'missing'} ${cl ? 'cl-' + cl : ''} ${flash}" data-id="${id}" aria-label="${esc(s.name)}"><i class="ring"></i>${iconHtml(s)}${badge}${mark}<i class="rd"></i></button>`;
 }
 // 이름은 renderSide 그대로 (여러 곳에서 부른다)
 function renderSide() {
@@ -255,7 +287,7 @@ function dockTip(el) {
   else if (el.id === 'dockAdd') html = '시스템 추가 · 새 그룹';
   else {
     const id = el.dataset.id, s = byId[id];
-    if (!s) return;
+    if (!s || id === dockPopId) return; // 말풍선이 떠 있으면 그게 이름표 대신
     const n = sideOrder().indexOf(id), stt = statusOf(id);
     html = `<b>${esc(s.name)}</b>${n >= 0 && n < 9 ? ` <kbd>⌘${n + 1}</kbd>` : ''}<span>${isOn(id) ? '켜짐' : '꺼짐'}</span>${stt.text ? `<span class="${stt.cls}">${esc(stt.text)}</span>` : ''}${stt.detail ? `<em>${esc(stt.detail)}</em>` : ''}`;
   }
@@ -732,9 +764,8 @@ function activate(id) {
   syncModeUI();
   clearBusy(id);
   delete unseen[id];
-  attn.delete(id);
+  if (dockPopId === id) hideDockPop();
   render();
-  drawAttn();
   setTimeout(() => { if (st.active === id) captureThumb(id); }, 2500); // 전체 보기 카드용
 }
 

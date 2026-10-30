@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>독 상태 목업</title>
+<style>
+  :root{--bar:#f3f3f2;--bar-line:rgba(0,0,0,.08);--dock:rgba(255,255,255,.7);--dock-line:rgba(0,0,0,.08);--fg:#1d1d1f;--dim:#8a8a8e;--dash:#ffffff;--blk:#f1f1f0;--cur:rgba(0,0,0,.07)}
+  :root[data-theme=dark]{--bar:#1c1c1e;--bar-line:rgba(255,255,255,.08);--dock:rgba(255,255,255,.08);--dock-line:rgba(255,255,255,.1);--fg:#f2f2f2;--dim:#8e8e93;--dash:#121214;--blk:#1e1e21;--cur:rgba(255,255,255,.12)}
+  *{box-sizing:border-box}
+  body{margin:0;font:13px/1.4 -apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo",sans-serif;background:var(--dash);color:var(--fg);height:100vh;overflow:hidden}
+  .bar{position:relative;height:58px;background:var(--bar);border-bottom:1px solid var(--bar-line);display:flex;align-items:center;justify-content:center;z-index:5}
+  .lights{position:absolute;left:18px;display:flex;gap:8px}.lights i{width:12px;height:12px;border-radius:50%;background:#ff5f57}.lights i+i{background:#febc2e}.lights i+i+i{background:#28c840}
+  .right{position:absolute;right:16px;display:flex;gap:14px;color:var(--dim);font-size:15px}
+  .dock{display:flex;align-items:center;gap:6px;padding:5px 8px;border-radius:15px;background:var(--dock);border:1px solid var(--dock-line)}
+  .dock .sep{width:1px;height:22px;background:var(--dock-line);margin:0 2px}
+  .dock .plus{color:var(--dim);font-size:20px;padding:0 6px}
+
+  /* 아이콘 칸 */
+  .d{position:relative;width:38px;height:38px;display:grid;place-items:center;border-radius:11px;cursor:pointer;transition:background .2s}
+  .d.cur{background:var(--cur)}
+  .d.cur::after{content:"";position:absolute;bottom:-4px;width:14px;height:3px;border-radius:2px;background:var(--fg);opacity:.75}
+  .ic{position:relative;width:28px;height:28px;border-radius:8px;display:grid;place-items:center;color:#fff;font-weight:700;font-size:13px;z-index:1}
+  .home .ic{background:#555}
+
+  /* 작업 중: 아이콘 둘레를 도는 파란 호 */
+  .d .ring{position:absolute;inset:1px;border-radius:12px;padding:2px;opacity:0;transition:opacity .3s;
+    -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude}
+  .d.busy .ring{opacity:1;background:conic-gradient(from var(--a),transparent 0 55%,#5aa2ff 85%,#9cc8ff 100%);animation:spin 1.4s linear infinite}
+  @property --a{syntax:"<angle>";inherits:false;initial-value:0deg}
+  @keyframes spin{to{--a:360deg}}
+
+  /* 허락 기다림: macOS Dock처럼 통통 튀고, 주황 빛 */
+  .d.wait .ic{animation:hop 1.5s cubic-bezier(.3,0,.3,1) infinite;box-shadow:0 0 0 2px #ff6a3d,0 0 12px 2px rgba(255,106,61,.55)}
+  @keyframes hop{0%,55%,100%{transform:translateY(0)}20%{transform:translateY(-7px)}38%{transform:translateY(0)}46%{transform:translateY(-2.5px)}}
+
+  /* 끝남(안 봄): 초록 고리가 한 번 채워지고 체크 배지가 톡 */
+  .d .badge{position:absolute;top:-1px;right:-1px;width:15px;height:15px;border-radius:50%;display:grid;place-items:center;font-size:9px;font-weight:800;color:#fff;
+    border:2px solid var(--bar);transform:scale(0);transition:transform .45s cubic-bezier(.3,1.8,.4,1);z-index:2}
+  .d.wait .badge{background:#ff6a3d;transform:scale(1)}
+  .d.done .badge{background:#2fb36d;transform:scale(1)}
+  .d.flash .ring{opacity:1;background:conic-gradient(#2fb36d var(--a),transparent 0);animation:fill .6s ease-out forwards}
+  @keyframes fill{from{--a:0deg}to{--a:360deg}}
+  .d.done.fresh .ic{animation:pop .5s cubic-bezier(.3,1.6,.4,1)}
+  @keyframes pop{40%{transform:scale(1.18)}}
+
+  /* 아이콘에서 튀어나오는 말풍선(다이내믹 아일랜드처럼 늘었다 줄어듦) */
+  .pop{position:absolute;top:50px;left:50%;background:#000;color:#fff;white-space:nowrap;overflow:hidden;
+    width:30px;height:30px;border-radius:15px;transform:translateX(-50%) scale(.3);opacity:0;pointer-events:none;
+    transition:width .5s cubic-bezier(.3,1.3,.4,1),height .5s cubic-bezier(.3,1.3,.4,1),border-radius .5s,transform .45s cubic-bezier(.3,1.4,.4,1),opacity .2s;z-index:9;
+    box-shadow:0 14px 34px rgba(0,0,0,.25)}
+  .pop.on{opacity:1;transform:translateX(-50%) scale(1);pointer-events:auto}
+  .pop .in{display:flex;align-items:center;gap:10px;padding:0 8px 0 14px;height:100%;opacity:0;transition:opacity .15s}
+  .pop.on .in{opacity:1;transition:opacity .25s .2s}
+  .pop b{font-size:13px}
+  .pop span{color:rgba(255,255,255,.62);font-size:12px}
+  .pop .tx{display:flex;flex-direction:column;line-height:1.35}
+  .pop button{margin-left:6px;border:0;border-radius:13px;padding:5px 12px;font:600 12px inherit;font-family:inherit;color:#fff;background:rgba(255,255,255,.15);cursor:pointer}
+  .pop.wait button{background:#ff6a3d}
+  .pop .st{font-weight:600}.pop .st.wait{color:#ff8a65}.pop .st.busy{color:#7ab4ff}.pop .st.done{color:#5fd394}
+  .pop::before{content:"";position:absolute}
+
+  .dash{padding:34px 48px;display:grid;grid-template-columns:repeat(4,1fr);gap:16px}
+  .dash .h{grid-column:1/-1;height:34px;width:300px;border-radius:8px;background:var(--blk)}
+  .dash div{height:110px;border-radius:14px;background:var(--blk)}
+  .dash .w{grid-column:span 2;height:260px}
+
+  .ctl{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);display:flex;flex-wrap:wrap;justify-content:center;gap:6px;width:max-content;max-width:calc(100% - 32px);padding:10px;border-radius:16px;background:var(--bar);border:1px solid var(--bar-line);box-shadow:0 8px 30px rgba(0,0,0,.12);z-index:30}
+  .ctl button{font:500 12.5px inherit;font-family:inherit;padding:7px 11px;border-radius:9px;border:1px solid var(--bar-line);background:var(--dash);color:var(--fg);cursor:pointer}
+  .ctl button:hover{border-color:#5aa2ff}
+  .ctl .cap{width:100%;text-align:center;font-size:11.5px;color:var(--dim);line-height:1.6}
+  @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div class="bar">
+  <div class="lights"><i></i><i></i><i></i></div>
+  <div class="dock" id="dock"></div>
+  <div class="right">◐ ☼ ⚙ ▣</div>
+</div>
+<div class="dash"><span class="h"></span><div></div><div></div><div></div><div></div><div class="w"></div><div class="w"></div></div>
+
+<div class="ctl">
+  <div class="cap">현재 탭도 아이콘만 · 상태마다 효과가 다릅니다: <b style="color:#5aa2ff">작업 중</b> 도는 고리 · <b style="color:#ff6a3d">허락 기다림</b> 통통 튀기 · <b style="color:#2fb36d">끝남</b> 고리가 채워지고 체크<br>상태가 바뀌면 그 아이콘에서 말풍선이 잠깐 나옵니다 · 상태 있는 아이콘에 마우스를 올리면 자세히 · 누르면 그 시스템으로(끝남 표시가 풀림)</div>
+  <button data-a="busyS">S 작업 시작</button>
+  <button data-a="busyL">L 작업 시작</button>
+  <button data-a="waitC">C 허락 기다림</button>
+  <button data-a="allowC">C 허락함</button>
+  <button data-a="doneS">S 끝남</button>
+  <button data-a="doneL">L 끝남</button>
+  <button data-a="reset">처음으로</button>
+  <button data-a="theme">라이트·다크</button>
+</div>
+
+<script>
+const SYS = [
+  { id: 'L', name: 'Life Compass', c: '#9aa0a6' },
+  { id: 'C', name: 'Cashflow', c: '#6b7a90' },
+  { id: 'P', name: 'Personal Insight', c: '#c9a7d8' },
+  { id: 'V', name: 'Vocal Log', c: '#2fa774' },
+  null,
+  { id: 'S', name: 'Study Materials', c: '#b8963e' },
+  { id: 'B', name: 'Business OS', c: '#5b5bd6' },
+];
+const byId = Object.fromEntries(SYS.filter(Boolean).map((s) => [s.id, s]));
+const WHAT = { S: 'slide-20 다크모드 확인', L: '주간 리뷰 갱신', C: 'curl 연결 확인' };
+let cur = 'B';
+let st = {};   // id → {state:'busy'|'wait'|'done', since, ms}
+const now = () => Date.now();
+const mins = (ms) => `${Math.max(1, Math.round(ms / 60000))}분`;
+const dock = document.getElementById('dock');
+
+dock.innerHTML = `<div class="d home"><div class="ic">▦</div></div><div class="sep"></div>` + SYS.map((s) => s
+  ? `<div class="d" data-id="${s.id}"><span class="ring"></span><div class="ic" style="background:${s.c}">${s.id}</div><span class="badge"></span><div class="pop"><div class="in"></div></div></div>`
+  : '<div class="sep"></div>').join('') + '<span class="plus">＋</span>';
+const el = (id) => dock.querySelector(`.d[data-id="${id}"]`);
+
+function paint() {
+  for (const s of SYS.filter(Boolean)) {
+    const d = el(s.id), x = st[s.id];
+    d.classList.toggle('cur', s.id === cur);
+    d.classList.toggle('busy', x?.state === 'busy');
+    d.classList.toggle('wait', x?.state === 'wait');
+    d.classList.toggle('done', x?.state === 'done');
+    d.querySelector('.badge').textContent = x?.state === 'wait' ? '!' : x?.state === 'done' ? '✓' : '';
+  }
+}
+
+// 말풍선: 그 아이콘에서 늘어났다가 줄어든다
+const popT = {};
+function pop(id, kind, ms) {
+  const d = el(id), p = d.querySelector('.pop'), x = st[id] || {}, s = byId[id];
+  const line = kind === 'wait' ? `<span class="st wait">허락을 기다려요</span> · ${WHAT[id]}`
+    : kind === 'done' ? `<span class="st done">끝났어요</span> · ${WHAT[id]} · ${mins(x.ms || 0)}`
+    : kind === 'busy' ? `<span class="st busy">작업 중 · ${mins(now() - x.since)}</span> · ${WHAT[id]}`
+    : `<span>${s.name}</span>`;
+  p.className = 'pop ' + kind;
+  p.firstChild.innerHTML = `<div class="tx"><b>${s.name}</b><span>${line}</span></div>${kind === 'wait' ? '<button>이동</button>' : kind === 'done' ? '<button>보기</button>' : ''}`;
+  const w = Math.ceil(p.firstChild.scrollWidth) + 4;
+  requestAnimationFrame(() => { p.classList.add('on'); p.style.width = w + 'px'; p.style.height = '46px'; p.style.borderRadius = '23px'; });
+  clearTimeout(popT[id]);
+  if (ms) popT[id] = setTimeout(() => unpop(id), ms);
+}
+function unpop(id) { const p = el(id).querySelector('.pop'); p.classList.remove('on'); p.style.width = '30px'; p.style.height = '30px'; }
+
+function set(id, state) {
+  const prev = st[id];
+  if (state === 'busy') st[id] = { state, since: prev?.since || now() - (id === 'S' ? 12 * 60000 : 4000) };
+  if (state === 'wait') { st[id] = { state, since: prev?.since || now() }; }
+  if (state === 'done') { if (!prev) return; st[id] = { state, ms: now() - prev.since }; }
+  paint();
+  const d = el(id);
+  if (state === 'wait') pop(id, 'wait', 4500);
+  if (state === 'done') {
+    if (id === cur) { delete st[id]; paint(); }   // 보고 있던 것은 '안 봄'이 아님
+    d.classList.add('flash', 'fresh'); setTimeout(() => d.classList.remove('flash', 'fresh'), 700);
+    pop(id, 'done', 3000);
+  }
+}
+function open(id) {
+  cur = id;
+  if (st[id]?.state === 'done') delete st[id];
+  unpop(id); paint();
+}
+
+dock.addEventListener('click', (e) => { const d = e.target.closest('.d[data-id]'); if (d) open(d.dataset.id); });
+dock.addEventListener('mouseover', (e) => {
+  const d = e.target.closest('.d[data-id]'); if (!d || d.contains(e.relatedTarget)) return;
+  const x = st[d.dataset.id];
+  pop(d.dataset.id, x ? x.state : 'name');
+});
+dock.addEventListener('mouseout', (e) => {
+  const d = e.target.closest('.d[data-id]'); if (!d || d.contains(e.relatedTarget)) return;
+  clearTimeout(popT[d.dataset.id]); popT[d.dataset.id] = setTimeout(() => unpop(d.dataset.id), 150);
+});
+
+const act = {
+  busyS: () => set('S', 'busy'), busyL: () => set('L', 'busy'),
+  waitC: () => set('C', 'wait'), allowC: () => { if (st.C) set('C', 'busy'); },
+  doneS: () => set('S', 'done'), doneL: () => set('L', 'done'),
+  reset() { st = {}; cur = 'B'; SYS.filter(Boolean).forEach((s) => unpop(s.id)); start(); },
+  theme() { const r = document.documentElement; r.dataset.theme = r.dataset.theme === 'dark' ? '' : 'dark'; },
+};
+document.querySelectorAll('.ctl button').forEach((b) => b.onclick = () => act[b.dataset.a]());
+function start() { st.S = { state: 'busy', since: now() - 12 * 60000 }; st.V = { state: 'done', ms: 5 * 60000 }; paint(); }
+
+// 스크린샷용: #all = 세 상태 동시에, #pop = 허락 말풍선
+const h = location.hash.slice(1);
+start();
+if (h === 'all' || h === 'pop') { st.C = { state: 'wait', since: now() }; paint(); }
+if (h === 'pop') pop('C', 'wait');
+</script>
+</body>
+</html>

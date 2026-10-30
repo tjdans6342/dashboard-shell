@@ -45,7 +45,7 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 .st.old{background:#c9822b}
 .st.busy{background:var(--dot);animation:pulse 1.2s infinite}
 .st.wait{background:#ff6a3d;animation:pulse .9s infinite}
-.st.done{background:var(--dot)}
+.st.done{background:#30a46c}
 
 /* 상단 바: 지금 시스템 + 도구. 빈 곳을 끌면 창 이동. 사이드바를 접으면 신호등 자리를 비운다 */
 .titlebar{height:40px;flex:none;display:flex;align-items:center;gap:6px;padding:0 8px;color:var(--ink);background:color-mix(in srgb,var(--sys-bg) 97%,var(--ink));
@@ -60,15 +60,48 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 .dock .d .ico{width:20px;height:20px;border-radius:6px}
 .dock .d .ico img{width:20px;height:20px}
 .dock .d .ico.letter{font-size:10.5px}
-.dock .d.on{background:var(--tab-on);box-shadow:0 0 0 .5px var(--line),0 1px 4px rgba(0,0,0,.1);padding:0 11px 0 5px}
-.dock .d .nm{max-width:170px;overflow:hidden;text-overflow:ellipsis}
+.dock .d.on{background:var(--tab-on);box-shadow:0 0 0 .5px var(--line),0 1px 4px rgba(0,0,0,.1)}
 .dock .d.temp:not(.on){opacity:.65}
 .dock .d.missing{opacity:.4}
 .dock .d .st{position:absolute;top:2px;left:20px;width:6px;height:6px;box-shadow:0 0 0 1.5px var(--sys-bg)}
-.dock .d.on .st{left:21px}
+/* Claude 상태는 아이콘 자체로: 작업 중 = 도는 파란 호, 허락 기다림 = 통통 튀기 + 주황 빛, 끝남(안 봄) = 초록 고리가 한 번 채워지고 ✓.
+   독이 가로 스크롤이라 위아래로 넘친 것은 잘린다 → 튀는 높이·빛을 칸(28px) 안에 둔다 */
+.dock .d .ring{position:absolute;left:2px;top:2px;width:24px;height:24px;border-radius:8px;padding:2px;opacity:0;pointer-events:none;
+  -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude}
+@property --ra{syntax:"<angle>";inherits:false;initial-value:0deg}
+.dock .d.cl-busy .ring{opacity:1;background:conic-gradient(from var(--ra),transparent 0 35%,#2f86ff 80%,#7ab4ff);animation:ringSpin 1.4s linear infinite}
+@keyframes ringSpin{to{--ra:360deg}}
+.dock .d.cl-wait .ico{animation:hop 1.5s cubic-bezier(.3,0,.3,1) infinite;box-shadow:0 0 0 1.5px #ff6a3d,0 0 7px 1px rgba(255,106,61,.6)}
+@keyframes hop{0%,55%,100%{transform:translateY(0)}20%{transform:translateY(-3.5px)}38%{transform:translateY(0)}46%{transform:translateY(-1.2px)}}
+.dock .d.fresh .ring{opacity:1;background:conic-gradient(#30a46c var(--ra),transparent 0);animation:ringFill .7s ease-out forwards}
+@keyframes ringFill{from{--ra:0deg}to{--ra:360deg}}
+.dock .d.fresh .ico{animation:iconPop .5s cubic-bezier(.3,1.6,.4,1)}
+@keyframes iconPop{40%{transform:scale(1.18)}}
+.dock .d .cb{position:absolute;top:0;right:0;width:11px;height:11px;border-radius:50%;display:grid;place-items:center;font-size:7.5px;font-weight:800;line-height:1;color:#fff;
+  box-shadow:0 0 0 1.5px var(--sys-bg);animation:cbIn .45s cubic-bezier(.3,1.8,.4,1)}
+.dock .d.cl-wait .cb{background:#ff6a3d}
+.dock .d.cl-done .cb{background:#30a46c}
+@keyframes cbIn{from{transform:scale(0)}}
+/* 말풍선: 그 아이콘 아래에서 가운데부터 늘어난다 */
+.dpop{position:fixed;z-index:61;display:none;align-items:center;gap:12px;padding:8px 8px 8px 16px;border-radius:22px;background:#000;color:#fff;font-size:12.5px;text-align:left;white-space:nowrap;
+  box-shadow:0 12px 30px rgba(0,0,0,.28);animation:dpopIn .45s cubic-bezier(.3,1.25,.4,1)}
+.dpop.on{display:flex}
+.dpop.out{animation:dpopOut .22s ease-in forwards}
+@keyframes dpopIn{from{clip-path:inset(0 calc(50% - 14px) round 22px);transform:translateY(-10px) scale(.92);opacity:.4}to{clip-path:inset(0 0 round 22px)}}
+@keyframes dpopOut{to{clip-path:inset(0 calc(50% - 14px) round 22px);transform:translateY(-10px) scale(.92);opacity:0}}
+.dpop .dp-t{display:flex;flex-direction:column;gap:1px;min-width:0}
+.dpop b{font-weight:600;font-size:13px}
+.dpop small{font-size:12px;color:#ffffff9e;max-width:340px;overflow:hidden;text-overflow:ellipsis}
+.dpop small .wait{color:#ff9d7a;font-weight:600}
+.dpop small .done{color:#6fd39a;font-weight:600}
+.dpop em{font-style:normal;font-weight:600;font-size:12px;padding:6px 13px;border-radius:14px;background:#ffffff26}
+.dpop em.wait{background:#ff6a3d}
+@media (prefers-reduced-motion:reduce){.dock .d .ring,.dock .d .ico,.dock .d .cb,.dpop{animation:none!important}}
 /* 켜짐 = 아이콘 아래 작은 점 (macOS Dock처럼). 꺼진 것은 아이콘을 살짝 흐리게 */
 .dock .d .rd{position:absolute;bottom:0;left:14px;transform:translateX(-50%);width:3px;height:3px;border-radius:50%;background:var(--ink-2);opacity:0}
 .dock .d.run .rd{opacity:.8}
+/* 지금 보는 것: 이름을 펼치지 않으므로 아래 짧은 막대로 */
+.dock .d.on .rd{width:10px;border-radius:2px;background:var(--ink);opacity:.85}
 .dock .d.off:not(.on) .ico{opacity:.5;filter:saturate(.4)}
 .dock .home .rd,.dock .add .rd{display:none}
 .dock .sep{flex:none;width:1px;height:16px;background:var(--line);margin:0 4px}
@@ -82,7 +115,7 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 .dtip span{color:#ffffffa6}
 .dtip span.up{color:#7fd39b}
 .dtip span.wait{color:#ff9d7a}
-.dtip span.done{color:#8fb6ff}
+.dtip span.done{color:#6fd39a}
 .dtip em{font-style:normal;color:#ffffff80;max-width:280px;overflow:hidden;text-overflow:ellipsis}
 .dtip span.old{color:#f0b35e}
 .dtip span.busy{color:#8fb6ff}
@@ -577,7 +610,7 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 .ov-t .pill .chip.up{background:rgba(48,164,108,.15);color:#2b8a5a}
 .ov-t .pill .chip.old{background:rgba(214,140,40,.15);color:#b0701c}
 .ov-t .pill .chip.wait{background:rgba(255,106,61,.16);color:#d4502a}
-.ov-t .pill .chip.done{background:rgba(10,132,255,.14);color:#0a6fd8}
+.ov-t .pill .chip.done{background:rgba(48,164,108,.14);color:#23845a}
 .ov-do{margin-top:-4px;max-width:100%;min-height:15px;font-size:11.5px;color:var(--ov-t3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ov-t .pill .chip.busy{background:rgba(10,132,255,.14);color:#0a6fd8}
 .ov-t.cur .pill{background:#0a84ff;color:#fff}
@@ -659,19 +692,7 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 .find button[data-tip]:hover::after{content:attr(data-tip);position:absolute;top:calc(100% + 6px);right:0;white-space:nowrap;padding:3px 7px;border-radius:6px;font-size:11px;background:var(--ink);color:var(--panel);pointer-events:none}
 
 /* Claude 현황: 허락 기다림 카드 (Dock에서 튀고 돌아오면 여기서 이어간다) */
-.attn{position:fixed;right:14px;top:52px;z-index:12;display:none;flex-direction:column;gap:2px;min-width:280px;max-width:380px;padding:6px;border-radius:12px;background:var(--panel);border:1px solid var(--line);box-shadow:var(--shadow);animation:attnIn .25s cubic-bezier(.2,.9,.25,1)}
-.attn.on{display:flex}
-@keyframes attnIn{from{opacity:0;transform:translateY(-8px) scale(.97)}}
-.attn .at-i{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:8px;text-align:left;color:var(--ink-2);font-size:12.5px}
-.attn .at-i:hover{background:var(--card-hover)}
-.attn .at-t{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
-.attn .at-i b{color:var(--ink);font-weight:600}
-.attn .at-i small{font-size:11.5px;color:var(--term-dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.attn .at-i em{font-style:normal;font-size:12px;font-weight:600;color:#d4502a}
-.attn .at-i .ico{box-shadow:0 0 0 2px #ff6a3d}
-.attn .at-x{position:absolute;top:-8px;right:-8px;width:20px;height:20px;border-radius:50%;background:var(--panel);border:1px solid var(--line);color:var(--ink-2);font-size:13px;line-height:1;display:none}
-.attn:hover .at-x{display:block}
-@media (prefers-reduced-motion:reduce){.attn{animation:none}}
+
 
 /* 전체 보기: 제목 옆 요약 · 오늘 한 일 */
 .ov-sum{display:flex;gap:6px;align-self:center}
@@ -681,6 +702,7 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 .ov-s.wait{background:rgba(255,106,61,.16);color:#d4502a}
 .ov-s.wait i{background:#ff6a3d;animation:pulse .9s infinite}
 .ov-s.busy i{animation:pulse 1.2s infinite}
+.ov-s.done i{background:#30a46c}
 .ov-log{margin:0 0 18px;padding:14px 20px 12px;border-radius:22px;background:var(--ov-group);box-shadow:0 0 0 .5px var(--ov-line)}
 .ov-log .gh{display:flex;align-items:baseline;gap:7px;margin:0 2px 8px;font-size:13px;font-weight:600}
 .ov-log .gh span{color:var(--ov-t3);font-weight:500}
