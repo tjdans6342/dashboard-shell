@@ -142,23 +142,80 @@ async function pollClaude() {
   for (const [id, c] of Object.entries(chats)) {
     if (!c.sending) continue;
     const card = c.list.querySelector('.cperm .cbtns');
-    if (card) put(id, 'wait', card.closest('.cplan') ? '계획 확인 기다림' : '허락 기다림', c.busySince, '채팅');
-    else put(id, 'busy', '', c.busySince || Date.now(), '채팅');
+    const what = c.lastAsk ? `채팅 · ${c.lastAsk}` : '채팅';
+    if (card) put(id, 'wait', card.closest('.cplan') ? '계획 확인 기다림' : '허락 기다림', c.busySince, what);
+    else put(id, 'busy', '', c.busySince || Date.now(), what);
   }
   for (const id of new Set([...Object.keys(CL), ...Object.keys(next)])) {
     const was = CL[id]?.st, now = next[id]?.st, s = byId[id];
     if (!s || was === now) continue;
-    const here = id === st.active && document.hasFocus();
-    if (now === 'wait' && !here) toast(`<b>${esc(s.name)}</b> · Claude가 ${esc(WAIT_SAY[next[id].why] || '기다려요')}`, () => activate(id));
-    else if (was && !now && id !== st.active) {
-      unseen[id] = `${CL[id].detail} · ${agoMin(CL[id].since)} 걸림`;
-      toast(`<b>${esc(s.name)}</b> · Claude가 끝냈어요`, () => activate(id));
+    if (now === 'wait') {
+      // Garden이 앞에 없으면 Dock에서 튀고, 돌아오면 화면 안 카드로 (지금 보는 시스템이면 카드는 필요 없다)
+      if (!document.hasFocus()) window.shell.bounce();
+      if (id !== st.active || !document.hasFocus()) attn.add(id);
+    } else if (was && !now) {
+      logWork(id, CL[id]);
+      if (id !== st.active) {
+        unseen[id] = `${CL[id].detail} · ${agoMin(CL[id].since)} 걸림`;
+        toast(`<b>${esc(s.name)}</b> · Claude가 끝냈어요`, () => activate(id));
+      }
     }
   }
   const sig = (o) => JSON.stringify(Object.entries(o).map(([k, v]) => [k, v.st, v.why, v.detail, agoMin(v.since)]));
   const changed = sig(CL) !== sig(next);
   CL = next;
+  drawAttn();
   if (changed) renderSide();
+}
+// 허락 기다림 카드: 닫거나, 그 시스템으로 가거나, 기다림이 풀릴 때까지 남는다
+const attn = new Set();
+function drawAttn() {
+  for (const id of attn) if (CL[id]?.st !== 'wait' || (id === st.active && document.hasFocus())) attn.delete(id);
+  const el = $('attn');
+  el.classList.toggle('on', attn.size > 0);
+  if (!attn.size) return;
+  el.innerHTML = [...attn].map((id) => `<button class="at-i" data-id="${id}">${iconHtml(byId[id])}<span class="at-t"><span><b>${esc(byId[id].name)}</b> · Claude가 ${esc(WAIT_SAY[CL[id].why] || '기다려요')}</span><small>${esc(CL[id].detail || '')}</small></span><em>이동</em></button>`).join('') + '<button class="at-x" aria-label="닫기">×</button>';
+}
+$('attn').addEventListener('click', (e) => {
+  const b = e.target.closest('.at-i');
+  if (b) { attn.delete(b.dataset.id); if (ovOpen()) closeOverview(true); activate(b.dataset.id); setTerm(true); }
+  else if (e.target.closest('.at-x')) attn.clear();
+  drawAttn();
+});
+window.addEventListener('focus', drawAttn);
+// 작업 기록: Claude가 끝낼 때마다 (Garden이 켜져 있는 동안만). 이 기기에만, 7일치
+let WORK = [];
+try { WORK = JSON.parse(localStorage.getItem('work-log') || '[]'); } catch {}
+function logWork(id, o) {
+  const now = Date.now();
+  WORK.push({ id, what: o.detail || '', ms: now - (o.since || now), at: now });
+  WORK = WORK.filter((w) => now - w.at < 7 * 86400000).slice(-300);
+  try { localStorage.setItem('work-log', JSON.stringify(WORK)); } catch {}
+  if (ovOpen()) renderOverview();
+}
+const hhmm = (t) => new Date(t).toTimeString().slice(0, 5);
+const durTxt = (ms) => { const m = Math.round(ms / 60000); return m < 1 ? '1분 안' : m < 60 ? `${m}분` : `${Math.floor(m / 60)}시간 ${m % 60}분`; };
+let ovAllWork = false;
+function workToday() {
+  const d0 = new Date().setHours(0, 0, 0, 0);
+  const rows = WORK.filter((w) => w.at >= d0 && byId[w.id]).reverse();
+  if (!rows.length) return '';
+  const more = rows.length > 8 ? `<button class="ov-more" id="ovMore">${ovAllWork ? '접기' : `${rows.length - 8}개 더 보기`}</button>` : '';
+  return `<section class="ov-log"><div class="gh">오늘 한 일<span>${rows.length}개 · Garden이 켜져 있는 동안</span>${more}</div>${(ovAllWork ? rows : rows.slice(0, 8)).map((w) => `<button class="ov-w" data-go="${w.id}"><time>${hhmm(w.at)}</time>${iconHtml(byId[w.id])}<b>${esc(byId[w.id].name)}</b><span class="wd">${esc(w.what)}</span><em>${durTxt(w.ms)}</em></button>`).join('')}</section>`;
+}
+// 제목 옆 요약: 누를 때마다 그 상태의 다음 카드로
+const OV_SUM = [['wait', '기다림'], ['done', '끝남'], ['busy', '작업 중']];
+function ovSum() {
+  const n = (cls) => SYSTEMS.filter((s) => statusOf(s.id).cls === cls).length;
+  return OV_SUM.map(([cls, label]) => (n(cls) ? `<button class="ov-s ${cls}" data-sum="${cls}"><i></i>${label} ${n(cls)}</button>` : '')).join('');
+}
+function ovJump(cls) {
+  const tiles = [...$('ovIn').querySelectorAll('.ov-t, .ov-chip')].filter((t) => statusOf(t.dataset.id).cls === cls);
+  if (!tiles.length) return;
+  const t = tiles[(tiles.findIndex((x) => x.dataset.id === ovSel) + 1) % tiles.length];
+  ovSel = t.dataset.id;
+  $('ov').querySelectorAll('.ov-t, .ov-chip').forEach((x) => x.classList.toggle('sel', x.dataset.id === ovSel));
+  t.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
 }
 setInterval(pollClaude, 3000);
 const GARDEN_MARK = '<svg width="15" height="15" viewBox="0 0 256 256"><g fill="currentColor"><rect x="40" y="40" width="78" height="78" rx="20"/><rect x="138" y="40" width="78" height="78" rx="20"/><rect x="40" y="138" width="78" height="78" rx="20"/></g><g fill="#3f8a52"><path d="M170 166H184V209A7 7 0 0 1 170 209Z"/><path d="M180 180C180 156 164 142 140 140C140 164 154 180 180 180Z"/><path d="M174 168C174 146 190 134 214 132C214 154 200 168 174 168Z"/></g></svg>';
@@ -252,6 +309,8 @@ function ovPatch() {
   const on = SYSTEMS.filter((s) => isOn(s.id)).length;
   const lg = $('ovIn').querySelector('.ov-head .lg');
   if (lg) lg.innerHTML = `<i class="rd"></i>켜짐 ${on} · 꺼짐 ${SYSTEMS.length - on}`;
+  const sum = $('ovIn').querySelector('.ov-sum');
+  if (sum) sum.innerHTML = ovSum();
 }
 function renderOverview() {
   ovSigLast = ovSig();
@@ -277,10 +336,11 @@ function renderOverview() {
   const out = SYSTEMS.filter((s) => !inTree(s.id) && !st.open.includes(s.id));
   const shelf = out.filter((s) => !s.hidden), hid = out.filter((s) => s.hidden);
   const chipOf = (s) => `<button class="ov-chip ${isOn(s.id) ? '' : 'off'} ${s.id === ovSel ? 'sel' : ''}" data-id="${s.id}">${iconHtml(s)}<span>${esc(s.name)}</span></button>`;
+  html += workToday(); // 보관함은 화면 아래로 붙으므로 그 앞에
   html += `<section class="ov-shelf"><div class="gh">보관함<span>독에 놓지 않은 시스템</span>${hid.length ? `<button class="ov-hid" id="ovHid">숨김 ${hid.length} ${ovShowHidden ? '닫기' : '보기'}</button>` : ''}</div>
     <div class="ov-chips">${shelf.map(chipOf).join('')}${ovShowHidden ? hid.map((s) => chipOf(s).replace('ov-chip', 'ov-chip hidden')).join('') : ''}<span class="ov-empty drop-only">여기에 놓으면 독에서 빼기</span></div></section>`;
   const on = SYSTEMS.filter((s) => isOn(s.id)).length;
-  $('ovIn').innerHTML = `<div class="ov-head"><b>내 정원</b><span>시스템 ${SYSTEMS.length}개</span><span class="lg"><i class="rd"></i>켜짐 ${on} · 꺼짐 ${SYSTEMS.length - on}</span><button class="ov-add" id="ovAdd">${PLUS} 추가</button></div>${html}`;
+  $('ovIn').innerHTML = `<div class="ov-head"><b>내 정원</b><span>시스템 ${SYSTEMS.length}개</span><span class="lg"><i class="rd"></i>켜짐 ${on} · 꺼짐 ${SYSTEMS.length - on}</span><span class="ov-sum">${ovSum()}</span><button class="ov-add" id="ovAdd">${PLUS} 추가</button></div>${html}`;
 }
 async function openOverview() {
   if (ovOpen()) return;
@@ -310,10 +370,15 @@ const toggleOverview = () => (ovOpen() ? closeOverview() : openOverview());
 $('ov').addEventListener('click', (e) => {
   if (e.target.closest('#ovAdd')) return addMenu();
   if (e.target.closest('#ovHid')) { ovShowHidden = !ovShowHidden; return renderOverview(); }
+  if (e.target.closest('#ovMore')) { ovAllWork = !ovAllWork; return renderOverview(); }
+  const sm = e.target.closest('[data-sum]');
+  if (sm) return ovJump(sm.dataset.sum);
+  const go = e.target.closest('[data-go]');
+  if (go && byId[go.dataset.go]) { closeOverview(true); return activate(go.dataset.go); }
   if (ovSuppressClick) return;
   const t = e.target.closest('.ov-t, .ov-chip');
   if (t) return ovOpenTile(t);
-  if (!e.target.closest('.ov-grp .gh, .ov-head')) closeOverview(); // 빈 곳 = 닫기
+  if (!e.target.closest('.ov-grp .gh, .ov-head, .ov-log')) closeOverview(); // 빈 곳 = 닫기
 });
 $('ov').addEventListener('contextmenu', (e) => {
   const t = e.target.closest('.ov-t, .ov-chip'), g = e.target.closest('.ov-grp.folder');
@@ -667,7 +732,9 @@ function activate(id) {
   syncModeUI();
   clearBusy(id);
   delete unseen[id];
+  attn.delete(id);
   render();
+  drawAttn();
   setTimeout(() => { if (st.active === id) captureThumb(id); }, 2500); // 전체 보기 카드용
 }
 
@@ -1610,6 +1677,7 @@ async function chatSend(id) {
     return;
   }
   const imgs = c.attach.filter((a) => text.includes(imgToken(a.n)));
+  c.lastAsk = text.replace(/\[Image #\d+\]/g, '').replace(/\s+/g, ' ').trim().slice(0, 80); // 현황·작업 기록의 '하는 일'
   c.attach = [];
   c.input.value = '';
   growInput(c);
