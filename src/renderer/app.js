@@ -193,7 +193,7 @@ const syncTall = () => $('dock').classList.toggle('tall', !!$('dock').querySelec
 /* 작업 로그: 그 시스템의 "요청 → 마지막 답"을 시간순으로 쌓아 보인다(사용자 결정: 항목별 카드보다 로그). 지금 시스템 것만 상단 바 '작업 로그'로
    (아이콘마다 펼치면 난잡하다, 사용자 피드백). 대화 기록 파일에서 읽으므로(main claude:log) Garden 밖 터미널·지난 일도 보인다. 진행 중이면 맨 위 줄이 '지금 ▸ 도구' */
 const LOGS = {};        // 시스템 id → { at, turns }
-const LOG_DAYS = 3, CARD_W = 240;
+const LOG_DAYS = 3;
 // 걸린 시간: 1m … 59m, 1h+ (한 시간 넘는 건 자세할 필요 없다, 사용자 결정)
 const durTxt = (ms) => { const m = Math.max(1, Math.round(ms / 60000)); return m < 60 ? `${m}m` : '1h+'; };
 const hhmm = (t) => new Date(t).toTimeString().slice(0, 5);
@@ -295,8 +295,7 @@ function islSet(id) {
   const on = isBig(id);
   if (d.classList.contains('big') === on) return;
   if (on) {
-    // 아이콘은 하나: 그 자리에서 카드 머리(왼쪽 위)로 옮겨 간다. 카드는 아이콘을 가운데로 두고 양옆·아래로 자란다
-    d.style.setProperty('--tx', (-(CARD_W - d.offsetWidth) / 2 + 8) + 'px');
+    // 칸이 넓어지며 옆 아이콘을 밀어내고, 아래로 자란다. 아이콘은 하나: 그 자리에서 카드 머리(왼쪽 위)로 옮겨 간다
     cardFill(id);
     dockTip(null);
   }
@@ -389,7 +388,7 @@ function renderSide() {
   if (temp.length) parts.push(temp.map((id) => dockItem(id, true)).join(''));
   $('dock').innerHTML = `<button class="d home" id="dockHome" aria-label="전체 보기">${GARDEN_MARK}</button><span class="sep"></span>${parts.join('<span class="sep"></span>')}<button class="d add" id="dockAdd" aria-label="추가">${PLUS}</button>`;
   $('dock').querySelector('.d.on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-  $('dock').querySelectorAll('.d.big').forEach((d) => { d.style.setProperty('--tx', (-(CARD_W - d.offsetWidth) / 2 + 8) + 'px'); cardFill(d.dataset.id); });
+  $('dock').querySelectorAll('.d.big').forEach((d) => cardFill(d.dataset.id));
   if (ovOpen()) { if (ovSig() === ovSigLast) ovPatch(); else renderOverview(); }
 }
 let dockDrag = null, dockDirty = false;
@@ -1402,13 +1401,19 @@ function chatFor(s) {
      const pic = e.target.closest('img.cpic');
     if (pic && /^file:/.test(pic.src)) window.shell.openLink(pic.src);
   });
-  // 경로가 틀린 그림은 깨진 아이콘 대신 경로를 글로
-  c.list.addEventListener('error', (e) => {
+  // 경로가 틀린 그림은 같은 이름의 실제 파일을 한 번 찾아보고(그 대화에 나온 경로 → 시스템 폴더), 없으면 깨진 아이콘 대신 경로를 글로
+  c.list.addEventListener('error', async (e) => {
     const pic = e.target;
     if (!pic.matches?.('img.cpic') || !/^file:/.test(pic.src)) return;
+    const want = decodeURIComponent(new URL(pic.src).pathname);
+    if (!pic.dataset.tried) {
+      pic.dataset.tried = '1';
+      const found = await window.shell.findImage(c.sessionId, chatBase(c), want).catch(() => null);
+      if (found) { pic.src = 'file://' + found.split('/').map(encodeURIComponent).join('/'); pic.title = `${pic.alt} (${found})`; return; }
+    }
     const t = document.createElement('span');
     t.className = 'cpicbad';
-    t.textContent = '그림을 찾지 못했어요: ' + decodeURIComponent(new URL(pic.src).pathname);
+    t.textContent = '그림을 찾지 못했어요: ' + want;
     pic.replaceWith(t);
   }, true);
   c.pop.addEventListener('mousedown', (e) => {

@@ -313,6 +313,34 @@ ipcMain.handle('claude:status', () => {
     since: j.statusUpdatedAt || j.startedAt, name: j.nameSource === 'user' ? j.name : undefined, termId: owner.get(j.pid),
   }));
 });
+// 답 속 그림의 경로가 틀렸을 때(예: 문서 초안이라 나중 자리 기준 'assets/x.svg'로 적고 실제 파일은 /tmp에 만든 경우) 같은 이름의 실제 파일을 찾는다:
+// 1) 그 대화 기록에 나온 절대 경로 중 있는 것(나중 것 우선) 2) 시스템 폴더 안(깊이 6, node_modules·.git 제외)
+ipcMain.handle('chat:findImage', (_e, sessionId, cwd, want) => {
+  const name = path.basename(String(want || ''));
+  if (!name || name === '.' || name === '..') return null;
+  const ok = (p) => { try { return fs.statSync(p).isFile(); } catch { return false; } };
+  const file = sessionFile(sessionId);
+  if (file) {
+    try {
+      const esc = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      // 공백이 든 경로(# JSM 등)도 잡도록 공백은 허용하고, 잡힌 것의 '/'마다 뒤쪽을 경로로 시험한다
+      const hits = fs.readFileSync(file, 'utf8').match(new RegExp(`/[^"'\\n<>|*\\\\]*?/${esc}(?![\\w.-])`, 'g')) || [];
+      for (const h of [...new Set(hits)].reverse()) for (let i = 0; i >= 0; i = h.indexOf('/', i + 1)) if (ok(h.slice(i))) return path.normalize(h.slice(i));
+    } catch {}
+  }
+  if (!cwd) return null;
+  const queue = [[cwd, 0]];
+  for (let seen = 0; queue.length && seen < 4000; seen++) {
+    const [dir, depth] = queue.shift();
+    let list = [];
+    try { list = fs.readdirSync(dir, { withFileTypes: true }); } catch { continue; }
+    for (const d of list) {
+      if (d.isFile() && d.name === name) return path.join(dir, d.name);
+      if (d.isDirectory() && depth < 6 && !['node_modules', '.git'].includes(d.name) && !d.name.startsWith('.')) queue.push([path.join(dir, d.name), depth + 1]);
+    }
+  }
+  return null;
+});
 // 작업 로그: 그 폴더의 대화 기록들을 "요청 하나 = 한 줄"(요청 → 마지막 답 첫 줄 · 걸린 시간)로 묶는다.
 // 기록 폴더 이름은 cwd의 영문·숫자 말고는 모두 '-'(Claude Code 규칙). 큰 기록은 끝부분만 읽는다
 const LOG_TAIL = 3 * 1024 * 1024;
