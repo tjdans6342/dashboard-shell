@@ -30,6 +30,8 @@ contextBridge.exposeInMainWorld('shell', {
   ptyKill: (id) => ipcRenderer.send('pty:kill', id),
   ptyFg: (id) => ipcRenderer.invoke('pty:fg', id),
   ptyClaude: (id) => ipcRenderer.invoke('pty:claude', id),
+  bounce: () => ipcRenderer.send('app:bounce'),
+  claudeStatus: () => ipcRenderer.invoke('claude:status'),
   ptyExitClaude: (id, pid) => ipcRenderer.invoke('pty:exitClaude', id, pid),
   onPtyData: on('pty:data'),
   onPtyExit: on('pty:exit'),

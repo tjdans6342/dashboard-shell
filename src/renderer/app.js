@@ -68,7 +68,7 @@ const termShown = {};
 
 /* ---------- 상단 독: 내 시스템 (탭 역할) ----------
    사이드바 대신 상단 바 가운데의 아이콘 줄 (2026-10-28 사용자 결정: 세로 목록·글자 탭은 브라우저처럼 보인다).
-   지금 보는 것만 이름이 펼쳐지고, 나머지는 마우스를 올리면 이름·단축키·상태. 맨 왼쪽 로고 = 전체 보기 */
+   모두 아이콘만(지금 보는 것은 바탕으로 표시, 2026-10-31 사용자 결정), 마우스를 올리면 이름·단축키·상태. 맨 왼쪽 로고 = 전체 보기 */
 
 const STALE_DAYS = 7;
 // 아이콘: 직접 정한 것(이모지·글자) → 대시보드 자체 아이콘(파비콘) → 이름 첫 글자(이름으로 정한 색, 글자 아이콘끼리도 구분되게)
@@ -100,9 +100,12 @@ async function saveTree() {
 }
 // 켜짐 = 화면(webview)이 메모리에 올라가 있거나, 터미널이 돌거나, 서버가 켜져 있다. 30분 안 보면 화면을 내리므로 꺼질 수 있다
 const isOn = (id) => !!views[id] || !!(terms[id] && !terms[id].dead) || (byId[id]?.kind === 'server' && !!serverUp[id]);
-// 상태 한 줄: 작업 중 > 서버 > 갱신
+// 상태 한 줄: Claude(기다림 > 끝남·안 봄 > 작업 중) > 출력 중 > 서버 > 갱신
 function statusOf(id) {
-  const s = byId[id];
+  const s = byId[id], cl = CL[id];
+  if (cl?.st === 'wait') return { cls: 'wait', text: cl.why, detail: cl.detail };
+  if (unseen[id]) return { cls: 'done', text: '끝남 · 안 봄', detail: unseen[id] };
+  if (cl?.st === 'busy') return { cls: 'busy', text: `작업 중 · ${agoMin(cl.since)}`, detail: cl.detail };
   if (busy[id]) return { cls: 'busy', text: '작업 중' };
   if (s.kind === 'server') return serverUp[id] ? { cls: 'up', text: '서버 켜짐' } : { cls: '', text: '서버 꺼짐' };
   if (s.kind === 'term') return { cls: '', text: '터미널 전용' };
@@ -111,13 +114,164 @@ function statusOf(id) {
   const d = Math.floor((Date.now() - u) / 86400000);
   return { cls: d >= STALE_DAYS ? 'old' : '', text: d < 1 ? '오늘 갱신' : `${d}일 전 갱신` };
 }
+/* ---------- Claude 현황 ----------
+   시스템마다 Claude가 무엇을 하는지: 터미널·Garden 밖의 claude는 세션 파일(~/.claude/sessions, main의 claude:status), 채팅은 화면이 직접 안다.
+   허락 기다림 > 끝남(안 봄) > 작업 중. 다른 시스템을 보는 중에 기다리거나 끝나면 토스트로 알리고, 누르면 그 시스템으로 간다.
+   '안 봄'은 그 시스템을 열면 풀린다 */
+let CL = {};          // 시스템 id → { st: 'wait'|'busy', why, since, detail }
+const unseen = {};    // 시스템 id → 끝난 일 (그 시스템을 열 때까지)
+const agoMin = (t) => { const m = Math.floor((Date.now() - t) / 60000); return m < 1 ? '방금' : m < 60 ? `${m}분` : `${Math.floor(m / 60)}시간 ${m % 60}분`; };
+const WAIT_WHY = { 'permission prompt': '허락 기다림', 'input needed': '답 기다림', 'dialog open': '선택 기다림', 'goal proposal': '확인 기다림' };
+const WAIT_SAY = { '허락 기다림': '허락을 기다려요', '답 기다림': '답을 기다려요', '선택 기다림': '선택을 기다려요', '확인 기다림': '확인을 기다려요', '계획 확인 기다림': '계획 확인을 기다려요' };
+const sysOfCwd = (cwd) => SYSTEMS.filter((s) => cwd === s.cwd || cwd.startsWith(s.cwd + '/')).sort((a, b) => b.cwd.length - a.cwd.length)[0]?.id;
+async function pollClaude() {
+  let list = [];
+  try { list = await window.shell.claudeStatus(); } catch {}
+  const next = {};
+  const put = (id, st, why, since, detail) => {
+    const o = next[id];
+    if (!o || (st === 'wait' && o.st !== 'wait')) next[id] = { st, why, since, detail };
+    else if (st === o.st && since < o.since) o.since = since;
+  };
+  for (const x of list) {
+    const id = x.termId || sysOfCwd(x.cwd);
+    if (!id || (x.status !== 'busy' && x.status !== 'waiting')) continue;
+    const where = x.termId ? terms[x.termId]?.title || x.name || '터미널' : `Garden 밖 터미널${x.name ? ' · ' + x.name : ''}`;
+    put(id, x.status === 'waiting' ? 'wait' : 'busy', WAIT_WHY[x.waitingFor] || '기다림', x.since, where);
+  }
+  for (const [id, c] of Object.entries(chats)) {
+    if (!c.sending) continue;
+    const card = c.list.querySelector('.cperm .cbtns');
+    const what = c.lastAsk ? `채팅 · ${c.lastAsk}` : '채팅';
+    if (card) put(id, 'wait', card.closest('.cplan') ? '계획 확인 기다림' : '허락 기다림', c.busySince, what);
+    else put(id, 'busy', '', c.busySince || Date.now(), what);
+  }
+  for (const id of new Set([...Object.keys(CL), ...Object.keys(next)])) {
+    const was = CL[id]?.st, now = next[id]?.st, s = byId[id];
+    if (!s || was === now) continue;
+    if (now === 'wait') {
+      // 독에서 그 아이콘이 섬으로 늘어나 풀릴 때까지 남는다. 처음엔 섬이 크게 펼쳐져 무엇을 기다리는지 4초 보여 준다.
+      // Garden이 앞에 없으면 Dock이 튀고, 돌아왔을 때 펼친다
+      grown[id] = Date.now();
+      if (document.hasFocus()) setTimeout(() => islOpen(id, 4000), 650);
+      else { window.shell.bounce(); popLater = id; }
+    } else if (was && !now) {
+      logWork(id, CL[id]);
+      if (id !== st.active) {
+        unseen[id] = `${CL[id].detail} · ${agoMin(CL[id].since)} 걸림`;
+        fresh[id] = Date.now();
+        setTimeout(() => $('dock').querySelector(`.d[data-id="${id}"]`)?.classList.remove('fresh'), 900);
+        if (document.hasFocus()) islOpen(id, 3000);
+      }
+    }
+  }
+  const sig = (o) => JSON.stringify(Object.entries(o).map(([k, v]) => [k, v.st, v.why, v.detail, agoMin(v.since)]));
+  const changed = sig(CL) !== sig(next);
+  CL = next;
+  if (changed) renderSide();
+}
+// 다이내믹 아일랜드처럼(사용자 결정): 나를 기다리는 시스템은 독 아이콘이 검은 섬(아이콘 · ● 허락 · 0:32)으로 늘어나 풀릴 때까지 남는다.
+// 펼칠 때는 따로 창을 띄우지 않고 그 섬이 옆으로 넓어지면서 아래로도 자라 둥근 사각형이 된다(사용자 피드백: 옆으로만은 너무 길고, 따로 뜨는 창은 섬 같지 않다).
+// 기다림이 시작될 때 4초·섬에 마우스를 올린 동안. 끝난 순간에도 그 아이콘이 잠깐 섬이 되어 3초 펼친다
+const fresh = {};       // 시스템 id → 막 끝난 시각 (초록 고리 채우기를 한 번만)
+const grown = {};       // 시스템 id → 섬이 된 시각 (늘어나는 움직임을 한 번만)
+const bigUntil = {};    // 시스템 id → 펼쳐 두는 시각
+const doneIsl = {};     // 시스템 id → 끝남을 섬으로 보여 주는 시각
+const bigT = {};
+let islHover = null, popLater = null;
+const WAIT_SHORT = { '허락 기다림': '허락', '답 기다림': '답', '선택 기다림': '선택', '확인 기다림': '확인', '계획 확인 기다림': '계획' };
+const clock = (t) => { const x = Math.max(0, Math.floor((Date.now() - t) / 1000)); return x < 3600 ? `${Math.floor(x / 60)}:${String(x % 60).padStart(2, '0')}` : `${Math.floor(x / 3600)}시간+`; };
+setInterval(() => $('dock').querySelectorAll('.isl time').forEach((t) => { t.textContent = clock(+t.dataset.since); }), 1000);
+const dockEl = (id) => $('dock').querySelector(`.d[data-id="${id}"]`);
+const isBig = (id) => islHover === id || Date.now() < (bigUntil[id] || 0);
+// 펼친 섬은 독 아래로 자라므로 그동안 독의 넘침을 보이게 한다(평소엔 가로 스크롤이라 잘린다)
+const syncTall = () => $('dock').classList.toggle('tall', !!$('dock').querySelector('.d.big, .d.shrink'));
+function islSet(id) {
+  const d = dockEl(id);
+  if (!d) return;
+  const on = isBig(id);
+  if (d.classList.contains('big') === on) return;
+  d.classList.toggle('big', on);
+  d.classList.toggle('shrink', !on);
+  if (on) { dockTip(null); d.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' }); }
+  syncTall();
+  if (!on) setTimeout(() => {
+    d.classList.remove('shrink'); syncTall();
+    if (Date.now() >= (doneIsl[id] || 0) && d.classList.contains('cl-done')) renderSide(); // 끝남 섬은 다시 아이콘으로
+  }, 520);
+}
+// ms 동안 펼친다. 끝남은 먼저 작은 섬으로 그린 뒤 펼친다(바로 펼친 채로 그리면 자라는 움직임이 없다)
+function islOpen(id, ms) {
+  clearTimeout(bigT[id]);
+  if (statusOf(id).cls === 'done' && !dockEl(id)?.classList.contains('isl')) { doneIsl[id] = Date.now() + ms + 600; renderSide(); }
+  requestAnimationFrame(() => requestAnimationFrame(() => { bigUntil[id] = Date.now() + ms; islSet(id); }));
+  bigT[id] = setTimeout(() => islSet(id), ms + 40);
+}
+window.addEventListener('focus', () => {
+  const id = popLater; popLater = null;
+  if (id && CL[id]?.st === 'wait') setTimeout(() => islOpen(id, 4000), 400);
+});
+// 작업 기록: Claude가 끝낼 때마다 (Garden이 켜져 있는 동안만). 이 기기에만, 7일치
+let WORK = [];
+try { WORK = JSON.parse(localStorage.getItem('work-log') || '[]'); } catch {}
+function logWork(id, o) {
+  const now = Date.now();
+  WORK.push({ id, what: o.detail || '', ms: now - (o.since || now), at: now });
+  WORK = WORK.filter((w) => now - w.at < 7 * 86400000).slice(-300);
+  try { localStorage.setItem('work-log', JSON.stringify(WORK)); } catch {}
+  if (ovOpen()) renderOverview();
+}
+const hhmm = (t) => new Date(t).toTimeString().slice(0, 5);
+const durTxt = (ms) => { const m = Math.round(ms / 60000); return m < 1 ? '1분 안' : m < 60 ? `${m}분` : `${Math.floor(m / 60)}시간 ${m % 60}분`; };
+let ovAllWork = false;
+function workToday() {
+  const d0 = new Date().setHours(0, 0, 0, 0);
+  const rows = WORK.filter((w) => w.at >= d0 && byId[w.id]).reverse();
+  if (!rows.length) return '';
+  const more = rows.length > 8 ? `<button class="ov-more" id="ovMore">${ovAllWork ? '접기' : `${rows.length - 8}개 더 보기`}</button>` : '';
+  return `<section class="ov-log"><div class="gh">오늘 한 일<span>${rows.length}개 · Garden이 켜져 있는 동안</span>${more}</div>${(ovAllWork ? rows : rows.slice(0, 8)).map((w) => `<button class="ov-w" data-go="${w.id}"><time>${hhmm(w.at)}</time>${iconHtml(byId[w.id])}<b>${esc(byId[w.id].name)}</b><span class="wd">${esc(w.what)}</span><em>${durTxt(w.ms)}</em></button>`).join('')}</section>`;
+}
+// 제목 옆 요약: 누를 때마다 그 상태의 다음 카드로
+const OV_SUM = [['wait', '기다림'], ['done', '끝남'], ['busy', '작업 중']];
+function ovSum() {
+  const n = (cls) => SYSTEMS.filter((s) => statusOf(s.id).cls === cls).length;
+  return OV_SUM.map(([cls, label]) => (n(cls) ? `<button class="ov-s ${cls}" data-sum="${cls}"><i></i>${label} ${n(cls)}</button>` : '')).join('');
+}
+function ovJump(cls) {
+  const tiles = [...$('ovIn').querySelectorAll('.ov-t, .ov-chip')].filter((t) => statusOf(t.dataset.id).cls === cls);
+  if (!tiles.length) return;
+  const t = tiles[(tiles.findIndex((x) => x.dataset.id === ovSel) + 1) % tiles.length];
+  ovSel = t.dataset.id;
+  $('ov').querySelectorAll('.ov-t, .ov-chip').forEach((x) => x.classList.toggle('sel', x.dataset.id === ovSel));
+  t.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+}
+setInterval(pollClaude, 3000);
 const GARDEN_MARK = '<svg width="15" height="15" viewBox="0 0 256 256"><g fill="currentColor"><rect x="40" y="40" width="78" height="78" rx="20"/><rect x="138" y="40" width="78" height="78" rx="20"/><rect x="40" y="138" width="78" height="78" rx="20"/></g><g fill="#3f8a52"><path d="M170 166H184V209A7 7 0 0 1 170 209Z"/><path d="M180 180C180 156 164 142 140 140C140 164 154 180 180 180Z"/><path d="M174 168C174 146 190 134 214 132C214 154 200 168 174 168Z"/></g></svg>';
 const PLUS = '<svg width="13" height="13" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M6 2v8M2 6h8"/></svg>';
 function dockItem(id, temp) {
   const s = byId[id], on = id === st.active, stt = statusOf(id);
-  // 아래 점 = 켜짐 (macOS Dock처럼). 오른쪽 위 점 = 상태 (작업 중·서버·오래됨)
-  const badge = stt.cls === 'busy' || stt.cls === 'up' || stt.cls === 'old' ? `<span class="st ${stt.cls}"></span>` : '';
-  return `<button class="d ${on ? 'on' : ''} ${temp ? 'temp' : ''} ${isOn(id) ? 'run' : 'off'} ${s.exists ? '' : 'missing'}" data-id="${id}" aria-label="${esc(s.name)}">${iconHtml(s)}${on ? `<span class="nm">${esc(s.name)}</span>` : ''}${badge}<i class="rd"></i></button>`;
+  // 아래 점 = 켜짐 (macOS Dock처럼). 오른쪽 위 점 = 서버·오래됨.
+  // Claude 상태는 아이콘 자체로(사용자 결정): 작업 중 = 도는 파란 고리, 허락 기다림 = 통통 튀기 + 주황 빛 + !, 끝남(안 봄) = 초록 고리가 한 번 채워지고 ✓
+  const cl = ['busy', 'wait', 'done'].includes(stt.cls) ? stt.cls : '';
+  const badge = ['up', 'old'].includes(stt.cls) ? `<span class="st ${stt.cls}"></span>` : '';
+  const mark = cl === 'done' ? '<span class="cb">✓</span>' : '';
+  const flash = cl === 'done' && Date.now() - (fresh[id] || 0) < 900 ? 'fresh' : '';
+  // 기다림 = 섬(끝남도 막 끝난 동안은 섬). 셋 넘게 기다리면 독이 길어지므로 글자를 빼고 점 · 시간만.
+  // .ibox = 섬의 모양 하나(작은 알약 ↔ 펼친 카드, 버튼은 투명). 아이콘은 버튼의 것을 그대로 카드 머리로 옮긴다
+  let isl = '';
+  const c = CL[id] || {};
+  if (cl === 'wait') {
+    const tight = Object.values(CL).filter((x) => x.st === 'wait').length > 3;
+    const t = `<time data-since="${c.since || Date.now()}">${clock(c.since || Date.now())}</time>`;
+    isl = `<span class="iw"><i></i>${tight ? '' : `<b>${esc(WAIT_SHORT[c.why] || '기다림')}</b>`}${t}</span>`
+      + `<span class="ibox"><span class="ib-in"><span class="ib-h"><b>${esc(s.name)}</b></span><span class="wait">${esc(WAIT_SAY[c.why] || '기다려요')}</span><small>${esc(c.detail || '')}</small><span class="ib-f">${t}<em class="wait">이동</em></span></span></span>`;
+  } else if (cl === 'done' && Date.now() < (doneIsl[id] || 0)) {
+    isl = `<span class="iw"><i class="ok"></i><b class="ok">끝남</b></span>`
+      + `<span class="ibox"><span class="ib-in"><span class="ib-h"><b>${esc(s.name)}</b></span><span class="done">끝났어요</span><small>${esc(unseen[id] || '')}</small><span class="ib-f"><em>보기</em></span></span></span>`;
+  }
+  const grow = cl === 'wait' && Date.now() - (grown[id] || 0) < 900 ? 'grow' : '';
+  const big = isl && isBig(id) ? 'big' : '';
+  return `<button class="d ${on ? 'on' : ''} ${temp ? 'temp' : ''} ${isOn(id) ? 'run' : 'off'} ${s.exists ? '' : 'missing'} ${cl ? 'cl-' + cl : ''} ${isl ? 'isl' : ''} ${flash} ${grow} ${big}" data-id="${id}" aria-label="${esc(s.name)}"><i class="ring"></i>${iconHtml(s)}${isl}${badge}${mark}<i class="rd"></i></button>`;
 }
 // 이름은 renderSide 그대로 (여러 곳에서 부른다)
 function renderSide() {
@@ -148,9 +302,9 @@ function dockTip(el) {
   else if (el.id === 'dockAdd') html = '시스템 추가 · 새 그룹';
   else {
     const id = el.dataset.id, s = byId[id];
-    if (!s) return;
+    if (!s || el.classList.contains('big')) return; // 섬이 펼쳐져 있으면 그게 이름표 대신
     const n = sideOrder().indexOf(id), stt = statusOf(id);
-    html = `<b>${esc(s.name)}</b>${n >= 0 && n < 9 ? ` <kbd>⌘${n + 1}</kbd>` : ''}<span>${isOn(id) ? '켜짐' : '꺼짐'}</span>${stt.text ? `<span class="${stt.cls}">${esc(stt.text)}</span>` : ''}`;
+    html = `<b>${esc(s.name)}</b>${n >= 0 && n < 9 ? ` <kbd>⌘${n + 1}</kbd>` : ''}<span>${isOn(id) ? '켜짐' : '꺼짐'}</span>${stt.text ? `<span class="${stt.cls}">${esc(stt.text)}</span>` : ''}${stt.detail ? `<em>${esc(stt.detail)}</em>` : ''}`;
   }
   t.innerHTML = html;
   const r = el.getBoundingClientRect(); // CSS zoom이 걸린 상단 바도 화면 좌표로 온다
@@ -181,7 +335,7 @@ function ovTile(id, i, extra = '') {
     : `<div class="ov-shot ph">${iconHtml(s)}<small>${s.kind === 'term' ? '터미널 전용' : s.exists ? '아직 안 봄' : '폴더 없음'}</small></div>`;
   const chip = stt.text && stt.cls !== '' ? `<span class="chip ${stt.cls}">${esc(stt.text)}</span>` : stt.text && s.kind !== 'html' ? `<span class="chip">${esc(stt.text)}</span>` : '';
   const off = !isOn(id);
-  return `<div class="ov-t ${id === st.active ? 'cur' : ''} ${id === ovSel ? 'sel' : ''} ${off ? 'off' : ''} ${extra}" data-id="${id}" style="--i:${i}">${shot}<div class="pill"><i class="rd"></i>${iconHtml(s)}<span class="nm">${esc(s.name)}</span>${chip}</div></div>`;
+  return `<div class="ov-t ${id === st.active ? 'cur' : ''} ${id === ovSel ? 'sel' : ''} ${off ? 'off' : ''} ${extra}" data-id="${id}" style="--i:${i}">${shot}<div class="pill"><i class="rd"></i>${iconHtml(s)}<span class="nm">${esc(s.name)}</span>${chip}</div><div class="ov-do">${esc(stt.detail || '')}</div></div>`;
 }
 // 구조(구역·순서·보관함)가 그대로면 다시 그리지 않고 상태만 바꾼다. 다시 그리면 썸네일을 전부 다시 읽어 끄기가 버벅였다
 let ovSigLast = '';
@@ -195,10 +349,15 @@ function ovPatch() {
     t.classList.remove('folding');
     const chip = t.querySelector('.pill .chip'), stt = statusOf(id);
     if (chip) { chip.className = `chip ${stt.cls}`; chip.textContent = stt.text; }
+    else if (stt.cls && stt.text) t.querySelector('.pill')?.insertAdjacentHTML('beforeend', `<span class="chip ${stt.cls}">${esc(stt.text)}</span>`);
+    const dd = t.querySelector('.ov-do');
+    if (dd) dd.textContent = stt.detail || '';
   }
   const on = SYSTEMS.filter((s) => isOn(s.id)).length;
   const lg = $('ovIn').querySelector('.ov-head .lg');
   if (lg) lg.innerHTML = `<i class="rd"></i>켜짐 ${on} · 꺼짐 ${SYSTEMS.length - on}`;
+  const sum = $('ovIn').querySelector('.ov-sum');
+  if (sum) sum.innerHTML = ovSum();
 }
 function renderOverview() {
   ovSigLast = ovSig();
@@ -224,10 +383,11 @@ function renderOverview() {
   const out = SYSTEMS.filter((s) => !inTree(s.id) && !st.open.includes(s.id));
   const shelf = out.filter((s) => !s.hidden), hid = out.filter((s) => s.hidden);
   const chipOf = (s) => `<button class="ov-chip ${isOn(s.id) ? '' : 'off'} ${s.id === ovSel ? 'sel' : ''}" data-id="${s.id}">${iconHtml(s)}<span>${esc(s.name)}</span></button>`;
+  html += workToday(); // 보관함은 화면 아래로 붙으므로 그 앞에
   html += `<section class="ov-shelf"><div class="gh">보관함<span>독에 놓지 않은 시스템</span>${hid.length ? `<button class="ov-hid" id="ovHid">숨김 ${hid.length} ${ovShowHidden ? '닫기' : '보기'}</button>` : ''}</div>
     <div class="ov-chips">${shelf.map(chipOf).join('')}${ovShowHidden ? hid.map((s) => chipOf(s).replace('ov-chip', 'ov-chip hidden')).join('') : ''}<span class="ov-empty drop-only">여기에 놓으면 독에서 빼기</span></div></section>`;
   const on = SYSTEMS.filter((s) => isOn(s.id)).length;
-  $('ovIn').innerHTML = `<div class="ov-head"><b>내 정원</b><span>시스템 ${SYSTEMS.length}개</span><span class="lg"><i class="rd"></i>켜짐 ${on} · 꺼짐 ${SYSTEMS.length - on}</span><button class="ov-add" id="ovAdd">${PLUS} 추가</button></div>${html}`;
+  $('ovIn').innerHTML = `<div class="ov-head"><b>내 정원</b><span>시스템 ${SYSTEMS.length}개</span><span class="lg"><i class="rd"></i>켜짐 ${on} · 꺼짐 ${SYSTEMS.length - on}</span><span class="ov-sum">${ovSum()}</span><button class="ov-add" id="ovAdd">${PLUS} 추가</button></div>${html}`;
 }
 async function openOverview() {
   if (ovOpen()) return;
@@ -257,10 +417,15 @@ const toggleOverview = () => (ovOpen() ? closeOverview() : openOverview());
 $('ov').addEventListener('click', (e) => {
   if (e.target.closest('#ovAdd')) return addMenu();
   if (e.target.closest('#ovHid')) { ovShowHidden = !ovShowHidden; return renderOverview(); }
+  if (e.target.closest('#ovMore')) { ovAllWork = !ovAllWork; return renderOverview(); }
+  const sm = e.target.closest('[data-sum]');
+  if (sm) return ovJump(sm.dataset.sum);
+  const go = e.target.closest('[data-go]');
+  if (go && byId[go.dataset.go]) { closeOverview(true); return activate(go.dataset.go); }
   if (ovSuppressClick) return;
   const t = e.target.closest('.ov-t, .ov-chip');
   if (t) return ovOpenTile(t);
-  if (!e.target.closest('.ov-grp .gh, .ov-head')) closeOverview(); // 빈 곳 = 닫기
+  if (!e.target.closest('.ov-grp .gh, .ov-head, .ov-log')) closeOverview(); // 빈 곳 = 닫기
 });
 $('ov').addEventListener('contextmenu', (e) => {
   const t = e.target.closest('.ov-t, .ov-chip'), g = e.target.closest('.ov-grp.folder');
@@ -613,6 +778,7 @@ function activate(id) {
   loadLayout(id);
   syncModeUI();
   clearBusy(id);
+  delete unseen[id];
   render();
   setTimeout(() => { if (st.active === id) captureThumb(id); }, 2500); // 전체 보기 카드용
 }
@@ -1010,6 +1176,8 @@ function termFor(s) {
   term.open(host);
   const t = { term, fit, host, dead: false };
   terms[s.id] = t;
+  // Claude Code는 터미널 제목을 지금 작업 요약으로 바꾼다("✳ example.com 연결 확인"). 현황의 '하는 일'로 쓴다
+  term.onTitleChange((x) => { t.title = x.replace(/^[^\p{L}\p{N}]+/u, '').trim(); });
   term.onData((d) => {
     if (t.dead) { if (d === '\r') restartPty(s.id); return; }
     window.shell.ptyWrite(s.id, d);
@@ -1517,6 +1685,7 @@ function markLastAct(c) {
 }
 function setSending(c, v) {
   c.sending = v;
+  c.busySince = v ? c.busySince || Date.now() : null;
   c.btn.textContent = v ? '중지' : '보내기';
   c.btn.classList.toggle('stop', v);
   c.input.placeholder = v ? '진행 중에도 보낼 수 있어요  ↵ 보내기 · esc 숨기기' : '무엇을 할까요?  ↵ 보내기 · esc 숨기기';
@@ -1553,6 +1722,7 @@ async function chatSend(id) {
     return;
   }
   const imgs = c.attach.filter((a) => text.includes(imgToken(a.n)));
+  c.lastAsk = text.replace(/\[Image #\d+\]/g, '').replace(/\s+/g, ' ').trim().slice(0, 80); // 현황·작업 기록의 '하는 일'
   c.attach = [];
   c.input.value = '';
   growInput(c);
@@ -2456,7 +2626,7 @@ $('dock').addEventListener('click', (e) => {
   dockTip(null);
   if (b.id === 'dockHome') return toggleOverview();
   if (b.id === 'dockAdd') return addMenu();
-  if (byId[b.dataset.id]) { closeOverview(true); activate(b.dataset.id); }
+  if (byId[b.dataset.id]) { closeOverview(true); activate(b.dataset.id); if (b.classList.contains('cl-wait')) setTerm(true); }
 });
 $('dock').addEventListener('contextmenu', (e) => {
   const b = e.target.closest('.d[data-id]');
@@ -2465,8 +2635,18 @@ $('dock').addEventListener('contextmenu', (e) => {
   dockTip(null);
   systemMenu(byId[b.dataset.id]);
 });
-$('dock').addEventListener('mouseover', (e) => dockTip(e.target.closest('.d')));
-$('dock').addEventListener('mouseleave', () => dockTip(null));
+$('dock').addEventListener('mouseover', (e) => {
+  const d = e.target.closest('.d');
+  // 섬에 올리면 그 자리에서 펼치고, 다른 데로 옮기면 접는다
+  const id = d?.classList.contains('isl') ? d.dataset.id : null;
+  if (islHover !== id) { const was = islHover; islHover = id; if (was) islSet(was); if (id) islSet(id); }
+  if (id) return;
+  dockTip(d);
+});
+$('dock').addEventListener('mouseleave', () => {
+  dockTip(null);
+  if (islHover) { const was = islHover; islHover = null; islSet(was); }
+});
 $('dock').addEventListener('wheel', (e) => { $('dock').scrollLeft += e.deltaY; }, { passive: true }); // 넘치면 휠로 옆으로
 /* ---------- 작은 메뉴 (⋯ · 오른쪽 클릭 · ＋) ----------
    네이티브 메뉴 대신 앱 화면 안에 그린다 (앱 톤과 따로 논다는 사용자 피드백).

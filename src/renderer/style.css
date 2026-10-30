@@ -32,8 +32,10 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 
 /* 상단 바는 지금 시스템(대시보드)의 배경색을 따른다. 글자색은 그 밝기에 맞춘다 */
 .app{--sys-bg:var(--chrome)}
-.app[data-tone=light] .titlebar{--ink:#1d1d1b;--ink-2:#55554f;--ink-3:#6e6e67;--line:#00000017;--hover:#0000000f;--tab-on:#ffffff;--panel:#fafaf9}
-.app[data-tone=dark] .titlebar{--ink:#ececea;--ink-2:#b4b4ae;--ink-3:#8d8d87;--line:#ffffff1c;--hover:#ffffff14;--tab-on:#ffffff26;--panel:#1f1f22}
+.app[data-tone=light] .titlebar{--ink:#1d1d1b;--ink-2:#55554f;--ink-3:#6e6e67;--line:#00000017;--hover:#0000000f;--tab-on:#ffffff;--panel:#fafaf9;
+  --isl-bg:#ffffff;--isl-hover:#f6f6f3;--isl-wait:#d4502a;--isl-ok:#23845a;--isl-btn:#0000000f;--isl-shadow:0 12px 32px rgba(0,0,0,.14),0 0 0 .5px rgba(0,0,0,.08)}
+.app[data-tone=dark] .titlebar{--ink:#ececea;--ink-2:#b4b4ae;--ink-3:#8d8d87;--line:#ffffff1c;--hover:#ffffff14;--tab-on:#ffffff26;--panel:#1f1f22;
+  --isl-bg:#2b2b2f;--isl-hover:#333338;--isl-wait:#ff9d7a;--isl-ok:#6fd39a;--isl-btn:#ffffff1f;--isl-shadow:0 14px 36px rgba(0,0,0,.45),0 0 0 .5px rgba(255,255,255,.1)}
 /* 상단 바 크기 (설정). 대시보드 배율과는 따로 */
 .titlebar{zoom:var(--ui,1)}
 .ico{width:18px;height:18px;flex:none;display:flex;align-items:center;justify-content:center;border-radius:5px;overflow:hidden;font-size:13px;line-height:1}
@@ -44,6 +46,8 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 .st.up{background:var(--term-ok)}
 .st.old{background:#c9822b}
 .st.busy{background:var(--dot);animation:pulse 1.2s infinite}
+.st.wait{background:#ff6a3d;animation:pulse .9s infinite}
+.st.done{background:#30a46c}
 
 /* 상단 바: 지금 시스템 + 도구. 빈 곳을 끌면 창 이동. 사이드바를 접으면 신호등 자리를 비운다 */
 .titlebar{height:40px;flex:none;display:flex;align-items:center;gap:6px;padding:0 8px;color:var(--ink);background:color-mix(in srgb,var(--sys-bg) 97%,var(--ink));
@@ -58,15 +62,75 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 .dock .d .ico{width:20px;height:20px;border-radius:6px}
 .dock .d .ico img{width:20px;height:20px}
 .dock .d .ico.letter{font-size:10.5px}
-.dock .d.on{background:var(--tab-on);box-shadow:0 0 0 .5px var(--line),0 1px 4px rgba(0,0,0,.1);padding:0 11px 0 5px}
-.dock .d .nm{max-width:170px;overflow:hidden;text-overflow:ellipsis}
+.dock .d.on{background:var(--tab-on);box-shadow:0 0 0 .5px var(--line),0 1px 4px rgba(0,0,0,.1)}
 .dock .d.temp:not(.on){opacity:.65}
 .dock .d.missing{opacity:.4}
 .dock .d .st{position:absolute;top:2px;left:20px;width:6px;height:6px;box-shadow:0 0 0 1.5px var(--sys-bg)}
-.dock .d.on .st{left:21px}
+/* Claude 상태는 아이콘 자체로: 작업 중 = 도는 파란 호, 허락 기다림 = 통통 튀기 + 주황 빛, 끝남(안 봄) = 초록 고리가 한 번 채워지고 ✓.
+   독이 가로 스크롤이라 위아래로 넘친 것은 잘린다 → 튀는 높이·빛을 칸(28px) 안에 둔다 */
+.dock .d .ring{position:absolute;left:2px;top:2px;width:24px;height:24px;border-radius:8px;padding:2px;opacity:0;pointer-events:none;
+  -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude}
+@property --ra{syntax:"<angle>";inherits:false;initial-value:0deg}
+.dock .d.cl-busy .ring{opacity:1;background:conic-gradient(from var(--ra),transparent 0 35%,#2f86ff 80%,#7ab4ff);animation:ringSpin 1.4s linear infinite}
+@keyframes ringSpin{to{--ra:360deg}}
+/* 기다림 = 섬: 아이콘이 검은 알약으로 늘어나 '● 허락 · 0:32'. 처음 한 번만 늘어나는 움직임 */
+.dock .d.isl,.dock .d.isl.on,.dock .d.isl:hover{overflow:hidden;max-width:118px;background:transparent;box-shadow:none;color:var(--ink);justify-content:flex-start;gap:6px;padding:0 10px 0 4px;border-radius:14px}
+.dock .d.isl>.ico,.dock .d.isl .iw{position:relative;z-index:1}
+.dock .d.isl .iw{display:flex;align-items:center;gap:5px;font-size:11.5px;font-weight:600;transition:opacity .15s}
+.dock .d.isl .iw i{width:6px;height:6px;border-radius:50%;background:#ff6a3d;animation:pulse 1.1s infinite}
+.dock .d.isl .iw b{font-weight:600;color:var(--isl-wait)}
+.dock .d.isl time{font-variant-numeric:tabular-nums;color:var(--ink-2)}
+.dock .d.isl.grow{animation:islGrow .55s cubic-bezier(.3,1.3,.4,1)}
+.dock .d.isl.grow .iw{animation:islText .5s .15s both}
+@keyframes islGrow{from{max-width:28px}to{max-width:118px}}
+/* 넓게: 작은 내용 대신 '이름 / 허락을 기다려요 · 하는 일  [이동]' */
+.dock .d.isl .ico,.dock .d.isl.off:not(.on) .ico{opacity:1;filter:none}
+.dock .d.fresh .ring{opacity:1;background:conic-gradient(#30a46c var(--ra),transparent 0);animation:ringFill .7s ease-out forwards}
+@keyframes ringFill{from{--ra:0deg}to{--ra:360deg}}
+.dock .d.fresh .ico{animation:iconPop .5s cubic-bezier(.3,1.6,.4,1)}
+@keyframes iconPop{40%{transform:scale(1.18)}}
+.dock .d .cb{position:absolute;top:0;right:0;width:11px;height:11px;border-radius:50%;display:grid;place-items:center;font-size:7.5px;font-weight:800;line-height:1;color:#fff;
+  box-shadow:0 0 0 1.5px var(--sys-bg);animation:cbIn .45s cubic-bezier(.3,1.8,.4,1)}
+.dock .d.cl-done .cb{background:#30a46c}
+@keyframes cbIn{from{transform:scale(0)}}
+/* 펼친 섬: 따로 창이 아니라 그 섬이 옆으로 넓어지면서(.big의 너비) 아래로 자란다(.ibox의 높이). 독 위아래로 넘치므로 그동안 .dock.tall */
+.dock.tall{overflow:visible}
+.titlebar{z-index:9}
+.dock .d.isl{transition:max-width .5s cubic-bezier(.3,1.15,.4,1),min-width .5s cubic-bezier(.3,1.15,.4,1)}
+.dock .d.isl.big{min-width:176px;max-width:176px;z-index:3}
+.dock .d.isl.big,.dock .d.isl.shrink{overflow:visible}
+.dock .d.isl.big .rd,.dock .d.isl.big .cb{opacity:0}
+.dock .d .ibox{position:absolute;left:0;top:0;right:0;height:28px;border-radius:14px;background:var(--isl-bg);overflow:hidden;pointer-events:none;
+  box-shadow:inset 0 0 0 1px rgba(255,106,61,.6),inset 0 0 8px rgba(255,106,61,.18);transition:height .5s cubic-bezier(.3,1.15,.4,1),border-radius .5s,box-shadow .35s,background .12s}
+.dock .d.isl:hover .ibox{background:var(--isl-hover)}
+.dock .d.big .ibox,.dock .d.big:hover .ibox{height:124px;border-radius:26px;pointer-events:auto;background:var(--isl-bg);box-shadow:var(--isl-shadow),inset 0 0 0 1px rgba(255,106,61,.6)}
+.dock .d.isl.cl-done .ibox{box-shadow:inset 0 0 0 1px rgba(48,164,108,.6),inset 0 0 8px rgba(48,164,108,.18)}
+.dock .d.cl-done.big .ibox{box-shadow:var(--isl-shadow),inset 0 0 0 1px rgba(48,164,108,.6)}
+.dock .d.big .iw{opacity:0}
+/* 아이콘은 하나: 작은 섬의 아이콘이 그대로 카드 머리 자리로 옮겨 가며 커진다 */
+.dock .d.isl>.ico{transform-origin:0 0;transition:transform .5s cubic-bezier(.3,1.15,.4,1)}
+.dock .d.isl.big>.ico{transform:translate(8px,8px) scale(1.2)}
+/* 정사각형에 가깝게: 아이콘·이름 / 허락을 기다려요 / 하는 일 / 시간 · 이동 */
+.dock .d .ib-in{position:absolute;left:0;top:0;width:176px;height:124px;display:flex;flex-direction:column;align-items:stretch;gap:2px;padding:12px 12px 11px;text-align:left;opacity:0;transition:opacity .1s}
+.dock .d.big .ib-in{opacity:1;transition:opacity .25s .14s}
+.dock .d .ib-h{display:flex;align-items:center;min-height:24px;min-width:0;margin-bottom:4px;padding-left:32px}
+.dock .d .ib-h b{font-weight:600;font-size:13px;color:var(--ink);overflow:hidden;text-overflow:ellipsis}
+.dock .d .ib-in>span.wait,.dock .d .ib-in>span.done{font-size:12px;font-weight:600}
+.dock .d .ib-in>span.wait{color:var(--isl-wait)}
+.dock .d .ib-in>span.done{color:var(--isl-ok)}
+.dock .d .ib-in small{font-size:11px;font-weight:500;color:var(--ink-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-height:15px}
+.dock .d .ib-f{margin-top:auto;display:flex;align-items:center;justify-content:space-between;gap:8px}
+.dock .d .ib-f time{font-variant-numeric:tabular-nums;font-size:12px;font-weight:600;color:var(--ink-2)}
+.dock .d .ib-f em{margin-left:auto;font-style:normal;font-weight:600;font-size:11.5px;padding:4px 12px;border-radius:12px;background:var(--isl-btn);color:var(--ink);flex:none}
+.dock .d .ib-f em.wait{background:#ff6a3d;color:#fff}
+.dock .d.isl .iw i.ok{background:#30a46c;animation:none}
+.dock .d.isl .iw b.ok{color:var(--isl-ok)}
+@media (prefers-reduced-motion:reduce){.dock .d .ring,.dock .d .ico,.dock .d .cb{animation:none!important}.dock .d.isl,.dock .d .ibox{transition:none}}
 /* 켜짐 = 아이콘 아래 작은 점 (macOS Dock처럼). 꺼진 것은 아이콘을 살짝 흐리게 */
 .dock .d .rd{position:absolute;bottom:0;left:14px;transform:translateX(-50%);width:3px;height:3px;border-radius:50%;background:var(--ink-2);opacity:0}
 .dock .d.run .rd{opacity:.8}
+/* 지금 보는 것: 이름을 펼치지 않으므로 아래 짧은 막대로 */
+.dock .d.on .rd{width:10px;border-radius:2px;background:var(--ink);opacity:.85}
 .dock .d.off:not(.on) .ico{opacity:.5;filter:saturate(.4)}
 .dock .home .rd,.dock .add .rd{display:none}
 .dock .sep{flex:none;width:1px;height:16px;background:var(--line);margin:0 4px}
@@ -79,6 +143,9 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 .dtip kbd{color:#ffffffb0;border-color:#ffffff40}
 .dtip span{color:#ffffffa6}
 .dtip span.up{color:#7fd39b}
+.dtip span.wait{color:#ff9d7a}
+.dtip span.done{color:#6fd39a}
+.dtip em{font-style:normal;color:#ffffff80;max-width:280px;overflow:hidden;text-overflow:ellipsis}
 .dtip span.old{color:#f0b35e}
 .dtip span.busy{color:#8fb6ff}
 .titlebar .tool{-webkit-app-region:no-drag}
@@ -571,6 +638,9 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 .ov-t .pill .chip{font-size:10.5px;font-weight:600;padding:1px 6px;border-radius:6px;background:var(--ov-fill);color:var(--ov-t3)}
 .ov-t .pill .chip.up{background:rgba(48,164,108,.15);color:#2b8a5a}
 .ov-t .pill .chip.old{background:rgba(214,140,40,.15);color:#b0701c}
+.ov-t .pill .chip.wait{background:rgba(255,106,61,.16);color:#d4502a}
+.ov-t .pill .chip.done{background:rgba(48,164,108,.14);color:#23845a}
+.ov-do{margin-top:-4px;max-width:100%;min-height:15px;font-size:11.5px;color:var(--ov-t3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ov-t .pill .chip.busy{background:rgba(10,132,255,.14);color:#0a6fd8}
 .ov-t.cur .pill{background:#0a84ff;color:#fff}
 .ov-t.cur .pill .chip{background:rgba(255,255,255,.24);color:#fff}
@@ -649,3 +719,26 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 .find button{width:24px;height:24px;border-radius:6px;display:flex;align-items:center;justify-content:center;color:var(--ink-2);position:relative}
 .find button:hover{background:var(--hover, rgba(127,127,127,.14));color:var(--ink)}
 .find button[data-tip]:hover::after{content:attr(data-tip);position:absolute;top:calc(100% + 6px);right:0;white-space:nowrap;padding:3px 7px;border-radius:6px;font-size:11px;background:var(--ink);color:var(--panel);pointer-events:none}
+
+/* Claude 현황: 허락 기다림 카드 (Dock에서 튀고 돌아오면 여기서 이어간다) */
+
+
+/* 전체 보기: 제목 옆 요약 · 오늘 한 일 */
+.ov-sum{display:flex;gap:6px;align-self:center}
+.ov-head .ov-sum{color:inherit}
+.ov-s{display:flex;align-items:center;gap:6px;padding:3px 10px;border-radius:999px;background:var(--ov-fill);font-size:12px;font-weight:600;color:var(--ov-t1)}
+.ov-s i{width:6px;height:6px;border-radius:50%;background:var(--dot)}
+.ov-s.wait{background:rgba(255,106,61,.16);color:#d4502a}
+.ov-s.wait i{background:#ff6a3d;animation:pulse .9s infinite}
+.ov-s.busy i{animation:pulse 1.2s infinite}
+.ov-s.done i{background:#30a46c}
+.ov-log{margin:0 0 18px;padding:14px 20px 12px;border-radius:22px;background:var(--ov-group);box-shadow:0 0 0 .5px var(--ov-line)}
+.ov-log .gh{display:flex;align-items:baseline;gap:7px;margin:0 2px 8px;font-size:13px;font-weight:600}
+.ov-log .gh span{color:var(--ov-t3);font-weight:500}
+.ov-more{margin-left:auto;font-size:12px;color:var(--ov-t3)}
+.ov-w{display:flex;align-items:center;gap:9px;width:100%;padding:6px 8px;border-radius:9px;text-align:left;font-size:13px;color:var(--ov-t1)}
+.ov-w:hover{background:var(--ov-fill)}
+.ov-w time{width:40px;flex:none;color:var(--ov-t3);font-variant-numeric:tabular-nums}
+.ov-w b{flex:none;font-weight:600}
+.ov-w .wd{flex:1;min-width:0;color:var(--ov-t3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ov-w em{font-style:normal;color:var(--ov-t3);font-size:12px;font-variant-numeric:tabular-nums}
