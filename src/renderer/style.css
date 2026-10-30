@@ -33,9 +33,9 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 /* 상단 바는 지금 시스템(대시보드)의 배경색을 따른다. 글자색은 그 밝기에 맞춘다 */
 .app{--sys-bg:var(--chrome)}
 .app[data-tone=light] .titlebar{--ink:#1d1d1b;--ink-2:#55554f;--ink-3:#6e6e67;--line:#00000017;--hover:#0000000f;--tab-on:#ffffff;--panel:#fafaf9;
-  --isl-bg:#ffffff;--isl-hover:#f6f6f3;--isl-wait:#d4502a;--isl-ok:#23845a;--isl-btn:#0000000f;--isl-shadow:0 12px 32px rgba(0,0,0,.14),0 0 0 .5px rgba(0,0,0,.08)}
+  --isl-bg:#ffffff;--isl-hover:#f6f6f3;--isl-wait:#d4502a;--isl-ok:#23845a;--isl-busy:#1f6fe0;--isl-btn:#0000000f;--isl-shadow:0 12px 32px rgba(0,0,0,.14),0 0 0 .5px rgba(0,0,0,.08)}
 .app[data-tone=dark] .titlebar{--ink:#ececea;--ink-2:#b4b4ae;--ink-3:#8d8d87;--line:#ffffff1c;--hover:#ffffff14;--tab-on:#ffffff26;--panel:#1f1f22;
-  --isl-bg:#2b2b2f;--isl-hover:#333338;--isl-wait:#ff9d7a;--isl-ok:#6fd39a;--isl-btn:#ffffff1f;--isl-shadow:0 14px 36px rgba(0,0,0,.45),0 0 0 .5px rgba(255,255,255,.1)}
+  --isl-bg:#2b2b2f;--isl-hover:#333338;--isl-wait:#ff9d7a;--isl-ok:#6fd39a;--isl-busy:#7ab4ff;--isl-btn:#ffffff1f;--isl-shadow:0 14px 36px rgba(0,0,0,.45),0 0 0 .5px rgba(255,255,255,.1)}
 /* 상단 바 크기 (설정). 대시보드 배율과는 따로 */
 .titlebar{zoom:var(--ui,1)}
 .ico{width:18px;height:18px;flex:none;display:flex;align-items:center;justify-content:center;border-radius:5px;overflow:hidden;font-size:13px;line-height:1}
@@ -75,7 +75,7 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 @keyframes ringSpin{to{--ra:360deg}}
 /* 기다림 = 섬: 아이콘이 검은 알약으로 늘어나 '● 허락 · 0:32'. 처음 한 번만 늘어나는 움직임 */
 .dock .d.isl,.dock .d.isl.on,.dock .d.isl:hover{overflow:hidden;max-width:118px;background:transparent;box-shadow:none;color:var(--ink);justify-content:flex-start;gap:6px;padding:0 10px 0 4px;border-radius:14px}
-.dock .d.isl>.ico,.dock .d.isl .iw{position:relative;z-index:1}
+.dock .d>.ico,.dock .d.isl .iw{position:relative;z-index:1}
 .dock .d.isl .iw{display:flex;align-items:center;gap:5px;font-size:11.5px;font-weight:600;transition:opacity .15s}
 .dock .d.isl .iw i{width:6px;height:6px;border-radius:50%;background:#ff6a3d;animation:pulse 1.1s infinite}
 .dock .d.isl .iw b{font-weight:600;color:var(--isl-wait)}
@@ -93,38 +93,37 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
   box-shadow:0 0 0 1.5px var(--sys-bg);animation:cbIn .45s cubic-bezier(.3,1.8,.4,1)}
 .dock .d.cl-done .cb{background:#30a46c}
 @keyframes cbIn{from{transform:scale(0)}}
-/* 펼친 섬: 따로 창이 아니라 그 섬이 옆으로 넓어지면서(.big의 너비) 아래로 자란다(.ibox의 높이). 독 위아래로 넘치므로 그동안 .dock.tall */
+/* 로그 카드: 아이콘(섬)이 그 자리에서 양옆·아래로 자라는 모양 하나(.ibox, 버튼은 투명). 독 위아래로 넘치므로 그동안 .dock.tall */
 .dock.tall{overflow:visible}
 .titlebar{z-index:9}
-.dock .d.isl{transition:max-width .5s cubic-bezier(.3,1.15,.4,1),min-width .5s cubic-bezier(.3,1.15,.4,1)}
-.dock .d.isl.big{min-width:176px;max-width:176px;z-index:3}
+.dock .d.big{z-index:3}
 .dock .d.isl.big,.dock .d.isl.shrink{overflow:visible}
-.dock .d.isl.big .rd,.dock .d.isl.big .cb{opacity:0}
-.dock .d .ibox{position:absolute;left:0;top:0;right:0;height:28px;border-radius:14px;background:var(--isl-bg);overflow:hidden;pointer-events:none;
-  box-shadow:inset 0 0 0 1px rgba(255,106,61,.6),inset 0 0 8px rgba(255,106,61,.18);transition:height .5s cubic-bezier(.3,1.15,.4,1),border-radius .5s,box-shadow .35s,background .12s}
+.dock .d.big .rd,.dock .d.big .cb,.dock .d.big .st,.dock .d.big .ring{opacity:0}
+/* 아이콘은 하나: 그 자리에서 카드 머리(왼쪽 위)로 옮겨 가며 커진다(--tx는 app.js) */
+.dock .d>.ico{transform-origin:0 0;transition:transform .5s cubic-bezier(.3,1.15,.4,1),opacity .2s,filter .2s}
+.dock .d.big>.ico,.dock .d.big.off:not(.on)>.ico{transform:translate(var(--tx,8px),8px) scale(1.2);opacity:1;filter:none}
+.dock .d .ibox{position:absolute;left:50%;top:0;width:100%;height:28px;transform:translateX(-50%);border-radius:10px;background:var(--isl-bg);overflow:hidden;pointer-events:none;opacity:0;
+  transition:width .5s cubic-bezier(.3,1.15,.4,1),height .5s cubic-bezier(.3,1.15,.4,1),border-radius .5s,box-shadow .35s,background .12s,opacity 0s .5s}
+.dock .d.isl .ibox{opacity:1;border-radius:14px;box-shadow:inset 0 0 0 1px rgba(255,106,61,.6),inset 0 0 8px rgba(255,106,61,.18)}
 .dock .d.isl:hover .ibox{background:var(--isl-hover)}
-.dock .d.big .ibox,.dock .d.big:hover .ibox{height:124px;border-radius:26px;pointer-events:auto;background:var(--isl-bg);box-shadow:var(--isl-shadow),inset 0 0 0 1px rgba(255,106,61,.6)}
-.dock .d.isl.cl-done .ibox{box-shadow:inset 0 0 0 1px rgba(48,164,108,.6),inset 0 0 8px rgba(48,164,108,.18)}
+.dock .d.big .ibox,.dock .d.big:hover .ibox{width:240px;height:var(--ih,96px);border-radius:22px;opacity:1;pointer-events:auto;background:var(--isl-bg);box-shadow:var(--isl-shadow);
+  transition:width .5s cubic-bezier(.3,1.15,.4,1),height .5s cubic-bezier(.3,1.15,.4,1),border-radius .5s,box-shadow .35s,opacity 0s}
+.dock .d.isl.big .ibox{box-shadow:var(--isl-shadow),inset 0 0 0 1px rgba(255,106,61,.6)}
 .dock .d.cl-done.big .ibox{box-shadow:var(--isl-shadow),inset 0 0 0 1px rgba(48,164,108,.6)}
 .dock .d.big .iw{opacity:0}
-/* 아이콘은 하나: 작은 섬의 아이콘이 그대로 카드 머리 자리로 옮겨 가며 커진다 */
-.dock .d.isl>.ico{transform-origin:0 0;transition:transform .5s cubic-bezier(.3,1.15,.4,1)}
-.dock .d.isl.big>.ico{transform:translate(8px,8px) scale(1.2)}
-/* 정사각형에 가깝게: 아이콘·이름 / 허락을 기다려요 / 하는 일 / 시간 · 이동 */
-.dock .d .ib-in{position:absolute;left:0;top:0;width:176px;height:124px;display:flex;flex-direction:column;align-items:stretch;gap:2px;padding:12px 12px 11px;text-align:left;opacity:0;transition:opacity .1s}
-.dock .d.big .ib-in{opacity:1;transition:opacity .25s .14s}
-.dock .d .ib-h{display:flex;align-items:center;min-height:24px;min-width:0;margin-bottom:4px;padding-left:32px}
-.dock .d .ib-h b{font-weight:600;font-size:13px;color:var(--ink);overflow:hidden;text-overflow:ellipsis}
-.dock .d .ib-in>span.wait,.dock .d .ib-in>span.done{font-size:12px;font-weight:600}
-.dock .d .ib-in>span.wait{color:var(--isl-wait)}
-.dock .d .ib-in>span.done{color:var(--isl-ok)}
-.dock .d .ib-in small{font-size:11px;font-weight:500;color:var(--ink-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-height:15px}
-.dock .d .ib-f{margin-top:auto;display:flex;align-items:center;justify-content:space-between;gap:8px}
-.dock .d .ib-f time{font-variant-numeric:tabular-nums;font-size:12px;font-weight:600;color:var(--ink-2)}
-.dock .d .ib-f em{margin-left:auto;font-style:normal;font-weight:600;font-size:11.5px;padding:4px 12px;border-radius:12px;background:var(--isl-btn);color:var(--ink);flex:none}
-.dock .d .ib-f em.wait{background:#ff6a3d;color:#fff}
-.dock .d.isl .iw i.ok{background:#30a46c;animation:none}
-.dock .d.isl .iw b.ok{color:var(--isl-ok)}
+/* 카드 안: 이름 · 상태 / 하는 일 / 로그(요청 → 마지막 답, 최근 것부터) */
+.dock .d .ib-in{position:absolute;left:0;top:0;width:240px;display:flex;flex-direction:column;padding:12px 10px 12px;text-align:left;white-space:normal;font-weight:400;opacity:0;transition:opacity .1s}
+.dock .d.big .ib-in{opacity:1;transition:opacity .25s .16s}
+.dock .d .ib-h{display:flex;align-items:center;gap:8px;min-height:24px;padding:0 6px 0 38px}
+.dock .d .ib-h b{flex:1;min-width:0;font-weight:600;font-size:13px;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dock .d .ib-s{flex:none;font-size:11.5px;font-weight:600}
+.dock .d .ib-s.wait{color:var(--isl-wait)}
+.dock .d .ib-s.busy{color:var(--isl-busy)}
+.dock .d .ib-s.done{color:var(--isl-ok)}
+.dock .d .ib-s time{font-variant-numeric:tabular-nums}
+.dock .d .ib-d{padding:1px 6px 0 6px;font-size:11px;color:var(--ink-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dock .d .ib-st{padding:4px 6px 0 6px}
+.dock .d .ib-go{padding:6px 6px 0;font-size:11px;font-weight:600;color:var(--isl-wait)}
 @media (prefers-reduced-motion:reduce){.dock .d .ring,.dock .d .ico,.dock .d .cb{animation:none!important}.dock .d.isl,.dock .d .ibox{transition:none}}
 /* 켜짐 = 아이콘 아래 작은 점 (macOS Dock처럼). 꺼진 것은 아이콘을 살짝 흐리게 */
 .dock .d .rd{position:absolute;bottom:0;left:14px;transform:translateX(-50%);width:3px;height:3px;border-radius:50%;background:var(--ink-2);opacity:0}
@@ -740,5 +739,29 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 .ov-w:hover{background:var(--ov-fill)}
 .ov-w time{width:40px;flex:none;color:var(--ov-t3);font-variant-numeric:tabular-nums}
 .ov-w b{flex:none;font-weight:600}
-.ov-w .wd{flex:1;min-width:0;color:var(--ov-t3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ov-w .wd{flex:1;min-width:0;color:var(--ov-t1);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ov-w .wd i{font-style:normal;color:var(--ov-t3)}
 .ov-w em{font-style:normal;color:var(--ov-t3);font-size:12px;font-variant-numeric:tabular-nums}
+/* 작업 로그(상단 바 오른쪽): 지금 시스템의 '요청 → 마지막 답', 최근 것부터 */
+.logp{position:absolute;top:calc(100% + 6px);right:8px;width:360px;max-height:min(560px,calc(100vh - 80px));display:none;flex-direction:column;z-index:30;-webkit-app-region:no-drag;
+  border-radius:16px;background:var(--isl-bg);color:var(--ink);box-shadow:var(--isl-shadow);font-size:12px;animation:tipin .14s ease-out}
+.logp.on{display:flex}
+.lp-h{display:flex;align-items:center;gap:8px;padding:12px 14px 8px}
+.lp-h .ico{width:20px;height:20px;border-radius:6px}
+.lp-h b{flex:1;min-width:0;font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lp-h .ib-s{font-size:11.5px;font-weight:600}
+.lp-h .ib-s.wait{color:var(--isl-wait)}.lp-h .ib-s.busy{color:var(--isl-busy)}.lp-h .ib-s.done{color:var(--isl-ok)}
+.lp-h time{font-variant-numeric:tabular-nums}
+.lp-log{flex:1;min-height:0;overflow-y:auto;padding:0 6px;user-select:text}
+.lp-f{padding:8px 14px 10px;font-size:10.5px;color:var(--ink-3);border-top:1px solid var(--line)}
+.logp .lg{display:flex;align-items:flex-start;gap:8px;padding:7px 8px;border-radius:10px}
+.logp .lg:hover{background:var(--hover)}
+.logp .lg time{width:48px;flex:none;padding-top:1px;font-size:11px;color:var(--ink-3);font-variant-numeric:tabular-nums}
+.logp .lg.now{background:color-mix(in srgb,var(--isl-busy) 9%,transparent)}
+.logp .lg.now time{color:var(--isl-busy);font-weight:600}
+.logp .lg-t{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.logp .lg-t b{font-size:12px;font-weight:500;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;word-break:break-all}
+.logp .lg-t small{font-size:11px;color:var(--ink-3);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.logp .lg.now small{color:var(--isl-busy)}
+.logp .lg em{flex:none;padding-top:1px;font-style:normal;font-size:10.5px;color:var(--ink-3);font-variant-numeric:tabular-nums}
+.logp .lg-e{display:block;padding:10px 8px 14px;font-size:11.5px;color:var(--ink-3)}

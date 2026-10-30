@@ -313,6 +313,88 @@ ipcMain.handle('claude:status', () => {
     since: j.statusUpdatedAt || j.startedAt, name: j.nameSource === 'user' ? j.name : undefined, termId: owner.get(j.pid),
   }));
 });
+// 작업 로그: 그 폴더의 대화 기록들을 "요청 하나 = 한 줄"(요청 → 마지막 답 첫 줄 · 걸린 시간)로 묶는다.
+// 기록 폴더 이름은 cwd의 영문·숫자 말고는 모두 '-'(Claude Code 규칙). 큰 기록은 끝부분만 읽는다
+const LOG_TAIL = 3 * 1024 * 1024;
+const logSlug = (cwd) => cwd.replace(/[^a-zA-Z0-9]/g, '-');
+const oneLine = (s, n = 120) => { s = String(s || '').replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
+function logAsk(c) {
+  let t = typeof c === 'string' ? c : Array.isArray(c) ? c.filter((x) => x.type === 'text').map((x) => x.text).join(' ') : '';
+  const img = Array.isArray(c) && c.some((x) => x.type === 'image');
+  const cmd = t.match(/<command-name>([^<]+)<\/command-name>/);
+  if (cmd) return cmd[1].trim();
+  t = t.replace(/<pasted_content[\s\S]*?(<\/pasted_content>|$)/g, ' [붙여 넣은 글] ').replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, ' ').replace(/\[Image #\d+\]/g, ' [그림] ');
+  if (/^\s*</.test(t)) return ''; // 명령 출력·안내 등
+  t = oneLine(t);
+  return t || (img ? '[그림]' : '');
+}
+function logReply(t) {
+  for (const l of String(t || '').split('\n')) {
+    const s = l.replace(/^[\s#>*\-|]+/, '').replace(/\*\*|`/g, '').trim();
+    if (s && !/^[-|: ]+$/.test(s)) return oneLine(s);
+  }
+  return '';
+}
+function logTool(x) {
+  const n = x.name || '', i = x.input || {};
+  if (['Edit', 'Write', 'Read', 'MultiEdit', 'NotebookEdit'].includes(n)) return `${n} ${path.basename(i.file_path || i.notebook_path || '')}`;
+  if (n === 'Bash') return oneLine(i.description || i.command, 50);
+  if (n === 'Grep' || n === 'Glob') return `${n} ${oneLine(i.pattern, 30)}`;
+  if (n === 'Agent' || n === 'Task') return `에이전트 · ${oneLine(i.description, 40)}`;
+  if (n === 'Skill') return `스킬 · ${i.skill || ''}`;
+  const m = n.match(/^mcp__(.+?)__(.+)$/);
+  if (m) return `${m[1].replace(/^claude_ai_|^claude-in-/, '')} · ${m[2].replace(/^browser_/, '').replace(/_/g, ' ')}`;
+  return n;
+}
+function logTurns(file, since) {
+  const sid = path.basename(file, '.jsonl');
+  let txt = '';
+  try {
+    const size = fs.statSync(file).size, fd = fs.openSync(file, 'r');
+    const buf = Buffer.alloc(Math.min(size, LOG_TAIL));
+    fs.readSync(fd, buf, 0, buf.length, size - buf.length);
+    fs.closeSync(fd);
+    txt = buf.toString('utf8');
+    if (size > LOG_TAIL) txt = txt.slice(txt.indexOf('\n') + 1);
+  } catch { return []; }
+  const turns = [];
+  let cur = null;
+  for (const line of txt.split('\n')) {
+    let o;
+    try { o = JSON.parse(line); } catch { continue; }
+    if (o.isSidechain || o.isMeta || o.isCompactSummary) continue;
+    const t = Date.parse(o.timestamp) || 0;
+    if (o.type === 'user') {
+      const c = o.message?.content;
+      if (Array.isArray(c) && c.some((x) => x.type === 'tool_result')) continue;
+      const ask = logAsk(c);
+      if (!ask || o.isReplay) continue;
+      cur = { sid, at: t, end: t, ask, reply: '', tool: '', tools: 0 };
+      turns.push(cur);
+    } else if (o.type === 'assistant' && cur && o.message?.model !== '<synthetic>') {
+      for (const x of o.message?.content || []) {
+        if (x.type === 'tool_use') { cur.tools++; cur.tool = logTool(x); }
+        else if (x.type === 'text' && x.text.trim()) cur.reply = logReply(x.text);
+      }
+      cur.end = t;
+    }
+  }
+  return turns.filter((x) => x.at >= since);
+}
+// cwds의 since 이후 작업 로그 (최근 것부터, 폴더마다 최대 limit줄)
+ipcMain.handle('claude:log', (_e, cwds, since = 0, limit = 40) => {
+  const base = path.join(os.homedir(), '.claude', 'projects'), out = {};
+  for (const cwd of cwds || []) {
+    const dir = path.join(base, logSlug(cwd));
+    let files = [];
+    try {
+      files = fs.readdirSync(dir).filter((f) => f.endsWith('.jsonl')).map((f) => ({ f: path.join(dir, f), m: fs.statSync(path.join(dir, f)).mtimeMs }))
+        .filter((x) => x.m >= since).sort((a, b) => b.m - a.m).slice(0, 8);
+    } catch {}
+    out[cwd] = files.flatMap((x) => logTurns(x.f, since)).sort((a, b) => b.at - a.at).slice(0, limit);
+  }
+  return out;
+});
 // 쉬는 중인 claude를 끈다: ⌃C 두 번(입력 중인 글이 있으면 첫 번째가 지운다). 대화는 기록 파일에 남는다
 ipcMain.handle('pty:exitClaude', async (_e, id, pid) => {
   const p = ptys.get(id);
