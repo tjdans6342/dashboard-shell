@@ -100,9 +100,12 @@ async function saveTree() {
 }
 // 켜짐 = 화면(webview)이 메모리에 올라가 있거나, 터미널이 돌거나, 서버가 켜져 있다. 30분 안 보면 화면을 내리므로 꺼질 수 있다
 const isOn = (id) => !!views[id] || !!(terms[id] && !terms[id].dead) || (byId[id]?.kind === 'server' && !!serverUp[id]);
-// 상태 한 줄: 작업 중 > 서버 > 갱신
+// 상태 한 줄: Claude(기다림 > 끝남·안 봄 > 작업 중) > 출력 중 > 서버 > 갱신
 function statusOf(id) {
-  const s = byId[id];
+  const s = byId[id], cl = CL[id];
+  if (cl?.st === 'wait') return { cls: 'wait', text: cl.why, detail: cl.detail };
+  if (unseen[id]) return { cls: 'done', text: '끝남 · 안 봄', detail: unseen[id] };
+  if (cl?.st === 'busy') return { cls: 'busy', text: `작업 중 · ${agoMin(cl.since)}`, detail: cl.detail };
   if (busy[id]) return { cls: 'busy', text: '작업 중' };
   if (s.kind === 'server') return serverUp[id] ? { cls: 'up', text: '서버 켜짐' } : { cls: '', text: '서버 꺼짐' };
   if (s.kind === 'term') return { cls: '', text: '터미널 전용' };
@@ -111,12 +114,59 @@ function statusOf(id) {
   const d = Math.floor((Date.now() - u) / 86400000);
   return { cls: d >= STALE_DAYS ? 'old' : '', text: d < 1 ? '오늘 갱신' : `${d}일 전 갱신` };
 }
+/* ---------- Claude 현황 ----------
+   시스템마다 Claude가 무엇을 하는지: 터미널·Garden 밖의 claude는 세션 파일(~/.claude/sessions, main의 claude:status), 채팅은 화면이 직접 안다.
+   허락 기다림 > 끝남(안 봄) > 작업 중. 다른 시스템을 보는 중에 기다리거나 끝나면 토스트로 알리고, 누르면 그 시스템으로 간다.
+   '안 봄'은 그 시스템을 열면 풀린다 */
+let CL = {};          // 시스템 id → { st: 'wait'|'busy', why, since, detail }
+const unseen = {};    // 시스템 id → 끝난 일 (그 시스템을 열 때까지)
+const agoMin = (t) => { const m = Math.floor((Date.now() - t) / 60000); return m < 1 ? '방금' : m < 60 ? `${m}분` : `${Math.floor(m / 60)}시간 ${m % 60}분`; };
+const WAIT_WHY = { 'permission prompt': '허락 기다림', 'input needed': '답 기다림', 'dialog open': '선택 기다림', 'goal proposal': '확인 기다림' };
+const WAIT_SAY = { '허락 기다림': '허락을 기다려요', '답 기다림': '답을 기다려요', '선택 기다림': '선택을 기다려요', '확인 기다림': '확인을 기다려요', '계획 확인 기다림': '계획 확인을 기다려요' };
+const sysOfCwd = (cwd) => SYSTEMS.filter((s) => cwd === s.cwd || cwd.startsWith(s.cwd + '/')).sort((a, b) => b.cwd.length - a.cwd.length)[0]?.id;
+async function pollClaude() {
+  let list = [];
+  try { list = await window.shell.claudeStatus(); } catch {}
+  const next = {};
+  const put = (id, st, why, since, detail) => {
+    const o = next[id];
+    if (!o || (st === 'wait' && o.st !== 'wait')) next[id] = { st, why, since, detail };
+    else if (st === o.st && since < o.since) o.since = since;
+  };
+  for (const x of list) {
+    const id = x.termId || sysOfCwd(x.cwd);
+    if (!id || (x.status !== 'busy' && x.status !== 'waiting')) continue;
+    const where = x.termId ? terms[x.termId]?.title || x.name || '터미널' : `Garden 밖 터미널${x.name ? ' · ' + x.name : ''}`;
+    put(id, x.status === 'waiting' ? 'wait' : 'busy', WAIT_WHY[x.waitingFor] || '기다림', x.since, where);
+  }
+  for (const [id, c] of Object.entries(chats)) {
+    if (!c.sending) continue;
+    const card = c.list.querySelector('.cperm .cbtns');
+    if (card) put(id, 'wait', card.closest('.cplan') ? '계획 확인 기다림' : '허락 기다림', c.busySince, '채팅');
+    else put(id, 'busy', '', c.busySince || Date.now(), '채팅');
+  }
+  for (const id of new Set([...Object.keys(CL), ...Object.keys(next)])) {
+    const was = CL[id]?.st, now = next[id]?.st, s = byId[id];
+    if (!s || was === now) continue;
+    const here = id === st.active && document.hasFocus();
+    if (now === 'wait' && !here) toast(`<b>${esc(s.name)}</b> · Claude가 ${esc(WAIT_SAY[next[id].why] || '기다려요')}`, () => activate(id));
+    else if (was && !now && id !== st.active) {
+      unseen[id] = `${CL[id].detail} · ${agoMin(CL[id].since)} 걸림`;
+      toast(`<b>${esc(s.name)}</b> · Claude가 끝냈어요`, () => activate(id));
+    }
+  }
+  const sig = (o) => JSON.stringify(Object.entries(o).map(([k, v]) => [k, v.st, v.why, v.detail, agoMin(v.since)]));
+  const changed = sig(CL) !== sig(next);
+  CL = next;
+  if (changed) renderSide();
+}
+setInterval(pollClaude, 3000);
 const GARDEN_MARK = '<svg width="15" height="15" viewBox="0 0 256 256"><g fill="currentColor"><rect x="40" y="40" width="78" height="78" rx="20"/><rect x="138" y="40" width="78" height="78" rx="20"/><rect x="40" y="138" width="78" height="78" rx="20"/></g><g fill="#3f8a52"><path d="M170 166H184V209A7 7 0 0 1 170 209Z"/><path d="M180 180C180 156 164 142 140 140C140 164 154 180 180 180Z"/><path d="M174 168C174 146 190 134 214 132C214 154 200 168 174 168Z"/></g></svg>';
 const PLUS = '<svg width="13" height="13" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M6 2v8M2 6h8"/></svg>';
 function dockItem(id, temp) {
   const s = byId[id], on = id === st.active, stt = statusOf(id);
   // 아래 점 = 켜짐 (macOS Dock처럼). 오른쪽 위 점 = 상태 (작업 중·서버·오래됨)
-  const badge = stt.cls === 'busy' || stt.cls === 'up' || stt.cls === 'old' ? `<span class="st ${stt.cls}"></span>` : '';
+  const badge = ['busy', 'wait', 'done', 'up', 'old'].includes(stt.cls) ? `<span class="st ${stt.cls}"></span>` : '';
   return `<button class="d ${on ? 'on' : ''} ${temp ? 'temp' : ''} ${isOn(id) ? 'run' : 'off'} ${s.exists ? '' : 'missing'}" data-id="${id}" aria-label="${esc(s.name)}">${iconHtml(s)}${on ? `<span class="nm">${esc(s.name)}</span>` : ''}${badge}<i class="rd"></i></button>`;
 }
 // 이름은 renderSide 그대로 (여러 곳에서 부른다)
@@ -150,7 +200,7 @@ function dockTip(el) {
     const id = el.dataset.id, s = byId[id];
     if (!s) return;
     const n = sideOrder().indexOf(id), stt = statusOf(id);
-    html = `<b>${esc(s.name)}</b>${n >= 0 && n < 9 ? ` <kbd>⌘${n + 1}</kbd>` : ''}<span>${isOn(id) ? '켜짐' : '꺼짐'}</span>${stt.text ? `<span class="${stt.cls}">${esc(stt.text)}</span>` : ''}`;
+    html = `<b>${esc(s.name)}</b>${n >= 0 && n < 9 ? ` <kbd>⌘${n + 1}</kbd>` : ''}<span>${isOn(id) ? '켜짐' : '꺼짐'}</span>${stt.text ? `<span class="${stt.cls}">${esc(stt.text)}</span>` : ''}${stt.detail ? `<em>${esc(stt.detail)}</em>` : ''}`;
   }
   t.innerHTML = html;
   const r = el.getBoundingClientRect(); // CSS zoom이 걸린 상단 바도 화면 좌표로 온다
@@ -181,7 +231,7 @@ function ovTile(id, i, extra = '') {
     : `<div class="ov-shot ph">${iconHtml(s)}<small>${s.kind === 'term' ? '터미널 전용' : s.exists ? '아직 안 봄' : '폴더 없음'}</small></div>`;
   const chip = stt.text && stt.cls !== '' ? `<span class="chip ${stt.cls}">${esc(stt.text)}</span>` : stt.text && s.kind !== 'html' ? `<span class="chip">${esc(stt.text)}</span>` : '';
   const off = !isOn(id);
-  return `<div class="ov-t ${id === st.active ? 'cur' : ''} ${id === ovSel ? 'sel' : ''} ${off ? 'off' : ''} ${extra}" data-id="${id}" style="--i:${i}">${shot}<div class="pill"><i class="rd"></i>${iconHtml(s)}<span class="nm">${esc(s.name)}</span>${chip}</div></div>`;
+  return `<div class="ov-t ${id === st.active ? 'cur' : ''} ${id === ovSel ? 'sel' : ''} ${off ? 'off' : ''} ${extra}" data-id="${id}" style="--i:${i}">${shot}<div class="pill"><i class="rd"></i>${iconHtml(s)}<span class="nm">${esc(s.name)}</span>${chip}</div><div class="ov-do">${esc(stt.detail || '')}</div></div>`;
 }
 // 구조(구역·순서·보관함)가 그대로면 다시 그리지 않고 상태만 바꾼다. 다시 그리면 썸네일을 전부 다시 읽어 끄기가 버벅였다
 let ovSigLast = '';
@@ -195,6 +245,9 @@ function ovPatch() {
     t.classList.remove('folding');
     const chip = t.querySelector('.pill .chip'), stt = statusOf(id);
     if (chip) { chip.className = `chip ${stt.cls}`; chip.textContent = stt.text; }
+    else if (stt.cls && stt.text) t.querySelector('.pill')?.insertAdjacentHTML('beforeend', `<span class="chip ${stt.cls}">${esc(stt.text)}</span>`);
+    const dd = t.querySelector('.ov-do');
+    if (dd) dd.textContent = stt.detail || '';
   }
   const on = SYSTEMS.filter((s) => isOn(s.id)).length;
   const lg = $('ovIn').querySelector('.ov-head .lg');
@@ -613,6 +666,7 @@ function activate(id) {
   loadLayout(id);
   syncModeUI();
   clearBusy(id);
+  delete unseen[id];
   render();
   setTimeout(() => { if (st.active === id) captureThumb(id); }, 2500); // 전체 보기 카드용
 }
@@ -1010,6 +1064,8 @@ function termFor(s) {
   term.open(host);
   const t = { term, fit, host, dead: false };
   terms[s.id] = t;
+  // Claude Code는 터미널 제목을 지금 작업 요약으로 바꾼다("✳ example.com 연결 확인"). 현황의 '하는 일'로 쓴다
+  term.onTitleChange((x) => { t.title = x.replace(/^[^\p{L}\p{N}]+/u, '').trim(); });
   term.onData((d) => {
     if (t.dead) { if (d === '\r') restartPty(s.id); return; }
     window.shell.ptyWrite(s.id, d);
@@ -1517,6 +1573,7 @@ function markLastAct(c) {
 }
 function setSending(c, v) {
   c.sending = v;
+  c.busySince = v ? c.busySince || Date.now() : null;
   c.btn.textContent = v ? '중지' : '보내기';
   c.btn.classList.toggle('stop', v);
   c.input.placeholder = v ? '진행 중에도 보낼 수 있어요  ↵ 보내기 · esc 숨기기' : '무엇을 할까요?  ↵ 보내기 · esc 숨기기';

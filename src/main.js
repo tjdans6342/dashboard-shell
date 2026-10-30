@@ -282,6 +282,35 @@ function ptyClaude(id) {
 }
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 ipcMain.handle('pty:claude', (_e, id) => ptyClaude(id));
+// Claude 현황: 살아 있는 Claude Code 세션 전부(~/.claude/sessions/<pid>.json). status는 busy·idle·waiting(waitingFor: 'permission prompt' 등).
+// 채팅과 보조 실행(/usage·/context)은 화면이 직접 알거나 셀 필요가 없어 뺀다. Garden 터미널 안이면 termId
+const helperPids = new Set();
+ipcMain.handle('claude:status', () => {
+  const dir = path.join(os.homedir(), '.claude', 'sessions');
+  const skip = new Set([...helperPids, ...[...chats.values()].map((p) => p.pid)]);
+  let list = [];
+  try {
+    for (const f of fs.readdirSync(dir)) {
+      if (!/^\d+\.json$/.test(f)) continue;
+      try {
+        const j = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8'));
+        if (j.pid && j.cwd && !skip.has(j.pid) && alive(j.pid)) list.push(j);
+      } catch {}
+    }
+  } catch { return []; }
+  if (!list.length) return [];
+  // 어느 Garden 터미널의 자손인지
+  const owner = new Map();
+  try {
+    const up = new Map(execFileSync('ps', ['-A', '-o', 'pid=,ppid='], { encoding: 'utf8' }).trim().split('\n').map((l) => l.trim().split(/\s+/).map(Number)));
+    const ptyOf = new Map([...ptys].map(([id, p]) => [p.pid, id]));
+    for (const j of list) for (let x = j.pid, n = 0; x > 1 && n < 30; x = up.get(x), n++) if (ptyOf.has(x)) { owner.set(j.pid, ptyOf.get(x)); break; }
+  } catch {}
+  return list.map((j) => ({
+    pid: j.pid, sessionId: j.sessionId, cwd: j.cwd, status: j.status || 'idle', waitingFor: j.waitingFor,
+    since: j.statusUpdatedAt || j.startedAt, name: j.nameSource === 'user' ? j.name : undefined, termId: owner.get(j.pid),
+  }));
+});
 // 쉬는 중인 claude를 끈다: ⌃C 두 번(입력 중인 글이 있으면 첫 번째가 지운다). 대화는 기록 파일에 남는다
 ipcMain.handle('pty:exitClaude', async (_e, id, pid) => {
   const p = ptys.get(id);
@@ -523,6 +552,7 @@ ipcMain.handle('chat:stale', (_e, id, sid) => {
 // 사용량 한도: 대화와 따로 /usage를 실행해 원문을 돌려준다 (모델 호출 없음, 기록 안 남김)
 ipcMain.handle('chat:usage', () => new Promise((resolve) => {
   const p = spawn('/bin/zsh', ['-l', '-c', 'exec claude -p --no-session-persistence --output-format json /usage'], { cwd: os.homedir(), env: shellEnv() });
+  helperPids.add(p.pid); p.on('exit', () => helperPids.delete(p.pid));
   let out = '';
   const timer = setTimeout(() => p.kill(), 30000);
   p.stdout.on('data', (d) => { out += d; });
@@ -537,6 +567,7 @@ ipcMain.handle('chat:context', (_e, id, sessionId, model) => new Promise((resolv
   if (!/^[0-9a-f-]{36}$/.test(sessionId || '')) return resolve(null);
   const m = /^[\w.-]{1,40}$/.test(model || '') ? ` --model ${model}` : '';
   const p = spawn('/bin/zsh', ['-l', '-c', `exec claude -p --resume ${sessionId} --fork-session --no-session-persistence --output-format json${m} /context`], { cwd: cwdOf(id), env: shellEnv(), stdio: ['ignore', 'pipe', 'ignore'] });
+  helperPids.add(p.pid); p.on('exit', () => helperPids.delete(p.pid));
   let out = '';
   const timer = setTimeout(() => p.kill(), 30000);
   p.stdout.on('data', (d) => { out += d; });
