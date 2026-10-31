@@ -589,9 +589,7 @@ function ovTurnOff(t) {
   ovSel = tiles[tiles.indexOf(t) + 1]?.dataset.id || tiles[tiles.indexOf(t) - 1]?.dataset.id || null;
   t.classList.add('folding');
   setTimeout(() => {
-    // 서버형은 서버도 끈다 (서버가 켜져 있으면 '켜짐'으로 보이므로)
-    if (byId[id].kind === 'server') window.shell.serverStop(id).then(() => { serverUp[id] = false; delete serverStart[id]; renderSide(); });
-    if (st.open.includes(id)) closeTab(id); else { dropView(id); renderSide(); }
+    if (st.open.includes(id)) closeTab(id); else { dropView(id); stopServer(id); renderSide(); }
     toast(`<b>${esc(byId[id].name)}</b> 를 껐어요`);
   }, reduceMotion.matches ? 0 : OV_FOLD_MS);
 }
@@ -750,14 +748,14 @@ document.addEventListener('pointercancel', () => ovEndDrag(false));
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && ovDrag?.active) { e.preventDefault(); e.stopImmediatePropagation(); ovEndDrag(false); } }, true);
 
 /* 오래 안 본 대시보드는 메모리에서 내린다 (화면 하나에 약 100MB). 다시 누르면 다시 연다
-   서버형은 열린 화면이 서버를 깨워 두므로(1분마다 ping) 내리지 않는다. 터미널·채팅은 그대로 */
+   서버형은 서버도 함께 끈다(열린 화면이 1분마다 ping으로 서버를 깨워 두므로). 다시 누르면 서버부터 켠다. 터미널·채팅은 그대로 */
 const UNLOAD_AFTER = 30 * 60000;
 const lastSeen = {};
 setInterval(() => {
   lastSeen[st.active] = Date.now();
   for (const id of Object.keys(views)) {
-    if (id === st.active || byId[id]?.kind === 'server' || busy[id]) continue;
-    if (Date.now() - (lastSeen[id] || 0) > UNLOAD_AFTER) { dropView(id); renderSide(); }
+    if (id === st.active || busy[id]) continue;
+    if (Date.now() - (lastSeen[id] || 0) > UNLOAD_AFTER) { dropView(id); stopServer(id); renderSide(); }
   }
 }, 60000);
 
@@ -847,7 +845,7 @@ async function systemMenu(s) {
     { id: 'reveal', label: 'Finder에서 보기', icon: 'reveal' },
     link ? { id: 'link', label: '링크 복사', icon: 'link', sub: /^https?:/.test(link) ? link.replace(/^https?:\/\//, '') : '' } : { label: '링크 복사', icon: 'link', sub: '서버가 꺼져 있어요', enabled: false },
     { type: 'separator' },
-    ...(open || isOn(s.id) ? [{ id: 'close', label: '끄기', sub: '화면·터미널을 닫아요', icon: 'x' }] : []),
+    ...(open || isOn(s.id) ? [{ id: 'close', label: '끄기', sub: s.kind === 'server' ? '화면·터미널·서버를 꺼요' : '화면·터미널을 닫아요', icon: 'x' }] : []),
     ...(!placed ? [s.hidden ? { id: 'unhide', label: '숨김 해제', sub: '보관함에 다시 보여요' } : { id: 'hide', label: '숨기기', sub: '전체 보기에서도 감춤 · ⌘K로는 열려요' }] : []),
     { id: 'unregister', label: '등록 해제…', icon: 'trash', danger: true },
   ]);
@@ -884,11 +882,17 @@ function activate(id) {
   setTimeout(() => { if (st.active === id) captureThumb(id); }, 2500); // 전체 보기 카드용
 }
 
+// 서버형은 화면을 끄면 서버도 끈다 (켜 두면 '켜짐'으로 남아 헷갈린다, 사용자 결정). 다시 열면 showView가 켠다
+function stopServer(id) {
+  if (byId[id]?.kind !== 'server' || !byId[id].stop) return;
+  window.shell.serverStop(id).then(() => { serverUp[id] = false; delete serverStart[id]; renderSide(); });
+}
 function closeTab(id) {
   const i = st.open.indexOf(id);
   if (i < 0) return;
   st.open.splice(i, 1);
   dropView(id);
+  stopServer(id);
   if (terms[id]) { window.shell.ptyKill(id); terms[id].term.dispose(); terms[id].host.remove(); delete terms[id]; }
   if (chats[id]) { window.shell.chatStop(id); chats[id].host.remove(); delete chats[id]; } // 대화 기록(st.chats)은 남겨 다시 열면 이어진다
   clearBusy(id);
