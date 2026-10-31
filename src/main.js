@@ -315,17 +315,27 @@ ipcMain.handle('claude:status', () => {
 });
 // 답 속 그림의 경로가 틀렸을 때(예: 문서 초안이라 나중 자리 기준 'assets/x.svg'로 적고 실제 파일은 /tmp에 만든 경우) 같은 이름의 실제 파일을 찾는다:
 // 1) 그 대화 기록에 나온 절대 경로 중 있는 것(나중 것 우선) 2) 시스템 폴더 안(깊이 6, node_modules·.git 제외)
-ipcMain.handle('chat:findImage', (_e, sessionId, cwd, want) => {
-  const name = path.basename(String(want || ''));
-  if (!name || name === '.' || name === '..') return null;
-  const ok = (p) => { try { return fs.statSync(p).isFile(); } catch { return false; } };
+// 채팅을 다시 그릴 때마다 불리므로 결과를 1분 기억하고, 기록은 이름을 indexOf로 찾아 앞쪽만 본다
+// (전에는 기록 전체에 정규식을 돌려 18MB 기록에서 20초 동안 메인 프로세스가 멈췄다: 앱 전체 먹통, 2026-10-31)
+const IMG_DELIM = new Set(['"', "'", '\n', '<', '>', '|', '*', '\\']);
+const imgFound = new Map(); // 키 → { at, p: Promise<경로|null> }
+function pathsInLog(text, name) {
+  const out = [], word = /[\w.-]/;
+  for (let i = text.indexOf('/' + name); i >= 0; i = text.indexOf('/' + name, i + 1)) {
+    if (word.test(text[i + 1 + name.length] || '')) continue;
+    let j = i;
+    while (j > 0 && i - j < 1024 && !IMG_DELIM.has(text[j - 1])) j--;
+    out.push(text.slice(j, i + 1 + name.length));
+  }
+  return out;
+}
+async function findImage(sessionId, cwd, name) {
+  const ok = (p) => fs.promises.stat(p).then((x) => x.isFile(), () => false);
   const file = sessionFile(sessionId);
   if (file) {
     try {
-      const esc = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      // 공백이 든 경로(# JSM 등)도 잡도록 공백은 허용하고, 잡힌 것의 '/'마다 뒤쪽을 경로로 시험한다
-      const hits = fs.readFileSync(file, 'utf8').match(new RegExp(`/[^"'\\n<>|*\\\\]*?/${esc}(?![\\w.-])`, 'g')) || [];
-      for (const h of [...new Set(hits)].reverse()) for (let i = 0; i >= 0; i = h.indexOf('/', i + 1)) if (ok(h.slice(i))) return path.normalize(h.slice(i));
+      const hits = pathsInLog(await fs.promises.readFile(file, 'utf8'), name);
+      for (const h of [...new Set(hits)].reverse()) for (let i = h.indexOf('/'); i >= 0; i = h.indexOf('/', i + 1)) if (await ok(h.slice(i))) return path.normalize(h.slice(i));
     } catch {}
   }
   if (!cwd) return null;
@@ -333,13 +343,22 @@ ipcMain.handle('chat:findImage', (_e, sessionId, cwd, want) => {
   for (let seen = 0; queue.length && seen < 4000; seen++) {
     const [dir, depth] = queue.shift();
     let list = [];
-    try { list = fs.readdirSync(dir, { withFileTypes: true }); } catch { continue; }
+    try { list = await fs.promises.readdir(dir, { withFileTypes: true }); } catch { continue; }
     for (const d of list) {
       if (d.isFile() && d.name === name) return path.join(dir, d.name);
       if (d.isDirectory() && depth < 6 && !['node_modules', '.git'].includes(d.name) && !d.name.startsWith('.')) queue.push([path.join(dir, d.name), depth + 1]);
     }
   }
   return null;
+}
+ipcMain.handle('chat:findImage', (_e, sessionId, cwd, want) => {
+  const name = path.basename(String(want || ''));
+  if (!name || name === '.' || name === '..') return null;
+  const key = [sessionId, cwd, name].join('\n'), c = imgFound.get(key);
+  if (c && Date.now() - c.at < 60000) return c.p;
+  const p = findImage(sessionId, cwd, name);
+  imgFound.set(key, { at: Date.now(), p });
+  return p;
 });
 // 작업 로그: 그 폴더의 대화 기록들을 "요청 하나 = 한 줄"(요청 → 마지막 답 첫 줄 · 걸린 시간)로 묶는다.
 // 기록 폴더 이름은 cwd의 영문·숫자 말고는 모두 '-'(Claude Code 규칙). 큰 기록은 끝부분만 읽는다
