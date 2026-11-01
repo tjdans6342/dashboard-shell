@@ -1404,6 +1404,7 @@ function chatFor(s) {
     if (m && !c.sending) { c.input.value = `/model ${m.dataset.model}`; chatSend(s.id); }
      const pic = e.target.closest('img.cpic');
     if (pic && /^file:/.test(pic.src)) window.shell.openLink(pic.src);
+    mdClick(e, chatBase(c));
   });
   // 경로가 틀린 그림은 같은 이름의 실제 파일을 한 번 찾아보고(그 대화에 나온 경로 → 시스템 폴더), 없으면 깨진 아이콘 대신 경로를 글로
   c.list.addEventListener('error', async (e) => {
@@ -2011,16 +2012,14 @@ function typeTick() {
   for (const el of typing) {
     const left = el.target.length - el.shown;
     if (left > 0) el.shown += Math.max(2, Math.ceil(left / 12));
-    el.innerHTML = md(el.target.slice(0, el.shown), chatBase(el.chat));
+    const done = el.shown >= el.target.length;
+    el.innerHTML = md(el.target.slice(0, el.shown), chatBase(el.chat), done);
     chatScroll(el.chat);
-    if (el.shown >= el.target.length) typing.delete(el);
+    if (done) typing.delete(el);
   }
   if (typing.size) requestAnimationFrame(typeTick);
 }
 
-// 간단한 마크다운: 코드 블록·표·인라인 코드·굵게·제목·목록. 나머지는 줄바꿈 그대로
-const mdSpan = (s) => esc(s).replace(/`([^`\n]+)`/g, '<code>$1</code>').replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>');
-const mdInline = (s, base) => s.split(/(!\[[^\]\n]*\]\((?:<[^>\n]+>|[^)\n]+)\))/).map((p, i) => (i % 2 ? mdImg(p, base) : mdSpan(p))).join('');
 // 답 속 그림 ![설명](경로): 상대 경로는 그 시스템 폴더 기준, ~는 홈. 누르면 미리보기 창
 function imgSrc(src, base = '') {
   src = src.trim().replace(/^<(.*)>$/, '$1').replace(/\s+"[^"]*"$/, '');
@@ -2030,34 +2029,61 @@ function imgSrc(src, base = '') {
   else if (!src.startsWith('/')) src = base + '/' + src;
   return 'file://' + src.split('/').map(encodeURIComponent).join('/');
 }
-function mdImg(p, base) {
-  const [, alt, src] = p.match(/^!\[([^\]]*)\]\((.+)\)$/);
-  return `<img class="cpic" src="${esc(imgSrc(src, base))}" alt="${esc(alt)}" title="${esc(alt)}">`;
-}
 const chatBase = (c) => byId[c.id]?.cwd || '';
-const isRow = (l) => /^\s*\|.*\|\s*$/.test(l);
-const cells = (l) => l.trim().slice(1, -1).split('|').map((c) => c.trim());
-function mdText(part, base) {
-  const lines = part.split('\n'), out = [];
-  for (let i = 0; i < lines.length; i++) {
-    if (isRow(lines[i]) && isRow(lines[i + 1] || '') && /^[\s|:-]+$/.test(lines[i + 1])) {
-      const head = cells(lines[i]), body = [];
-      for (i += 2; i < lines.length && isRow(lines[i]); i++) body.push(cells(lines[i]));
-      i--;
-      out.push(`<table><tr>${head.map((c) => `<th>${mdInline(c, base)}</th>`).join('')}</tr>${body.map((r) => `<tr>${r.map((c) => `<td>${mdInline(c, base)}</td>`).join('')}</tr>`).join('')}</table>`);
-      continue;
-    }
-    const l = lines[i];
-    const h = l.match(/^#{1,4} (.+)$/);
-    out.push(h ? `<b class="ch">${mdInline(h[1], base)}</b>` : mdInline(l.replace(/^(\s*)[-*] /, '$1• '), base));
-  }
-  return out.join('\n').replace(/\n?(<table>.*?<\/table>)\n?/gs, '$1');
+/* 답 마크다운: marked(GFM, 한 줄 바꿈도 줄바꿈) + highlight.js (전엔 직접 짠 간이 처리기라 링크·번호 목록·인용·제목 단계가 안 됐다)
+   - 답 속 HTML은 글자 그대로 보인다. 대화에 섞인 웹 내용이 앱 화면에 코드로 들어오면 안 된다(렌더러는 터미널 등 강한 IPC를 쥐고 있다)
+   - 링크는 href 대신 data-href로 두고 누를 때 연다(내 파일 = 미리보기 창, 바깥 웹 = 기본 브라우저, 그 밖의 주소는 열지 않음)
+   - 파일 경로처럼 보이는 `코드`는 눌러서 연다(미리보기 되는 파일은 미리보기 창, 나머지는 Finder)
+   - 코드 색칠은 다 받은 뒤에만(흘려 받는 동안 프레임마다 다시 그리므로) */
+let mdBase = '', mdHl = true;
+const FILE_EXT = /\.(md|mdx|txt|js|mjs|cjs|ts|tsx|jsx|py|json|jsonl|html?|css|scss|svg|png|jpe?g|gif|webp|pdf|sh|zsh|ya?ml|toml|ini|java|kt|swift|c|cc|cpp|h|hpp|go|rs|rb|php|sql|csv|tsv|xlsx?|docx?|pptx?|log)$/i;
+function looksPath(t) {
+  if (t.length > 300 || /[\n(){}<>=;,`'"|*$]/.test(t) || /^[a-z]+:\/\//i.test(t)) return false;
+  const p = t.replace(/:\d+(-\d+)?$/, '');
+  if (/^(~|\.{1,2})\//.test(p) || /^\/[^/\s]+\/./.test(p)) return true; // ~/… ./… /a/b (/usage 같은 명령은 아님)
+  return !/\s/.test(p) && FILE_EXT.test(p);                              // src/main.js, README.md
 }
-function md(text, base) {
-  return text.replace(/\n{3,}/g, '\n\n').split(/```[^\n]*\n?/).map((part, i) => {
-    if (i % 2) return `<pre><button class="cpcopy" type="button">복사</button><code>${esc(part.replace(/\n$/, ''))}</code></pre>`;
-    return mdText(part, base);
-  }).join('');
+const mdOut = new marked.Marked({ gfm: true, breaks: true });
+mdOut.use({
+  renderer: {
+    html: ({ text }) => esc(text),
+    code({ text, lang }) {
+      const l = (lang || '').trim().split(/\s/)[0];
+      let body = esc(text);
+      if (mdHl && window.hljs) {
+        try { body = l && hljs.getLanguage(l) ? hljs.highlight(text, { language: l }).value : text.length < 3000 ? hljs.highlightAuto(text).value : body; } catch {}
+      }
+      return `<pre><button class="cpcopy" type="button">복사</button><code class="hljs">${body}</code></pre>`;
+    },
+    codespan: ({ text }) => (looksPath(text) ? `<code class="cfile" data-path="${esc(text)}" data-tip="열기">${esc(text)}</code>` : `<code>${esc(text)}</code>`),
+    link({ href, title, tokens }) {
+      return `<a class="clink" data-href="${esc(href || '')}" title="${esc(title || href || '')}">${this.parser.parseInline(tokens)}</a>`;
+    },
+    image: ({ href, text }) => `<img class="cpic" src="${esc(imgSrc(href || '', mdBase))}" alt="${esc(text || '')}" title="${esc(text || '')}">`,
+  },
+});
+function md(text, base = '', hl = true) {
+  mdBase = base;
+  mdHl = hl;
+  try { return `<div class="md">${mdOut.parse(String(text || ''))}</div>`; } catch { return `<div class="md">${esc(text)}</div>`; }
+}
+// 답 속 링크·파일 경로 누르기
+function mdClick(e, base) {
+  const a = e.target.closest('a.clink');
+  if (a) {
+    e.preventDefault();
+    const h = a.dataset.href;
+    if (/^https?:/i.test(h)) return window.shell.openLink(h);
+    if (/^[a-z][\w+.-]*:/i.test(h) && !/^file:/i.test(h)) return; // javascript: 등은 열지 않는다
+    return openPathIn(h.replace(/^file:\/\//i, ''), base, e.metaKey);
+  }
+  const f = e.target.closest('code.cfile');
+  if (f && !window.getSelection()?.toString()) openPathIn(f.dataset.path, base, e.metaKey);
+}
+async function openPathIn(p, base, finder) {
+  try { p = decodeURIComponent(p); } catch {}
+  const r = await window.shell.openFile(p, base, finder).catch(() => null);
+  if (!r) toast(`파일을 찾지 못했어요: <b>${esc(p)}</b>`);
 }
 
 /* 기본 명령 결과: Claude Code가 영어 고정 문구로 주므로 읽어서 한국어 상태 카드로. 원문은 접어 둔다 */

@@ -298,7 +298,6 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 .cmsg.ai table{border-collapse:collapse;margin:4px 0;font-size:.94em;white-space:normal}
 .cmsg.ai th,.cmsg.ai td{border:1px solid var(--card-line);padding:4px 9px;text-align:left;vertical-align:top}
 .cmsg.ai th{background:var(--card-hover);font-weight:600}
-.cmsg.ai .ch{display:inline-block;margin-top:4px}
 .cperm{align-self:stretch;padding:10px 12px;border-radius:10px;background:var(--seg-on);box-shadow:0 0 0 1px var(--grip-strong);display:flex;flex-direction:column;gap:5px}
 .cperm.allowed,.cperm.denied{box-shadow:0 0 0 1px var(--card-line);opacity:.75}
 .cperm .ctitle{font-weight:600;font-size:.92em}
@@ -778,3 +777,41 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 .logp .ls-h em{flex:none;font-style:normal;font-size:10.5px;color:var(--ink-3);font-variant-numeric:tabular-nums}
 .logp .ls.live .ls-h em{color:var(--isl-busy);font-weight:600}
 .logp .ls .lg{margin-left:12px}
+.md{white-space:normal;line-height:1.6}
+.md>:first-child{margin-top:0}.md>:last-child{margin-bottom:0}
+.md p{margin:0 0 .6em}
+.md h1,.md h2,.md h3,.md h4,.md h5,.md h6{margin:1em 0 .4em;line-height:1.35;font-weight:650}
+.md h1{font-size:1.3em}.md h2{font-size:1.17em}.md h3{font-size:1.06em}.md h4,.md h5,.md h6{font-size:1em}
+.md ul,.md ol{margin:0 0 .6em;padding-left:1.5em}
+.md li{margin:.15em 0}
+.md li>p{margin:0}
+.md li>ul,.md li>ol{margin:.15em 0 0}
+.md ul ul{list-style:circle}
+.md li:has(>input[type=checkbox]){list-style:none;margin-left:-1.3em}
+.md li>input[type=checkbox]{margin:0 6px 0 0;vertical-align:-1px}
+.md blockquote{margin:0 0 .6em;padding:2px 0 2px 12px;border-left:3px solid var(--card-line);color:var(--term-dim)}
+.md hr{border:0;border-top:1px solid var(--card-line);margin:1em 0}
+.md em{font-style:italic}
+.md del{opacity:.6}
+.md table{margin:0 0 .6em}
+.md a.clink{color:var(--dot,#2f6fdb);text-decoration:underline;text-decoration-color:color-mix(in srgb,currentColor 35%,transparent);text-underline-offset:2px;cursor:pointer}
+.md a.clink:hover{text-decoration-color:currentColor}
+.md code.cfile{cursor:pointer;text-decoration:underline dotted;text-decoration-color:color-mix(in srgb,currentColor 40%,transparent);text-underline-offset:2px}
+.md code.cfile:hover{color:var(--dot,#2f6fdb);text-decoration-color:currentColor}
+/* 코드 색칠 (highlight.js 토큰). 터미널 영역의 밝기(data-tone)를 따른다 */
+.hljs-comment,.hljs-quote{color:#8a8a85;font-style:italic}
+.hljs-keyword,.hljs-selector-tag,.hljs-literal,.hljs-type,.hljs-built_in{color:#b0306b}
+.hljs-string,.hljs-regexp,.hljs-addition,.hljs-attribute,.hljs-template-tag{color:#2c7d3f}
+.hljs-number,.hljs-symbol,.hljs-bullet,.hljs-variable.constant_{color:#b35c00}
+.hljs-title,.hljs-title.function_,.hljs-section{color:#2f5fbf}
+.hljs-attr,.hljs-property,.hljs-variable,.hljs-params,.hljs-name,.hljs-selector-class,.hljs-selector-id{color:#6b4fbb}
+.hljs-meta,.hljs-doctag{color:#8a6d1f}
+.hljs-deletion{color:#c0392b}
+.term[data-tone=dark] .hljs-comment,.term[data-tone=dark] .hljs-quote{color:#7e7e78}
+.term[data-tone=dark] .hljs-keyword,.term[data-tone=dark] .hljs-selector-tag,.term[data-tone=dark] .hljs-literal,.term[data-tone=dark] .hljs-type,.term[data-tone=dark] .hljs-built_in{color:#f08bb4}
+.term[data-tone=dark] .hljs-string,.term[data-tone=dark] .hljs-regexp,.term[data-tone=dark] .hljs-addition,.term[data-tone=dark] .hljs-attribute,.term[data-tone=dark] .hljs-template-tag{color:#8fd19e}
+.term[data-tone=dark] .hljs-number,.term[data-tone=dark] .hljs-symbol,.term[data-tone=dark] .hljs-bullet,.term[data-tone=dark] .hljs-variable.constant_{color:#f2b36b}
+.term[data-tone=dark] .hljs-title,.term[data-tone=dark] .hljs-title.function_,.term[data-tone=dark] .hljs-section{color:#8db7ff}
+.term[data-tone=dark] .hljs-attr,.term[data-tone=dark] .hljs-property,.term[data-tone=dark] .hljs-variable,.term[data-tone=dark] .hljs-params,.term[data-tone=dark] .hljs-name,.term[data-tone=dark] .hljs-selector-class,.term[data-tone=dark] .hljs-selector-id{color:#c3a6ff}
+.term[data-tone=dark] .hljs-meta,.term[data-tone=dark] .hljs-doctag{color:#d9bf6a}
+.term[data-tone=dark] .hljs-deletion{color:#ff8b7b}
