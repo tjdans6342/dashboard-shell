@@ -279,6 +279,7 @@ function setLog(on) {
   $('openLog').classList.toggle('on', on);
   clearInterval(logTimer);
   if (!on) return;
+  if (filesOpen()) setFiles(false);
   drawLog();
   loadLog(st.active, true);
   logTimer = setInterval(() => { if (logOpen()) loadLog(st.active, true); }, 3000);
@@ -292,6 +293,131 @@ $('logPop').addEventListener('click', (e) => {
 });
 document.addEventListener('mousedown', (e) => { if (logOpen() && !e.target.closest('#logPop, #openLog')) setLog(false); });
 window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && logOpen()) { setLog(false); e.stopPropagation(); } }, true);
+/* 파일 패널(상단 바 폴더 버튼, 사용자 요청: 프로젝트 폴더를 Finder처럼 보고 열기): 지금 시스템 폴더의 최근 바뀐 파일 · 폴더 나무 · 이름 찾기.
+   보고 여는 것만 한다(옮기기·지우기는 Finder·Claude에게). 누르면 열기(미리보기 창 또는 기본 앱), ⌘클릭 = Finder,
+   끌어서 채팅 입력창에 놓거나 오른쪽 클릭 '채팅에 붙이기' = @경로. 열어 둔 동안 10초마다 다시 읽는다 */
+const FILES = {};          // 시스템 id → { at, list, more }
+const fileOpenDirs = {};   // 시스템 id → 펼친 폴더 Set
+let fileQ = '', fileMore = false, fileTimer = 0;
+const FILE_DAYS = 3;
+const filesOpen = () => $('filePop').classList.contains('on');
+async function loadFiles(id, fresh) {
+  const s = byId[id];
+  if (!s?.cwd || (!fresh && FILES[id] && Date.now() - FILES[id].at < 10000)) return;
+  try { FILES[id] = { at: Date.now(), ...(await window.shell.filesScan(s.cwd)) }; } catch { FILES[id] = { at: Date.now(), list: [], more: false }; }
+  if (filesOpen() && id === st.active) drawFileBody();
+}
+const fileName = (p) => p.slice(p.lastIndexOf('/') + 1);
+const fileDir = (p) => (p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '');
+const fileSize = (n) => (n < 1024 ? n + 'B' : n < 1048576 ? Math.round(n / 1024) + 'KB' : (n / 1048576).toFixed(1) + 'MB');
+function fileRow(f, depth, name) {
+  const open = f.d && fileOpenDirs[st.active]?.has(f.p);
+  const sub = name ? `<small>${esc(name)}</small>` : '';
+  const meta = f.d ? '' : `${f.c ? '<i class="fc" title="클라우드에만 있음 · 열면 내려받아요">☁︎</i>' : ''}<em>${whenTxt(f.m)}</em>`;
+  return `<div class="fr ${f.d ? 'dir' : ''} ${open ? 'open' : ''}" data-p="${esc(f.p)}" draggable="true" style="--dp:${depth}" title="${esc(f.p)}${f.d ? '' : ' · ' + fileSize(f.s)}">`
+    + `<i class="fa"></i>${mi(f.d ? 'folder' : 'file')}<span class="fn"><b>${esc(fileName(f.p))}</b>${sub}</span>${meta}</div>`;
+}
+function fileTree(list, dir, depth, kids) {
+  return (kids.get(dir) || []).map((f) => fileRow(f, depth) + (f.d && fileOpenDirs[st.active]?.has(f.p) ? fileTree(list, f.p, depth + 1, kids) : '')).join('');
+}
+function drawFileBody() {
+  const box = $('filePop').querySelector('.fp-body'), L = FILES[st.active];
+  if (!box) return;
+  const keep = box.scrollTop;
+  if (!L) box.innerHTML = '<span class="lg-e">불러오는 중…</span>';
+  else if (fileQ) {
+    const q = fileQ.toLowerCase(), hit = L.list.filter((f) => fileName(f.p).toLowerCase().includes(q)).slice(0, 80);
+    box.innerHTML = hit.length ? hit.map((f) => fileRow(f, 0, fileDir(f.p))).join('') : '<span class="lg-e">찾는 이름이 없어요</span>';
+  } else {
+    const since = Date.now() - FILE_DAYS * 86400000;
+    const recent = L.list.filter((f) => !f.d && f.m > since).sort((a, b) => b.m - a.m);
+    const kids = new Map();
+    for (const f of L.list) { const d = fileDir(f.p); if (!kids.has(d)) kids.set(d, []); kids.get(d).push(f); }
+    for (const a of kids.values()) a.sort((x, y) => (y.d - x.d) || x.p.localeCompare(y.p, 'ko'));
+    const n = fileMore ? 20 : 6;
+    box.innerHTML = (recent.length ? `<div class="fh">최근 바뀐 파일</div>${recent.slice(0, n).map((f) => fileRow(f, 0, fileDir(f.p))).join('')}`
+      + (recent.length > 6 ? `<button class="fmore" type="button">${fileMore ? '접기' : `더 보기 · ${Math.min(recent.length, 20) - 6}`}</button>` : '') : '')
+      + `<div class="fh">폴더</div>${fileTree(L.list, '', 0, kids)}${L.more ? '<span class="lg-e">파일이 많아 4000개까지만 보여요</span>' : ''}`;
+  }
+  box.scrollTop = keep;
+}
+function drawFiles() {
+  const s = byId[st.active];
+  if (!s) return;
+  $('filePop').innerHTML = `<div class="lp-h">${iconHtml(s)}<b>${esc(s.name)}</b><button class="fp-fd" type="button" data-tip="Finder에서 열기">${mi('reveal')}</button></div>`
+    + `<div class="fp-q">${mi('search')}<input type="text" placeholder="파일 이름 찾기" spellcheck="false" value="${esc(fileQ)}"></div>`
+    + `<div class="lp-log fp-body"></div><div class="lp-f">누르면 열기 · ⌘클릭 Finder · 채팅 입력창으로 끌면 @경로</div>`;
+  drawFileBody();
+}
+function setFiles(on) {
+  $('filePop').classList.toggle('on', on);
+  $('openFiles').classList.toggle('on', on);
+  clearInterval(fileTimer);
+  if (!on) return;
+  if (logOpen()) setLog(false);
+  fileQ = '';
+  drawFiles();
+  loadFiles(st.active, true);
+  let seen = st.active;
+  fileTimer = setInterval(() => {
+    if (!filesOpen()) return;
+    if (seen !== st.active) { seen = st.active; fileQ = ''; drawFiles(); }
+    loadFiles(st.active, true);
+  }, 10000);
+}
+// 채팅 입력창 커서 자리에 @경로를 넣는다 (채팅이 안 열려 있으면 채팅으로 연다)
+function fileToChat(rel) {
+  const id = st.active;
+  setTerm(true);
+  setMode('chat');
+  const c = chats[id];
+  if (!c) return;
+  const v = c.input.value, at = c.input.selectionStart ?? v.length, pre = v.slice(0, at), tag = `@${/\s/.test(rel) ? `"${rel}"` : rel} `;
+  c.input.value = pre + (pre && !/\s$/.test(pre) ? ' ' : '') + tag + v.slice(at);
+  c.input.dispatchEvent(new Event('input'));
+  c.input.focus();
+}
+$('openFiles').addEventListener('click', () => setFiles(!filesOpen()));
+$('filePop').addEventListener('input', (e) => { if (e.target.matches('.fp-q input')) { fileQ = e.target.value.trim(); drawFileBody(); } });
+$('filePop').addEventListener('click', (e) => {
+  const s = byId[st.active];
+  if (e.target.closest('.fp-fd')) return window.shell.filesOpen(s.cwd, '', true);
+  if (e.target.closest('.fmore')) { fileMore = !fileMore; return drawFileBody(); }
+  const r = e.target.closest('.fr');
+  if (!r) return;
+  const p = r.dataset.p;
+  if (r.classList.contains('dir') && !fileQ && !e.metaKey) {
+    const set = (fileOpenDirs[st.active] ||= new Set());
+    set.has(p) ? set.delete(p) : set.add(p);
+    return drawFileBody();
+  }
+  window.shell.filesOpen(s.cwd, p, e.metaKey).then((ok) => { if (!ok) toast(`열지 못했어요: <b>${esc(p)}</b>`); });
+});
+$('filePop').addEventListener('contextmenu', async (e) => {
+  const r = e.target.closest('.fr');
+  if (!r) return;
+  e.preventDefault();
+  const s = byId[st.active], p = r.dataset.p, dir = r.classList.contains('dir');
+  const id = await popMenu([
+    ...(dir ? [] : [{ id: 'open', label: '열기', icon: 'file' }]),
+    { id: 'finder', label: 'Finder에서 보기', icon: 'reveal' },
+    { id: 'chat', label: '채팅에 붙이기 (@경로)', icon: 'plus' },
+    { id: 'copy', label: '경로 복사', icon: 'link' },
+  ]);
+  if (id === 'open' || id === 'finder') window.shell.filesOpen(s.cwd, p, id === 'finder');
+  else if (id === 'chat') { setFiles(false); fileToChat(p); }
+  else if (id === 'copy') { window.shell.copy(`${s.cwd}/${p}`); toast('경로를 복사했어요'); }
+});
+$('filePop').addEventListener('dragstart', (e) => {
+  const r = e.target.closest('.fr');
+  if (!r) return;
+  const p = r.dataset.p;
+  e.dataTransfer.setData('text/plain', `@${/\s/.test(p) ? `"${p}"` : p} `);
+  e.dataTransfer.effectAllowed = 'copy';
+});
+document.addEventListener('mousedown', (e) => { if (filesOpen() && !e.target.closest('#filePop, #openFiles, .cm, .cm-back')) setFiles(false); });
+window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && filesOpen()) { setFiles(false); e.stopPropagation(); } }, true);
+
 function islSet(id) {
   const d = dockEl(id);
   if (!d) return;
