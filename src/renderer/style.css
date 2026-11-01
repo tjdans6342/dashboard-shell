@@ -839,3 +839,8 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 .filep .fc{flex:none;font-style:normal;font-size:11px;color:var(--ink-3)}
 .filep .fmore{margin:2px 8px 4px;padding:3px 8px;border-radius:7px;font-size:11px;color:var(--ink-3)}
 .filep .fmore:hover{background:var(--hover);color:var(--ink)}
+.filep .fr em.warm{color:var(--ink-2)}
+.filep .fr em.hot{color:var(--isl-busy);font-weight:600}
+.filep .fr.hot:not(.dir) .fn b{font-weight:650}
+.filep .fnew{display:none;width:6px;height:6px;flex:none;border-radius:50%;background:var(--isl-busy)}
+.filep .fr.new .fnew{display:block}
