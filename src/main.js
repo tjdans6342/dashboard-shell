@@ -4,6 +4,7 @@ const fs = require('fs');
 const net = require('net');
 const os = require('os');
 const path = require('path');
+const { pathToFileURL } = require('url');
 const pty = require('node-pty');
 const settings = require('./settings');
 
@@ -157,6 +158,20 @@ ipcMain.on('view:open', (_e, url) => openLink(url));
 // 복사: navigator.clipboard는 창에 포커스가 없으면 거절돼서 main의 clipboard로
 ipcMain.on('clip:write', (_e, text) => clipboard.writeText(String(text ?? '')));
 ipcMain.on('shell:showItem', (_e, p) => { if (p && fs.existsSync(p)) shell.showItemInFolder(p); });
+// 채팅 답 속 파일 경로·링크 열기: 상대 경로는 그 시스템 폴더 기준, ~는 홈, 끝의 :줄 번호는 뗀다.
+// 미리보기 되는 파일(HTML·PDF·그림·글)은 미리보기 창, 그 밖(코드 등)과 ⌘클릭·폴더는 Finder에서 보이기. 없으면 false
+const PREVIEWABLE = /\.(html?|pdf|png|jpe?g|gif|webp|svg|txt|md)$/i;
+ipcMain.handle('chat:openFile', async (_e, p, base, finder) => {
+  p = String(p || '').replace(/:\d+(-\d+)?$/, '');
+  if (!p) return false;
+  if (p.startsWith('~/')) p = path.join(os.homedir(), p.slice(2));
+  else if (!path.isAbsolute(p)) { if (!base) return false; p = path.join(base, p); }
+  const st = await fs.promises.stat(p).catch(() => null);
+  if (!st) return false;
+  if (st.isFile() && !finder && PREVIEWABLE.test(p)) openLink(pathToFileURL(p).href);
+  else shell.showItemInFolder(p);
+  return true;
+});
 
 app.on('web-contents-created', (_e, contents) => {
   contents.on('will-attach-webview', (_ev, webPreferences) => {
