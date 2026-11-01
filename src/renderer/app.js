@@ -107,7 +107,8 @@ function statusOf(id) {
   if (unseen[id]) return { cls: 'done', text: '끝남 · 안 봄', detail: unseen[id] };
   if (cl?.st === 'busy') return { cls: 'busy', text: `작업 중 · ${agoMin(cl.since)}`, detail: cl.detail };
   if (busy[id]) return { cls: 'busy', text: '작업 중' };
-  if (s.kind === 'server') return serverUp[id] ? { cls: 'up', text: '서버 켜짐' } : { cls: '', text: '서버 꺼짐' };
+  // 서버는 볼 때만 켜지므로 켜짐 = 화면 켜짐(아래 점)과 같다. 따로 초록 점을 달지 않는다(사용자 결정)
+  if (s.kind === 'server') return { cls: '', text: serverUp[id] ? '서버 켜짐' : '서버 꺼짐' };
   if (s.kind === 'term') return { cls: '', text: '터미널 전용' };
   const u = META[id]?.updated;
   if (!u) return { cls: '', text: '' };
@@ -355,10 +356,10 @@ const GARDEN_MARK = '<svg width="15" height="15" viewBox="0 0 256 256"><g fill="
 const PLUS = '<svg width="13" height="13" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M6 2v8M2 6h8"/></svg>';
 function dockItem(id, temp) {
   const s = byId[id], on = id === st.active, stt = statusOf(id);
-  // 아래 점 = 켜짐 (macOS Dock처럼). 오른쪽 위 점 = 서버·오래됨.
+  // 아래 점 = 켜짐 (macOS Dock처럼). 오른쪽 위 점 = 오래됨.
   // Claude 상태는 아이콘 자체로(사용자 결정): 작업 중 = 도는 파란 고리, 허락 기다림 = 통통 튀기 + 주황 빛 + !, 끝남(안 봄) = 초록 고리가 한 번 채워지고 ✓
   const cl = ['busy', 'wait', 'done'].includes(stt.cls) ? stt.cls : '';
-  const badge = ['up', 'old'].includes(stt.cls) ? `<span class="st ${stt.cls}"></span>` : '';
+  const badge = stt.cls === 'old' ? `<span class="st ${stt.cls}"></span>` : '';
   const mark = cl === 'done' ? '<span class="cb">✓</span>' : '';
   const flash = cl === 'done' && Date.now() - (fresh[id] || 0) < 900 ? 'fresh' : '';
   // 기다림 = 작은 섬(● 허락 0:32). 셋 넘게 기다리면 독이 길어지므로 글자를 빼고 점 · 시간만.
