@@ -817,3 +817,25 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 .term[data-tone=dark] .hljs-attr,.term[data-tone=dark] .hljs-property,.term[data-tone=dark] .hljs-variable,.term[data-tone=dark] .hljs-params,.term[data-tone=dark] .hljs-name,.term[data-tone=dark] .hljs-selector-class,.term[data-tone=dark] .hljs-selector-id{color:#c3a6ff}
 .term[data-tone=dark] .hljs-meta,.term[data-tone=dark] .hljs-doctag{color:#d9bf6a}
 .term[data-tone=dark] .hljs-deletion{color:#ff8b7b}
+/* 파일 패널(상단 바 폴더 버튼): 작업 로그와 같은 카드 */
+.filep{width:400px;max-height:min(620px,calc(100vh - 80px))}
+.filep .lp-h .fp-fd{width:24px;height:24px;border-radius:7px;display:flex;align-items:center;justify-content:center;color:var(--ink-3)}
+.filep .lp-h .fp-fd:hover{background:var(--hover);color:var(--ink)}
+.fp-q{display:flex;align-items:center;gap:6px;margin:0 10px 6px;padding:0 9px;height:28px;border-radius:9px;background:var(--hover);color:var(--ink-3)}
+.fp-q svg{width:13px;height:13px;flex:none}
+.fp-q input{flex:1;min-width:0;border:0;outline:0;background:none;font:inherit;font-size:12px;color:var(--ink)}
+.filep .fh{padding:8px 8px 3px;font-size:10.5px;font-weight:600;color:var(--ink-3)}
+.filep .fr{display:flex;align-items:center;gap:6px;padding:5px 8px 5px calc(8px + var(--dp,0) * 14px);border-radius:8px;cursor:default;user-select:none}
+.filep .fr:hover{background:var(--hover)}
+.filep .fr svg{width:14px;height:14px;flex:none;color:var(--ink-3)}
+.filep .fr.dir svg{color:#5b8def}
+.filep .fa{width:8px;flex:none;display:flex;justify-content:center}
+.filep .fr.dir .fa::before{content:'';border:3.5px solid transparent;border-left:4.5px solid var(--ink-3);border-right:0;transition:transform .15s}
+.filep .fr.dir.open .fa::before{transform:rotate(90deg)}
+.filep .fn{flex:1;min-width:0;display:flex;align-items:baseline;gap:6px;white-space:nowrap;overflow:hidden}
+.filep .fn b{font-weight:500;font-size:12px;overflow:hidden;text-overflow:ellipsis;flex:none;max-width:100%}
+.filep .fn small{font-size:10.5px;color:var(--ink-3);overflow:hidden;text-overflow:ellipsis;min-width:0}
+.filep .fr em{flex:none;font-style:normal;font-size:10.5px;color:var(--ink-3);font-variant-numeric:tabular-nums}
+.filep .fc{flex:none;font-style:normal;font-size:11px;color:var(--ink-3)}
+.filep .fmore{margin:2px 8px 4px;padding:3px 8px;border-radius:7px;font-size:11px;color:var(--ink-3)}
+.filep .fmore:hover{background:var(--hover);color:var(--ink)}

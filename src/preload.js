@@ -63,6 +63,8 @@ contextBridge.exposeInMainWorld('shell', {
   openLink: (url) => ipcRenderer.send('view:open', url),
   showItem: (p) => ipcRenderer.send('shell:showItem', p),
   openFile: (p, base, finder) => ipcRenderer.invoke('chat:openFile', p, base, finder),
+  filesScan: (root) => ipcRenderer.invoke('files:scan', root),
+  filesOpen: (root, rel, finder) => ipcRenderer.invoke('files:open', root, rel, finder),
   copy: (text) => ipcRenderer.send('clip:write', text),
   onPdfSaved: on('pdf:saved'),
   onDownload: on('download'),

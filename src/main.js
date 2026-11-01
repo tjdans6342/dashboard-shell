@@ -173,6 +173,43 @@ ipcMain.handle('chat:openFile', async (_e, p, base, finder) => {
   return true;
 });
 
+// 파일 패널: 시스템 폴더를 비동기로 훑는다(숨김·큰 폴더는 빼고 최대 4000개, 깊이 8). main을 멈추지 않게 동기로 읽지 않는다.
+// cloud = OneDrive '클라우드에만' 파일(자리만 있고 디스크 블록이 없다). 보기만 해서는 내려받지 않고, 열면 내려받는다
+const SCAN_SKIP = new Set(['node_modules', '__pycache__', 'venv']);
+ipcMain.handle('files:scan', async (_e, root) => {
+  const out = [];
+  let more = false;
+  const queue = [['', 0]];
+  while (queue.length) {
+    const [rel, depth] = queue.shift();
+    const ents = await fs.promises.readdir(path.join(root, rel), { withFileTypes: true }).catch(() => []);
+    for (const d of ents) {
+      if (d.name.startsWith('.') || SCAN_SKIP.has(d.name)) continue;
+      if (out.length >= 4000) { more = true; break; }
+      const r = rel ? rel + '/' + d.name : d.name;
+      const st = await fs.promises.lstat(path.join(root, r)).catch(() => null);
+      if (!st || st.isSymbolicLink()) continue;
+      const dir = st.isDirectory();
+      out.push({ p: r, d: dir, m: st.mtimeMs, s: st.size, c: !dir && st.size > 0 && st.blocks === 0 });
+      if (dir && depth < 8) queue.push([r, depth + 1]);
+    }
+  }
+  return { list: out, more };
+});
+// 파일 패널에서 열기: 미리보기 되는 것은 미리보기 창, 실행될 수 있는 것(.app·.command·.sh·실행 권한)은 Finder에서 보이기만, 나머지는 기본 앱.
+// ⌘클릭·폴더는 Finder. 시스템 폴더 밖은 열지 않는다
+const RUNNABLE = /\.(app|command|sh|zsh|bash|tool|pkg|terminal|workflow|scpt|applescript|jar|py|rb|pl)$/i;
+ipcMain.handle('files:open', async (_e, root, rel, finder) => {
+  const p = path.resolve(root, String(rel || ''));
+  if (p !== root && !p.startsWith(root + path.sep)) return false;
+  const st = await fs.promises.stat(p).catch(() => null);
+  if (!st) return false;
+  if (st.isDirectory() || finder || RUNNABLE.test(p) || (st.mode & 0o111)) shell.showItemInFolder(p);
+  else if (PREVIEWABLE.test(p)) openLink(pathToFileURL(p).href);
+  else return !(await shell.openPath(p));
+  return true;
+});
+
 app.on('web-contents-created', (_e, contents) => {
   contents.on('will-attach-webview', (_ev, webPreferences) => {
     delete webPreferences.preload;
