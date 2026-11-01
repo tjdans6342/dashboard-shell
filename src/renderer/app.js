@@ -158,8 +158,10 @@ async function pollClaude() {
       // Garden이 앞에 없으면 Dock이 튀고, 돌아왔을 때 펼친다
       grown[id] = Date.now();
       if (document.hasFocus()) setTimeout(() => islOpen(id, 4000), 650);
-      else { window.shell.bounce(); popLater = id; }
+      else { window.shell.bounce(true); popLater = id; }
     } else if (was && !now) {
+      // 다른 앱을 쓰는 중이면 Dock 아이콘이 한 번 튄다(사용자 요청: 언제 끝났는지 알 수 없었다). 기다림처럼 계속 튀지는 않는다
+      if (!document.hasFocus()) window.shell.bounce(false);
       if (id !== st.active) {
         unseen[id] = `${CL[id].detail} · ${agoMin(CL[id].since)} 걸림`;
         fresh[id] = Date.now();
@@ -1362,6 +1364,7 @@ function chatFor(s) {
       if (e.key === 'Escape') { closePop(c); return e.preventDefault(); }
     }
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); chatSend(s.id); }
+    else if (e.key === 'ArrowUp' && !c.input.value && takeQueued(c, null, true)) e.preventDefault(); // Claude Code처럼 ↑로 대기 메시지 꺼내기
     else if (e.key === 'Escape') { e.preventDefault(); setTerm(false); }
   });
   c.input.addEventListener('input', () => { growInput(c); updatePop(c); if (c.attach.length) drawAttach(c); });
@@ -1434,7 +1437,12 @@ function chatFor(s) {
     else if (b.dataset.cf === 'ctx') toggleCtx(c);
     else toggleUsage(c);
   });
-  c.qbox.addEventListener('click', (e) => { if (e.target.closest('[data-now]')) sendNow(c); });
+  c.qbox.addEventListener('click', (e) => {
+    const q = c.queue.find((x) => x.el.contains(e.target));
+    if (e.target.closest('[data-now]')) sendNow(c);
+    else if (e.target.closest('[data-del]')) takeQueued(c, q, false);
+    else if (q && (e.target.closest('[data-edit]') || e.target.closest('.cmsg'))) takeQueued(c, q, true);
+  });
   drawFoot(c);
   if (Date.now() - usage.at > 5 * 60000) loadUsage();
   return c;
@@ -1864,7 +1872,9 @@ function endPerms(c) {
   c.list.querySelectorAll('.cperm .cbtns').forEach((b) => { b.outerHTML = '<div class="cdesc">대화가 끝나 답할 수 없습니다</div>'; });
 }
 
-/* 답하는 중에 보내기 (Claude Code의 대기 메시지): 바로 claude에 써 두면 다음 틈(도구 실행이 끝난 직후 등)에 지금 작업으로 끼어든다.
+/* 답하는 중에 보내기 (Claude Code의 대기 메시지): claude에 써 두면 다음 틈(도구 실행이 끝난 직후 등)에 지금 작업으로 끼어든다.
+   한 번 쓴 것은 되돌릴 수 없으므로 Garden이 들고 있다가 도구 실행이 끝날 때(답이 끝나면 그때) 넘긴다. 넘기기 전에는 고치기(입력창으로 꺼내기)·
+   취소가 된다(Claude Code의 ↑로 대기 메시지 꺼내기와 같다, 사용자 요청). 입력창이 비었을 때 ↑ = 넘기지 않은 것을 모두 꺼낸다.
    전달되면 --replay-user-messages로 다시 오므로 그때 '대기 중'을 풀고 대화 흐름의 그 자리에 말풍선을 놓는다.
    '바로 보내기' = 지금 작업을 멈추고(프로세스를 내리고) 대기 메시지를 --resume으로 곧장 보낸다 */
 const contentText = (ct) => (typeof ct === 'string' ? ct : (ct || []).filter((b) => b.type === 'text').map((b) => b.text).join(''));
@@ -1880,10 +1890,36 @@ function chatQueue(c, text) {
   const el = document.createElement('div');
   el.className = 'cq';
   el.innerHTML = `<div class="cmsg user">${userBubble(text, (n) => imgs.find((a) => String(a.n) === n)?.url)}</div>
-    <div class="cqs"><span>대기 중 · 다음 틈에 전달돼요</span><button type="button" data-now>바로 보내기</button></div>`;
+    <div class="cqs"><span>대기 중 · 다음 틈에 전달돼요</span><button type="button" data-edit>고치기</button><button type="button" data-del>취소</button><button type="button" data-now>바로 보내기</button></div>`;
   c.qbox.append(el);
-  c.queue.push({ el, text, imgs, content, key: contentText(content) });
-  window.shell.chatSend(c.id, content, c.sessionId, chatOpts(c.id));
+  c.queue.push({ el, text, imgs, content, key: contentText(content), sent: false });
+}
+// 틈(도구 실행이 끝남·답이 끝남)에 아직 넘기지 않은 대기 메시지를 claude에 넘긴다. 넘긴 것은 고치거나 취소할 수 없다
+function flushQueue(c) {
+  for (const q of c.queue) {
+    if (q.sent) continue;
+    q.sent = true;
+    q.el.classList.add('sent');
+    q.el.querySelector('.cqs span').textContent = '전달하는 중 · 다음 틈에 끼어들어요';
+    q.el.querySelectorAll('[data-edit], [data-del]').forEach((b) => b.remove());
+    window.shell.chatSend(c.id, q.content, c.sessionId, chatOpts(c.id));
+  }
+}
+// 넘기지 않은 대기 메시지를 입력창으로 꺼낸다(edit) 또는 버린다. q가 없으면 넘기지 않은 것 모두
+function takeQueued(c, q, edit) {
+  const items = c.queue.filter((x) => !x.sent && (!q || x === q));
+  if (!items.length) return false;
+  c.queue = c.queue.filter((x) => !items.includes(x));
+  items.forEach((x) => x.el.remove());
+  if (edit) {
+    c.input.value = [...items.map((x) => x.text), c.input.value].filter(Boolean).join('\n');
+    c.attach.push(...items.flatMap((x) => x.imgs));
+    drawAttach(c);
+    growInput(c);
+    c.input.focus();
+    c.input.setSelectionRange(c.input.value.length, c.input.value.length);
+  }
+  return true;
 }
 // 전달된 대기 메시지를 대화 흐름의 지금 자리에 놓는다
 function placeQueued(c, q) {
@@ -2199,6 +2235,7 @@ function onChatEvent(id, o) {
     if (think) c.list.append(think);
     chatScroll(c);
   } else if (o.type === 'user') {
+    if (Array.isArray(o.message?.content) && o.message.content.some((b) => b.type === 'tool_result')) flushQueue(c);
     const out = typeof o.message?.content === 'string' && o.message.content.match(/^<local-command-stdout>([\s\S]*?)<\/local-command-stdout>$/);
     if (out && out[1].trim() && out[1].trim() !== 'Compacted') chatAdd(c, 'cmsg ai cout', cmdCard(out[1].trim()));
     for (const b of Array.isArray(o.message?.content) ? o.message.content : []) {
@@ -2242,7 +2279,8 @@ function onChatEvent(id, o) {
       try { localStorage.setItem('ctx-win', JSON.stringify(ctxWin)); } catch {}
     }
     drawCtx(c);
-    // 답이 거의 끝날 때 보낸 대기 메시지는 끼어들 틈이 없어 다음 답으로 이어진다 → 계속 진행 중
+    // 끼어들 틈 없이 답이 끝났으면 대기 메시지는 다음 답이 된다 → 계속 진행 중
+    flushQueue(c);
     if (!c.queue.length) setSending(c, false);
     const denied = o.permission_denials || [];
     if (denied.length) chatAdd(c, 'cnote warn', `실행하지 않은 작업: ${denied.map((d) => esc(d.tool_name)).join(', ')}`);

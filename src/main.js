@@ -301,7 +301,8 @@ ipcMain.handle('pty:claude', (_e, id) => ptyClaude(id));
 // 채팅과 보조 실행(/usage·/context)은 화면이 직접 알거나 셀 필요가 없어 뺀다. Garden 터미널 안이면 termId
 const helperPids = new Set();
 // 허락 기다림: Garden이 앞에 없으면 Dock 아이콘을 누를 때까지 튀긴다(알림 센터에 쌓이지 않게, 사용자 결정). 앞으로 오면 macOS가 멈춘다
-ipcMain.on('app:bounce', () => { if (process.platform === 'darwin' && !BrowserWindow.getFocusedWindow()) app.dock.bounce('critical'); });
+// critical = 앞으로 올 때까지 튀김(기다림), 아니면 한 번(끝남)
+ipcMain.on('app:bounce', (_e, critical) => { if (process.platform === 'darwin' && !BrowserWindow.getFocusedWindow()) app.dock.bounce(critical ? 'critical' : 'informational'); });
 ipcMain.handle('claude:status', () => {
   const dir = path.join(os.homedir(), '.claude', 'sessions');
   const skip = new Set([...helperPids, ...[...chats.values()].map((p) => p.pid)]);
