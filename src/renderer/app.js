@@ -301,7 +301,7 @@ window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && logOpen())
    '새로'는 그 파일을 누르거나 패널을 닫으면 풀린다(처음 여는 시스템은 모두 본 것으로 시작) */
 const FILES = {};          // 시스템 id → { at, list, more }
 const fileOpenDirs = {};   // 시스템 id → 펼친 폴더 Set
-let fileQ = '', fileMore = false, fileTimer = 0, fileFor = null;
+let fileQ = '', fileMore = false, fileTimer = 0, fileFor = null, fileFinding = false;
 const FILE_DAYS = 3, FILE_HOT = 12 * 3600000;
 const fileSeen = (() => { try { return JSON.parse(localStorage.getItem('files-seen') || '{}'); } catch { return {}; } })(); // 시스템 id → 마지막으로 패널을 닫은 시각
 const fileBase = {};       // 시스템 id → 이번에 열 때의 기준 시각 (이보다 늦게 바뀐 파일 = 새로)
@@ -403,26 +403,34 @@ function drawFiles() {
   const s = byId[st.active];
   if (!s) return;
   const wide = $('filePop').classList.contains('wide');
-  $('filePop').innerHTML = `<div class="lp-h">${iconHtml(s)}<b>${esc(s.name)}</b><button class="fp-fd fp-w" type="button" data-tip="${wide ? '좁게 보기' : '넓게 보기'}">${mi(wide ? 'narrow' : 'widen')}</button><button class="fp-fd" type="button" data-tip="Finder에서 열기">${mi('reveal')}</button></div>`
-    + `<div class="fp-q">${mi('search')}<input type="text" placeholder="파일 이름 찾기" spellcheck="false" value="${esc(fileQ)}"></div>`
+  // 찾기는 머리의 돋보기를 누를 때만 이름 자리에 입력창으로 (사용자 결정: 늘 떠 있는 찾기 줄 대신. 찾기는 두 칸 모두를 대신하므로 머리에)
+  const find = fileFinding || fileQ;
+  $('filePop').innerHTML = `<div class="lp-h">${iconHtml(s)}${find ? `<label class="fp-q"><input type="text" placeholder="파일 이름 찾기" spellcheck="false" value="${esc(fileQ)}"></label>` : `<b>${esc(s.name)}</b>`}`
+    + `<button class="fp-fd fp-s ${find ? 'on' : ''}" type="button" data-tip="${find ? '찾기 닫기' : '파일 이름 찾기'}">${mi('search')}</button><button class="fp-fd fp-w" type="button" data-tip="${wide ? '좁게 보기' : '넓게 보기'}">${mi(wide ? 'narrow' : 'widen')}</button><button class="fp-fd" type="button" data-tip="Finder에서 열기">${mi('reveal')}</button></div>`
     + `<div class="lp-log fp-body"></div><div class="lp-f">누르면 열기 · ⌘클릭 Finder · 채팅 입력창으로 끌면 @경로</div>`;
   drawFileBody();
 }
 try { $('filePop').classList.toggle('wide', localStorage.getItem('files-wide') === '1'); } catch {}
+function fileFind(on) {
+  fileFinding = on;
+  if (!on) fileQ = '';
+  drawFiles();
+  if (on) $('filePop').querySelector('.fp-q input')?.focus();
+}
 function setFiles(on) {
   $('filePop').classList.toggle('on', on);
   $('openFiles').classList.toggle('on', on);
   clearInterval(fileTimer);
   if (!on) return fileSeenNow(fileFor);
   if (logOpen()) setLog(false);
-  fileQ = '';
+  fileQ = ''; fileFinding = false;
   fileFor = st.active;
   fileBegin(fileFor);
   drawFiles();
   loadFiles(st.active, true);
   fileTimer = setInterval(() => {
     if (!filesOpen()) return;
-    if (fileFor !== st.active) { fileSeenNow(fileFor); fileFor = st.active; fileBegin(fileFor); fileQ = ''; drawFiles(); }
+    if (fileFor !== st.active) { fileSeenNow(fileFor); fileFor = st.active; fileBegin(fileFor); fileQ = ''; fileFinding = false; drawFiles(); }
     loadFiles(st.active, true);
   }, 10000);
 }
@@ -443,6 +451,7 @@ $('filePop').addEventListener('input', (e) => { if (e.target.matches('.fp-q inpu
 $('filePop').addEventListener('click', (e) => {
   const s = byId[st.active];
   // 넓게 보기(사용자 요청: 긴 경로가 잘린다) = 너비 2배, 다음에 열 때도 그대로
+  if (e.target.closest('.fp-s')) return fileFind(!(fileFinding || fileQ));
   if (e.target.closest('.fp-w')) {
     const on = $('filePop').classList.toggle('wide');
     try { localStorage.setItem('files-wide', on ? '1' : ''); } catch {}
@@ -484,7 +493,12 @@ $('filePop').addEventListener('dragstart', (e) => {
   e.dataTransfer.effectAllowed = 'copy';
 });
 document.addEventListener('mousedown', (e) => { if (filesOpen() && !e.target.closest('#filePop, #openFiles, .cm, .cm-back')) setFiles(false); });
-window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && filesOpen()) { setFiles(false); e.stopPropagation(); } }, true);
+// esc: 찾는 중이면 찾기만 닫고, 아니면 패널을 닫는다
+window.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || !filesOpen()) return;
+  e.stopPropagation();
+  if (fileFinding || fileQ) fileFind(false); else setFiles(false);
+}, true);
 
 function islSet(id) {
   const d = dockEl(id);
