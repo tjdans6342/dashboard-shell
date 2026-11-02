@@ -71,7 +71,8 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 .dock .d .ring{position:absolute;left:2px;top:2px;width:24px;height:24px;border-radius:8px;padding:2px;opacity:0;pointer-events:none;
   -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude}
 @property --ra{syntax:"<angle>";inherits:false;initial-value:0deg}
-.dock .d.cl-busy .ring{opacity:1;background:conic-gradient(from var(--ra),transparent 0 35%,#2f86ff 80%,#7ab4ff);animation:ringSpin 1.4s linear infinite}
+.dock .d.cl-busy .ring{opacity:1;background:conic-gradient(from var(--ra),transparent 0 35%,#2f86ff 80%,#7ab4ff);animation:ringSpin 1.4s steps(24) infinite}
+/* steps(24) = 초당 약 17번만 다시 그린다. 그라데이션을 매 프레임 다시 그리면 흐린 상단 바까지 다시 합성돼 링 하나에 CPU 20%를 넘게 썼다(초당 17번이면 7%) */
 @keyframes ringSpin{to{--ra:360deg}}
 /* 기다림 = 섬: 아이콘이 검은 알약으로 늘어나 '● 허락 · 0:32'. 처음 한 번만 늘어나는 움직임 */
 .dock .d.isl,.dock .d.isl.on,.dock .d.isl:hover{overflow:hidden;max-width:118px;background:transparent;box-shadow:none;color:var(--ink);justify-content:flex-start;gap:6px;padding:0 10px 0 4px;border-radius:14px}

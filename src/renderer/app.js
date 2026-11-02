@@ -1112,6 +1112,12 @@ const DASH_SCROLLBAR_CSS = `
 /* 대시보드·미리보기 화면 공통: 브라우저 기본 기능을 다 준다 (새 창, PDF 보기, 인쇄, 오른쪽 클릭)
    새 창은 main이 나눈다: 내 시스템 안(내 파일·localhost) → 미리보기, 바깥 웹 → 기본 브라우저 */
 const PRINT_SIGNAL = '__garden_print__';
+const NAV_SIGNAL = '__garden_nav__';
+// 마우스 뒤로·앞으로 버튼(button 3·4): Chrome은 브라우저가 처리하지만 Electron은 페이지에 이벤트만 온다 → 신호로 받아 뒤로·앞으로
+const NAV_JS = `addEventListener('mouseup', (e) => { if (e.button === 3 || e.button === 4) { e.preventDefault(); console.log('${NAV_SIGNAL}' + (e.button === 3 ? '-1' : '1')); } }, true); 0`;
+function viewNav(v, dir) {
+  try { if (dir < 0 ? v?.canGoBack() : v?.canGoForward()) dir < 0 ? v.goBack() : v.goForward(); } catch {}
+}
 function makeView(url) {
   const v = document.createElement('webview');
   v.setAttribute('partition', 'persist:dashboards'); // 대시보드 localStorage 유지
@@ -1123,8 +1129,12 @@ function makeView(url) {
     v.insertCSS(DASH_SCROLLBAR_CSS).catch(() => {});
     // window.print()를 앱 인쇄 창(macOS 인쇄 · PDF로 저장)으로 잇는다
     v.executeJavaScript(`window.print = () => console.log(${JSON.stringify(PRINT_SIGNAL)}); 0`).catch(() => {});
+    v.executeJavaScript(NAV_JS).catch(() => {});
   });
-  v.addEventListener('console-message', (e) => { if (e.message === PRINT_SIGNAL) savePdf(v); });
+  v.addEventListener('console-message', (e) => {
+    if (e.message === PRINT_SIGNAL) savePdf(v);
+    else if (e.message?.startsWith(NAV_SIGNAL)) viewNav(v, +e.message.slice(NAV_SIGNAL.length));
+  });
   v.addEventListener('context-menu', (e) => viewMenu(v, e.params));
   v.addEventListener('found-in-page', (e) => findResult(v, e.result));
   return v;
@@ -3146,7 +3156,7 @@ const KEY_NAMES = { palette: '시스템 찾기', overview: '전체 보기 열기
 // 바꿀 수 없는 키: 앱·macOS·터미널 편집이 이미 쓴다
 const KEY_TAKEN = {
   ...Object.fromEntries(Array.from({ length: 9 }, (_, i) => [`Cmd+${i + 1}`, '시스템 1~9'])),
-  'Cmd+=': '확대', 'Cmd+-': '축소', 'Cmd+0': '실제 크기', 'Cmd+,': '설정', 'Cmd+P': '인쇄', 'Cmd+F': '찾기', 'Shift+Cmd+R': '새로고침', 'Cmd+G': '다음 찾기', 'Shift+Cmd+G': '이전 찾기',
+  'Cmd+=': '확대', 'Cmd+-': '축소', 'Cmd+0': '실제 크기', 'Cmd+,': '설정', 'Cmd+P': '인쇄', 'Cmd+F': '찾기', 'Shift+Cmd+R': '새로고침', 'Cmd+G': '다음 찾기', 'Cmd+[': '뒤로', 'Cmd+]': '앞으로', 'Shift+Cmd+G': '이전 찾기',
   'Cmd+Q': '앱 끝내기', 'Cmd+H': '가리기', 'Alt+Cmd+H': '다른 앱 가리기', 'Cmd+M': '최소화', 'Ctrl+Cmd+F': '전체 화면',
   'Cmd+C': '복사', 'Cmd+V': '붙여넣기', 'Cmd+X': '잘라내기', 'Cmd+A': '전체 선택', 'Cmd+Z': '실행 취소', 'Shift+Cmd+Z': '다시 실행', 'Shift+Alt+Cmd+V': '서식 없이 붙여넣기',
   'Alt+Cmd+I': '대시보드 개발자 도구', 'Shift+Alt+Cmd+I': '앱 개발자 도구',
@@ -3346,7 +3356,10 @@ window.shell.onMenu((action, arg) => {
   else if (action === 'overviewClose') closeOverview();
   else if (action === 'zoom') zoom(arg);
   else if (action === 'find') arg ? findStep(arg) : openFind();
+  else if (action === 'nav') viewNav(views[st.active], arg);
 });
+// 앱 화면(상단 바·터미널·채팅) 위에서 누른 마우스 뒤로·앞으로도 지금 대시보드에
+document.addEventListener('mouseup', (e) => { if (e.button === 3 || e.button === 4) { e.preventDefault(); viewNav(views[st.active], e.button === 3 ? -1 : 1); } });
 
 window.shell.onPtyData((id, data) => {
   terms[id]?.term.write(data);

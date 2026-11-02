@@ -108,6 +108,7 @@ function openLink(url) {
    옮기고 크기를 바꿀 수 있게 진짜 창으로 띄운다(사용자 피드백: 대시보드 위 고정 카드는 불편). esc·⌘W로 닫는다 */
 const previews = new Set();
 const PRINT_SIGNAL = '__garden_print__';
+const NAV_SIGNAL = '__garden_nav__';
 const isPreview = (contents) => [...previews].some((w) => !w.isDestroyed() && w.webContents === contents);
 function openPreview(url) {
   const b = win?.getBounds() || { x: 80, y: 60, width: 1400, height: 900 };
@@ -128,8 +129,16 @@ function openPreview(url) {
     w.close();
   });
   // window.print() → PDF로 저장 (대시보드 화면과 같은 방식)
-  wc.on('dom-ready', () => wc.executeJavaScript(`window.print = () => console.log(${JSON.stringify(PRINT_SIGNAL)}); 0`).catch(() => {}));
-  wc.on('console-message', (e, _level, msg) => { if ((e.message ?? msg) === PRINT_SIGNAL) savePdfOf(wc); });
+  wc.on('dom-ready', () => {
+    wc.executeJavaScript(`window.print = () => console.log(${JSON.stringify(PRINT_SIGNAL)}); 0`).catch(() => {});
+    // 마우스 뒤로·앞으로 버튼 (대시보드 화면과 같은 방식)
+    wc.executeJavaScript(`addEventListener('mouseup', (e) => { if (e.button === 3 || e.button === 4) { e.preventDefault(); console.log('${NAV_SIGNAL}' + (e.button === 3 ? '-1' : '1')); } }, true); 0`).catch(() => {});
+  });
+  wc.on('console-message', (e, _level, msg) => {
+    const m = e.message ?? msg;
+    if (m === PRINT_SIGNAL) savePdfOf(wc);
+    else if (m?.startsWith(NAV_SIGNAL)) previewNav(wc, +m.slice(NAV_SIGNAL.length));
+  });
   wc.on('context-menu', (_e, p) => {
     const items = [
       ...(p.linkURL ? [{ label: '링크 열기', click: () => openLink(p.linkURL) }, { type: 'separator' }] : []),
@@ -145,9 +154,14 @@ function openPreview(url) {
 }
 // 메뉴 단축키(⌘P·⌘W·⌘R·⌘+−0)는 미리보기 창에 포커스가 있으면 그 창에 쓴다
 const focusedPreview = () => { const f = BrowserWindow.getFocusedWindow(); return f && previews.has(f) ? f : null; };
+function previewNav(wc, dir) {
+  const h = wc.navigationHistory;
+  if (dir < 0 ? h.canGoBack() : h.canGoForward()) dir < 0 ? h.goBack() : h.goForward();
+}
 function previewAction(w, action, arg) {
   const wc = w.webContents;
   if (action === 'print') savePdfOf(wc);
+  else if (action === 'nav') previewNav(wc, arg);
   else if (action === 'closeTab') w.close();
   else if (action === 'reload') wc.reload();
   else if (action === 'find') return; // 미리보기 창(PDF 뷰어 등)에는 찾기 막대가 없다
@@ -975,6 +989,8 @@ function buildMenu() {
         { label: '새로고침', accelerator: key('reload'), click: act('reload') },
         // 브라우저 습관대로 ⌘⇧R도 (⌘R이 이미 캐시를 무시하고 다시 읽으므로 같은 동작)
         { label: '새로고침', accelerator: recordingKeys ? undefined : 'Shift+CmdOrCtrl+R', click: act('reload'), visible: false, acceleratorWorksWhenHidden: true },
+        { label: '뒤로', accelerator: recordingKeys ? undefined : 'CmdOrCtrl+[', click: act('nav', -1) },
+        { label: '앞으로', accelerator: recordingKeys ? undefined : 'CmdOrCtrl+]', click: act('nav', 1) },
         { label: 'PDF로 저장…', accelerator: recordingKeys ? undefined : 'CmdOrCtrl+P', click: act('print') },
         { label: '찾기…', accelerator: recordingKeys ? undefined : 'CmdOrCtrl+F', click: act('find', 0) },
         { label: '다음 찾기', accelerator: recordingKeys ? undefined : 'CmdOrCtrl+G', click: act('find', 1) },
