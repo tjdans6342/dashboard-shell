@@ -391,11 +391,13 @@ function drawFileBody() {
 function drawFiles() {
   const s = byId[st.active];
   if (!s) return;
-  $('filePop').innerHTML = `<div class="lp-h">${iconHtml(s)}<b>${esc(s.name)}</b><button class="fp-fd" type="button" data-tip="Finder에서 열기">${mi('reveal')}</button></div>`
+  const wide = $('filePop').classList.contains('wide');
+  $('filePop').innerHTML = `<div class="lp-h">${iconHtml(s)}<b>${esc(s.name)}</b><button class="fp-fd fp-w" type="button" data-tip="${wide ? '좁게 보기' : '넓게 보기'}">${mi(wide ? 'narrow' : 'widen')}</button><button class="fp-fd" type="button" data-tip="Finder에서 열기">${mi('reveal')}</button></div>`
     + `<div class="fp-q">${mi('search')}<input type="text" placeholder="파일 이름 찾기" spellcheck="false" value="${esc(fileQ)}"></div>`
     + `<div class="lp-log fp-body"></div><div class="lp-f">누르면 열기 · ⌘클릭 Finder · 채팅 입력창으로 끌면 @경로</div>`;
   drawFileBody();
 }
+try { $('filePop').classList.toggle('wide', localStorage.getItem('files-wide') === '1'); } catch {}
 function setFiles(on) {
   $('filePop').classList.toggle('on', on);
   $('openFiles').classList.toggle('on', on);
@@ -429,6 +431,12 @@ $('openFiles').addEventListener('click', () => setFiles(!filesOpen()));
 $('filePop').addEventListener('input', (e) => { if (e.target.matches('.fp-q input')) { fileQ = e.target.value.trim(); drawFileBody(); } });
 $('filePop').addEventListener('click', (e) => {
   const s = byId[st.active];
+  // 넓게 보기(사용자 요청: 긴 경로가 잘린다) = 너비 2배, 다음에 열 때도 그대로
+  if (e.target.closest('.fp-w')) {
+    const on = $('filePop').classList.toggle('wide');
+    try { localStorage.setItem('files-wide', on ? '1' : ''); } catch {}
+    return drawFiles();
+  }
   if (e.target.closest('.fp-fd')) return window.shell.filesOpen(s.cwd, '', true);
   if (e.target.closest('.fmore')) { fileMore = !fileMore; return drawFileBody(); }
   const r = e.target.closest('.fr');
@@ -3025,6 +3033,8 @@ const MI = {
   pencil: '<path d="M10.5 2.5l3 3L6 13H3v-3z"/>',
   smile: '<circle cx="8" cy="8" r="6"/><path d="M5.5 9.5c.6.9 1.5 1.3 2.5 1.3s1.9-.4 2.5-1.3M6 6.25h.01M10 6.25h.01"/>',
   file: '<path d="M9 1.75H4.5A1.25 1.25 0 0 0 3.25 3v10a1.25 1.25 0 0 0 1.25 1.25h7A1.25 1.25 0 0 0 12.75 13V5.5z"/><path d="M9 1.75V5.5h3.75"/>',
+  widen: '<path d="M1.5 8h13M4.5 5L1.5 8l3 3M11.5 5l3 3-3 3"/>',
+  narrow: '<path d="M1 8h4.5M15 8h-4.5M3.5 5.5L6 8l-2.5 2.5M12.5 5.5L10 8l2.5 2.5M8 3v10"/>',
   reveal: '<path d="M9 2.5h4.5V7M13.5 2.5L7.5 8.5M12 9.5v3a1 1 0 0 1-1 1H3.5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h3"/>',
   x: '<path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/>',
   trash: '<path d="M2.75 4.25h10.5M6.25 4.25V2.75h3.5v1.5M4 4.25l.6 8.6a1.25 1.25 0 0 0 1.25 1.15h4.3a1.25 1.25 0 0 0 1.25-1.15l.6-8.6"/>',

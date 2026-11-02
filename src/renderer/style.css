@@ -820,6 +820,7 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 .term[data-tone=dark] .hljs-deletion{color:#ff8b7b}
 /* 파일 패널(상단 바 폴더 버튼): 작업 로그와 같은 카드 */
 .filep{width:400px;max-height:min(620px,calc(100vh - 80px))}
+.filep.wide{width:min(800px,calc(100vw - 16px))}
 .filep .lp-h .fp-fd{width:24px;height:24px;border-radius:7px;display:flex;align-items:center;justify-content:center;color:var(--ink-3)}
 .filep .lp-h .fp-fd:hover{background:var(--hover);color:var(--ink)}
 .fp-q{display:flex;align-items:center;gap:6px;margin:0 10px 6px;padding:0 9px;height:28px;border-radius:9px;background:var(--hover);color:var(--ink-3)}
