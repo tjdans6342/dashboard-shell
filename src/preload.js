@@ -60,6 +60,9 @@ contextBridge.exposeInMainWorld('shell', {
 
   setTheme: (mode) => ipcRenderer.send('theme:set', mode),
   onMenu: on('menu'),
+  onPreviews: on('previews'),
+  previewToggle: (id, r) => ipcRenderer.send('preview:toggle', id, r),
+  previewClose: (id) => ipcRenderer.send('preview:close', id),
   openLink: (url) => ipcRenderer.send('view:open', url),
   showItem: (p) => ipcRenderer.send('shell:showItem', p),
   openFile: (p, base, finder) => ipcRenderer.invoke('chat:openFile', p, base, finder),

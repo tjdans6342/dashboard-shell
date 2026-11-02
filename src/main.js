@@ -88,7 +88,7 @@ function createWindow() {
     clearTimeout(saveTimer);
     saveWindowState();
   });
-  win.on('closed', () => { win = null; previews.forEach((w) => w.isDestroyed() || w.close()); }); // 미리보기 창만 남아 앱이 계속 켜져 있지 않게
+  win.on('closed', () => { win = null; previews.forEach((w) => w.isDestroyed() || w.close()); if (pvOv && !pvOv.isDestroyed()) pvOv.destroy(); }); // 미리보기 창만 남아 앱이 계속 켜져 있지 않게
 }
 
 /* 대시보드(webview)에는 브라우저의 기본 기능(링크·새 창·다운로드·인쇄·PDF 보기·오른쪽 클릭)을 다 준다.
@@ -121,7 +121,11 @@ function openPreview(url) {
     webPreferences: { partition: 'persist:dashboards', nodeIntegration: false, contextIsolation: true, sandbox: true, plugins: true },
   });
   previews.add(w);
-  w.on('closed', () => previews.delete(w));
+  w.on('closed', () => { previews.delete(w); sendPreviews(); });
+  for (const ev of ['show', 'hide', 'minimize', 'restore', 'focus', 'blur', 'page-title-updated']) w.on(ev, sendPreviews);
+  w.webContents.on('did-finish-load', sendPreviews);
+  w.webContents.on('page-favicon-updated', (_e, icons) => { w._favicon = icons[0] || ''; sendPreviews(); });
+  sendPreviews();
   const wc = w.webContents;
   wc.on('before-input-event', (e, input) => {
     if (input.type !== 'keyDown' || input.key !== 'Escape' || input.meta || input.control || input.alt || input.shift) return;
@@ -153,6 +157,92 @@ function openPreview(url) {
   w.loadURL(url);
 }
 // 메뉴 단축키(⌘P·⌘W·⌘R·⌘+−0)는 미리보기 창에 포커스가 있으면 그 창에 쓴다
+/* 미리보기 창 표시(사용자 요청: 따로 뜬 창이 뭐가 있는지 몰랐다): 상단 바 신호등 옆에 창마다 작은 아이콘.
+   누르면 앞에 있는 창은 그 아이콘으로 접히고(숨김), 접힌 창은 아이콘에서 펼쳐진다. Dock 최소화 대신 아이콘으로 오가게 */
+let pvTimer = 0;
+function sendPreviews() {
+  clearTimeout(pvTimer);
+  pvTimer = setTimeout(() => send('previews', [...previews].filter((w) => !w.isDestroyed()).map((w) => ({
+    id: w.id, title: w.getTitle(), url: w.webContents.getURL(), icon: w._favicon || '',
+    shown: w.isVisible() && !w.isMinimized(), front: w.isFocused(),
+  }))), 30);
+}
+/* 접기·펼치기 움직임 = macOS '크기 조절' 최소화처럼: 창 화면을 찍은 그림이 투명한 막 위에서 아이콘 자리로 줄어들고(접기),
+   아이콘에서 커진다(펼치기). 진짜 창 크기를 줄이면 페이지가 좁은 폭에 다시 배치돼 뭉개져 보였다(사용자 피드백).
+   지니 효과는 macOS 비공개 기능이라 Dock 아닌 곳으로는 못 한다 */
+const PV_OV_HTML = `<!doctype html><style>html,body{margin:0;background:transparent;overflow:hidden}
+img{position:absolute;transform-origin:0 0;border-radius:10px;box-shadow:0 12px 40px rgba(0,0,0,.3);will-change:transform,opacity}</style><img id="i">
+<script>
+const T = (s, b) => 'translate(' + (s.x - b.x) + 'px,' + (s.y - b.y) + 'px) scale(' + s.w / b.w + ',' + s.h / b.h + ')';
+async function put(src, big, small) {
+  i.getAnimations().forEach((a) => a.cancel());
+  i.style.cssText = 'left:' + big.x + 'px;top:' + big.y + 'px;width:' + big.w + 'px;height:' + big.h + 'px;transform:' + (small ? T(small, big) : 'none') + ';opacity:' + (small ? .2 : 1);
+  i.src = src; await i.decode(); return 1;
+}
+const frame = () => new Promise((f) => requestAnimationFrame(() => requestAnimationFrame(() => f(1))));
+function fly(small, big, tuck) {
+  const k = [{ transform: 'none', opacity: 1 }, { transform: T(small, big), opacity: .2 }];
+  const a = i.animate(tuck ? k : k.reverse(), { duration: tuck ? 280 : 320, easing: tuck ? 'cubic-bezier(.5,0,.75,.4)' : 'cubic-bezier(.2,.8,.25,1)', fill: 'forwards' });
+  return a.finished.then(() => 1);
+}
+</script>`;
+let pvOv = null, pvOvReady = null;
+function pvOverlay() {
+  if (pvOv && !pvOv.isDestroyed()) return pvOvReady;
+  pvOv = new BrowserWindow({
+    show: false, frame: false, transparent: true, hasShadow: false, focusable: false, skipTaskbar: true, resizable: false, movable: false,
+    enableLargerThanScreen: true, backgroundColor: '#00000000',
+    webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false },
+  });
+  pvOv.setIgnoreMouseEvents(true);
+  pvOv.setAlwaysOnTop(true, 'pop-up-menu');
+  pvOvReady = pvOv.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(PV_OV_HTML)).catch(() => {});
+  return pvOvReady;
+}
+let pvBusy = false;
+async function pvFly(src, big, small, tuck, mid) {
+  await pvOverlay();
+  const pad = 60, x = Math.min(big.x, small.x) - pad, y = Math.min(big.y, small.y) - pad;
+  const box = { x, y, width: Math.max(big.x + big.width, small.x + small.width) + pad - x, height: Math.max(big.y + big.height, small.y + small.height) + pad - y };
+  const rel = (r) => JSON.stringify({ x: r.x - box.x, y: r.y - box.y, w: r.width, h: r.height });
+  const run = (js) => pvOv.webContents.executeJavaScript(js);
+  pvOv.setBounds(box);
+  await run(`put(${JSON.stringify(src)}, ${rel(big)}, ${tuck ? 'null' : rel(small)})`);
+  pvOv.showInactive();
+  await run('frame()');
+  if (tuck) mid(); // 그림이 진짜 창을 덮은 뒤에 숨긴다
+  await run(`fly(${rel(small)}, ${rel(big)}, ${tuck})`);
+  if (!tuck) { mid(); await new Promise((r) => setTimeout(r, 90)); } // 진짜 창이 그려질 틈
+  pvOv.hide();
+}
+async function tuckPreview(w, icon) {
+  const big = w.getContentBounds();
+  let img = null;
+  try { img = await w.webContents.capturePage(); } catch {}
+  const hide = () => { if (!w.isDestroyed()) w.hide(); win?.focus(); };
+  if (!img || img.isEmpty()) return hide();
+  w._snap = 'data:image/jpeg;base64,' + img.toJPEG(85).toString('base64');
+  await pvFly(w._snap, big, icon, true, hide);
+}
+async function expandPreview(w, icon) {
+  const show = () => { if (!w.isDestroyed()) { w.show(); w.focus(); } };
+  if (!w._snap) return show();
+  await pvFly(w._snap, w.getContentBounds(), icon, false, show);
+}
+// r: 상단 바 아이콘의 창 안 위치(CSS px)
+ipcMain.on('preview:toggle', (_e, id, r) => {
+  const w = [...previews].find((p) => p.id === id);
+  if (!w || w.isDestroyed() || !win) return;
+  const c = win.getContentBounds();
+  const icon = { x: Math.round(c.x + r.x), y: Math.round(c.y + r.y), width: Math.max(8, Math.round(r.w)), height: Math.max(8, Math.round(r.h)) };
+  if (pvBusy) return; // 움직이는 중에 또 누르면 무시
+  const done = () => { pvBusy = false; };
+  if (w.isMinimized()) { w.restore(); w.focus(); }
+  else if (!w.isVisible()) { pvBusy = true; expandPreview(w, icon).catch(() => {}).finally(done); }
+  else if (w.isFocused()) { pvBusy = true; tuckPreview(w, icon).catch(() => {}).finally(done); }
+  else w.focus();
+});
+ipcMain.on('preview:close', (_e, id) => { const w = [...previews].find((p) => p.id === id); if (w && !w.isDestroyed()) w.close(); });
 const focusedPreview = () => { const f = BrowserWindow.getFocusedWindow(); return f && previews.has(f) ? f : null; };
 function previewNav(wc, dir) {
   const h = wc.navigationHistory;

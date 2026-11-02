@@ -3058,6 +3058,9 @@ const MI = {
   pencil: '<path d="M10.5 2.5l3 3L6 13H3v-3z"/>',
   smile: '<circle cx="8" cy="8" r="6"/><path d="M5.5 9.5c.6.9 1.5 1.3 2.5 1.3s1.9-.4 2.5-1.3M6 6.25h.01M10 6.25h.01"/>',
   file: '<path d="M9 1.75H4.5A1.25 1.25 0 0 0 3.25 3v10a1.25 1.25 0 0 0 1.25 1.25h7A1.25 1.25 0 0 0 12.75 13V5.5z"/><path d="M9 1.75V5.5h3.75"/>',
+  page: '<rect x="2" y="2.75" width="12" height="10.5" rx="1.75"/><path d="M2 5.75h12M4 4.25h.01M5.75 4.25h.01"/>',
+  text: '<path d="M9 1.75H4.5A1.25 1.25 0 0 0 3.25 3v10a1.25 1.25 0 0 0 1.25 1.25h7A1.25 1.25 0 0 0 12.75 13V5.5z"/><path d="M5.75 8.25h4.5M5.75 10.75h3"/>',
+  pdf: '<path d="M9 1.75H4.5A1.25 1.25 0 0 0 3.25 3v10a1.25 1.25 0 0 0 1.25 1.25h7A1.25 1.25 0 0 0 12.75 13V5.5z"/><path d="M9 1.75V5.5h3.75"/><rect x="1.5" y="8.25" width="8" height="4" rx="1" fill="currentColor" stroke="none"/>',
   widen: '<path d="M1.5 8h13M4.5 5L1.5 8l3 3M11.5 5l3 3-3 3"/>',
   narrow: '<path d="M1 8h4.5M15 8h-4.5M3.5 5.5L6 8l-2.5 2.5M12.5 5.5L10 8l2.5 2.5M8 3v10"/>',
   reveal: '<path d="M9 2.5h4.5V7M13.5 2.5L7.5 8.5M12 9.5v3a1 1 0 0 1-1 1H3.5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h3"/>',
@@ -3395,6 +3398,58 @@ window.shell.onMenu((action, arg) => {
 });
 // 앱 화면(상단 바·터미널·채팅) 위에서 누른 마우스 뒤로·앞으로도 지금 대시보드에
 document.addEventListener('mouseup', (e) => { if (e.button === 3 || e.button === 4) { e.preventDefault(); viewNav(views[st.active], e.button === 3 ? -1 : 1); } });
+
+/* 미리보기 창 표시: 상단 바 신호등 옆에 따로 뜬 창마다 작은 아이콘(파비콘, 없으면 파일 모양). 올리면 이름,
+   누르면 앞의 창은 아이콘으로 접히고 접힌 창은 아이콘에서 펼쳐진다. 접힌 창은 흐리게. 오른쪽 클릭 = 닫기 */
+// 아이콘은 5개까지(최근 연 것), 나머지는 '+N'을 누르면 목록으로. 이름표가 잘리지 않게 줄을 스크롤시키지 않는다
+const PV_MAX = 5;
+let PV_LIST = [];
+function pvTip(p) {
+  let file = '';
+  try { file = decodeURIComponent(fileName((p.url || '').split(/[?#]/)[0])); } catch {}
+  return file && p.title && p.title !== file ? `${p.title} · ${file}` : p.title || file || '미리보기';
+}
+// 아이콘 기준: 파비콘이 있으면 그것, 없으면 종류별(그림은 그 그림을 작게, PDF·글·웹 페이지는 모양으로)
+function pvKind(p) {
+  if (p.icon) return 'fav';
+  const ext = ((p.url || '').split(/[?#]/)[0].split('.').pop() || '').toLowerCase();
+  return /^(png|jpe?g|gif|webp|svg|avif|bmp)$/.test(ext) ? 'img' : ext === 'pdf' ? 'pdf' : /^(md|markdown|txt|csv|json|log|ya?ml)$/.test(ext) ? 'text' : 'page';
+}
+function pvIcon(p) {
+  const k = pvKind(p);
+  if (k === 'fav' || k === 'img') return `<img src="${esc(k === 'fav' ? p.icon : p.url)}" alt="" draggable="false">`;
+  return mi(k === 'pdf' ? 'pdf' : k === 'text' ? 'text' : 'page');
+}
+function drawPreviews(list) {
+  PV_LIST = list;
+  const bar = $('pvBar'), more = list.length > PV_MAX ? list.length - PV_MAX + 1 : 0, show = more ? list.slice(-(PV_MAX - 1)) : list;
+  bar.hidden = !list.length;
+  bar.innerHTML = show.map((p) => {
+    const tip = pvTip(p);
+    const ico = pvIcon(p);
+    return `<button class="pv pv-${pvKind(p)} ${p.shown ? 'shown' : ''} ${p.front ? 'front' : ''}" type="button" data-id="${p.id}" data-tip="${esc(tip)}" aria-label="${esc(tip)}">${ico}</button>`;
+  }).join('') + (more ? `<button class="pv pv-more" type="button" data-tip="미리보기 창 ${more}개 더">+${more}</button>` : '');
+  bar.querySelectorAll('img').forEach((im) => im.addEventListener('error', () => { im.outerHTML = mi('file'); }));
+}
+window.shell.onPreviews(drawPreviews);
+function pvToggle(id, b) {
+  const r = b.getBoundingClientRect(), z = parseFloat(getComputedStyle(document.querySelector('.titlebar')).zoom) || 1;
+  window.shell.previewToggle(id, { x: r.x * z, y: r.y * z, w: r.width * z, h: r.height * z });
+}
+$('pvBar').addEventListener('click', async (e) => {
+  const b = e.target.closest('.pv');
+  if (!b) return;
+  if (!b.classList.contains('pv-more')) return pvToggle(+b.dataset.id, b);
+  const shown = new Set([...$('pvBar').querySelectorAll('.pv[data-id]')].map((x) => +x.dataset.id));
+  const id = await popMenu(PV_LIST.filter((p) => !shown.has(p.id)).map((p) => ({ id: String(p.id), label: pvTip(p), icon: 'file' })));
+  if (id) pvToggle(+id, b);
+});
+$('pvBar').addEventListener('contextmenu', async (e) => {
+  const b = e.target.closest('.pv');
+  if (!b) return;
+  e.preventDefault();
+  if (await popMenu([{ id: 'close', label: '창 닫기', icon: 'x' }]) === 'close') window.shell.previewClose(+b.dataset.id);
+});
 
 window.shell.onPtyData((id, data) => {
   terms[id]?.term.write(data);
