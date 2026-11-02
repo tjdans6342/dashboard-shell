@@ -3396,6 +3396,47 @@ window.shell.onMenu((action, arg) => {
 // 앱 화면(상단 바·터미널·채팅) 위에서 누른 마우스 뒤로·앞으로도 지금 대시보드에
 document.addEventListener('mouseup', (e) => { if (e.button === 3 || e.button === 4) { e.preventDefault(); viewNav(views[st.active], e.button === 3 ? -1 : 1); } });
 
+/* 미리보기 창 표시: 상단 바 신호등 옆에 따로 뜬 창마다 작은 아이콘(파비콘, 없으면 파일 모양). 올리면 이름,
+   누르면 앞의 창은 아이콘으로 접히고 접힌 창은 아이콘에서 펼쳐진다. 접힌 창은 흐리게. 오른쪽 클릭 = 닫기 */
+// 아이콘은 5개까지(최근 연 것), 나머지는 '+N'을 누르면 목록으로. 이름표가 잘리지 않게 줄을 스크롤시키지 않는다
+const PV_MAX = 5;
+let PV_LIST = [];
+function pvTip(p) {
+  let file = '';
+  try { file = decodeURIComponent(fileName((p.url || '').split(/[?#]/)[0])); } catch {}
+  return file && p.title && p.title !== file ? `${p.title} · ${file}` : p.title || file || '미리보기';
+}
+function drawPreviews(list) {
+  PV_LIST = list;
+  const bar = $('pvBar'), more = list.length > PV_MAX ? list.length - PV_MAX + 1 : 0, show = more ? list.slice(-(PV_MAX - 1)) : list;
+  bar.hidden = !list.length;
+  bar.innerHTML = show.map((p) => {
+    const tip = pvTip(p);
+    const ico = p.icon ? `<img src="${esc(p.icon)}" alt="" draggable="false">` : mi('file');
+    return `<button class="pv ${p.shown ? 'shown' : ''} ${p.front ? 'front' : ''}" type="button" data-id="${p.id}" data-tip="${esc(tip)}" aria-label="${esc(tip)}">${ico}</button>`;
+  }).join('') + (more ? `<button class="pv pv-more" type="button" data-tip="미리보기 창 ${more}개 더">+${more}</button>` : '');
+  bar.querySelectorAll('img').forEach((im) => im.addEventListener('error', () => { im.outerHTML = mi('file'); }));
+}
+window.shell.onPreviews(drawPreviews);
+function pvToggle(id, b) {
+  const r = b.getBoundingClientRect(), z = parseFloat(getComputedStyle(document.querySelector('.titlebar')).zoom) || 1;
+  window.shell.previewToggle(id, { x: r.x * z, y: r.y * z, w: r.width * z, h: r.height * z });
+}
+$('pvBar').addEventListener('click', async (e) => {
+  const b = e.target.closest('.pv');
+  if (!b) return;
+  if (!b.classList.contains('pv-more')) return pvToggle(+b.dataset.id, b);
+  const shown = new Set([...$('pvBar').querySelectorAll('.pv[data-id]')].map((x) => +x.dataset.id));
+  const id = await popMenu(PV_LIST.filter((p) => !shown.has(p.id)).map((p) => ({ id: String(p.id), label: pvTip(p), icon: 'file' })));
+  if (id) pvToggle(+id, b);
+});
+$('pvBar').addEventListener('contextmenu', async (e) => {
+  const b = e.target.closest('.pv');
+  if (!b) return;
+  e.preventDefault();
+  if (await popMenu([{ id: 'close', label: '창 닫기', icon: 'x' }]) === 'close') window.shell.previewClose(+b.dataset.id);
+});
+
 window.shell.onPtyData((id, data) => {
   terms[id]?.term.write(data);
   markBusy(id);

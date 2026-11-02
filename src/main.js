@@ -121,7 +121,11 @@ function openPreview(url) {
     webPreferences: { partition: 'persist:dashboards', nodeIntegration: false, contextIsolation: true, sandbox: true, plugins: true },
   });
   previews.add(w);
-  w.on('closed', () => previews.delete(w));
+  w.on('closed', () => { previews.delete(w); sendPreviews(); });
+  for (const ev of ['show', 'hide', 'minimize', 'restore', 'focus', 'blur', 'page-title-updated']) w.on(ev, sendPreviews);
+  w.webContents.on('did-finish-load', sendPreviews);
+  w.webContents.on('page-favicon-updated', (_e, icons) => { w._favicon = icons[0] || ''; sendPreviews(); });
+  sendPreviews();
   const wc = w.webContents;
   wc.on('before-input-event', (e, input) => {
     if (input.type !== 'keyDown' || input.key !== 'Escape' || input.meta || input.control || input.alt || input.shift) return;
@@ -153,6 +157,49 @@ function openPreview(url) {
   w.loadURL(url);
 }
 // 메뉴 단축키(⌘P·⌘W·⌘R·⌘+−0)는 미리보기 창에 포커스가 있으면 그 창에 쓴다
+/* 미리보기 창 표시(사용자 요청: 따로 뜬 창이 뭐가 있는지 몰랐다): 상단 바 신호등 옆에 창마다 작은 아이콘.
+   누르면 앞에 있는 창은 그 아이콘으로 접히고(숨김), 접힌 창은 아이콘에서 펼쳐진다. Dock 최소화 대신 아이콘으로 오가게 */
+let pvTimer = 0;
+function sendPreviews() {
+  clearTimeout(pvTimer);
+  pvTimer = setTimeout(() => send('previews', [...previews].filter((w) => !w.isDestroyed()).map((w) => ({
+    id: w.id, title: w.getTitle(), url: w.webContents.getURL(), icon: w._favicon || '',
+    shown: w.isVisible() && !w.isMinimized(), front: w.isFocused(),
+  }))), 30);
+}
+const PV_MIN = [360, 300];
+function tuckPreview(w, icon) {
+  w._full = w.getBounds();
+  w.setMinimumSize(1, 1);
+  w.setBounds(icon, true); // macOS: 창 테두리가 아이콘 자리로 줄어드는 움직임
+  setTimeout(() => {
+    if (w.isDestroyed()) return;
+    w.hide();
+    w.setBounds(w._full);
+    w.setMinimumSize(...PV_MIN);
+    win?.focus();
+  }, 240);
+}
+function expandPreview(w, icon) {
+  const full = w._full || w.getBounds();
+  w.setMinimumSize(1, 1);
+  w.setBounds(icon);
+  w.show();
+  w.setBounds(full, true);
+  setTimeout(() => { if (!w.isDestroyed()) { w.setBounds(full); w.setMinimumSize(...PV_MIN); } }, 260);
+}
+// r: 상단 바 아이콘의 창 안 위치(CSS px)
+ipcMain.on('preview:toggle', (_e, id, r) => {
+  const w = [...previews].find((p) => p.id === id);
+  if (!w || w.isDestroyed() || !win) return;
+  const c = win.getContentBounds();
+  const icon = { x: Math.round(c.x + r.x), y: Math.round(c.y + r.y), width: Math.max(8, Math.round(r.w)), height: Math.max(8, Math.round(r.h)) };
+  if (w.isMinimized()) { w.restore(); w.focus(); }
+  else if (!w.isVisible()) expandPreview(w, icon);
+  else if (w.isFocused()) tuckPreview(w, icon);
+  else w.focus();
+});
+ipcMain.on('preview:close', (_e, id) => { const w = [...previews].find((p) => p.id === id); if (w && !w.isDestroyed()) w.close(); });
 const focusedPreview = () => { const f = BrowserWindow.getFocusedWindow(); return f && previews.has(f) ? f : null; };
 function previewNav(wc, dir) {
   const h = wc.navigationHistory;
