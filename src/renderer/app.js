@@ -3058,6 +3058,9 @@ const MI = {
   pencil: '<path d="M10.5 2.5l3 3L6 13H3v-3z"/>',
   smile: '<circle cx="8" cy="8" r="6"/><path d="M5.5 9.5c.6.9 1.5 1.3 2.5 1.3s1.9-.4 2.5-1.3M6 6.25h.01M10 6.25h.01"/>',
   file: '<path d="M9 1.75H4.5A1.25 1.25 0 0 0 3.25 3v10a1.25 1.25 0 0 0 1.25 1.25h7A1.25 1.25 0 0 0 12.75 13V5.5z"/><path d="M9 1.75V5.5h3.75"/>',
+  page: '<rect x="2" y="2.75" width="12" height="10.5" rx="1.75"/><path d="M2 5.75h12M4 4.25h.01M5.75 4.25h.01"/>',
+  text: '<path d="M9 1.75H4.5A1.25 1.25 0 0 0 3.25 3v10a1.25 1.25 0 0 0 1.25 1.25h7A1.25 1.25 0 0 0 12.75 13V5.5z"/><path d="M5.75 8.25h4.5M5.75 10.75h3"/>',
+  pdf: '<path d="M9 1.75H4.5A1.25 1.25 0 0 0 3.25 3v10a1.25 1.25 0 0 0 1.25 1.25h7A1.25 1.25 0 0 0 12.75 13V5.5z"/><path d="M9 1.75V5.5h3.75"/><rect x="1.5" y="8.25" width="8" height="4" rx="1" fill="currentColor" stroke="none"/>',
   widen: '<path d="M1.5 8h13M4.5 5L1.5 8l3 3M11.5 5l3 3-3 3"/>',
   narrow: '<path d="M1 8h4.5M15 8h-4.5M3.5 5.5L6 8l-2.5 2.5M12.5 5.5L10 8l2.5 2.5M8 3v10"/>',
   reveal: '<path d="M9 2.5h4.5V7M13.5 2.5L7.5 8.5M12 9.5v3a1 1 0 0 1-1 1H3.5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h3"/>',
@@ -3406,14 +3409,25 @@ function pvTip(p) {
   try { file = decodeURIComponent(fileName((p.url || '').split(/[?#]/)[0])); } catch {}
   return file && p.title && p.title !== file ? `${p.title} · ${file}` : p.title || file || '미리보기';
 }
+// 아이콘 기준: 파비콘이 있으면 그것, 없으면 종류별(그림은 그 그림을 작게, PDF·글·웹 페이지는 모양으로)
+function pvKind(p) {
+  if (p.icon) return 'fav';
+  const ext = ((p.url || '').split(/[?#]/)[0].split('.').pop() || '').toLowerCase();
+  return /^(png|jpe?g|gif|webp|svg|avif|bmp)$/.test(ext) ? 'img' : ext === 'pdf' ? 'pdf' : /^(md|markdown|txt|csv|json|log|ya?ml)$/.test(ext) ? 'text' : 'page';
+}
+function pvIcon(p) {
+  const k = pvKind(p);
+  if (k === 'fav' || k === 'img') return `<img src="${esc(k === 'fav' ? p.icon : p.url)}" alt="" draggable="false">`;
+  return mi(k === 'pdf' ? 'pdf' : k === 'text' ? 'text' : 'page');
+}
 function drawPreviews(list) {
   PV_LIST = list;
   const bar = $('pvBar'), more = list.length > PV_MAX ? list.length - PV_MAX + 1 : 0, show = more ? list.slice(-(PV_MAX - 1)) : list;
   bar.hidden = !list.length;
   bar.innerHTML = show.map((p) => {
     const tip = pvTip(p);
-    const ico = p.icon ? `<img src="${esc(p.icon)}" alt="" draggable="false">` : mi('file');
-    return `<button class="pv ${p.shown ? 'shown' : ''} ${p.front ? 'front' : ''}" type="button" data-id="${p.id}" data-tip="${esc(tip)}" aria-label="${esc(tip)}">${ico}</button>`;
+    const ico = pvIcon(p);
+    return `<button class="pv pv-${pvKind(p)} ${p.shown ? 'shown' : ''} ${p.front ? 'front' : ''}" type="button" data-id="${p.id}" data-tip="${esc(tip)}" aria-label="${esc(tip)}">${ico}</button>`;
   }).join('') + (more ? `<button class="pv pv-more" type="button" data-tip="미리보기 창 ${more}개 더">+${more}</button>` : '');
   bar.querySelectorAll('img').forEach((im) => im.addEventListener('error', () => { im.outerHTML = mi('file'); }));
 }

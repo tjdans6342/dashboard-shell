@@ -866,3 +866,6 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 .pv.front::after{background:var(--ink)}
 .pv[data-tip]:hover::before{content:attr(data-tip);position:absolute;top:calc(100% + 6px);left:0;white-space:nowrap;padding:4px 8px;border-radius:6px;
   font-size:11.5px;color:var(--ink);background:var(--panel);box-shadow:0 0 0 1px var(--line),0 4px 14px rgba(0,0,0,.14);z-index:20;pointer-events:none;animation:tipin .12s ease-out}
+.pv-img img{object-fit:cover;border-radius:3px;box-shadow:0 0 0 .5px var(--line)}
+.pv-pdf{color:#d6453d}.pv-page{color:#4d7fe0}
+.pv-pdf:hover{color:#d6453d}.pv-page:hover{color:#4d7fe0}
