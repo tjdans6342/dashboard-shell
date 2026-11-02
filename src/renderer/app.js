@@ -370,7 +370,10 @@ function fileRoll(list) {
 function drawFileBody() {
   const box = $('filePop').querySelector('.fp-body'), L = FILES[st.active];
   if (!box) return;
-  const keep = box.scrollTop;
+  // 넓게 보기면 두 칸(왼쪽 최근 바뀐 파일 · 오른쪽 폴더, 사용자 제안). 칸마다 따로 스크롤
+  const wide = $('filePop').classList.contains('wide');
+  const keep = box.scrollTop, keepCols = [...box.querySelectorAll('.fcol')].map((c) => c.scrollTop);
+  box.classList.remove('two');
   if (!L) box.innerHTML = '<span class="lg-e">불러오는 중…</span>';
   else if (fileQ) {
     const q = fileQ.toLowerCase(), hit = L.list.filter((f) => fileName(f.p).toLowerCase().includes(q)).slice(0, 80);
@@ -381,10 +384,18 @@ function drawFileBody() {
     const kids = new Map();
     for (const f of L.list) { const d = fileDir(f.p); if (!kids.has(d)) kids.set(d, []); kids.get(d).push(f); }
     for (const a of kids.values()) a.sort((x, y) => (y.d - x.d) || x.p.localeCompare(y.p, 'ko'));
+    const tree = `<div class="fh">폴더</div>${fileTree(L.list, '', 0, kids, fileRoll(L.list))}${L.more ? '<span class="lg-e">파일이 많아 4000개까지만 보여요</span>' : ''}`;
+    if (wide) {
+      // 칸이 따로 스크롤하므로 최근 것은 더 보기 없이 40개까지
+      box.classList.add('two');
+      box.innerHTML = `<div class="fcol"><div class="fh">최근 바뀐 파일</div>${recent.length ? recent.slice(0, 40).map((f) => fileRow(f, 0, fileDir(f.p))).join('') : '<span class="lg-e">3일 안에 바뀐 파일이 없어요</span>'}</div><div class="fcol">${tree}</div>`;
+      box.querySelectorAll('.fcol').forEach((c, i) => { c.scrollTop = keepCols[i] || 0; });
+      return;
+    }
     const n = fileMore ? 20 : 6;
     box.innerHTML = (recent.length ? `<div class="fh">최근 바뀐 파일</div>${recent.slice(0, n).map((f) => fileRow(f, 0, fileDir(f.p))).join('')}`
       + (recent.length > 6 ? `<button class="fmore" type="button">${fileMore ? '접기' : `더 보기 · ${Math.min(recent.length, 20) - 6}`}</button>` : '') : '')
-      + `<div class="fh">폴더</div>${fileTree(L.list, '', 0, kids, fileRoll(L.list))}${L.more ? '<span class="lg-e">파일이 많아 4000개까지만 보여요</span>' : ''}`;
+      + tree;
   }
   box.scrollTop = keep;
 }

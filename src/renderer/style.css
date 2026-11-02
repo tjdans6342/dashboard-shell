@@ -821,6 +821,9 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 /* 파일 패널(상단 바 폴더 버튼): 작업 로그와 같은 카드 */
 .filep{width:400px;max-height:min(620px,calc(100vh - 80px))}
 .filep.wide{width:min(800px,calc(100vw - 16px))}
+.filep .fp-body.two{display:grid;grid-template-columns:1fr 1fr;overflow:hidden;padding:0}
+.filep .fp-body.two .fcol{min-height:0;overflow-y:auto;padding:0 6px}
+.filep .fp-body.two .fcol+.fcol{border-left:1px solid var(--line)}
 .filep .lp-h .fp-fd{width:24px;height:24px;border-radius:7px;display:flex;align-items:center;justify-content:center;color:var(--ink-3)}
 .filep .lp-h .fp-fd:hover{background:var(--hover);color:var(--ink)}
 .fp-q{display:flex;align-items:center;gap:6px;margin:0 10px 6px;padding:0 9px;height:28px;border-radius:9px;background:var(--hover);color:var(--ink-3)}
@@ -846,3 +849,8 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 .filep .fr.hot:not(.dir) .fn b{font-weight:650}
 .filep .fnew{display:none;width:6px;height:6px;flex:none;border-radius:50%;background:var(--isl-busy)}
 .filep .fr.new .fnew{display:block}
+/* 작업 로그·파일 패널 스크롤바: 채팅처럼 얇은 반투명 막대 (기본 막대는 다크에서 흰 띠로 보였다) */
+.lp-log::-webkit-scrollbar,.filep .fcol::-webkit-scrollbar{width:10px;background:transparent}
+.lp-log::-webkit-scrollbar-track,.filep .fcol::-webkit-scrollbar-track{background:transparent}
+.lp-log::-webkit-scrollbar-thumb,.filep .fcol::-webkit-scrollbar-thumb{background-color:color-mix(in srgb,var(--ink-3) 35%,transparent);border-radius:10px;border:3px solid transparent;background-clip:content-box}
+.lp-log:hover::-webkit-scrollbar-thumb,.filep .fcol:hover::-webkit-scrollbar-thumb{background-color:color-mix(in srgb,var(--ink-3) 70%,transparent)}
