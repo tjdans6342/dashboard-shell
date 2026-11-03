@@ -56,6 +56,7 @@
 - **pty는 `zsh -l`(login shell)로 실행.** Dock에서 실행한 앱은 `.zshrc`의 PATH를 물려받지 못해 `claude`를 못 찾는다. `LANG=ko_KR.UTF-8`, `TERM=xterm-256color` 명시.
   - `npm start`로 띄우면 npm이 `EDITOR=vi`·`npm_*`·`node_modules/.bin` PATH를 넣는다. 그대로 넘기면 zsh가 vi 키 모드가 되므로 pty 환경에서 걷어 낸다
   - ⌥←→·⌘←→·⌥⌫·⌘⌫는 xterm에서 셸 신호(`ESC b` 등)로 바꿔 보낸다. ⇧↩는 ⌥↩와 같은 `ESC CR`(Claude Code·zsh 모두 줄바꿈. 그냥 두면 ↩과 같아 보내진다, 사용자 피드백)
+  - 휠: Claude Code(2.1.3xx~)는 대체 화면 + 마우스 보고(SGR)로 스크롤을 직접 해서 터미널 스크롤 기록이 비어 있다. xterm.js는 휠 이벤트 하나에 보고를 한 번만 보내고 트랙패드는 0.3배로 줄여 위로 올리기가 힘들었다(사용자 피드백). 마우스 보고가 켜져 있고 SGR이면 `attachCustomWheelEventHandler`로 굴린 만큼(글자 한 줄 높이마다 하나, Ghostty·iTerm처럼) 보낸다. 그 밖(셸·SGR 아닌 프로그램)은 xterm 그대로
   - pty에 `COLORFGBG`(밝은 바탕 `0;15`, 어두운 바탕 `15;0`)를 넣는다. 켤 때 대시보드 톤 기준. xterm 테마 바탕이 투명이라 OSC 11 질의에 그대로 두면 검정으로 답하므로, 지금 대시보드 바탕색(`--dash-bg`)으로 대신 답한다. 밝기 변경 알림(DEC 2031)도 지원한다: 프로그램이 `CSI ?2031h`로 켜 두면 대시보드 톤이 바뀔 때 `CSI ?997;1n`(다크)·`2n`(라이트)을 보내고, `?996n` 질의에 답한다. Claude Code 자동 테마는 이걸 켜고 들어서 켜진 채로 바뀐다. Claude Code 테마가 `dark`로 고정돼 있으면 밝은 터미널에서 입력 줄이 검은 띠로, 강조색이 흐리게 보인다 → `/theme`에서 Auto (match terminal)
 - 터미널·채팅 코드 글꼴은 앱에 넣은 **D2Coding**(`src/renderer/fonts/`, OFL 라이선스 파일 함께. 2026-10-27 사용자 결정: 한글이 정확히 두 칸이라 시스템 글꼴처럼 글자 사이가 벌어지지 않는다). xterm은 만들 때 칸 크기를 재므로 시작할 때 글꼴을 먼저 올린다
 - **xterm.js를 올리면 한글 IME 조합 입력을 다시 확인.** 6.0.0에서는 정상이다(자동화로 재현 불가 → 사용자가 직접 확인).

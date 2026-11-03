@@ -1505,6 +1505,26 @@ function termFor(s) {
     if (!t.dead) window.shell.ptyWrite(s.id, schemeReport());
     return true;
   });
+  // 휠: Claude Code(2.1.3xx~)는 대체 화면에 마우스 보고(SGR)를 켜고 스크롤을 직접 한다(터미널 스크롤 기록이 비어 있다).
+  // xterm.js는 휠 이벤트 하나에 몇 줄을 굴렸든 보고를 한 번만 보내고 트랙패드면 0.3배로 줄여서 위로 올리기가 힘들었다(사용자 피드백).
+  // Ghostty·iTerm처럼 굴린 만큼(글자 한 줄 높이마다 하나) 보낸다. SGR이 아닌 프로그램·마우스를 안 쓰는 곳은 xterm 그대로
+  let wheelAcc = 0;
+  term.attachCustomWheelEventHandler((e) => {
+    if (term.modes.mouseTrackingMode === 'none' || term._core?.coreMouseService?.activeEncoding !== 'SGR' || !e.deltaY || e.shiftKey) return true;
+    const scr = host.querySelector('.xterm-screen');
+    const r = scr.getBoundingClientRect(), ch = r.height / term.rows || 16;
+    if (Math.sign(wheelAcc) === -Math.sign(e.deltaY)) wheelAcc = 0; // 방향을 바꾸면 남은 양을 버린다
+    wheelAcc +=e.deltaY * (e.deltaMode === 1 ? ch : e.deltaMode === 2 ? ch * term.rows : 1);
+    const n = Math.trunc(wheelAcc / ch);
+    wheelAcc -= n * ch;
+    if (n && !t.dead) {
+      const col = Math.min(term.cols, Math.max(1, Math.floor((e.clientX - r.left) / (r.width / term.cols)) + 1));
+      const row = Math.min(term.rows, Math.max(1, Math.floor((e.clientY - r.top) / ch) + 1));
+      window.shell.ptyWrite(s.id, `\x1b[<${n < 0 ? 64 : 65};${col};${row}M`.repeat(Math.min(Math.abs(n), 40)));
+    }
+    e.preventDefault();
+    return false;
+  });
   const fit = new FitAddon.FitAddon();
   term.loadAddon(fit);
   term.open(host);
