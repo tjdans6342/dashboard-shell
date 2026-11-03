@@ -158,16 +158,17 @@ async function pollClaude() {
       // 독에서 그 아이콘이 섬으로 늘어나 풀릴 때까지 남는다. 처음엔 섬이 크게 펼쳐져 무엇을 기다리는지 4초 보여 준다.
       // Garden이 앞에 없으면 Dock이 튀고, 돌아왔을 때 펼친다
       grown[id] = Date.now();
-      if (document.hasFocus()) setTimeout(() => islOpen(id, 4000), 650);
-      else { window.shell.bounce(true); popLater = id; }
+      if (document.hasFocus()) setTimeout(() => islOpen(id), 650);
+      else { window.shell.bounce(true); popLater.add(id); }
     } else if (was && !now) {
       // 다른 앱을 쓰는 중이면 Dock 아이콘이 한 번 튄다(사용자 요청: 언제 끝났는지 알 수 없었다). 기다림처럼 계속 튀지는 않는다
       if (!document.hasFocus()) window.shell.bounce(false);
       if (id !== st.active) {
         unseen[id] = `${CL[id].detail} · ${agoMin(CL[id].since)} 걸림`;
         fresh[id] = Date.now();
+        grown[id] = Date.now();
         setTimeout(() => $('dock').querySelector(`.d[data-id="${id}"]`)?.classList.remove('fresh'), 900);
-        if (document.hasFocus()) islOpen(id, 3000);
+        if (document.hasFocus()) islOpen(id); else popLater.add(id);
         delete LOGS[id]; // 방금 끝난 줄이 로그에 들어가게
       }
     }
@@ -176,6 +177,7 @@ async function pollClaude() {
   const changed = sig(CL) !== sig(next);
   CL = next;
   if (changed) renderSide();
+  islSweep();
 }
 // 다이내믹 아일랜드처럼(사용자 결정): 나를 기다리는 시스템은 독 아이콘이 검은 섬(아이콘 · ● 허락 · 0:32)으로 늘어나 풀릴 때까지 남는다.
 // 펼칠 때는 따로 창을 띄우지 않고 그 섬이 옆으로 넓어지면서 아래로도 자라 둥근 사각형이 된다(사용자 피드백: 옆으로만은 너무 길고, 따로 뜨는 창은 섬 같지 않다).
@@ -184,7 +186,8 @@ const fresh = {};       // 시스템 id → 막 끝난 시각 (초록 고리 채
 const grown = {};       // 시스템 id → 섬이 된 시각 (늘어나는 움직임을 한 번만)
 const bigUntil = {};    // 시스템 id → 펼쳐 두는 시각
 const bigT = {};
-let islHover = null, popLater = null;
+let islHover = null;
+const popLater = new Set(); // Garden이 앞에 없을 때 생긴 기다림·끝남: 돌아오면 펼친다
 const WAIT_SHORT = { '허락 기다림': '허락', '답 기다림': '답', '선택 기다림': '선택', '확인 기다림': '확인', '계획 확인 기다림': '계획' };
 const clock = (t) => { const x = Math.max(0, Math.floor((Date.now() - t) / 1000)); return x < 3600 ? `${Math.floor(x / 60)}:${String(x % 60).padStart(2, '0')}` : `${Math.floor(x / 3600)}시간+`; };
 setInterval(() => $('dock').querySelectorAll('.d time[data-since]').forEach((t) => { t.textContent = clock(+t.dataset.since); }), 1000);
@@ -241,7 +244,7 @@ function stateHtml(id) {
 function cardHtml(id) {
   const s = byId[id], stt = statusOf(id), c = CL[id] || {};
   const detail = stt.cls === 'done' ? unseen[id] : c.detail;
-  return `<span class="ib-h"><b>${esc(s.name)}</b></span><span class="ib-st">${stateHtml(id)}</span>${detail ? `<span class="ib-d">${esc(detail)}</span>` : ''}${stt.cls === 'wait' ? '<span class="ib-go">눌러서 이동</span>' : ''}`;
+  return `<span class="ib-h"><b>${esc(s.name)}</b><i class="ib-x" role="button" aria-label="닫기">${mi('x')}</i></span><span class="ib-st">${stateHtml(id)}</span>${detail ? `<span class="ib-d">${esc(detail)}</span>` : ''}${stt.cls === 'wait' ? '<span class="ib-go">눌러서 이동</span>' : ''}`;
 }
 // 펼친 카드 내용을 채우고 높이를 맞춘다
 function cardFill(id) {
@@ -515,14 +518,29 @@ function islSet(id) {
   syncTall();
   if (!on) setTimeout(() => { d.classList.remove('shrink'); syncTall(); }, 520);
 }
-function islOpen(id, ms) {
+// 펼친 카드는 5초 보이고 접힌다(× = 먼저 닫기). 누를 때까지 남는 것은 옆으로 늘어난 섬(알약) 쪽(사용자 결정:
+// 카드가 계속 펼쳐져 있으면 독을 가린다. 처음엔 기다림 4초·끝남 3초였고, 끝남은 알약 없이 ✓만 남아 놓쳤다)
+const ISL_MS = 5000;
+const islLive = (id) => ['wait', 'done'].includes(statusOf(id).cls);
+function islOpen(id) {
   clearTimeout(bigT[id]);
-  requestAnimationFrame(() => requestAnimationFrame(() => { bigUntil[id] = Date.now() + ms; islSet(id); }));
-  bigT[id] = setTimeout(() => islSet(id), ms + 40);
+  requestAnimationFrame(() => requestAnimationFrame(() => { bigUntil[id] = Date.now() + ISL_MS; islSet(id); }));
+  bigT[id] = setTimeout(() => islSet(id), ISL_MS + 40);
+}
+function islClose(id) {
+  clearTimeout(bigT[id]);
+  bigUntil[id] = 0;
+  if (islHover === id) islHover = null;
+  islSet(id);
+}
+// 할 일이 없어진 카드(다른 데서 허락함·그 시스템을 열어 끝남을 봄)는 저절로 닫는다
+function islSweep() {
+  for (const id of Object.keys(bigUntil)) if (bigUntil[id] > Date.now() && !islLive(id)) islClose(id);
 }
 window.addEventListener('focus', () => {
-  const id = popLater; popLater = null;
-  if (id && CL[id]?.st === 'wait') setTimeout(() => islOpen(id, 4000), 400);
+  const ids = [...popLater];
+  popLater.clear();
+  setTimeout(() => ids.forEach((id) => { if (islLive(id)) islOpen(id); }), 400);
 });
 
 /* 전체 보기 '오늘 한 일': 모든 시스템의 오늘 로그(요청 → 마지막 답). 열 때 읽는다 */
@@ -568,19 +586,20 @@ function dockItem(id, temp) {
   // Claude 상태는 아이콘 자체로(사용자 결정): 작업 중 = 도는 파란 고리, 허락 기다림 = 통통 튀기 + 주황 빛 + !, 끝남(안 봄) = 초록 고리가 한 번 채워지고 ✓
   const cl = ['busy', 'wait', 'done'].includes(stt.cls) ? stt.cls : '';
   const badge = stt.cls === 'old' ? `<span class="st ${stt.cls}"></span>` : '';
-  const mark = cl === 'done' ? '<span class="cb">✓</span>' : '';
+
   const flash = cl === 'done' && Date.now() - (fresh[id] || 0) < 900 ? 'fresh' : '';
-  // 기다림 = 작은 섬(● 허락 0:32). 셋 넘게 기다리면 독이 길어지므로 글자를 빼고 점 · 시간만.
+  // 기다림 = 작은 섬(● 허락 0:32), 끝남(안 봄) = 초록 섬(● 끝남). 누르거나 그 시스템을 열 때까지 남는다.
+  // 셋 넘게 기다리면 독이 길어지므로 글자를 빼고 점 · 시간만.
   // .ibox = 모양 하나(아이콘·섬 ↔ 펼친 로그 카드, 버튼은 투명). 아이콘은 버튼의 것을 그대로 카드 머리로 옮긴다
   let isl = '';
   const c = CL[id] || {};
   if (cl === 'wait') {
-    const tight = Object.values(CL).filter((x) => x.st === 'wait').length > 3;
+    const tight = Object.values(CL).filter((x) => x.st === 'wait').length + Object.keys(unseen).length > 3;
     isl = `<span class="iw"><i></i>${tight ? '' : `<b>${esc(WAIT_SHORT[c.why] || '기다림')}</b>`}<time data-since="${c.since || Date.now()}">${clock(c.since || Date.now())}</time></span>`;
-  }
-  const grow = cl === 'wait' && Date.now() - (grown[id] || 0) < 900 ? 'grow' : '';
+  } else if (cl === 'done') isl = '<span class="iw ok"><i></i><b>끝남</b></span>';
+  const grow = cl && Date.now() - (grown[id] || 0) < 900 ? 'grow' : '';
   const big = isBig(id) ? 'big' : '';
-  return `<button class="d ${on ? 'on' : ''} ${temp ? 'temp' : ''} ${isOn(id) ? 'run' : 'off'} ${s.exists ? '' : 'missing'} ${cl ? 'cl-' + cl : ''} ${isl ? 'isl' : ''} ${flash} ${grow} ${big}" data-id="${id}" aria-label="${esc(s.name)}"><i class="ring"></i><span class="ibox"><span class="ib-in"></span></span>${iconHtml(s)}${isl}${badge}${mark}<i class="rd"></i></button>`;
+  return `<button class="d ${on ? 'on' : ''} ${temp ? 'temp' : ''} ${isOn(id) ? 'run' : 'off'} ${s.exists ? '' : 'missing'} ${cl ? 'cl-' + cl : ''} ${isl ? 'isl' : ''} ${flash} ${grow} ${big}" data-id="${id}" aria-label="${esc(s.name)}"><i class="ring"></i><span class="ibox"><span class="ib-in"></span></span>${iconHtml(s)}${isl}${badge}<i class="rd"></i></button>`;
 }
 // 이름은 renderSide 그대로 (여러 곳에서 부른다)
 function renderSide() {
@@ -1092,6 +1111,7 @@ function activate(id) {
   clearBusy(id);
   delete unseen[id];
   render();
+  islSweep();
   if (logOpen()) setLog(true); // 열어 둔 작업 로그는 새 시스템 것으로
   setTimeout(() => { if (st.active === id) captureThumb(id); }, 2500); // 전체 보기 카드용
 }
@@ -3049,8 +3069,9 @@ $('dock').addEventListener('click', (e) => {
   if (b.id === 'dockHome') return toggleOverview();
   if (b.id === 'dockAdd') return addMenu();
   if (byId[b.dataset.id]) {
-    // 펼친 카드를 누르면 접고 그 시스템으로 (기다림이면 터미널·채팅도)
-    if (islHover === b.dataset.id) { islHover = null; bigUntil[b.dataset.id] = 0; islSet(b.dataset.id); }
+    // 펼친 카드의 × = 카드만 닫기(✓·섬은 그대로). 카드를 누르면 접고 그 시스템으로 (기다림이면 터미널·채팅도)
+    if (e.target.closest('.ib-x')) return islClose(b.dataset.id);
+    if (b.classList.contains('big')) islClose(b.dataset.id);
     closeOverview(true); activate(b.dataset.id); if (b.classList.contains('cl-wait')) setTerm(true);
   }
 });
