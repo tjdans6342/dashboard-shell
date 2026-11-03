@@ -869,3 +869,4 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 .pv-img img{object-fit:cover;border-radius:3px;box-shadow:0 0 0 .5px var(--line)}
 .pv-pdf{color:#d6453d}.pv-page{color:#4d7fe0}
 .pv-pdf:hover{color:#d6453d}.pv-page:hover{color:#4d7fe0}
+.pv .pv-pin{position:absolute;top:2px;right:2px;width:5px;height:5px;border-radius:50%;background:#2f6fe0;box-shadow:0 0 0 1.5px var(--sys-bg,transparent)}

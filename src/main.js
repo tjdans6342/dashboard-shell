@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, clipboard, dialog, ipcMain, nativeTheme, screen, session, shell, webContents } = require('electron');
+const { app, BrowserWindow, Menu, WebContentsView, clipboard, dialog, ipcMain, nativeTheme, screen, session, shell, webContents } = require('electron');
 const { spawn, execFileSync } = require('child_process');
 const fs = require('fs');
 const net = require('net');
@@ -109,7 +109,48 @@ function openLink(url) {
 const previews = new Set();
 const PRINT_SIGNAL = '__garden_print__';
 const NAV_SIGNAL = '__garden_nav__';
-const isPreview = (contents) => [...previews].some((w) => !w.isDestroyed() && w.webContents === contents);
+const isPreview = (contents) => [...previews].some((w) => !w.isDestroyed() && w._wc === contents);
+/* 머리 줄(사용자 요청: 따로 뜬 창이 자꾸 Garden 밖으로 나가 다른 앱 뒤로 숨는다): 제목 + 핀.
+   핀을 꽂으면 Garden 창의 자식 창이 되어 Garden 안에서는 늘 맨 앞에 있고(Garden을 옮기면 같이 움직인다),
+   다른 앱으로 가면 Garden과 함께 뒤로 간다. 풀면 지금처럼 따로 노는 창.
+   macOS 기본 제목 줄에는 버튼을 넣을 수 없어 제목 줄을 숨기고(hiddenInset) 머리 줄 페이지를 직접 그린다. 내용은 그 아래 WebContentsView */
+const PV_HEAD = 38;
+const PIN_SIGNAL = '__garden_pin__';
+const PV_HEAD_HTML = `<!doctype html><meta charset="utf-8"><style>
+:root{color-scheme:light dark;--bg:#f2f2f0;--line:#dcdcd8;--ink:#2a2a28;--mute:#8a8a85;--hover:rgba(0,0,0,.06);--on:#2f6fe0}
+@media (prefers-color-scheme:dark){:root{--bg:#2a2a2d;--line:#3a3a3e;--ink:#e6e6e2;--mute:#9a9a95;--hover:rgba(255,255,255,.08);--on:#7fb0ff}}
+html,body{margin:0;height:${PV_HEAD}px;overflow:hidden;background:var(--bg);font:12.5px -apple-system,"Apple SD Gothic Neo",sans-serif;color:var(--ink);user-select:none}
+body{display:flex;align-items:center;box-sizing:border-box;border-bottom:1px solid var(--line);padding:0 8px 0 84px;-webkit-app-region:drag}
+#t{flex:1;min-width:0;text-align:center;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:0 8px}
+button{-webkit-app-region:no-drag;width:28px;height:26px;border:0;border-radius:7px;background:none;color:var(--mute);display:flex;align-items:center;justify-content:center;cursor:default}
+button:hover{background:var(--hover);color:var(--ink)}
+button.on{color:var(--on)}button.on svg{fill:currentColor}
+#sp{width:40px;flex:none}
+</style><div id="sp"></div><div id="t"></div><button id="pin" type="button"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4h6l-1 5 3 3v2H7v-2l3-3z"/><path d="M12 14v6"/></svg></button>
+<script>
+pin.onclick = () => console.log('${PIN_SIGNAL}');
+function set(title, on) {
+  t.textContent = title;
+  pin.classList.toggle('on', on);
+  pin.title = on ? 'Garden 위에 고정됨 · 누르면 풀기' : 'Garden 위에 고정 (Garden 안에서 늘 맨 앞)';
+}
+</script>`;
+function pvHeadSync(w) {
+  if (w.isDestroyed()) return;
+  w.webContents.executeJavaScript(`set(${JSON.stringify(w.getTitle())}, ${!!w._pinned}); 0`).catch(() => {});
+}
+function pvPin(w, on = !w._pinned) {
+  if (w.isDestroyed()) return;
+  w._pinned = on;
+  w.setParentWindow(on && win && !win.isDestroyed() ? win : null);
+  pvHeadSync(w);
+  sendPreviews();
+}
+// 내용 자리(화면 좌표): 머리 줄 아래
+function pvViewRect(w) {
+  const c = w.getContentBounds();
+  return { x: c.x, y: c.y + PV_HEAD, width: c.width, height: Math.max(1, c.height - PV_HEAD) };
+}
 function openPreview(url) {
   const b = win?.getBounds() || { x: 80, y: 60, width: 1400, height: 900 };
   const n = previews.size;
@@ -117,17 +158,29 @@ function openPreview(url) {
     x: b.x + Math.round(b.width * 0.3) + n * 24, y: b.y + 40 + n * 24,
     width: Math.max(640, Math.round(b.width * 0.62)), height: Math.max(480, b.height - 80),
     minWidth: 360, minHeight: 300, title: decodeURIComponent(url.split('/').pop() || url),
+    titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 14, y: 12 },
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#1f1f22' : '#fafaf9',
-    webPreferences: { partition: 'persist:dashboards', nodeIntegration: false, contextIsolation: true, sandbox: true, plugins: true },
+    webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
   });
+  const view = new WebContentsView({ webPreferences: { partition: 'persist:dashboards', nodeIntegration: false, contextIsolation: true, sandbox: true, plugins: true } });
+  w.contentView.addChildView(view);
+  const wc = view.webContents;
+  w._wc = wc;
+  const layout = () => { const [cw, ch] = w.getContentSize(); view.setBounds({ x: 0, y: PV_HEAD, width: cw, height: Math.max(0, ch - PV_HEAD) }); };
+  layout();
+  w.on('resize', layout);
+  w.on('focus', () => wc.focus());
+  w.on('page-title-updated', (e) => e.preventDefault()); // 창 제목은 내용 페이지 제목으로만
+  w.webContents.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(PV_HEAD_HTML)).then(() => pvHeadSync(w)).catch(() => {});
+  w.webContents.on('console-message', (e, _l, msg) => { if ((e.message ?? msg) === PIN_SIGNAL) pvPin(w); });
+  wc.on('page-title-updated', (_e, t) => { if (!w.isDestroyed()) { w.setTitle(t); pvHeadSync(w); sendPreviews(); } });
   previews.add(w);
-  w.on('closed', () => { previews.delete(w); sendPreviews(); });
-  for (const ev of ['show', 'hide', 'minimize', 'restore', 'focus', 'blur', 'page-title-updated']) w.on(ev, sendPreviews);
-  w.webContents.on('did-finish-load', sendPreviews);
-  w.webContents.on('page-favicon-updated', (_e, icons) => { w._favicon = icons[0] || ''; sendPreviews(); });
+  w.on('closed', () => { previews.delete(w); sendPreviews(); if (!wc.isDestroyed()) wc.close(); });
+  for (const ev of ['show', 'hide', 'minimize', 'restore', 'focus', 'blur']) w.on(ev, sendPreviews);
+  wc.on('did-finish-load', sendPreviews);
+  wc.on('page-favicon-updated', (_e, icons) => { w._favicon = icons[0] || ''; sendPreviews(); });
   sendPreviews();
-  const wc = w.webContents;
-  wc.on('before-input-event', (e, input) => {
+  for (const c of [wc, w.webContents]) c.on('before-input-event', (e, input) => {
     if (input.type !== 'keyDown' || input.key !== 'Escape' || input.meta || input.control || input.alt || input.shift) return;
     e.preventDefault();
     w.close();
@@ -160,7 +213,7 @@ function openPreview(url) {
   });
   const md = mdFileOf(url);
   if (md) loadMd(w, md);
-  else w.loadURL(url);
+  else wc.loadURL(url);
 }
 /* 마크다운 미리보기(사용자 요청: .md를 열면 글자 그대로라 표·강조가 읽기 불편했다).
    main에서 marked + highlight.js(채팅 답과 같은 라이브러리)로 HTML을 만들어 data: 페이지로 띄운다.
@@ -256,15 +309,15 @@ addEventListener('click', (e) => {
 async function loadMd(w, file) {
   const src = await fs.promises.readFile(file, 'utf8').catch(() => null);
   if (w.isDestroyed()) return;
-  if (src == null || src.length > 1500000) return w.loadURL(pathToFileURL(file).href); // 못 읽거나 너무 크면 글자 그대로
+  if (src == null || src.length > 1500000) return w._wc.loadURL(pathToFileURL(file).href); // 못 읽거나 너무 크면 글자 그대로
   const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="garden-md" content="${htmlEsc(file)}"><title>${htmlEsc(path.basename(file))}</title>
 <style>${MD_CSS}</style></head><body><button id="mode" title="원본 ↔ 문서">원본 보기</button><main>${mdRender(src)}</main><pre id="raw">${htmlEsc(src)}</pre><script>${MD_JS}</script></body></html>`;
-  w.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html), { baseURLForDataURL: pathToFileURL(path.dirname(file) + path.sep).href }).catch(() => {});
+  w._wc.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html), { baseURLForDataURL: pathToFileURL(path.dirname(file) + path.sep).href }).catch(() => {});
 }
 // 다 읽힌 페이지가 마크다운이면 그 파일을 감시한다(편집기가 지우고 새로 쓰는 경우가 있어 폴더를 본다)
 async function mdTrack(w) {
   if (w.isDestroyed()) return;
-  const file = await w.webContents.executeJavaScript(`document.querySelector('meta[name=garden-md]')?.content || ''`).catch(() => '');
+  const file = await w._wc.executeJavaScript(`document.querySelector('meta[name=garden-md]')?.content || ''`).catch(() => '');
   if (w.isDestroyed()) return;
   w._src = file ? pathToFileURL(file).href : '';
   if (w._mdFile === file) return;
@@ -286,7 +339,7 @@ async function mdRefresh(w, file) {
   if (w.isDestroyed() || w._mdFile !== file) return;
   const src = await fs.promises.readFile(file, 'utf8').catch(() => null);
   if (src == null || w.isDestroyed()) return;
-  w.webContents.executeJavaScript(`document.querySelector('main').innerHTML = ${JSON.stringify(mdRender(src))}; document.getElementById('raw').textContent = ${JSON.stringify(src)}; 0`).catch(() => {});
+  w._wc.executeJavaScript(`document.querySelector('main').innerHTML = ${JSON.stringify(mdRender(src))}; document.getElementById('raw').textContent = ${JSON.stringify(src)}; 0`).catch(() => {});
 }
 // 메뉴 단축키(⌘P·⌘W·⌘R·⌘+−0)는 미리보기 창에 포커스가 있으면 그 창에 쓴다
 /* 미리보기 창 표시(사용자 요청: 따로 뜬 창이 뭐가 있는지 몰랐다): 상단 바 신호등 옆에 창마다 작은 아이콘.
@@ -295,7 +348,7 @@ let pvTimer = 0;
 function sendPreviews() {
   clearTimeout(pvTimer);
   pvTimer = setTimeout(() => send('previews', [...previews].filter((w) => !w.isDestroyed()).map((w) => ({
-    id: w.id, title: w.getTitle(), url: w._src || w.webContents.getURL(), icon: w._favicon || '',
+    id: w.id, title: w.getTitle(), url: w._src || w._wc.getURL(), icon: w._favicon || '', pinned: !!w._pinned,
     shown: w.isVisible() && !w.isMinimized(), front: w.isFocused(),
   }))), 30);
 }
@@ -348,9 +401,9 @@ async function pvFly(src, big, small, tuck, mid) {
   pvOv.hide();
 }
 async function tuckPreview(w, icon) {
-  const big = w.getContentBounds();
+  const big = pvViewRect(w);
   let img = null;
-  try { img = await w.webContents.capturePage(); } catch {}
+  try { img = await w._wc.capturePage(); } catch {}
   const hide = () => { if (!w.isDestroyed()) w.hide(); win?.focus(); };
   if (!img || img.isEmpty()) return hide();
   w._snap = 'data:image/jpeg;base64,' + img.toJPEG(85).toString('base64');
@@ -359,7 +412,7 @@ async function tuckPreview(w, icon) {
 async function expandPreview(w, icon) {
   const show = () => { if (!w.isDestroyed()) { w.show(); w.focus(); } };
   if (!w._snap) return show();
-  await pvFly(w._snap, w.getContentBounds(), icon, false, show);
+  await pvFly(w._snap, pvViewRect(w), icon, false, show);
 }
 // r: 상단 바 아이콘의 창 안 위치(CSS px)
 ipcMain.on('preview:toggle', (_e, id, r) => {
@@ -374,6 +427,7 @@ ipcMain.on('preview:toggle', (_e, id, r) => {
   else if (w.isFocused()) { pvBusy = true; tuckPreview(w, icon).catch(() => {}).finally(done); }
   else w.focus();
 });
+ipcMain.on('preview:pin', (_e, id) => { const w = [...previews].find((p) => p.id === id); if (w && !w.isDestroyed()) pvPin(w); });
 ipcMain.on('preview:close', (_e, id) => { const w = [...previews].find((p) => p.id === id); if (w && !w.isDestroyed()) w.close(); });
 const focusedPreview = () => { const f = BrowserWindow.getFocusedWindow(); return f && previews.has(f) ? f : null; };
 function previewNav(wc, dir) {
@@ -381,7 +435,7 @@ function previewNav(wc, dir) {
   if (dir < 0 ? h.canGoBack() : h.canGoForward()) dir < 0 ? h.goBack() : h.goForward();
 }
 function previewAction(w, action, arg) {
-  const wc = w.webContents;
+  const wc = w._wc;
   if (action === 'print') savePdfOf(wc);
   else if (action === 'nav') previewNav(wc, arg);
   else if (action === 'closeTab') w.close();

@@ -63,6 +63,7 @@ contextBridge.exposeInMainWorld('shell', {
   onPreviews: on('previews'),
   previewToggle: (id, r) => ipcRenderer.send('preview:toggle', id, r),
   previewClose: (id) => ipcRenderer.send('preview:close', id),
+  previewPin: (id) => ipcRenderer.send('preview:pin', id),
   openLink: (url) => ipcRenderer.send('view:open', url),
   showItem: (p) => ipcRenderer.send('shell:showItem', p),
   openFile: (p, base, finder) => ipcRenderer.invoke('chat:openFile', p, base, finder),
