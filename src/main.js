@@ -232,9 +232,22 @@ img{max-width:100%;border-radius:6px}
 .hljs-number,.hljs-symbol,.hljs-bullet{color:var(--c-num)}
 .hljs-title,.hljs-section{color:var(--c-tit)}
 .hljs-attr,.hljs-property,.hljs-variable,.hljs-params,.hljs-name,.hljs-selector-class,.hljs-selector-id{color:var(--c-att)}
-.hljs-meta,.hljs-doctag{color:var(--c-met)}`;
-// 같은 문서 안 #링크: 기준 주소가 파일 폴더라 그냥 두면 폴더로 이동해 버린다
-const MD_JS = `addEventListener('click', (e) => {
+.hljs-meta,.hljs-doctag{color:var(--c-met)}
+#raw{display:none;margin:0;padding:40px 44px 96px;background:none;border-radius:0;overflow:visible;font:13.5px/1.65 D2Coding,ui-monospace,Menlo,monospace;white-space:pre-wrap;word-break:break-all;tab-size:4}
+body.raw main{display:none}body.raw #raw{display:block}
+#mode{position:fixed;top:12px;right:18px;z-index:9;height:28px;padding:0 12px;border:1px solid var(--line);border-radius:14px;
+background:color-mix(in srgb,Canvas 85%,transparent);backdrop-filter:blur(8px);color:var(--mute);font:12.5px -apple-system,"Apple SD Gothic Neo",sans-serif;cursor:pointer;opacity:.75}
+#mode:hover{opacity:1;color:var(--fg)}`;
+// 같은 문서 안 #링크: 기준 주소가 파일 폴더라 그냥 두면 폴더로 이동해 버린다.
+// 오른쪽 위 버튼 = 원본(글자 그대로) ↔ 문서 (사용자 요청). 바꿀 때 문서 높이 비율로 스크롤을 맞춘다
+const MD_JS = `const mode = document.getElementById('mode');
+mode.onclick = () => {
+  const h = document.documentElement, r = h.scrollTop / Math.max(1, h.scrollHeight - h.clientHeight);
+  const raw = document.body.classList.toggle('raw');
+  mode.textContent = raw ? '문서로 보기' : '원본 보기';
+  h.scrollTop = r * (h.scrollHeight - h.clientHeight);
+};
+addEventListener('click', (e) => {
   const a = e.target.closest('a[href^="#"]');
   if (!a) return;
   e.preventDefault();
@@ -245,7 +258,7 @@ async function loadMd(w, file) {
   if (w.isDestroyed()) return;
   if (src == null || src.length > 1500000) return w.loadURL(pathToFileURL(file).href); // 못 읽거나 너무 크면 글자 그대로
   const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="garden-md" content="${htmlEsc(file)}"><title>${htmlEsc(path.basename(file))}</title>
-<style>${MD_CSS}</style></head><body><main>${mdRender(src)}</main><script>${MD_JS}</script></body></html>`;
+<style>${MD_CSS}</style></head><body><button id="mode" title="원본 ↔ 문서">원본 보기</button><main>${mdRender(src)}</main><pre id="raw">${htmlEsc(src)}</pre><script>${MD_JS}</script></body></html>`;
   w.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html), { baseURLForDataURL: pathToFileURL(path.dirname(file) + path.sep).href }).catch(() => {});
 }
 // 다 읽힌 페이지가 마크다운이면 그 파일을 감시한다(편집기가 지우고 새로 쓰는 경우가 있어 폴더를 본다)
@@ -273,7 +286,7 @@ async function mdRefresh(w, file) {
   if (w.isDestroyed() || w._mdFile !== file) return;
   const src = await fs.promises.readFile(file, 'utf8').catch(() => null);
   if (src == null || w.isDestroyed()) return;
-  w.webContents.executeJavaScript(`document.querySelector('main').innerHTML = ${JSON.stringify(mdRender(src))}; 0`).catch(() => {});
+  w.webContents.executeJavaScript(`document.querySelector('main').innerHTML = ${JSON.stringify(mdRender(src))}; document.getElementById('raw').textContent = ${JSON.stringify(src)}; 0`).catch(() => {});
 }
 // 메뉴 단축키(⌘P·⌘W·⌘R·⌘+−0)는 미리보기 창에 포커스가 있으면 그 창에 쓴다
 /* 미리보기 창 표시(사용자 요청: 따로 뜬 창이 뭐가 있는지 몰랐다): 상단 바 신호등 옆에 창마다 작은 아이콘.
