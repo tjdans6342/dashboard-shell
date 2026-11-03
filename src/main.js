@@ -4,7 +4,7 @@ const fs = require('fs');
 const net = require('net');
 const os = require('os');
 const path = require('path');
-const { pathToFileURL } = require('url');
+const { pathToFileURL, fileURLToPath } = require('url');
 const pty = require('node-pty');
 const settings = require('./settings');
 
@@ -143,6 +143,10 @@ function openPreview(url) {
     if (m === PRINT_SIGNAL) savePdfOf(wc);
     else if (m?.startsWith(NAV_SIGNAL)) previewNav(wc, +m.slice(NAV_SIGNAL.length));
   });
+  // 마크다운: 그린 화면에서 다른 .md로 가는 링크도 그려서 연다. 파일이 바뀌면 스크롤을 지킨 채 다시 그린다
+  wc.on('will-navigate', (e, u) => { const f = mdFileOf(u); if (f) { e.preventDefault(); loadMd(w, f); } });
+  wc.on('did-finish-load', () => mdTrack(w));
+  w.on('closed', () => w._mdWatch?.close());
   wc.on('context-menu', (_e, p) => {
     const items = [
       ...(p.linkURL ? [{ label: '링크 열기', click: () => openLink(p.linkURL) }, { type: 'separator' }] : []),
@@ -150,11 +154,126 @@ function openPreview(url) {
       { label: '전체 선택', role: 'selectAll' },
       { type: 'separator' },
       { label: 'PDF로 저장…', click: () => savePdfOf(wc) },
-      { label: '브라우저로 열기', click: () => shell.openExternal(wc.getURL()) },
+      { label: '브라우저로 열기', click: () => shell.openExternal(w._src || wc.getURL()) },
     ];
     Menu.buildFromTemplate(items).popup({ window: w });
   });
-  w.loadURL(url);
+  const md = mdFileOf(url);
+  if (md) loadMd(w, md);
+  else w.loadURL(url);
+}
+/* 마크다운 미리보기(사용자 요청: .md를 열면 글자 그대로라 표·강조가 읽기 불편했다).
+   main에서 marked + highlight.js(채팅 답과 같은 라이브러리)로 HTML을 만들어 data: 페이지로 띄운다.
+   baseURLForDataURL을 그 파일 폴더로 줘서 상대 경로 그림·링크가 그대로 된다.
+   어느 파일인지는 페이지의 meta에 적어 두고 다 읽힌 뒤 읽는다(뒤로·앞으로로 다른 문서에 가도 맞게) */
+const MD_EXT = /\.(md|markdown|mdown|mkd)$/i;
+function mdFileOf(url) {
+  try {
+    const u = new URL(url);
+    if (u.protocol === 'file:' && MD_EXT.test(u.pathname)) return fileURLToPath(u);
+  } catch {}
+  return null;
+}
+const htmlEsc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+let mdLib = null;
+function mdRender(src) {
+  if (!mdLib) {
+    const { Marked } = require('marked');
+    const hljs = require('@highlightjs/cdn-assets/highlight.min.js');
+    const slug = (t) => t.toLowerCase().replace(/<[^>]+>/g, '').replace(/[^\p{L}\p{N}\s_-]/gu, '').trim().replace(/\s+/g, '-');
+    const m = new Marked({ gfm: true });
+    m.use({
+      renderer: {
+        heading({ tokens, depth, text }) { return `<h${depth} id="${htmlEsc(slug(text))}">${this.parser.parseInline(tokens)}</h${depth}>\n`; },
+        code({ text, lang }) {
+          const l = (lang || '').split(/\s/)[0];
+          let html = htmlEsc(text);
+          try { if (l && hljs.getLanguage(l)) html = hljs.highlight(text, { language: l }).value; } catch {}
+          return `<pre><code class="hljs">${html}</code></pre>\n`;
+        },
+      },
+    });
+    mdLib = (s) => m.parse(s);
+  }
+  return mdLib(src.replace(/^﻿/, ''));
+}
+const MD_CSS = `:root{color-scheme:light dark;--fg:#1f2328;--mute:#656d76;--line:#d9dde3;--soft:#f3f4f6;--zebra:#f8f9fa;--link:#0b63ce;--code:#eff1f3;--mark:#fff3b0;
+--c-com:#8a8a85;--c-key:#b0306b;--c-str:#2c7d3f;--c-num:#b35c00;--c-tit:#2f5fbf;--c-att:#6b4fbb;--c-met:#8a6d1f}
+@media (prefers-color-scheme:dark){:root{--fg:#e3e3e0;--mute:#9a9a95;--line:#3a3a3e;--soft:#26262a;--zebra:#232327;--link:#7fb0ff;--code:#2a2a2f;--mark:#5a4a12;
+--c-com:#7e7e78;--c-key:#f08bb4;--c-str:#8fd19e;--c-num:#f2b36b;--c-tit:#8db7ff;--c-att:#c3a6ff;--c-met:#d9bf6a}}
+@font-face{font-family:D2Coding;src:url("${pathToFileURL(path.join(__dirname, 'renderer/fonts/D2Coding.ttf')).href}")}
+html{background:Canvas}
+body{margin:0;color:var(--fg);font:15.5px/1.75 -apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo",sans-serif;-webkit-font-smoothing:antialiased;word-break:keep-all;overflow-wrap:anywhere}
+main{max-width:880px;margin:0 auto;padding:40px 44px 96px}
+h1,h2,h3,h4,h5,h6{line-height:1.35;margin:1.9em 0 .6em;font-weight:700;letter-spacing:-.01em}
+h1{font-size:1.85em;margin-top:.2em;padding-bottom:.35em;border-bottom:1px solid var(--line)}
+h2{font-size:1.4em;padding-bottom:.3em;border-bottom:1px solid var(--line)}
+h3{font-size:1.15em}h4,h5,h6{font-size:1em}
+p,ul,ol,blockquote,table,pre{margin:0 0 1.05em}
+ul,ol{padding-left:1.6em}li{margin:.25em 0}li>ul,li>ol{margin:.25em 0 0}
+li:has(>input[type=checkbox]){list-style:none;margin-left:-1.3em}input[type=checkbox]{margin:0 .45em 0 0;vertical-align:-1px}
+a{color:var(--link);text-decoration:none}a:hover{text-decoration:underline}
+strong{font-weight:700}mark{background:var(--mark);color:inherit}
+hr{border:0;border-top:1px solid var(--line);margin:2em 0}
+blockquote{margin-left:0;padding:.1em 1em;border-left:3px solid var(--line);color:var(--mute)}
+code{font-family:D2Coding,ui-monospace,Menlo,monospace;font-size:.9em;background:var(--code);padding:.12em .38em;border-radius:5px}
+pre{background:var(--soft);border-radius:10px;padding:14px 16px;overflow:auto;line-height:1.55}
+pre code{background:none;padding:0;font-size:.88em}
+table{border-collapse:collapse;display:block;width:max-content;max-width:100%;overflow:auto;font-size:.94em;line-height:1.6}
+th,td{border:1px solid var(--line);padding:7px 12px;vertical-align:top;text-align:left}
+th{background:var(--soft);font-weight:650;white-space:nowrap}
+tbody tr:nth-child(even){background:var(--zebra)}
+img{max-width:100%;border-radius:6px}
+::-webkit-scrollbar{width:10px;height:10px}::-webkit-scrollbar-track{background:transparent}
+::-webkit-scrollbar-thumb{background:rgba(128,128,128,.35);border-radius:10px;border:3px solid transparent;background-clip:content-box}
+.hljs-comment,.hljs-quote{color:var(--c-com);font-style:italic}
+.hljs-keyword,.hljs-selector-tag,.hljs-literal,.hljs-type,.hljs-built_in{color:var(--c-key)}
+.hljs-string,.hljs-regexp,.hljs-addition,.hljs-attribute,.hljs-template-tag{color:var(--c-str)}
+.hljs-number,.hljs-symbol,.hljs-bullet{color:var(--c-num)}
+.hljs-title,.hljs-section{color:var(--c-tit)}
+.hljs-attr,.hljs-property,.hljs-variable,.hljs-params,.hljs-name,.hljs-selector-class,.hljs-selector-id{color:var(--c-att)}
+.hljs-meta,.hljs-doctag{color:var(--c-met)}`;
+// 같은 문서 안 #링크: 기준 주소가 파일 폴더라 그냥 두면 폴더로 이동해 버린다
+const MD_JS = `addEventListener('click', (e) => {
+  const a = e.target.closest('a[href^="#"]');
+  if (!a) return;
+  e.preventDefault();
+  document.getElementById(decodeURIComponent(a.getAttribute('href').slice(1)))?.scrollIntoView({ behavior: 'smooth' });
+});`;
+async function loadMd(w, file) {
+  const src = await fs.promises.readFile(file, 'utf8').catch(() => null);
+  if (w.isDestroyed()) return;
+  if (src == null || src.length > 1500000) return w.loadURL(pathToFileURL(file).href); // 못 읽거나 너무 크면 글자 그대로
+  const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="garden-md" content="${htmlEsc(file)}"><title>${htmlEsc(path.basename(file))}</title>
+<style>${MD_CSS}</style></head><body><main>${mdRender(src)}</main><script>${MD_JS}</script></body></html>`;
+  w.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html), { baseURLForDataURL: pathToFileURL(path.dirname(file) + path.sep).href }).catch(() => {});
+}
+// 다 읽힌 페이지가 마크다운이면 그 파일을 감시한다(편집기가 지우고 새로 쓰는 경우가 있어 폴더를 본다)
+async function mdTrack(w) {
+  if (w.isDestroyed()) return;
+  const file = await w.webContents.executeJavaScript(`document.querySelector('meta[name=garden-md]')?.content || ''`).catch(() => '');
+  if (w.isDestroyed()) return;
+  w._src = file ? pathToFileURL(file).href : '';
+  if (w._mdFile === file) return;
+  w._mdWatch?.close();
+  w._mdWatch = null;
+  w._mdFile = file;
+  if (!file) return;
+  let t = 0;
+  try {
+    w._mdWatch = fs.watch(path.dirname(file), (_ev, name) => {
+      if (name !== path.basename(file)) return;
+      clearTimeout(t);
+      t = setTimeout(() => mdRefresh(w, file), 250);
+    });
+  } catch {}
+}
+// 다시 그리기: 페이지를 새로 읽지 않고 본문만 바꿔 스크롤 자리를 지키고 뒤로 가기 기록도 늘리지 않는다
+async function mdRefresh(w, file) {
+  if (w.isDestroyed() || w._mdFile !== file) return;
+  const src = await fs.promises.readFile(file, 'utf8').catch(() => null);
+  if (src == null || w.isDestroyed()) return;
+  w.webContents.executeJavaScript(`document.querySelector('main').innerHTML = ${JSON.stringify(mdRender(src))}; 0`).catch(() => {});
 }
 // 메뉴 단축키(⌘P·⌘W·⌘R·⌘+−0)는 미리보기 창에 포커스가 있으면 그 창에 쓴다
 /* 미리보기 창 표시(사용자 요청: 따로 뜬 창이 뭐가 있는지 몰랐다): 상단 바 신호등 옆에 창마다 작은 아이콘.
@@ -163,7 +282,7 @@ let pvTimer = 0;
 function sendPreviews() {
   clearTimeout(pvTimer);
   pvTimer = setTimeout(() => send('previews', [...previews].filter((w) => !w.isDestroyed()).map((w) => ({
-    id: w.id, title: w.getTitle(), url: w.webContents.getURL(), icon: w._favicon || '',
+    id: w.id, title: w.getTitle(), url: w._src || w.webContents.getURL(), icon: w._favicon || '',
     shown: w.isVisible() && !w.isMinimized(), front: w.isFocused(),
   }))), 30);
 }
