@@ -101,6 +101,7 @@ function systems() {
     used.add(id);
     const root = roots.find((r) => samePath(r, path.dirname(cwd)));
     const file = s.kind === 'html' && s.entry ? path.join(cwd, s.entry) : null;
+    const managed = s.kind === 'server' && !s.url && fs.existsSync(path.join(cwd, 'server.js'));
     return {
       id, name: s.name || dir, kind: s.kind, entry: s.entry || null,
       dir, cwd, cwdLabel: toTilde(cwd),
@@ -110,8 +111,10 @@ function systems() {
       url: file ? pathToFileURL(file).href : null,
       // 서버형: 고정 URL이 있으면 그것을, 없으면 .server.json의 port를 쓴다
       fixedUrl: s.kind === 'server' && s.url ? s.url : null,
-      start: s.kind === 'server' ? s.start || null : null,
-      stop: s.kind === 'server' ? s.stop || null : null,
+      start: s.kind === 'server' ? (managed ? 'node server.js' : s.start || null) : null,
+      stop: s.kind === 'server' ? (managed ? 'Garden이 끈다' : s.stop || null) : null,
+      // Garden이 직접 띄우는 서버: 고정 URL이 없고 폴더에 server.js가 있으면 (settings의 start·stop은 쓰지 않는다)
+      managed,
       exists: fs.existsSync(cwd),
       // 선택 항목 (비우면 meta()가 자동으로 찾는다)
       icon: s.icon || null, fresh: s.fresh || null,
