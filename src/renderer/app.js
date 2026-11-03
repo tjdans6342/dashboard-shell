@@ -3050,6 +3050,7 @@ $('dock').addEventListener('wheel', (e) => { $('dock').scrollLeft += e.deltaY; }
    네이티브 메뉴 대신 앱 화면 안에 그린다 (앱 톤과 따로 논다는 사용자 피드백).
    items: [{ id, label, icon?, ico?(html), sub?, hint?, checked?, enabled?, danger?, submenu? } | { type: 'separator' } | { type: 'header', label }] → 고른 id (없으면 null) */
 const MI = {
+  pin: '<path d="M6 2.5h4l-.75 3.5 2.25 2.25V9.5h-7V8.25L6.75 6z"/><path d="M8 9.5v4"/>',
   panelOut: '<rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2"/><path d="M6 3v10M8.75 8h3.5"/>',
   panelIn: '<rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2"/><path d="M6 3v10M10.5 6.25v3.5M8.75 8h3.5"/>',
   folder: '<path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h2.6l1.5 1.5h4.9A1.5 1.5 0 0 1 14 6v5.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5z"/>',
@@ -3426,7 +3427,7 @@ function drawPreviews(list) {
   bar.hidden = !list.length;
   bar.innerHTML = show.map((p) => {
     const tip = pvTip(p);
-    const ico = pvIcon(p);
+    const ico = pvIcon(p) + (p.pinned ? '<i class="pv-pin"></i>' : '');
     return `<button class="pv pv-${pvKind(p)} ${p.shown ? 'shown' : ''} ${p.front ? 'front' : ''}" type="button" data-id="${p.id}" data-tip="${esc(tip)}" aria-label="${esc(tip)}">${ico}</button>`;
   }).join('') + (more ? `<button class="pv pv-more" type="button" data-tip="미리보기 창 ${more}개 더">+${more}</button>` : '');
   bar.querySelectorAll('img').forEach((im) => im.addEventListener('error', () => { im.outerHTML = mi('file'); }));
@@ -3448,7 +3449,10 @@ $('pvBar').addEventListener('contextmenu', async (e) => {
   const b = e.target.closest('.pv');
   if (!b) return;
   e.preventDefault();
-  if (await popMenu([{ id: 'close', label: '창 닫기', icon: 'x' }]) === 'close') window.shell.previewClose(+b.dataset.id);
+  const p = PV_LIST.find((x) => x.id === +b.dataset.id);
+  const id = await popMenu([{ id: 'pin', label: p?.pinned ? 'Garden 위 고정 풀기' : 'Garden 위에 고정', icon: 'pin' }, { id: 'close', label: '창 닫기', icon: 'x' }]);
+  if (id === 'pin') window.shell.previewPin(+b.dataset.id);
+  else if (id === 'close') window.shell.previewClose(+b.dataset.id);
 });
 
 window.shell.onPtyData((id, data) => {
