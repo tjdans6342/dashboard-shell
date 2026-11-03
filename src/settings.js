@@ -128,7 +128,7 @@ function systems() {
 
 // 대시보드의 얼굴이 되는 HTML (서버형은 public/index.html 등)
 function faceHtml(s) {
-  const tries = s.file ? [s.file] : ['public/index.html', 'dashboard/index.html', 'index.html'].map((f) => path.join(s.cwd, f));
+  const tries = s.file ? [s.file] : ['public/index.html', 'dashboard/index.html', 'index.html', 'dashboard.html'].map((f) => path.join(s.cwd, f));
   return tries.find((f) => fs.existsSync(f)) || null;
 }
 function readHead(f) {
@@ -254,4 +254,4 @@ function remove(p) {
   save();
 }
 
-module.exports = { init, systems, roots, addRoot, removeRoot, candidates, entries, upsert, remove, meta, patch, sidebar, setSidebar, nameOf, readHead, get file() { return file; } };
+module.exports = { init, systems, roots, addRoot, removeRoot, candidates, entries, upsert, remove, meta, patch, sidebar, setSidebar, nameOf, readHead, faceHtml, get file() { return file; } };

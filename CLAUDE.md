@@ -73,7 +73,7 @@
   - SwiftBar로 먼저 켠 서버는 `.server.json`으로 이어받는다. Garden이 먼저 켰는데 SwiftBar가 또 켜면 둘이 뜰 수 있다(SwiftBar는 안 쓰는 전제)
   - study-materials는 고정 포트라 포트에 다른 프로세스가 있으면 켜진 것으로 보인다. stop은 `serve-dashboard.py`만 끈다
 - **내 서버(localhost) 응답은 `Cache-Control: no-cache`로 바꿔 받는다**(`setupLocalCache`, 켤 때 대시보드 캐시도 비운다). 서버가 캐시 헤더를 안 주면 Chromium이 옛 파일을 묻지도 않고 써서, 고친 그림이 브라우저와 달리 옛것으로 보였다(study-materials의 SVG, 2026-10-29). JS가 나중에 넣는 이미지는 ⌘R(캐시 무시)로도 안 바뀐다. 안 바뀌었으면 304라 가볍다
-- **파일 감시는 좁게.** OneDrive 동기화 이벤트가 섞이므로 연 파일(서버형은 `public/`)만 보고 `node_modules`는 제외, debounce 적용.
+- **파일 감시는 좁게.** OneDrive 동기화 이벤트가 섞이므로 연 파일(서버형은 `public/`, 없으면 화면 파일 하나. 화면 파일은 `public/index.html`·`dashboard/index.html`·`index.html`·`dashboard.html` 순으로 찾고 아이콘·이름도 거기서 읽는다. cashflow를 서버형으로 바꾸자 `dashboard.html`을 못 찾아 아이콘이 글자로 바뀌었다)만 보고 `node_modules`는 제외, debounce 적용.
 
 ## 저장 위치와 백업
 

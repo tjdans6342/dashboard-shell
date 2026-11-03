@@ -1132,7 +1132,7 @@ ipcMain.on('chat:stop', (_e, id) => {
 
 /* ---------- 연 파일 감시 ---------- */
 
-// 감시 대상: HTML은 연 파일 하나, 서버형은 public/ 아래 (숨김·node_modules 제외)
+// 감시 대상: HTML은 연 파일 하나, 서버형은 public/ 아래 (숨김·node_modules 제외), public/이 없으면 화면 파일 하나
 function watchTarget(s) {
   if (s.kind === 'html' && s.file) {
     const name = path.basename(s.file).normalize('NFC');
@@ -1140,7 +1140,13 @@ function watchTarget(s) {
   }
   if (s.kind === 'server') {
     const dir = path.join(s.cwd, 'public');
-    if (!fs.existsSync(dir)) return null;
+    if (!fs.existsSync(dir)) {
+      // public/이 없으면 화면 파일 하나(아이콘·이름을 읽는 그 파일, 예: cashflow의 dashboard.html)
+      const face = settings.faceHtml(s);
+      if (!face) return null;
+      const name = path.basename(face).normalize('NFC');
+      return { dir: path.dirname(face), recursive: false, match: (n) => n === name };
+    }
     return { dir, recursive: true, match: (n) => !n.split(path.sep).some((p) => p.startsWith('.') || p === 'node_modules') };
   }
   return null;
