@@ -113,22 +113,39 @@ const isPreview = (contents) => [...previews].some((w) => !w.isDestroyed() && w.
 /* 머리 줄(사용자 요청: 따로 뜬 창이 자꾸 Garden 밖으로 나가 다른 앱 뒤로 숨는다): 제목 + 핀.
    핀을 꽂으면 Garden 창의 자식 창이 되어 Garden 안에서는 늘 맨 앞에 있고(Garden을 옮기면 같이 움직인다),
    다른 앱으로 가면 Garden과 함께 뒤로 간다. 풀면 지금처럼 따로 노는 창.
-   macOS 기본 제목 줄에는 버튼을 넣을 수 없어 제목 줄을 숨기고(hiddenInset) 머리 줄 페이지를 직접 그린다. 내용은 그 아래 WebContentsView */
+   macOS 기본 제목 줄에는 버튼을 넣을 수 없어 제목 줄을 숨기고(hiddenInset) 머리 줄 페이지를 직접 그린다. 내용은 그 아래 WebContentsView.
+   신호등도 직접 그린다(사용자 요청: 노란 버튼을 누르면 Dock이 아니라 Garden 상단 바의 그 창 아이콘으로 접히게. Garden에서 띄운 창은 Garden이 관리한다).
+   기본 신호등의 최소화는 동작을 바꿀 수 없어(minimize 이벤트는 Dock으로 간 뒤에 온다) 숨기고 같은 모양으로 그린다. 초록 = 화면 채우기(maximize) */
 const PV_HEAD = 38;
-const PIN_SIGNAL = '__garden_pin__';
+const HEAD_SIGNAL = '__garden_head__:';
 const PV_HEAD_HTML = `<!doctype html><meta charset="utf-8"><style>
 :root{color-scheme:light dark;--bg:#f2f2f0;--line:#dcdcd8;--ink:#2a2a28;--mute:#8a8a85;--hover:rgba(0,0,0,.06);--on:#2f6fe0}
 @media (prefers-color-scheme:dark){:root{--bg:#2a2a2d;--line:#3a3a3e;--ink:#e6e6e2;--mute:#9a9a95;--hover:rgba(255,255,255,.08);--on:#7fb0ff}}
 html,body{margin:0;height:${PV_HEAD}px;overflow:hidden;background:var(--bg);font:12.5px -apple-system,"Apple SD Gothic Neo",sans-serif;color:var(--ink);user-select:none}
-body{display:flex;align-items:center;box-sizing:border-box;border-bottom:1px solid var(--line);padding:0 8px 0 84px;-webkit-app-region:drag}
-#t{flex:1;min-width:0;text-align:center;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:0 8px}
+body{display:flex;align-items:center;box-sizing:border-box;border-bottom:1px solid var(--line);padding:0 8px 0 14px;-webkit-app-region:drag}
+#t{position:absolute;left:96px;right:96px;text-align:center;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none}
+body.blur #t{color:var(--mute)}
+.tl{display:flex;gap:8px;-webkit-app-region:no-drag}
+.tl i{width:12px;height:12px;border-radius:50%;box-sizing:border-box;display:flex;align-items:center;justify-content:center}
+.tl i svg{opacity:0;width:8px;height:8px;stroke:rgba(0,0,0,.6);stroke-width:1.6;stroke-linecap:round;fill:none}
+.tl:hover i svg{opacity:1}
+#cl{background:#ff5f57;border:.5px solid #e2463f}#mn{background:#febc2e;border:.5px solid #e1a116}#zm{background:#28c840;border:.5px solid #14ae2b}
+body.blur .tl:not(:hover) i{background:#d0d0ce !important;border-color:#bdbdbb !important}
+@media (prefers-color-scheme:dark){body.blur .tl:not(:hover) i{background:#4b4b4f !important;border-color:#58585c !important}}
+.tl i:active{filter:brightness(.85)}
+#pin{margin-left:auto}
 button{-webkit-app-region:no-drag;width:28px;height:26px;border:0;border-radius:7px;background:none;color:var(--mute);display:flex;align-items:center;justify-content:center;cursor:default}
 button:hover{background:var(--hover);color:var(--ink)}
 button.on{color:var(--on)}button.on svg{fill:currentColor}
-#sp{width:40px;flex:none}
-</style><div id="sp"></div><div id="t"></div><button id="pin" type="button"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4h6l-1 5 3 3v2H7v-2l3-3z"/><path d="M12 14v6"/></svg></button>
+</style><div class="tl"><i id="cl" title="닫기"><svg viewBox="0 0 8 8"><path d="M2 2l4 4M6 2L2 6"/></svg></i><i id="mn" title="상단 바 아이콘으로 접기"><svg viewBox="0 0 8 8"><path d="M1.5 4h5"/></svg></i><i id="zm" title="화면 채우기"><svg viewBox="0 0 8 8"><path d="M4 1.5v5M1.5 4h5"/></svg></i></div><div id="t"></div><button id="pin" type="button"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4h6l-1 5 3 3v2H7v-2l3-3z"/><path d="M12 14v6"/></svg></button>
 <script>
-pin.onclick = () => console.log('${PIN_SIGNAL}');
+const say = (a) => console.log('${HEAD_SIGNAL}' + a);
+pin.onclick = () => say('pin');
+cl.onclick = () => say('close');
+mn.onclick = () => say('min');
+zm.onclick = () => say('zoom');
+document.body.ondblclick = (e) => { if (!e.target.closest('button,.tl')) say('zoom'); };
+const active = (on) => document.body.classList.toggle('blur', !on);
 function set(title, on) {
   t.textContent = title;
   pin.classList.toggle('on', on);
@@ -137,7 +154,7 @@ function set(title, on) {
 </script>`;
 function pvHeadSync(w) {
   if (w.isDestroyed()) return;
-  w.webContents.executeJavaScript(`set(${JSON.stringify(w.getTitle())}, ${!!w._pinned}); 0`).catch(() => {});
+  w.webContents.executeJavaScript(`set(${JSON.stringify(w.getTitle())}, ${!!w._pinned}); active(${w.isFocused()}); 0`).catch(() => {});
 }
 function pvPin(w, on = !w._pinned) {
   if (w.isDestroyed()) return;
@@ -145,6 +162,12 @@ function pvPin(w, on = !w._pinned) {
   w.setParentWindow(on && win && !win.isDestroyed() ? win : null);
   pvHeadSync(w);
   sendPreviews();
+}
+// 창의 노란 버튼·⌘M: Garden 상단 바의 그 아이콘 자리를 화면에 물어 접는다. Garden 창이 안 보이면(최소화·숨김) Dock으로
+function pvTuckFromWindow(w) {
+  if (w.isDestroyed()) return;
+  if (!win || win.isDestroyed() || !win.isVisible() || win.isMinimized()) return w.minimize();
+  send('preview-tuck', w.id);
 }
 // 내용 자리(화면 좌표): 머리 줄 아래
 function pvViewRect(w) {
@@ -158,21 +181,31 @@ function openPreview(url) {
     x: b.x + Math.round(b.width * 0.3) + n * 24, y: b.y + 40 + n * 24,
     width: Math.max(640, Math.round(b.width * 0.62)), height: Math.max(480, b.height - 80),
     minWidth: 360, minHeight: 300, title: decodeURIComponent(url.split('/').pop() || url),
-    titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 14, y: 12 },
+    titleBarStyle: 'hiddenInset',
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#1f1f22' : '#fafaf9',
     webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
   });
   const view = new WebContentsView({ webPreferences: { partition: 'persist:dashboards', nodeIntegration: false, contextIsolation: true, sandbox: true, plugins: true } });
   w.contentView.addChildView(view);
+  w.setWindowButtonVisibility(false); // 신호등은 머리 줄에 직접 그린다
   const wc = view.webContents;
   w._wc = wc;
   const layout = () => { const [cw, ch] = w.getContentSize(); view.setBounds({ x: 0, y: PV_HEAD, width: cw, height: Math.max(0, ch - PV_HEAD) }); };
   layout();
   w.on('resize', layout);
-  w.on('focus', () => wc.focus());
+  w.on('focus', () => { wc.focus(); w.webContents.executeJavaScript('active(true); 0').catch(() => {}); });
+  w.on('blur', () => w.isDestroyed() || w.webContents.executeJavaScript('active(false); 0').catch(() => {}));
   w.on('page-title-updated', (e) => e.preventDefault()); // 창 제목은 내용 페이지 제목으로만
   w.webContents.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(PV_HEAD_HTML)).then(() => pvHeadSync(w)).catch(() => {});
-  w.webContents.on('console-message', (e, _l, msg) => { if ((e.message ?? msg) === PIN_SIGNAL) pvPin(w); });
+  w.webContents.on('console-message', (e, _l, msg) => {
+    const m = e.message ?? msg;
+    if (!m?.startsWith(HEAD_SIGNAL)) return;
+    const a = m.slice(HEAD_SIGNAL.length);
+    if (a === 'pin') pvPin(w);
+    else if (a === 'close') w.close();
+    else if (a === 'min') pvTuckFromWindow(w);
+    else if (a === 'zoom') w.isMaximized() ? w.unmaximize() : w.maximize();
+  });
   wc.on('page-title-updated', (_e, t) => { if (!w.isDestroyed()) { w.setTitle(t); pvHeadSync(w); sendPreviews(); } });
   previews.add(w);
   w.on('closed', () => { previews.delete(w); sendPreviews(); if (!wc.isDestroyed()) wc.close(); });
@@ -414,15 +447,16 @@ async function expandPreview(w, icon) {
   if (!w._snap) return show();
   await pvFly(w._snap, pvViewRect(w), icon, false, show);
 }
-// r: 상단 바 아이콘의 창 안 위치(CSS px)
-ipcMain.on('preview:toggle', (_e, id, r) => {
+// r: 상단 바 아이콘의 창 안 위치(CSS px). tuck = 창의 노란 버튼(앞에 있든 없든 접기)
+ipcMain.on('preview:toggle', (_e, id, r, tuck) => {
   const w = [...previews].find((p) => p.id === id);
   if (!w || w.isDestroyed() || !win) return;
   const c = win.getContentBounds();
   const icon = { x: Math.round(c.x + r.x), y: Math.round(c.y + r.y), width: Math.max(8, Math.round(r.w)), height: Math.max(8, Math.round(r.h)) };
   if (pvBusy) return; // 움직이는 중에 또 누르면 무시
   const done = () => { pvBusy = false; };
-  if (w.isMinimized()) { w.restore(); w.focus(); }
+  if (tuck) { if (w.isVisible() && !w.isMinimized()) { pvBusy = true; tuckPreview(w, icon).catch(() => {}).finally(done); } }
+  else if (w.isMinimized()) { w.restore(); w.focus(); }
   else if (!w.isVisible()) { pvBusy = true; expandPreview(w, icon).catch(() => {}).finally(done); }
   else if (w.isFocused()) { pvBusy = true; tuckPreview(w, icon).catch(() => {}).finally(done); }
   else w.focus();
@@ -1291,7 +1325,16 @@ function buildMenu() {
         ...tabItems,
       ],
     },
-    { role: 'windowMenu' },
+    {
+      label: '윈도우',
+      submenu: [
+        // 미리보기 창의 ⌘M은 Dock이 아니라 상단 바 아이콘으로 접기 (창의 노란 버튼과 같게)
+        { label: '최소화', accelerator: 'CmdOrCtrl+M', click: () => { const p = focusedPreview(); if (p) pvTuckFromWindow(p); else BrowserWindow.getFocusedWindow()?.minimize(); } },
+        { role: 'zoom' },
+        { type: 'separator' },
+        { role: 'front' },
+      ],
+    },
   ]));
 }
 

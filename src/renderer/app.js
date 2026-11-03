@@ -3433,10 +3433,15 @@ function drawPreviews(list) {
   bar.querySelectorAll('img').forEach((im) => im.addEventListener('error', () => { im.outerHTML = mi('file'); }));
 }
 window.shell.onPreviews(drawPreviews);
-function pvToggle(id, b) {
+function pvToggle(id, b, tuck) {
   const r = b.getBoundingClientRect(), z = parseFloat(getComputedStyle(document.querySelector('.titlebar')).zoom) || 1;
-  window.shell.previewToggle(id, { x: r.x * z, y: r.y * z, w: r.width * z, h: r.height * z });
+  window.shell.previewToggle(id, { x: r.x * z, y: r.y * z, w: r.width * z, h: r.height * z }, tuck);
 }
+// 창의 노란 버튼·⌘M: 그 창 아이콘(목록에 숨어 있으면 '+N') 자리로 접는다
+window.shell.onPreviewTuck((id) => {
+  const b = $('pvBar').querySelector(`.pv[data-id="${id}"]`) || $('pvBar').querySelector('.pv-more');
+  if (b) pvToggle(id, b, true);
+});
 $('pvBar').addEventListener('click', async (e) => {
   const b = e.target.closest('.pv');
   if (!b) return;
