@@ -228,10 +228,11 @@ function openPreview(url, sys = curSys) {
   wc.on('did-finish-load', sendPreviews);
   wc.on('page-favicon-updated', (_e, icons) => { w._favicon = icons[0] || ''; sendPreviews(); });
   sendPreviews();
+  // esc = 상단 바 아이콘으로 접기 (노란 버튼과 같게, 사용자 결정: 닫기는 ⌘W·빨간 버튼)
   for (const c of [wc, w.webContents]) c.on('before-input-event', (e, input) => {
     if (input.type !== 'keyDown' || input.key !== 'Escape' || input.meta || input.control || input.alt || input.shift) return;
     e.preventDefault();
-    w.close();
+    pvTuckFromWindow(w);
   });
   // window.print() → PDF로 저장 (대시보드 화면과 같은 방식)
   wc.on('dom-ready', () => {
