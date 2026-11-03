@@ -61,15 +61,16 @@
 - 터미널·채팅 코드 글꼴은 앱에 넣은 **D2Coding**(`src/renderer/fonts/`, OFL 라이선스 파일 함께. 2026-10-27 사용자 결정: 한글이 정확히 두 칸이라 시스템 글꼴처럼 글자 사이가 벌어지지 않는다). xterm은 만들 때 칸 크기를 재므로 시작할 때 글꼴을 먼저 올린다
 - **xterm.js를 올리면 한글 IME 조합 입력을 다시 확인.** 6.0.0에서는 정상이다(자동화로 재현 불가 → 사용자가 직접 확인).
 - **서버형은 앱이 켜고 끈다** (SwiftBar 대신 앱으로 통합, 2026-10-27 사용자 결정). `settings.json`의 시스템 항목에 적힌 `start`/`stop` 셸 명령을 그 폴더에서 `zsh -l`로 실행한다. 서버 코드는 새로 만들지 않고 각 프로젝트의 `bin/*.sh`를 부른다
+  - **Garden이 직접 띄우는 서버**(`managed`, 2026-11-04 사용자 결정: Garden을 팔 때 시스템 쪽 규칙을 'server.js는 `PORT`에서 듣는다' 하나로 줄이려고. 시스템은 그대로 `node server.js`로 혼자도 돈다): `url`이 없고 폴더에 `server.js`가 있으면 settings의 `start`·`stop`은 쓰지 않고, Garden 안의 Node(`ELECTRON_RUN_AS_NODE`, 사는 사람 맥에 Node가 없어도 된다)로 `PORT=빈 포트`·`IDLE_MINUTES=0`을 주고 자식 프로세스로 띄운다(`startManaged`, 0.2초). 끄기는 SIGTERM(5초 뒤 SIGKILL). Garden이 비정상 종료돼도 남지 않게 stdin을 물려 두고 EOF면 서버 스스로 SIGTERM(강제 종료로 확인). 이미 켜져 있는 서버(예전 방식·SwiftBar·터미널)는 `.server.json`이 살아 있으면 그대로 쓰고 끌 때 그 pid를 끈다. `argv[1]`을 server.js로 바꾸고 `import()`로 불러 ESM·CommonJS 모두 된다. self-care·vocal-log가 이 방식(둘 다 이미 `PORT`·`IDLE_MINUTES`를 받는다), study-materials(Python)만 아래 명령 방식
   - 탭을 열었는데 꺼져 있으면 `start`(실패하면 출력과 '다시 시도'). 앱을 끌 때 켜져 있는 서버를 모두 `stop`(최대 6초 기다림). 화면을 끄면(메뉴 '끄기'·⌘W·전체 보기 ⌘⌫) 그 서버도 `stop`, 30분 안 봐서 메모리에서 내릴 때도 함께 끈다(2026-10-31 사용자 결정: 화면을 꺼도 서버가 남아 독에 '켜짐'으로 보여 헷갈렸다. 서버 하나는 쉬는 동안 수십 MB라 자원보다 사용성 문제). 볼 때만 켜진다
   - 앱을 끄면(⌘Q·창 닫기·'다시 시작') 터미널·채팅의 claude도 함께 꺼진다. 작업 중인 claude(터미널은 `sessions/<pid>.json`의 `busy`, 채팅은 보낸 뒤 result 전)가 있으면 이름을 보여주고 묻는다(사용자 결정)
-  - 명령은 서버를 `nohup … &`로 띄우고 바로 끝나므로 서버는 앱 프로세스와 분리돼 있다. 앱이 비정상 종료돼도 self-care·vocal-log는 10분 뒤 스스로 꺼진다
+  - (명령 방식) 명령은 서버를 `nohup … &`로 띄우고 바로 끝나므로 서버는 앱 프로세스와 분리돼 있다
   - 포트는 서버가 쓰는 `.server.json`의 `port`를 읽는다(포트 충돌 시 +1씩 이동하므로 고정 URL 금지). 꺼져 있으면 빈 상태 화면을 보여주고 주기적으로 재확인해 켜지면 자동으로 연다.
-  - self-care·vocal-log: `.server.json`(`{pid, port}`, 켜질 때 쓰고 꺼질 때 지움). 열린 화면이 1분마다 `/api/ping`을 보내고, 10분간 요청이 없으면 서버가 스스로 꺼진다
+  - self-care·vocal-log: `.server.json`(`{pid, port}`, 켜질 때 쓰고 꺼질 때 지움). 열린 화면이 1분마다 `/api/ping`을 보내고, 10분간 요청이 없으면 서버가 스스로 꺼진다(터미널에서 직접 켰을 때. Garden이 띄우면 `IDLE_MINUTES=0`)
   - 다른 탭을 보는 중에 서버가 새로 켜지면 탭만 뒤에서 열고 토스트로 알린다. 화면은 바꾸지 않는다(사용자 결정). 앱 시작 시 이미 켜져 있던 서버는 열지 않는다
   - `.server.json`이 없는 고정 포트 서버는 `settings.json`의 시스템 항목에 `url`을 적는다
-  - 명령: self-care `bin/selfcare.sh start|stop`, vocal-log `bin/server.sh start|stop`, study-materials는 예전 SwiftBar 플러그인(`self-care-system/swiftbar/my-system.10s.sh`)의 `study_materials_start/stop`과 같은 명령(빌드 → `serve-dashboard.py`, 로그 `~/Library/Logs/my-system/`)
-  - SwiftBar를 같이 켜 둬도 같은 스크립트·같은 pid 확인을 쓰므로 이중으로 뜨지 않는다
+  - 명령: study-materials는 예전 SwiftBar 플러그인(`self-care-system/swiftbar/my-system.10s.sh`)의 `study_materials_start/stop`과 같은 명령(빌드 → `serve-dashboard.py`, 로그 `~/Library/Logs/my-system/`)
+  - SwiftBar로 먼저 켠 서버는 `.server.json`으로 이어받는다. Garden이 먼저 켰는데 SwiftBar가 또 켜면 둘이 뜰 수 있다(SwiftBar는 안 쓰는 전제)
   - study-materials는 고정 포트라 포트에 다른 프로세스가 있으면 켜진 것으로 보인다. stop은 `serve-dashboard.py`만 끈다
 - **내 서버(localhost) 응답은 `Cache-Control: no-cache`로 바꿔 받는다**(`setupLocalCache`, 켤 때 대시보드 캐시도 비운다). 서버가 캐시 헤더를 안 주면 Chromium이 옛 파일을 묻지도 않고 써서, 고친 그림이 브라우저와 달리 옛것으로 보였다(study-materials의 SVG, 2026-10-29). JS가 나중에 넣는 이미지는 ⌘R(캐시 무시)로도 안 바뀐다. 안 바뀌었으면 304라 가볍다
 - **파일 감시는 좁게.** OneDrive 동기화 이벤트가 섞이므로 연 파일(서버형은 `public/`)만 보고 `node_modules`는 제외, debounce 적용.
