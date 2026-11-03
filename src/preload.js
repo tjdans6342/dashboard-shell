@@ -63,6 +63,7 @@ contextBridge.exposeInMainWorld('shell', {
   onPreviews: on('previews'),
   previewToggle: (id, r, tuck) => ipcRenderer.send('preview:toggle', id, r, tuck),
   onPreviewTuck: on('preview-tuck'),
+  previewSys: (id) => ipcRenderer.send('preview:sys', id),
   previewClose: (id) => ipcRenderer.send('preview:close', id),
   previewPin: (id) => ipcRenderer.send('preview:pin', id),
   openLink: (url) => ipcRenderer.send('view:open', url),

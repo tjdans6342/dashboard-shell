@@ -600,6 +600,7 @@ function renderSide() {
   $('dock').innerHTML = `<button class="d home" id="dockHome" aria-label="전체 보기">${GARDEN_MARK}</button><span class="sep"></span>${parts.join('<span class="sep"></span>')}<button class="d add" id="dockAdd" aria-label="추가">${PLUS}</button>`;
   $('dock').querySelector('.d.on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   $('dock').querySelectorAll('.d.big').forEach((d) => cardFill(d.dataset.id));
+  placePreviews();
   if (ovOpen()) { if (ovSig() === ovSigLast) ovPatch(); else renderOverview(); }
 }
 let dockDrag = null, dockDirty = false;
@@ -608,7 +609,8 @@ function dockTip(el) {
   const t = $('dockTip');
   if (!el) { t.classList.remove('on'); return; }
   let html = '';
-  if (el.id === 'dockHome') html = `전체 보기 <kbd>${keyLabel(keyOf('overview'))}</kbd>`;
+  if (el.classList.contains('pv')) html = esc(el.dataset.name);
+  else if (el.id === 'dockHome') html = `전체 보기 <kbd>${keyLabel(keyOf('overview'))}</kbd>`;
   else if (el.id === 'dockAdd') html = '시스템 추가 · 새 그룹';
   else {
     const id = el.dataset.id, s = byId[id];
@@ -1083,6 +1085,7 @@ function activate(id) {
   if (st.active && st.active !== id) save(); // 떠나는 시스템의 배치를 남긴다
   if (st.active) lastSeen[st.active] = Date.now();
   st.active = id;
+  window.shell.previewSys(id); // 이 시스템의 미리보기 창만 보이게
   lastSeen[id] = Date.now();
   loadLayout(id);
   syncModeUI();
@@ -3039,6 +3042,8 @@ $('dock').addEventListener('contextmenu', (e) => {
   systemMenu(byId[b.dataset.id]);
 });
 $('dock').addEventListener('mouseover', (e) => {
+  const pv = e.target.closest('.pv');
+  if (pv) return dockTip(pv);
   const d = e.target.closest('.d');
   // 기다리는 섬에 올리면 그 자리에서 펼치고, 다른 데로 옮기면 접는다. 나머지 아이콘은 이름표
   const id = d?.classList.contains('isl') ? d.dataset.id : null;
@@ -3426,44 +3431,75 @@ function pvIcon(p) {
   if (k === 'fav' || k === 'img') return `<img src="${esc(k === 'fav' ? p.icon : p.url)}" alt="" draggable="false">`;
   return mi(k === 'pdf' ? 'pdf' : k === 'text' ? 'text' : 'page');
 }
-function drawPreviews(list) {
-  PV_LIST = list;
-  const bar = $('pvBar'), more = list.length > PV_MAX ? list.length - PV_MAX + 1 : 0, show = more ? list.slice(-(PV_MAX - 1)) : list;
-  bar.hidden = !list.length;
-  bar.innerHTML = show.map((p) => {
+/* 시스템마다: 독의 그 시스템 아이콘 바로 뒤에 붙인다(사용자 요청: 그 시스템에서 띄운 창이라는 느낌).
+   다른 시스템 것도 그 시스템 옆에 보이고(창은 숨어 있다), 누르면 그 시스템으로 가서 그 창을 앞으로.
+   시스템이 독에 없으면(닫음 등) 독 끝(＋ 앞)에 모은다. 독은 다시 그려지므로 renderSide 끝에서도 붙인다 */
+function pvGroupHtml(list) {
+  const more = list.length > PV_MAX ? list.length - PV_MAX + 1 : 0, show = more ? list.slice(-(PV_MAX - 1)) : list;
+  return show.map((p) => {
     const tip = pvTip(p);
     const ico = pvIcon(p) + (p.pinned ? '<i class="pv-pin"></i>' : '');
-    return `<button class="pv pv-${pvKind(p)} ${p.shown ? 'shown' : ''} ${p.front ? 'front' : ''}" type="button" data-id="${p.id}" data-tip="${esc(tip)}" aria-label="${esc(tip)}">${ico}</button>`;
-  }).join('') + (more ? `<button class="pv pv-more" type="button" data-tip="미리보기 창 ${more}개 더">+${more}</button>` : '');
-  bar.querySelectorAll('img').forEach((im) => im.addEventListener('error', () => { im.outerHTML = mi('file'); }));
+    return `<button class="pv pv-${pvKind(p)} ${p.shown ? 'shown' : ''} ${p.front ? 'front' : ''}" type="button" data-id="${p.id}" data-name="${esc(tip)}" aria-label="${esc(tip)}">${ico}</button>`;
+  }).join('') + (more ? `<button class="pv pv-more" type="button" data-name="미리보기 창 ${more}개 더" data-hide="${list.slice(0, more).map((p) => p.id).join(',')}">+${more}</button>` : '');
+}
+function placePreviews() {
+  const dock = $('dock');
+  dock.querySelectorAll('.pvg').forEach((g) => g.remove());
+  const by = new Map();
+  for (const p of PV_LIST) {
+    const k = p.sys && dockEl(p.sys) ? p.sys : '';
+    if (!by.has(k)) by.set(k, []);
+    by.get(k).push(p);
+  }
+  for (const [k, list] of by) {
+    const g = document.createElement('span');
+    g.className = 'pvg' + (k && k !== st.active ? ' away' : '');
+    g.dataset.sys = k;
+    g.innerHTML = pvGroupHtml(list);
+    g.querySelectorAll('img').forEach((im) => im.addEventListener('error', () => { im.outerHTML = mi('file'); }));
+    if (k) dockEl(k).after(g); else $('dockAdd').before(g);
+  }
+}
+function drawPreviews(list) {
+  PV_LIST = list;
+  placePreviews();
 }
 window.shell.onPreviews(drawPreviews);
 function pvToggle(id, b, tuck) {
   const r = b.getBoundingClientRect(), z = parseFloat(getComputedStyle(document.querySelector('.titlebar')).zoom) || 1;
   window.shell.previewToggle(id, { x: r.x * z, y: r.y * z, w: r.width * z, h: r.height * z }, tuck);
 }
+// 다른 시스템의 창: 그 시스템으로 간 뒤(숨어 있던 창이 다시 뜬다) 그 창을 앞으로·펼치기
+function pvOpen(id, b) {
+  const p = PV_LIST.find((x) => x.id === id);
+  if (p?.sys && p.sys !== st.active && byId[p.sys]) { closeOverview(true); activate(p.sys); }
+  pvToggle(id, b);
+}
 // 창의 노란 버튼·⌘M: 그 창 아이콘(목록에 숨어 있으면 '+N') 자리로 접는다
 window.shell.onPreviewTuck((id) => {
-  const b = $('pvBar').querySelector(`.pv[data-id="${id}"]`) || $('pvBar').querySelector('.pv-more');
+  const b = $('dock').querySelector(`.pv[data-id="${id}"]`) || [...$('dock').querySelectorAll('.pv-more')].find((m) => m.dataset.hide.split(',').includes(String(id)));
   if (b) pvToggle(id, b, true);
 });
-$('pvBar').addEventListener('click', async (e) => {
+$('dock').addEventListener('click', async (e) => {
   const b = e.target.closest('.pv');
   if (!b) return;
-  if (!b.classList.contains('pv-more')) return pvToggle(+b.dataset.id, b);
-  const shown = new Set([...$('pvBar').querySelectorAll('.pv[data-id]')].map((x) => +x.dataset.id));
-  const id = await popMenu(PV_LIST.filter((p) => !shown.has(p.id)).map((p) => ({ id: String(p.id), label: pvTip(p), icon: 'file' })));
-  if (id) pvToggle(+id, b);
+  dockTip(null);
+  if (!b.classList.contains('pv-more')) return pvOpen(+b.dataset.id, b);
+  const hidden = new Set(b.dataset.hide.split(',').map(Number));
+  const id = await popMenu(PV_LIST.filter((p) => hidden.has(p.id)).map((p) => ({ id: String(p.id), label: pvTip(p), icon: 'file' })));
+  if (id) pvOpen(+id, b);
 });
-$('pvBar').addEventListener('contextmenu', async (e) => {
-  const b = e.target.closest('.pv');
+$('dock').addEventListener('contextmenu', async (e) => {
+  const b = e.target.closest('.pv[data-id]');
   if (!b) return;
   e.preventDefault();
+  e.stopPropagation();
+  dockTip(null);
   const p = PV_LIST.find((x) => x.id === +b.dataset.id);
   const id = await popMenu([{ id: 'pin', label: p?.pinned ? 'Garden 위 고정 풀기' : 'Garden 위에 고정', icon: 'pin' }, { id: 'close', label: '창 닫기', icon: 'x' }]);
   if (id === 'pin') window.shell.previewPin(+b.dataset.id);
   else if (id === 'close') window.shell.previewClose(+b.dataset.id);
-});
+}, true);
 
 window.shell.onPtyData((id, data) => {
   terms[id]?.term.write(data);
