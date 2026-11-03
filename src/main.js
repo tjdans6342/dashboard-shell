@@ -100,13 +100,27 @@ const isLocalUrl = (url) => {
     return u.protocol === 'file:' || (/^https?:$/.test(u.protocol) && ['127.0.0.1', 'localhost', '[::1]'].includes(u.hostname));
   } catch { return false; }
 };
-function openLink(url) {
-  if (isLocalUrl(url)) openPreview(url);
+// from: 링크를 연 화면(webContents). 미리보기 창에서 연 것은 그 창의 시스템을 물려받는다
+function openLink(url, from) {
+  if (isLocalUrl(url)) openPreview(url, [...previews].find((w) => !w.isDestroyed() && w._wc === from)?._sys ?? curSys);
   else if (/^https?:/.test(url)) shell.openExternal(url);
 }
 /* 미리보기 창: 대시보드에서 새 창으로 연 내 파일·로컬 페이지(PDF 원본 등)를 별도 창으로.
    옮기고 크기를 바꿀 수 있게 진짜 창으로 띄운다(사용자 피드백: 대시보드 위 고정 카드는 불편). esc·⌘W로 닫는다 */
 const previews = new Set();
+/* 미리보기 창은 띄운 시스템에 속한다(사용자 요청: Garden 전체가 아니라 그 시스템에서 띄운 창으로).
+   상단 바 아이콘은 독의 그 시스템 아이콘 옆에, 다른 시스템으로 가면 그 창들은 숨고(_away) 돌아오면 다시 뜬다.
+   사용자가 접은 창(아이콘으로 접기)은 돌아와도 접힌 그대로. curSys = 지금 보는 시스템(렌더러가 알린다) */
+let curSys = null;
+ipcMain.on('preview:sys', (_e, id) => {
+  curSys = id;
+  for (const w of previews) {
+    if (w.isDestroyed() || w._sys == null) continue;
+    if (w._sys !== id) { if (w.isVisible() && !w.isMinimized()) { w._away = true; w.hide(); } }
+    else if (w._away) { w._away = false; w.showInactive(); }
+  }
+  sendPreviews();
+});
 const PRINT_SIGNAL = '__garden_print__';
 const NAV_SIGNAL = '__garden_nav__';
 const isPreview = (contents) => [...previews].some((w) => !w.isDestroyed() && w._wc === contents);
@@ -174,7 +188,7 @@ function pvViewRect(w) {
   const c = w.getContentBounds();
   return { x: c.x, y: c.y + PV_HEAD, width: c.width, height: Math.max(1, c.height - PV_HEAD) };
 }
-function openPreview(url) {
+function openPreview(url, sys = curSys) {
   const b = win?.getBounds() || { x: 80, y: 60, width: 1400, height: 900 };
   const n = previews.size;
   const w = new BrowserWindow({
@@ -190,6 +204,7 @@ function openPreview(url) {
   w.setWindowButtonVisibility(false); // 신호등은 머리 줄에 직접 그린다
   const wc = view.webContents;
   w._wc = wc;
+  w._sys = sys;
   const layout = () => { const [cw, ch] = w.getContentSize(); view.setBounds({ x: 0, y: PV_HEAD, width: cw, height: Math.max(0, ch - PV_HEAD) }); };
   layout();
   w.on('resize', layout);
@@ -235,7 +250,7 @@ function openPreview(url) {
   w.on('closed', () => w._mdWatch?.close());
   wc.on('context-menu', (_e, p) => {
     const items = [
-      ...(p.linkURL ? [{ label: '링크 열기', click: () => openLink(p.linkURL) }, { type: 'separator' }] : []),
+      ...(p.linkURL ? [{ label: '링크 열기', click: () => openLink(p.linkURL, wc) }, { type: 'separator' }] : []),
       ...(p.selectionText ? [{ label: '복사', role: 'copy' }] : []),
       { label: '전체 선택', role: 'selectAll' },
       { type: 'separator' },
@@ -381,7 +396,7 @@ let pvTimer = 0;
 function sendPreviews() {
   clearTimeout(pvTimer);
   pvTimer = setTimeout(() => send('previews', [...previews].filter((w) => !w.isDestroyed()).map((w) => ({
-    id: w.id, title: w.getTitle(), url: w._src || w._wc.getURL(), icon: w._favicon || '', pinned: !!w._pinned,
+    id: w.id, title: w.getTitle(), url: w._src || w._wc.getURL(), icon: w._favicon || '', pinned: !!w._pinned, sys: w._sys ?? null,
     shown: w.isVisible() && !w.isMinimized(), front: w.isFocused(),
   }))), 30);
 }
@@ -542,7 +557,7 @@ app.on('web-contents-created', (_e, contents) => {
     webPreferences.plugins = true; // PDF 뷰어
   });
   contents.setWindowOpenHandler(({ url }) => {
-    if (contents.getType() === 'webview' || isPreview(contents)) openLink(url);
+    if (contents.getType() === 'webview' || isPreview(contents)) openLink(url, contents);
     else if (/^https?:/.test(url)) shell.openExternal(url);
     return { action: 'deny' };
   });
