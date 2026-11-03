@@ -101,6 +101,7 @@ function systems() {
     used.add(id);
     const root = roots.find((r) => samePath(r, path.dirname(cwd)));
     const file = s.kind === 'html' && s.entry ? path.join(cwd, s.entry) : null;
+    const managed = s.kind === 'server' && !s.url && fs.existsSync(path.join(cwd, 'server.js'));
     return {
       id, name: s.name || dir, kind: s.kind, entry: s.entry || null,
       dir, cwd, cwdLabel: toTilde(cwd),
@@ -110,8 +111,10 @@ function systems() {
       url: file ? pathToFileURL(file).href : null,
       // 서버형: 고정 URL이 있으면 그것을, 없으면 .server.json의 port를 쓴다
       fixedUrl: s.kind === 'server' && s.url ? s.url : null,
-      start: s.kind === 'server' ? s.start || null : null,
-      stop: s.kind === 'server' ? s.stop || null : null,
+      start: s.kind === 'server' ? (managed ? 'node server.js' : s.start || null) : null,
+      stop: s.kind === 'server' ? (managed ? 'Garden이 끈다' : s.stop || null) : null,
+      // Garden이 직접 띄우는 서버: 고정 URL이 없고 폴더에 server.js가 있으면 (settings의 start·stop은 쓰지 않는다)
+      managed,
       exists: fs.existsSync(cwd),
       // 선택 항목 (비우면 meta()가 자동으로 찾는다)
       icon: s.icon || null, fresh: s.fresh || null,
@@ -125,7 +128,7 @@ function systems() {
 
 // 대시보드의 얼굴이 되는 HTML (서버형은 public/index.html 등)
 function faceHtml(s) {
-  const tries = s.file ? [s.file] : ['public/index.html', 'dashboard/index.html', 'index.html'].map((f) => path.join(s.cwd, f));
+  const tries = s.file ? [s.file] : ['public/index.html', 'dashboard/index.html', 'index.html', 'dashboard.html'].map((f) => path.join(s.cwd, f));
   return tries.find((f) => fs.existsSync(f)) || null;
 }
 function readHead(f) {
@@ -251,4 +254,4 @@ function remove(p) {
   save();
 }
 
-module.exports = { init, systems, roots, addRoot, removeRoot, candidates, entries, upsert, remove, meta, patch, sidebar, setSidebar, nameOf, readHead, get file() { return file; } };
+module.exports = { init, systems, roots, addRoot, removeRoot, candidates, entries, upsert, remove, meta, patch, sidebar, setSidebar, nameOf, readHead, faceHtml, get file() { return file; } };

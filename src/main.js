@@ -1132,7 +1132,7 @@ ipcMain.on('chat:stop', (_e, id) => {
 
 /* ---------- 연 파일 감시 ---------- */
 
-// 감시 대상: HTML은 연 파일 하나, 서버형은 public/ 아래 (숨김·node_modules 제외)
+// 감시 대상: HTML은 연 파일 하나, 서버형은 public/ 아래 (숨김·node_modules 제외), public/이 없으면 화면 파일 하나
 function watchTarget(s) {
   if (s.kind === 'html' && s.file) {
     const name = path.basename(s.file).normalize('NFC');
@@ -1140,7 +1140,13 @@ function watchTarget(s) {
   }
   if (s.kind === 'server') {
     const dir = path.join(s.cwd, 'public');
-    if (!fs.existsSync(dir)) return null;
+    if (!fs.existsSync(dir)) {
+      // public/이 없으면 화면 파일 하나(아이콘·이름을 읽는 그 파일, 예: cashflow의 dashboard.html)
+      const face = settings.faceHtml(s);
+      if (!face) return null;
+      const name = path.basename(face).normalize('NFC');
+      return { dir: path.dirname(face), recursive: false, match: (n) => n === name };
+    }
     return { dir, recursive: true, match: (n) => !n.split(path.sep).some((p) => p.startsWith('.') || p === 'node_modules') };
   }
   return null;
@@ -1192,19 +1198,33 @@ function startWatch(id) {
   watchers.set(id, entry);
 }
 
-/* ---------- 서버형: .server.json 또는 고정 URL ---------- */
+/* ---------- 서버형: Garden이 직접 띄우는 서버 · .server.json · 고정 URL ---------- */
 
-// 켜고 끄기는 settings.json의 start/stop 명령(각 프로젝트의 bin/*.sh 등)을 그 폴더에서 zsh -l로 실행한다
-// 서버 쪽 코드는 그대로 두고 앱은 명령만 부른다. 켜져 있으면 URL을, 아니면 null
-function serverUrl(s) {
-  if (s.fixedUrl) return s.fixedUrl;
+/* Garden이 직접 띄우는 서버(managed, 2026-11-04 사용자 결정: 시스템 쪽 규칙을 'server.js는 PORT에서 듣는다' 하나로).
+   고정 URL이 없고 폴더에 server.js가 있으면 Garden 안의 Node(ELECTRON_RUN_AS_NODE)로 PORT=빈 포트, IDLE_MINUTES=0을 주고
+   자식 프로세스로 띄운다. 사는 사람 맥에 Node가 없어도 되고, start·stop 스크립트·.server.json·ping이 필요 없다.
+   Garden이 비정상 종료돼도 남지 않게 stdin을 물려 두고, 끊기면(EOF) 서버 스스로 SIGTERM으로 정리하며 꺼지게 한다.
+   이미 켜져 있는 서버(예전 방식·SwiftBar·터미널에서 직접)는 .server.json이 살아 있으면 그대로 쓰고, 끌 때는 그 pid를 끈다 */
+const owned = new Map(); // 시스템 id → { proc, port, out }
+
+// .server.json({pid, port}): 서버가 켜질 때 쓰고 꺼질 때 지운다. 비정상 종료로 남은 파일은 pid로 거른다
+function serverJson(s) {
   try {
     const { pid, port } = JSON.parse(fs.readFileSync(path.join(s.cwd, '.server.json'), 'utf8'));
-    if (pid) process.kill(pid, 0); // 비정상 종료로 남은 파일 거르기
-    return port ? `http://localhost:${port}/` : null;
+    if (!port || (pid && !alive(pid))) return null;
+    return { pid, port };
   } catch {
     return null;
   }
+}
+
+// 켜져 있으면 URL을, 아니면 null
+function serverUrl(s) {
+  if (s.fixedUrl) return s.fixedUrl;
+  const o = owned.get(s.id);
+  if (o && o.proc.exitCode === null && !o.proc.killed) return `http://localhost:${o.port}/`;
+  const j = serverJson(s);
+  return j ? `http://localhost:${j.port}/` : null;
 }
 
 // 포트에 TCP 연결만 해 본다 (페이지를 받아오지 않음)
@@ -1219,6 +1239,69 @@ function probe(url) {
   });
 }
 
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.once('error', reject);
+    srv.listen(0, '127.0.0.1', () => { const { port } = srv.address(); srv.close(() => resolve(port)); });
+  });
+}
+
+async function startManaged(s) {
+  if (serverUrl(s)) return { ok: true };
+  const file = path.join(s.cwd, 'server.js');
+  const port = await freePort();
+  // argv[1]을 server.js로: '직접 실행했을 때만 listen' 같은 검사가 통하게. import()는 ESM·CommonJS 모두 된다
+  const boot = `process.argv[1] = ${JSON.stringify(file)};
+process.stdin.on('end', () => process.kill(process.pid, 'SIGTERM'));
+process.stdin.on('error', () => {});
+process.stdin.resume();
+import(${JSON.stringify(pathToFileURL(file).href)}).catch((e) => { console.error(e); process.exit(1); });`;
+  const env = { ...shellEnv(), ELECTRON_RUN_AS_NODE: '1', PORT: String(port), IDLE_MINUTES: '0' };
+  const proc = spawn(process.execPath, ['-e', boot], { cwd: s.cwd, env, stdio: ['pipe', 'pipe', 'pipe'] });
+  const o = { proc, port, out: '' };
+  owned.set(s.id, o);
+  const keep = (d) => { o.out = (o.out + d).slice(-1500); };
+  proc.stdout.on('data', keep);
+  proc.stderr.on('data', keep);
+  proc.on('error', (e) => keep(e.message));
+  proc.on('exit', () => { if (owned.get(s.id) === o) owned.delete(s.id); });
+  const url = `http://localhost:${port}/`;
+  for (let i = 0; i < 75; i++) { // 15초
+    if (proc.exitCode !== null || proc.signalCode) return { ok: false, out: o.out.trim() || '서버가 바로 꺼졌어요' };
+    if (await probe(url)) return { ok: true };
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  proc.kill('SIGTERM');
+  return { ok: false, out: o.out.trim() || '15초 안에 열리지 않았어요' };
+}
+
+// SIGTERM → 기다렸다가 안 꺼지면 SIGKILL
+function killWait(pid, proc, ms) {
+  return new Promise((resolve) => {
+    if (proc ? proc.exitCode !== null || proc.signalCode : !alive(pid)) return resolve();
+    try { process.kill(pid, 'SIGTERM'); } catch { return resolve(); }
+    const t0 = Date.now();
+    const tick = setInterval(() => {
+      const gone = proc ? proc.exitCode !== null || proc.signalCode : !alive(pid);
+      if (gone || Date.now() - t0 > ms) {
+        clearInterval(tick);
+        if (!gone) try { process.kill(pid, 'SIGKILL'); } catch {}
+        resolve();
+      }
+    }, 100);
+  });
+}
+
+async function stopManaged(s, ms) {
+  const o = owned.get(s.id);
+  if (o) { owned.delete(s.id); await killWait(o.proc.pid, o.proc, ms); }
+  const j = serverJson(s); // 예전 방식·직접 켠 서버
+  if (j?.pid) await killWait(j.pid, null, ms);
+  return { ok: true };
+}
+
+// 그 밖의 서버형: settings.json의 start/stop 명령(각 프로젝트의 bin/*.sh 등)을 그 폴더에서 zsh -l로 실행한다
 function runIn(cwd, cmd, timeout) {
   return new Promise((resolve) => {
     const p = spawn('/bin/zsh', ['-l', '-c', cmd], { cwd, env: shellEnv(), stdio: ['ignore', 'pipe', 'pipe'] });
@@ -1234,21 +1317,24 @@ function runIn(cwd, cmd, timeout) {
 const starting = new Map(); // 탭 id → 진행 중인 start (여러 번 불려도 한 번만)
 ipcMain.handle('server:start', (_e, id) => {
   const s = systemOf(id);
-  if (!s?.start) return { ok: false, out: 'settings.json에 start 명령이 없습니다' };
-  if (!starting.has(id)) starting.set(id, runIn(s.cwd, s.start, 60000).finally(() => starting.delete(id)));
+  if (!s?.managed && !s?.start) return { ok: false, out: 'settings.json에 start 명령이 없습니다' };
+  if (!starting.has(id)) starting.set(id, (s.managed ? startManaged(s) : runIn(s.cwd, s.start, 60000)).finally(() => starting.delete(id)));
   return starting.get(id);
 });
 
 // 전체 보기에서 끄기(⌘⌫): 그 서버만 끈다
 ipcMain.handle('server:stop', async (_e, id) => {
   const s = systemOf(id);
-  if (!s?.stop || !s.exists) return { ok: false };
+  if (!s?.exists) return { ok: false };
+  if (s.managed) return stopManaged(s, 5000);
+  if (!s.stop) return { ok: false };
   return runIn(s.cwd, s.stop, 8000);
 });
 // 앱을 끌 때 켜져 있는 서버를 모두 끈다 (SwiftBar 대신 앱이 관리, 사용자 결정)
 function stopServers() {
-  const list = settings.systems().filter((s) => s.kind === 'server' && s.stop && s.exists);
+  const list = settings.systems().filter((s) => s.kind === 'server' && s.exists && (s.managed || s.stop));
   return Promise.all(list.map(async (s) => {
+    if (s.managed) return stopManaged(s, 4000);
     if (!s.fixedUrl && !serverUrl(s)) return; // .server.json 없음 = 꺼져 있음
     await runIn(s.cwd, s.stop, 5000);
   }));
