@@ -1146,8 +1146,12 @@ const DASH_SCROLLBAR_CSS = `
    새 창은 main이 나눈다: 내 시스템 안(내 파일·localhost) → 미리보기, 바깥 웹 → 기본 브라우저 */
 const PRINT_SIGNAL = '__garden_print__';
 const NAV_SIGNAL = '__garden_nav__';
+// 대시보드 안에서 마우스를 누름: webview 안의 클릭은 앱 화면의 mousedown으로 오지 않아 파일 패널·작업 로그가 안 닫혔다(사용자 피드백).
+// 신호를 받아 webview 요소에서 mousedown을 일으켜 앱 화면을 누른 것과 같게 한다
+const DOWN_SIGNAL = '__garden_down__';
 // 마우스 뒤로·앞으로 버튼(button 3·4): Chrome은 브라우저가 처리하지만 Electron은 페이지에 이벤트만 온다 → 신호로 받아 뒤로·앞으로
-const NAV_JS = `addEventListener('mouseup', (e) => { if (e.button === 3 || e.button === 4) { e.preventDefault(); console.log('${NAV_SIGNAL}' + (e.button === 3 ? '-1' : '1')); } }, true); 0`;
+const NAV_JS = `addEventListener('mouseup', (e) => { if (e.button === 3 || e.button === 4) { e.preventDefault(); console.log('${NAV_SIGNAL}' + (e.button === 3 ? '-1' : '1')); } }, true);
+addEventListener('mousedown', () => console.log('${DOWN_SIGNAL}'), true); 0`;
 function viewNav(v, dir) {
   try { if (dir < 0 ? v?.canGoBack() : v?.canGoForward()) dir < 0 ? v.goBack() : v.goForward(); } catch {}
 }
@@ -1167,6 +1171,7 @@ function makeView(url) {
   v.addEventListener('console-message', (e) => {
     if (e.message === PRINT_SIGNAL) savePdf(v);
     else if (e.message?.startsWith(NAV_SIGNAL)) viewNav(v, +e.message.slice(NAV_SIGNAL.length));
+    else if (e.message === DOWN_SIGNAL) v.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
   });
   v.addEventListener('context-menu', (e) => viewMenu(v, e.params));
   v.addEventListener('found-in-page', (e) => findResult(v, e.result));
