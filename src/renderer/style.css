@@ -244,6 +244,10 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 .term-head .proj{flex:0 1 auto;min-width:48px;overflow:hidden;text-overflow:ellipsis;color:var(--term-ink);font-weight:600;white-space:nowrap}
 .term-head .proj::before{content:"";display:inline-block;width:6px;height:6px;margin-right:6px;vertical-align:1px;border-radius:50%;background:var(--term-ok)}
 .term-head .proj.dead::before{background:var(--term-dim)}
+.term-head .sess{flex:0 2 auto;min-width:0;display:flex;align-items:baseline;gap:6px;max-width:45%;padding:2px 8px;border-radius:6px;background:color-mix(in srgb,var(--term-ink) 8%,transparent);color:var(--term-ink);white-space:nowrap;overflow:hidden}
+.term-head .sess[hidden]{display:none}
+.term-head .sess b{font-weight:600;overflow:hidden;text-overflow:ellipsis}
+.term-head .sess small{flex:none;font-size:10.5px;color:var(--term-dim)}
 .term-head .cwd{color:var(--term-dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0;font:10.5px ui-monospace,Menlo,monospace;user-select:text}
 .term-head button{flex:none;white-space:nowrap;color:var(--term-dim);height:20px;padding:0 7px;border-radius:5px;font-size:11px;opacity:0;transition:opacity .15s}
 .term-head .seg{flex:none}
@@ -254,6 +258,8 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 @container (max-width:640px){
   .term-head .cwd{display:none}
   .term-head .proj{margin-right:auto}
+  .term-head .proj:has(+.sess:not([hidden])){margin-right:0}
+  .term-head .sess{margin-right:auto;max-width:none}
 }
 @container (max-width:520px){
   .term-head .ic{display:inline-block}
