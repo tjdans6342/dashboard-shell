@@ -1584,7 +1584,7 @@ function termFor(s) {
   const t = { term, fit, host, dead: false };
   terms[s.id] = t;
   // Claude Code는 터미널 제목을 지금 작업 요약으로 바꾼다("✳ example.com 연결 확인"). 현황의 '하는 일'로 쓴다
-  term.onTitleChange((x) => { t.title = x.replace(/^[^\p{L}\p{N}]+/u, '').trim(); });
+  term.onTitleChange((x) => { t.title = x.replace(/^[^\p{L}\p{N}]+/u, '').trim(); if (st.active === s.id) drawTermSess(); });
   term.onData((d) => {
     if (t.dead) { if (d === '\r') restartPty(s.id); return; }
     window.shell.ptyWrite(s.id, d);
@@ -1610,10 +1610,28 @@ function safeFit(t) {
   try { t.fit.fit(); } catch {}
 }
 
+/* 터미널 머리의 지금 세션(사용자 요청: 'claude agents'에서 세션을 오갈 때 지금 어느 세션인지 바로 보이게).
+   Claude Code가 바꾸는 터미널 제목을 쓴다: 세션에 들어가면 그 세션 이름('improve deck-strcuture'), 목록이면
+   '1 awaiting input · claude agents', 그냥 claude면 지금 작업 요약(2.1.318에서 확인). 셸이 앞에 있으면(claude를 끔) 숨긴다 */
+async function drawTermSess() {
+  const el = $('termSess'), s = byId[st.active], t = s && terms[s.id];
+  const hide = () => { el.hidden = true; el.textContent = ''; };
+  if (!st.term || st.mode === 'chat' || !t || t.dead || !t.title) return hide();
+  const fg = await window.shell.ptyFg(s.id).catch(() => null);
+  if (byId[st.active] !== s || !t.title) return;
+  if (/^-?(zsh|bash|sh|fish)$/.test(fg || '')) return hide();
+  const m = /^(?:(.+?) · )?claude agents$/.exec(t.title);
+  el.innerHTML = m ? `<b>세션 목록</b>${m[1] ? `<small>${esc(m[1])}</small>` : ''}` : `<b>${esc(t.title)}</b>`;
+  el.title = m ? 'claude agents' : t.title;
+  el.hidden = false;
+}
+setInterval(drawTermSess, 2000); // claude를 끄고 셸로 돌아온 것은 제목이 안 바뀌므로
+
 function showTerm() {
   const s = byId[st.active];
   Object.values(terms).forEach((t) => t.host.classList.remove('on'));
   Object.values(chats).forEach((c) => c.host.classList.remove('on'));
+  drawTermSess();
   if (!s) { $('termProj').textContent = ''; $('termCwd').textContent = ''; return; }
   $('termProj').textContent = s.dir;
   $('termCwd').textContent = s.cwdLabel;
