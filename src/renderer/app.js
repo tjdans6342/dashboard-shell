@@ -304,7 +304,37 @@ window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && logOpen())
    '새로'는 그 파일을 누르거나 패널을 닫으면 풀린다(처음 여는 시스템은 모두 본 것으로 시작) */
 const FILES = {};          // 시스템 id → { at, list, more }
 const fileOpenDirs = {};   // 시스템 id → 펼친 폴더 Set
-let fileQ = '', fileMore = false, fileTimer = 0, fileFor = null, fileFinding = false;
+let fileQ = '', fileTimer = 0, fileFor = null, fileFinding = false;
+// 칸(사용자 결정: 넓게·좁게 대신 칸을 켜고 끈다. 폴더는 늘 있고, 최근 바뀐 파일·최근 연 파일을 켤수록 패널이 넓어진다)
+const fileCols = (() => {
+  try { const v = JSON.parse(localStorage.getItem('files-cols') || 'null'); if (v) return v; } catch {}
+  return { chg: true, open: false };
+})();
+const saveFileCols = () => { try { localStorage.setItem('files-cols', JSON.stringify(fileCols)); } catch {} };
+// 최근 연 파일: Garden에서 연 것(파일 패널·대시보드 링크·채팅 경로로 뜬 미리보기 창, 파일 패널로 기본 앱에서 연 것). 시스템마다 40개
+const fileOpened = (() => { try { return JSON.parse(localStorage.getItem('files-opened') || '{}'); } catch { return {}; } })();
+function fileOpenedAdd(id, rel) {
+  if (!id || !rel) return;
+  const a = (fileOpened[id] || []).filter((x) => x.p !== rel);
+  a.unshift({ p: rel, t: Date.now() });
+  fileOpened[id] = a.slice(0, 40);
+  try { localStorage.setItem('files-opened', JSON.stringify(fileOpened)); } catch {}
+  if (filesOpen() && id === st.active && fileCols.open) drawFileBody();
+}
+const pvSeenIds = new Set();
+// 새로 뜬 미리보기 창이 시스템 폴더 안의 파일이면 그 시스템의 '연 파일'로
+function fileOpenedFromPreviews(list) {
+  for (const w of list) {
+    if (pvSeenIds.has(w.id)) continue;
+    pvSeenIds.add(w.id);
+    if (!/^file:/.test(w.url || '')) continue;
+    let p;
+    try { p = decodeURIComponent(new URL(w.url).pathname).normalize('NFC'); } catch { continue; }
+    const ids = [w.sys, ...Object.keys(byId)].filter((k) => k && byId[k]?.cwd);
+    const id = ids.find((k) => p.startsWith(byId[k].cwd.normalize('NFC').replace(/\/$/, '') + '/'));
+    if (id) fileOpenedAdd(id, p.slice(byId[id].cwd.normalize('NFC').replace(/\/$/, '').length + 1));
+  }
+}
 const FILE_DAYS = 3, FILE_HOT = 12 * 3600000;
 const fileSeen = (() => { try { return JSON.parse(localStorage.getItem('files-seen') || '{}'); } catch { return {}; } })(); // 시스템 id → 마지막으로 패널을 닫은 시각
 const fileBase = {};       // 시스템 id → 이번에 열 때의 기준 시각 (이보다 늦게 바뀐 파일 = 새로)
@@ -336,14 +366,16 @@ const fileName = (p) => p.slice(p.lastIndexOf('/') + 1);
 const fileDir = (p) => (p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '');
 const fileSize = (n) => (n < 1024 ? n + 'B' : n < 1048576 ? Math.round(n / 1024) + 'KB' : (n / 1048576).toFixed(1) + 'MB');
 // roll: 폴더 → { m: 안의 파일 중 가장 늦게 바뀐 시각, n: 새로 바뀐 파일 수 } (접힌 폴더에만 보인다)
-function fileRow(f, depth, name, roll) {
+// at = 최근 연 파일 칸: 바뀐 시각 대신 연 시각을 보이고 '새로' 점은 달지 않는다
+function fileRow(f, depth, name, roll, at) {
   const open = f.d && fileOpenDirs[st.active]?.has(f.p);
   const sub = name ? `<small>${esc(name)}</small>` : '';
   let meta = '', tier = '', fresh = false;
   if (!f.d) {
-    tier = fileTier(f.m);
-    fresh = isNewFile(f);
-    meta = `${f.c ? '<i class="fc" title="클라우드에만 있음 · 열면 내려받아요">☁︎</i>' : ''}<em class="${tier}">${fileTime(f.m)}</em>`;
+    const t = at || f.m;
+    tier = fileTier(t);
+    fresh = !at && isNewFile(f);
+    meta = `${f.c ? '<i class="fc" title="클라우드에만 있음 · 열면 내려받아요">☁︎</i>' : ''}<em class="${tier}" ${at ? 'title="연 시각"' : ''}>${fileTime(t)}</em>`;
   } else if (!open && roll?.has(f.p)) {
     const r = roll.get(f.p);
     fresh = r.n > 0;
@@ -373,8 +405,7 @@ function fileRoll(list) {
 function drawFileBody() {
   const box = $('filePop').querySelector('.fp-body'), L = FILES[st.active];
   if (!box) return;
-  // 넓게 보기면 두 칸(왼쪽 최근 바뀐 파일 · 오른쪽 폴더, 사용자 제안). 칸마다 따로 스크롤
-  const wide = $('filePop').classList.contains('wide');
+  // 켠 칸(최근 바뀐 파일 · 최근 연 파일) + 폴더를 나란히, 칸마다 따로 스크롤. 찾기는 한 칸
   const keep = box.scrollTop, keepCols = [...box.querySelectorAll('.fcol')].map((c) => c.scrollTop);
   box.classList.remove('two');
   if (!L) box.innerHTML = '<span class="lg-e">불러오는 중…</span>';
@@ -388,32 +419,35 @@ function drawFileBody() {
     for (const f of L.list) { const d = fileDir(f.p); if (!kids.has(d)) kids.set(d, []); kids.get(d).push(f); }
     for (const a of kids.values()) a.sort((x, y) => (y.d - x.d) || x.p.localeCompare(y.p, 'ko'));
     const tree = `<div class="fh">폴더</div>${fileTree(L.list, '', 0, kids, fileRoll(L.list))}${L.more ? '<span class="lg-e">파일이 많아 4000개까지만 보여요</span>' : ''}`;
-    if (wide) {
-      // 칸이 따로 스크롤하므로 최근 것은 더 보기 없이 40개까지
-      box.classList.add('two');
-      box.innerHTML = `<div class="fcol"><div class="fh">최근 바뀐 파일</div>${recent.length ? recent.slice(0, 40).map((f) => fileRow(f, 0, fileDir(f.p))).join('') : '<span class="lg-e">3일 안에 바뀐 파일이 없어요</span>'}</div><div class="fcol">${tree}</div>`;
-      box.querySelectorAll('.fcol').forEach((c, i) => { c.scrollTop = keepCols[i] || 0; });
-      return;
+    const cols = [];
+    if (fileCols.chg) cols.push(`<div class="fh">최근 바뀐 파일</div>${recent.length ? recent.slice(0, 40).map((f) => fileRow(f, 0, fileDir(f.p))).join('') : '<span class="lg-e">3일 안에 바뀐 파일이 없어요</span>'}`);
+    if (fileCols.open) {
+      // 지워졌거나 옮긴 파일은 뺀다(목록이 4000개에서 잘렸으면 모르니 둔다)
+      const by = new Map(L.list.map((f) => [f.p, f]));
+      const op = (fileOpened[st.active] || []).filter((x) => L.more || by.has(x.p));
+      cols.push(`<div class="fh">최근 연 파일</div>${op.length ? op.map((x) => fileRow(by.get(x.p) || { p: x.p, m: x.t, s: 0 }, 0, fileDir(x.p), null, x.t)).join('') : '<span class="lg-e">Garden에서 연 파일이 여기 쌓여요</span>'}`);
     }
-    const n = fileMore ? 20 : 6;
-    box.innerHTML = (recent.length ? `<div class="fh">최근 바뀐 파일</div>${recent.slice(0, n).map((f) => fileRow(f, 0, fileDir(f.p))).join('')}`
-      + (recent.length > 6 ? `<button class="fmore" type="button">${fileMore ? '접기' : `더 보기 · ${Math.min(recent.length, 20) - 6}`}</button>` : '') : '')
-      + tree;
+    cols.push(tree);
+    box.classList.add('two');
+    box.innerHTML = cols.map((c) => `<div class="fcol">${c}</div>`).join('');
+    box.querySelectorAll('.fcol').forEach((c, i) => { c.scrollTop = keepCols[i] || 0; });
+    return;
   }
   box.scrollTop = keep;
 }
 function drawFiles() {
   const s = byId[st.active];
   if (!s) return;
-  const wide = $('filePop').classList.contains('wide');
+  $('filePop').style.setProperty('--cols', 1 + fileCols.chg + fileCols.open);
+  const tg = (k, label, tip) => `<button class="fp-c ${fileCols[k] ? 'on' : ''}" type="button" data-col="${k}" data-tip="${tip} ${fileCols[k] ? '끄기' : '켜기'}">${label}</button>`;
   // 찾기는 머리의 돋보기를 누를 때만 이름 자리에 입력창으로 (사용자 결정: 늘 떠 있는 찾기 줄 대신. 찾기는 두 칸 모두를 대신하므로 머리에)
   const find = fileFinding || fileQ;
   $('filePop').innerHTML = `<div class="lp-h">${iconHtml(s)}${find ? `<label class="fp-q"><input type="text" placeholder="파일 이름 찾기" spellcheck="false" value="${esc(fileQ)}"></label>` : `<b>${esc(s.name)}</b>`}`
-    + `<button class="fp-fd fp-s ${find ? 'on' : ''}" type="button" data-tip="${find ? '찾기 닫기' : '파일 이름 찾기'}">${mi('search')}</button><button class="fp-fd fp-w" type="button" data-tip="${wide ? '좁게 보기' : '넓게 보기'}">${mi(wide ? 'narrow' : 'widen')}</button><button class="fp-fd" type="button" data-tip="Finder에서 열기">${mi('reveal')}</button></div>`
+    + (find ? '' : tg('chg', '바뀐 파일', '최근 바뀐 파일 칸') + tg('open', '연 파일', '최근 연 파일 칸'))
+    + `<button class="fp-fd fp-s ${find ? 'on' : ''}" type="button" data-tip="${find ? '찾기 닫기' : '파일 이름 찾기'}">${mi('search')}</button><button class="fp-fd" type="button" data-tip="Finder에서 열기">${mi('reveal')}</button></div>`
     + `<div class="lp-log fp-body"></div><div class="lp-f">누르면 열기 · ⌘클릭 Finder · 채팅 입력창으로 끌면 @경로</div>`;
   drawFileBody();
 }
-try { $('filePop').classList.toggle('wide', localStorage.getItem('files-wide') === '1'); } catch {}
 function fileFind(on) {
   fileFinding = on;
   if (!on) fileQ = '';
@@ -453,15 +487,10 @@ $('openFiles').addEventListener('click', () => setFiles(!filesOpen()));
 $('filePop').addEventListener('input', (e) => { if (e.target.matches('.fp-q input')) { fileQ = e.target.value.trim(); drawFileBody(); } });
 $('filePop').addEventListener('click', (e) => {
   const s = byId[st.active];
-  // 넓게 보기(사용자 요청: 긴 경로가 잘린다) = 너비 2배, 다음에 열 때도 그대로
   if (e.target.closest('.fp-s')) return fileFind(!(fileFinding || fileQ));
-  if (e.target.closest('.fp-w')) {
-    const on = $('filePop').classList.toggle('wide');
-    try { localStorage.setItem('files-wide', on ? '1' : ''); } catch {}
-    return drawFiles();
-  }
+  const c = e.target.closest('.fp-c');
+  if (c) { fileCols[c.dataset.col] = !fileCols[c.dataset.col]; saveFileCols(); return drawFiles(); }
   if (e.target.closest('.fp-fd')) return window.shell.filesOpen(s.cwd, '', true);
-  if (e.target.closest('.fmore')) { fileMore = !fileMore; return drawFileBody(); }
   const r = e.target.closest('.fr');
   if (!r) return;
   const p = r.dataset.p;
@@ -471,7 +500,11 @@ $('filePop').addEventListener('click', (e) => {
     return drawFileBody();
   }
   if (!r.classList.contains('dir')) { fileTouched.add(p); r.classList.remove('new'); }
-  window.shell.filesOpen(s.cwd, p, e.metaKey).then((ok) => { if (!ok) toast(`열지 못했어요: <b>${esc(p)}</b>`); });
+  const id = st.active;
+  window.shell.filesOpen(s.cwd, p, e.metaKey).then((ok) => {
+    if (!ok) return toast(`열지 못했어요: <b>${esc(p)}</b>`);
+    if (!r.classList.contains('dir') && !e.metaKey) fileOpenedAdd(id, p);
+  });
 });
 $('filePop').addEventListener('contextmenu', async (e) => {
   const r = e.target.closest('.fr');
@@ -3503,6 +3536,7 @@ function placePreviews() {
 }
 function drawPreviews(list) {
   PV_LIST = list;
+  fileOpenedFromPreviews(list);
   placePreviews();
 }
 window.shell.onPreviews(drawPreviews);
