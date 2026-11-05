@@ -657,7 +657,11 @@ if [ $# -eq 1 ] && [ -S "$GARDEN_SOCK" ]; then
     http://*|https://*|file://*) ;;
     *) if [ -f "$t" ]; then t=$(cd "$(dirname "$t")" && pwd -P)/$(basename "$t") || t=; else t=; fi ;;
   esac
-  if [ -n "$t" ] && [ "$(printf '%s\\t%s\\n' "$GARDEN_SYS" "$t" | /usr/bin/nc -U -w 3 "$GARDEN_SOCK" 2>/dev/null)" = ok ]; then exit 0; fi
+  if [ -n "$t" ] && [ "$(printf '%s\\t%s\\n' "$GARDEN_SYS" "$t" | /usr/bin/nc -U -w 3 "$GARDEN_SOCK" 2>/dev/null)" = ok ]; then
+    # Claude가 명령 결과로 어디서 열렸는지 알게(그대로 두면 기본 브라우저로 열었다고 여긴다, 사용자 결정)
+    echo "Garden 미리보기 창으로 열었어요 (기본 브라우저 아님). 다른 브라우저로: open -a \\"Google Chrome\\" \\"$t\\" · 기본 브라우저로: /usr/bin/open \\"$t\\""
+    exit 0
+  fi
 fi
 exec /usr/bin/open "$@"
 `, { mode: 0o755 });
