@@ -104,7 +104,7 @@ const isOn = (id) => !!views[id] || !!(terms[id] && !terms[id].dead) || (byId[id
 function statusOf(id) {
   const s = byId[id], cl = CL[id];
   if (cl?.st === 'wait') return { cls: 'wait', text: cl.why, detail: cl.detail };
-  if (unseen[id]) return { cls: 'done', text: '끝남 · 안 봄', detail: unseen[id] };
+  if (unseen[id]) return { cls: 'done', text: '끝남 · 안 봄', detail: unseenTxt(id) };
   if (cl?.st === 'busy') return { cls: 'busy', text: `작업 중 · ${agoMin(cl.since)}`, detail: cl.detail };
   if (busy[id]) return { cls: 'busy', text: '작업 중' };
   // 서버는 볼 때만 켜지므로 켜짐 = 화면 켜짐(아래 점)과 같다. 따로 초록 점을 달지 않는다(사용자 결정)
@@ -120,7 +120,31 @@ function statusOf(id) {
    허락 기다림 > 끝남(안 봄) > 작업 중. 다른 시스템을 보는 중에 기다리거나 끝나면 토스트로 알리고, 누르면 그 시스템으로 간다.
    '안 봄'은 그 시스템을 열면 풀린다 */
 let CL = {};          // 시스템 id → { st: 'wait'|'busy', why, since, detail }
-const unseen = {};    // 시스템 id → 끝난 일 (그 시스템을 열 때까지)
+const unseen = {};    // 시스템 id → 끝난 일 [{ text, bg }] (그 시스템을 열 때까지)
+const unseenTxt = (id) => { const a = unseen[id] || []; return a.length > 1 ? `${a.length}개 끝남 · 마지막: ${a[a.length - 1].text}` : a[0]?.text || ''; };
+/* 세션별로 따라간다(2026-11-05 사용자 요청: claude agents로 한 시스템에서 세션 여러 개를 오가며 쓴다).
+   시스템 상태(기다림 > 작업 중)는 그대로 합치지만, 끝남은 세션마다: 다른 세션이 아직 돌아도, 같은 시스템을 보고 있어도
+   그 세션을 보고 있지 않으면 알린다. 보고 있다 = 지금 시스템이고(Garden 터미널·채팅·밖 터미널의 claude는 전처럼 시스템 단위),
+   claude agents 세션이면 터미널 제목이 그 세션 이름일 때(들어가 있는 세션) */
+let SES = {};         // 세션 키 → { id, since, name, detail, bg, chat }
+function sessSeen(o) {
+  if (o.id !== st.active) return false;
+  if (!o.bg) return true;
+  return st.term && st.mode === 'term' && !!o.name && terms[o.id]?.title === o.name;
+}
+function sessDone(o) {
+  const id = o.id;
+  if (!byId[id]) return;
+  // 다른 앱을 쓰는 중이면 Dock 아이콘이 한 번 튄다(사용자 요청: 언제 끝났는지 알 수 없었다). 기다림처럼 계속 튀지는 않는다
+  if (!document.hasFocus()) window.shell.bounce(false);
+  if (sessSeen(o)) return;
+  (unseen[id] ||= []).push({ text: `${o.detail} · ${agoMin(o.since)} 걸림`, bg: o.bg });
+  fresh[id] = Date.now();
+  grown[id] = Date.now();
+  setTimeout(() => $('dock').querySelector(`.d[data-id="${id}"]`)?.classList.remove('fresh'), 900);
+  if (document.hasFocus()) islOpen(id); else popLater.add(id);
+  delete LOGS[id]; // 방금 끝난 줄이 로그에 들어가게
+}
 const SIDKIND = {};   // 세션 id → '터미널' | 'Garden 밖' (켜져 있을 때 본 것, 작업 로그의 세션 이름표)
 const agoMin = (t) => { const m = Math.floor((Date.now() - t) / 60000); return m < 1 ? '방금' : m < 60 ? `${m}분` : `${Math.floor(m / 60)}시간 ${m % 60}분`; };
 const WAIT_WHY = { 'permission prompt': '허락 기다림', 'input needed': '답 기다림', 'dialog open': '선택 기다림', 'goal proposal': '확인 기다림' };
@@ -138,11 +162,13 @@ async function pollClaude() {
     if (sid) next[id].sids.push(sid);
   };
   for (const x of list) if (x.sessionId) SIDKIND[x.sessionId] = x.termId ? '터미널' : 'Garden 밖';
+  const cur = {};
   for (const x of list) {
     const id = x.termId || sysOfCwd(x.cwd);
     if (!id || (x.status !== 'busy' && x.status !== 'waiting')) continue;
-    const where = x.termId ? terms[x.termId]?.title || x.name || '터미널' : `Garden 밖 터미널${x.name ? ' · ' + x.name : ''}`;
+    const where = x.termId ? terms[x.termId]?.title || x.name || '터미널' : x.bg ? `세션 · ${x.name || '이름 없음'}` : `Garden 밖 터미널${x.name ? ' · ' + x.name : ''}`;
     put(id, x.status === 'waiting' ? 'wait' : 'busy', WAIT_WHY[x.waitingFor] || '기다림', x.since, where, x.sessionId);
+    cur[x.sessionId || 'pid:' + x.pid] = { id, since: x.since, name: x.name, detail: where, bg: !x.termId && x.bg };
   }
   for (const [id, c] of Object.entries(chats)) {
     if (!c.sending) continue;
@@ -150,7 +176,12 @@ async function pollClaude() {
     const what = c.lastAsk ? `채팅 · ${c.lastAsk}` : '채팅';
     if (card) put(id, 'wait', card.closest('.cplan') ? '계획 확인 기다림' : '허락 기다림', c.busySince, what, c.sessionId);
     else put(id, 'busy', '', c.busySince || Date.now(), what, c.sessionId);
+    cur['chat:' + id] = { id, since: c.busySince || Date.now(), detail: what, chat: true };
   }
+  // 세션이 끝남(작업 중·기다림 → 쉼 또는 꺼짐). 걸린 시간은 처음 본 때부터
+  for (const [k, o] of Object.entries(SES)) if (!cur[k]) sessDone(o);
+  for (const [k, o] of Object.entries(cur)) if (SES[k]) o.since = Math.min(o.since, SES[k].since);
+  SES = cur;
   for (const id of new Set([...Object.keys(CL), ...Object.keys(next)])) {
     const was = CL[id]?.st, now = next[id]?.st, s = byId[id];
     if (!s || was === now) continue;
@@ -160,17 +191,6 @@ async function pollClaude() {
       grown[id] = Date.now();
       if (document.hasFocus()) setTimeout(() => islOpen(id), 650);
       else { window.shell.bounce(true); popLater.add(id); }
-    } else if (was && !now) {
-      // 다른 앱을 쓰는 중이면 Dock 아이콘이 한 번 튄다(사용자 요청: 언제 끝났는지 알 수 없었다). 기다림처럼 계속 튀지는 않는다
-      if (!document.hasFocus()) window.shell.bounce(false);
-      if (id !== st.active) {
-        unseen[id] = `${CL[id].detail} · ${agoMin(CL[id].since)} 걸림`;
-        fresh[id] = Date.now();
-        grown[id] = Date.now();
-        setTimeout(() => $('dock').querySelector(`.d[data-id="${id}"]`)?.classList.remove('fresh'), 900);
-        if (document.hasFocus()) islOpen(id); else popLater.add(id);
-        delete LOGS[id]; // 방금 끝난 줄이 로그에 들어가게
-      }
     }
   }
   const sig = (o) => JSON.stringify(Object.entries(o).map(([k, v]) => [k, v.st, v.why, v.detail, agoMin(v.since)]));
@@ -243,7 +263,7 @@ function stateHtml(id) {
 // 섬 카드: 이름 / 상태 / 하는 일 (기다림·끝남일 때 그 아이콘에서)
 function cardHtml(id) {
   const s = byId[id], stt = statusOf(id), c = CL[id] || {};
-  const detail = stt.cls === 'done' ? unseen[id] : c.detail;
+  const detail = stt.cls === 'done' ? unseenTxt(id) : c.detail;
   return `<span class="ib-h"><b>${esc(s.name)}</b><i class="ib-x" role="button" aria-label="닫기">${mi('x')}</i></span><span class="ib-st">${stateHtml(id)}</span>${detail ? `<span class="ib-d">${esc(detail)}</span>` : ''}${stt.cls === 'wait' ? '<span class="ib-go">눌러서 이동</span>' : ''}`;
 }
 // 펼친 카드 내용을 채우고 높이를 맞춘다
@@ -629,7 +649,7 @@ function dockItem(id, temp) {
   if (cl === 'wait') {
     const tight = Object.values(CL).filter((x) => x.st === 'wait').length + Object.keys(unseen).length > 3;
     isl = `<span class="iw"><i></i>${tight ? '' : `<b>${esc(WAIT_SHORT[c.why] || '기다림')}</b>`}<time data-since="${c.since || Date.now()}">${clock(c.since || Date.now())}</time></span>`;
-  } else if (cl === 'done') isl = '<span class="iw ok"><i></i><b>끝남</b></span>';
+  } else if (cl === 'done') isl = `<span class="iw ok"><i></i><b>끝남${unseen[id]?.length > 1 ? ' ' + unseen[id].length : ''}</b></span>`;
   const grow = cl && Date.now() - (grown[id] || 0) < 900 ? 'grow' : '';
   const big = isBig(id) ? 'big' : '';
   return `<button class="d ${on ? 'on' : ''} ${temp ? 'temp' : ''} ${isOn(id) ? 'run' : 'off'} ${s.exists ? '' : 'missing'} ${cl ? 'cl-' + cl : ''} ${isl ? 'isl' : ''} ${flash} ${grow} ${big}" data-id="${id}" aria-label="${esc(s.name)}"><i class="ring"></i><span class="ibox"><span class="ib-in"></span></span>${iconHtml(s)}${isl}${badge}<i class="rd"></i></button>`;
@@ -3164,7 +3184,9 @@ $('dock').addEventListener('click', (e) => {
     // 펼친 카드의 × = 카드만 닫기(✓·섬은 그대로). 카드를 누르면 접고 그 시스템으로 (기다림이면 터미널·채팅도)
     if (e.target.closest('.ib-x')) return islClose(b.dataset.id);
     if (b.classList.contains('big')) islClose(b.dataset.id);
-    closeOverview(true); activate(b.dataset.id); if (b.classList.contains('cl-wait')) setTerm(true);
+    // claude agents 세션이 끝난 것이면 터미널도 연다(거기서 그 세션으로 들어간다)
+    const agent = unseen[b.dataset.id]?.some((x) => x.bg);
+    closeOverview(true); activate(b.dataset.id); if (b.classList.contains('cl-wait') || agent) setTerm(true);
   }
 });
 $('dock').addEventListener('contextmenu', (e) => {

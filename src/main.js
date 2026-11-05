@@ -703,7 +703,8 @@ ipcMain.handle('claude:status', () => {
   } catch {}
   return list.map((j) => ({
     pid: j.pid, sessionId: j.sessionId, cwd: j.cwd, status: j.status || 'idle', waitingFor: j.waitingFor,
-    since: j.statusUpdatedAt || j.startedAt, name: j.nameSource === 'user' ? j.name : undefined, termId: owner.get(j.pid),
+    // 이름: /rename·claude agents 세션 이름(자동으로 붙은 'derived'는 폴더 이름이라 뺀다). bg = claude agents가 띄운 세션(데몬 아래라 터미널의 자손이 아니다)
+    since: j.statusUpdatedAt || j.startedAt, name: j.nameSource === 'derived' ? undefined : j.name, termId: owner.get(j.pid), bg: j.kind === 'bg',
   }));
 });
 // 답 속 그림의 경로가 틀렸을 때(예: 문서 초안이라 나중 자리 기준 'assets/x.svg'로 적고 실제 파일은 /tmp에 만든 경우) 같은 이름의 실제 파일을 찾는다:
