@@ -47,6 +47,7 @@ contextBridge.exposeInMainWorld('shell', {
   chatHistory: (sessionId) => ipcRenderer.invoke('chat:history', sessionId),
   findImage: (sessionId, cwd, want) => ipcRenderer.invoke('chat:findImage', sessionId, cwd, want),
   chatExists: (ids) => ipcRenderer.invoke('chat:exists', ids),
+  chatRename: (sessionId, title) => ipcRenderer.invoke('chat:rename', sessionId, title),
   chatCommands: (id) => ipcRenderer.invoke('chat:commands', id),
   pathForFile: (file) => webUtils.getPathForFile(file),
   chatStop: (id) => ipcRenderer.send('chat:stop', id),
