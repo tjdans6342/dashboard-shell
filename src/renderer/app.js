@@ -1521,6 +1521,58 @@ const MAC_KEYS = {
   'meta+ArrowLeft': '\x01', 'meta+ArrowRight': '\x05', 'meta+Backspace': '\x15',
 };
 
+/* 터미널 화면의 경로·주소를 눌러 열기(2026-11-06 사용자 요청: Claude Code 답에 나온 파일을 바로 열고 싶다).
+   경로처럼 보이는 것(/·~/가 있거나 확장자가 있는 이름) 중 실제로 있는 것만 밑줄(상대 경로는 시스템 폴더 기준).
+   누르면 채팅의 파일 경로와 같다: HTML·PDF·그림·글은 미리보기 창, 그 밖과 폴더·⌘클릭은 Finder. 웹 주소는 localhost면 미리보기 창, 아니면 기본 브라우저.
+   프로그램이 OSC 8로 건 링크(file:// 등)도 같은 방식으로 연다 */
+const TERM_LINK_RE = /https?:\/\/[^\s<>"'`]+[^\s<>"'`.,;:!?)\]}]|(?:~|\.{1,2})?[\w.@+\-가-힣]*\/[\w.@+\-\/가-힣]*[\w가-힣\/](?::\d+)?|[\w@+\-가-힣][\w.@+\-가-힣]*\.[A-Za-z][A-Za-z0-9]{0,7}(?::\d+)?/g;
+const termPathOk = new Map(); // `${시스템}|${경로}` → { ok, at }
+function termOpen(s, text, e) {
+  if (/^https?:/i.test(text)) return window.shell.openLink(text);
+  let p = text;
+  if (/^file:/i.test(p)) { try { p = decodeURIComponent(new URL(p).pathname); } catch { return; } }
+  window.shell.openFile(p, s.cwd, !!e?.metaKey).then((ok) => { if (!ok) toast('파일을 찾지 못했어요: ' + esc(p)); });
+}
+function termLinks(term, s) {
+  term.options.linkHandler = { allowNonHttpProtocols: true, activate: (e, uri) => termOpen(s, uri, e) };
+  term.registerLinkProvider({
+    provideLinks(y, done) {
+      const line = term.buffer.active.getLine(y - 1);
+      if (!line) return done(undefined);
+      // 글자 위치 → 칸 위치(한글은 두 칸)
+      let str = '';
+      const colS = [], colE = [];
+      for (let x = 0; x < line.length; x++) {
+        const c = line.getCell(x);
+        if (!c || c.getWidth() === 0) continue;
+        const ch = c.getChars() || ' ';
+        for (let k = 0; k < ch.length; k++) { colS.push(x); colE.push(x + c.getWidth() - 1); }
+        str += ch;
+      }
+      const found = [];
+      for (const m of str.matchAll(TERM_LINK_RE)) {
+        const text = m[0].replace(/[.,;:]+$/, '');
+        if (text.length < 3 || /^\/[a-z-]+$/.test(text)) continue; // /usage 같은 명령은 빼기
+        found.push({ text, i: m.index });
+      }
+      if (!found.length) return done(undefined);
+      const now = Date.now();
+      const need = [...new Set(found.filter((f) => !/^https?:/.test(f.text)).map((f) => f.text))]
+        .filter((p) => !(termPathOk.get(s.id + '|' + p)?.at > now - 10000));
+      (need.length ? window.shell.termPaths(s.id, need) : Promise.resolve([])).then((oks) => {
+        need.forEach((p, k) => termPathOk.set(s.id + '|' + p, { ok: oks[k], at: now }));
+        if (termPathOk.size > 2000) termPathOk.clear();
+        done(found.filter((f) => /^https?:/.test(f.text) || termPathOk.get(s.id + '|' + f.text)?.ok).map((f) => ({
+          text: f.text,
+          range: { start: { x: colS[f.i] + 1, y }, end: { x: colE[f.i + f.text.length - 1] + 1, y } },
+          decorations: { pointerCursor: true, underline: true },
+          activate: (e, text) => termOpen(s, text, e),
+        })));
+      }).catch(() => done(undefined));
+    },
+  });
+}
+
 function termFor(s) {
   if (terms[s.id]) return terms[s.id];
   const host = document.createElement('div');
@@ -1601,6 +1653,7 @@ function termFor(s) {
   const fit = new FitAddon.FitAddon();
   term.loadAddon(fit);
   term.open(host);
+  termLinks(term, s);
   const t = { term, fit, host, dead: false };
   terms[s.id] = t;
   // Claude Code는 터미널 제목을 지금 작업 요약으로 바꾼다("✳ example.com 연결 확인"). 현황의 '하는 일'로 쓴다

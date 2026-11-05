@@ -634,9 +634,109 @@ function shellEnv() {
   return env;
 }
 
+/* Garden 터미널·채팅의 open (2026-11-06 사용자 요청: 시스템의 Claude가 만든 HTML을 `open`하면 기본 브라우저로 열렸다).
+   macOS에는 터미널마다 다른 기본 브라우저가 없어서, Garden이 띄운 셸에서만 PATH 맨 앞에 Garden의 open을 둔다(BROWSER도).
+   로컬 HTML·PDF·그림·글이나 localhost 주소 하나면 Garden 미리보기 창(그 시스템 소속), 그 밖(폴더·웹·옵션·-a 앱 등)은 진짜 /usr/bin/open.
+   로그인 셸은 /etc/zprofile의 path_helper가 PATH 순서를 다시 짜서 앞에 넣은 폴더가 /usr/bin 뒤로 밀린다
+   → ZDOTDIR을 Garden 폴더로 돌려 사용자 설정 파일을 그대로 읽게 하고, 마지막(.zlogin)에 PATH 맨 앞에 넣은 뒤 ZDOTDIR을 되돌린다(VS Code 셸 연동과 같은 방식).
+   Garden ↔ 셸은 Garden마다 따로인 유닉스 소켓(npm start 확인용 Garden이 설치본의 소켓을 뺏지 않게 pid로) */
+let gsh = null;
+function gardenShell() {
+  if (gsh) return gsh;
+  const root = path.join(app.getPath('userData'), 'shell'), bin = path.join(root, 'bin'), zdot = path.join(root, 'zdot');
+  const sock = path.join(os.tmpdir(), `garden-${process.pid}.sock`);
+  try {
+    fs.mkdirSync(bin, { recursive: true });
+    fs.mkdirSync(zdot, { recursive: true });
+    fs.writeFileSync(path.join(bin, 'open'), `#!/bin/sh
+# Garden이 만든 파일 · Garden 터미널·채팅의 open: 로컬 HTML·PDF·그림·글이나 localhost 주소 하나면 Garden 미리보기 창, 그 밖은 macOS open 그대로
+if [ $# -eq 1 ] && [ -S "$GARDEN_SOCK" ]; then
+  t=$1
+  case "$t" in
+    -*) t= ;;
+    http://*|https://*|file://*) ;;
+    *) if [ -f "$t" ]; then t=$(cd "$(dirname "$t")" && pwd -P)/$(basename "$t") || t=; else t=; fi ;;
+  esac
+  if [ -n "$t" ] && [ "$(printf '%s\\t%s\\n' "$GARDEN_SYS" "$t" | /usr/bin/nc -U -w 3 "$GARDEN_SOCK" 2>/dev/null)" = ok ]; then
+    # Claude가 명령 결과로 어디서 열렸는지 알게(그대로 두면 기본 브라우저로 열었다고 여긴다, 사용자 결정)
+    echo "Garden 미리보기 창으로 열었어요 (기본 브라우저 아님). 다른 브라우저로: open -a \\"Google Chrome\\" \\"$t\\" · 기본 브라우저로: /usr/bin/open \\"$t\\""
+    exit 0
+  fi
+fi
+exec /usr/bin/open "$@"
+`, { mode: 0o755 });
+    // 사용자 설정 파일을 사용자 ZDOTDIR(없으면 홈)에서 그대로 읽는다. /etc/zshrc가 HISTFILE을 ZDOTDIR 기준으로 정하므로 기록 파일도 되돌린다
+    const wrap = (name, tail = '') => `# Garden이 만든 파일: 사용자 ${name}을 그대로 읽는다 (main.js gardenShell)
+GARDEN_ZD=$ZDOTDIR; ZDOTDIR=\${GARDEN_USER_ZDOTDIR:-$HOME}
+[ "$HISTFILE" = "$GARDEN_ZD/.zsh_history" ] && HISTFILE=$ZDOTDIR/.zsh_history
+[ -r "$ZDOTDIR/${name}" ] && . "$ZDOTDIR/${name}"
+GARDEN_USER_ZDOTDIR=$ZDOTDIR; ZDOTDIR=$GARDEN_ZD
+${tail}`;
+    fs.writeFileSync(path.join(zdot, '.zshenv'), wrap('.zshenv'));
+    fs.writeFileSync(path.join(zdot, '.zprofile'), wrap('.zprofile'));
+    fs.writeFileSync(path.join(zdot, '.zshrc'), wrap('.zshrc'));
+    fs.writeFileSync(path.join(zdot, '.zlogin'), wrap('.zlogin', `# 마지막: Garden의 open을 PATH 맨 앞에, ZDOTDIR은 사용자 것으로 되돌린다(그 안에서 띄운 셸은 평소대로)
+if [ "$GARDEN_USER_ZDOTDIR" = "$HOME" ]; then unset ZDOTDIR; else export ZDOTDIR=$GARDEN_USER_ZDOTDIR; fi
+unset GARDEN_ZD GARDEN_USER_ZDOTDIR
+path=("$GARDEN_BIN" \${path:#$GARDEN_BIN}); export PATH
+`));
+    try { fs.rmSync(sock, { force: true }); } catch {}
+    net.createServer((c) => {
+      let buf = '';
+      c.setEncoding('utf8');
+      c.on('error', () => {});
+      c.on('data', (d) => {
+        buf += d;
+        const i = buf.indexOf('\n');
+        if (i < 0) { if (buf.length > 8192) c.destroy(); return; }
+        const [sys, target] = buf.slice(0, i).split('\t');
+        c.end(gardenOpen(sys, target || '') ? 'ok\n' : 'no\n');
+      });
+    }).on('error', (err) => console.error('garden open 소켓:', err.message)).listen(sock);
+    app.on('will-quit', () => { try { fs.rmSync(sock, { force: true }); } catch {} });
+    gsh = { bin, zdot, sock, open: path.join(bin, 'open') };
+  } catch (err) { console.error('garden shell:', err.message); gsh = {}; }
+  return gsh;
+}
+// 셸의 open이 넘긴 것: 미리보기 되는 로컬 파일·localhost 주소면 미리보기 창으로 열고 true, 아니면 false(셸이 진짜 open으로)
+function gardenOpen(sys, t) {
+  let url = t.startsWith('/') ? pathToFileURL(t).href : t;
+  if (!isLocalUrl(url)) return false;
+  if (url.startsWith('file:')) {
+    let p;
+    try { p = fileURLToPath(url); } catch { return false; }
+    const st = fs.statSync(p, { throwIfNoEntry: false });
+    if (!st?.isFile() || !PREVIEWABLE.test(p)) return false;
+  }
+  openPreview(url, sys || curSys);
+  return true;
+}
+// Garden이 띄우는 셸(터미널·채팅)에만 넣는 환경
+function gardenEnv(env, id) {
+  const g = gardenShell();
+  if (!g.zdot) return env;
+  env.GARDEN_USER_ZDOTDIR = env.ZDOTDIR || os.homedir();
+  env.ZDOTDIR = g.zdot;
+  env.GARDEN_BIN = g.bin;
+  env.GARDEN_SOCK = g.sock;
+  env.GARDEN_SYS = String(id);
+  env.BROWSER = g.open;
+  return env;
+}
+// 터미널 화면의 경로가 실제 파일·폴더인지(눌러 열 수 있게 밑줄): 상대 경로는 그 시스템 폴더 기준, ~는 홈, 끝의 :줄 번호는 뗀다
+ipcMain.handle('term:paths', async (_e, id, list) => {
+  const base = cwdOf(id);
+  return Promise.all((Array.isArray(list) ? list.slice(0, 60) : []).map(async (p) => {
+    p = String(p || '').replace(/:\d+(-\d+)?$/, '');
+    if (p.startsWith('~/')) p = path.join(os.homedir(), p.slice(2));
+    else if (!path.isAbsolute(p)) p = path.join(base, p);
+    return !!(await fs.promises.stat(p).catch(() => null));
+  }));
+});
+
 ipcMain.handle('pty:spawn', (_e, id, cols, rows, tone) => {
   if (ptys.has(id)) return true;
-  const cwd = cwdOf(id), env = shellEnv();
+  const cwd = cwdOf(id), env = gardenEnv(shellEnv(), id);
   // 터미널 바탕이 밝은지 어두운지 알려 준다 (Claude Code 테마 'Auto (match terminal)' 등이 읽는다. xterm은 OSC 11 질의에도 답한다)
   env.COLORFGBG = tone === 'dark' ? '15;0' : '0;15';
   // Dock 실행 시 .zshrc PATH를 못 받으므로 login shell로 실행
@@ -895,7 +995,7 @@ function chatProc(id, sessionId, opts = {}) {
   if (/^[\w.-]{1,40}$/.test(opts.model || '')) args += ` --model ${opts.model}`;
   if (CHAT_EFFORTS.includes(opts.effort)) args += ` --effort ${opts.effort}`;
   const resume = /^[0-9a-f-]{36}$/.test(sessionId || '') ? ` --resume ${sessionId}` : '';
-  const p = spawn('/bin/zsh', ['-l', '-c', 'exec ' + args + resume], { cwd: cwdOf(id), env: shellEnv() });
+  const p = spawn('/bin/zsh', ['-l', '-c', 'exec ' + args + resume], { cwd: cwdOf(id), env: gardenEnv(shellEnv(), id) });
   let buf = '', err = '';
   p.stdout.on('data', (d) => {
     buf += d;
