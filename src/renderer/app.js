@@ -1615,7 +1615,18 @@ function safeFit(t) {
    '1 awaiting input · claude agents', 그냥 claude면 지금 작업 요약(2.1.318에서 확인). 셸이 앞에 있으면(claude를 끔) 숨긴다 */
 async function drawTermSess() {
   const el = $('termSess'), s = byId[st.active], t = s && terms[s.id];
-  const hide = () => { el.hidden = true; el.textContent = ''; };
+  const hide = () => { el.hidden = true; el.textContent = ''; el.classList.remove('chat'); };
+  // 채팅이면 지금 대화 이름(누르면 이름 바꾸기). 이름 바꾸는 중이면 건드리지 않는다
+  if (st.term && st.mode === 'chat' && s) {
+    if (el.querySelector('input')) return;
+    const c = chats[s.id], name = c?.sessionId ? sessionsOf(s.id).find((x) => x.id === c.sessionId)?.title || '(제목 없음)' : '새 대화';
+    el.innerHTML = `<b>${esc(name)}</b>`;
+    el.title = c?.sessionId ? '누르면 대화 이름 바꾸기' : '';
+    el.classList.add('chat');
+    el.hidden = false;
+    return;
+  }
+  el.classList.remove('chat');
   if (!st.term || st.mode === 'chat' || !t || t.dead || !t.title) return hide();
   const fg = await window.shell.ptyFg(s.id).catch(() => null);
   if (byId[st.active] !== s || !t.title) return;
@@ -1768,11 +1779,40 @@ function chatFor(s) {
 
 /* 채팅 대화 목록: 채팅으로 만든 대화만 탭별로 모아 오간다 (터미널 세션은 따로) */
 const sessionsOf = (id) => (st.chatSessions[id] ||= []);
+// 대화 이름 바꾸기 (사용자 요청): 목록의 '이름'·헤더의 대화 이름을 누르면 그 자리에서 고친다. ↩ 저장 · esc 취소.
+// Garden 목록에 저장하고 기록 파일에도 Claude Code /rename과 같은 줄을 붙인다(터미널 --resume 목록·작업 로그도 같은 이름)
+function renameChat(id, sid, title) {
+  const e = sessionsOf(id).find((x) => x.id === sid), t = title.replace(/\s+/g, ' ').trim().slice(0, 100);
+  if (!e || !t || t === e.title) return;
+  e.title = t;
+  save();
+  window.shell.chatRename(sid, t);
+  drawTermSess();
+}
+function editName(host, cur, done) {
+  const inp = document.createElement('input');
+  inp.className = 'name-in';
+  inp.value = cur;
+  inp.spellcheck = false;
+  host.replaceChildren(inp);
+  inp.focus();
+  inp.select();
+  let fin = false;
+  const end = (ok) => { if (fin) return; fin = true; done(ok ? inp.value : null); };
+  inp.addEventListener('keydown', (e) => {
+    e.stopPropagation();
+    if (e.isComposing) return;
+    if (e.key === 'Enter') { e.preventDefault(); end(true); } else if (e.key === 'Escape') { e.preventDefault(); end(false); }
+  });
+  inp.addEventListener('blur', () => end(true));
+  inp.addEventListener('mousedown', (e) => e.stopPropagation());
+  inp.addEventListener('click', (e) => e.stopPropagation());
+}
 function touchSession(id, sid, title) {
   const list = sessionsOf(id);
   let e = list.find((x) => x.id === sid);
   if (!e) { e = { id: sid, title: '', at: Date.now() }; list.unshift(e); }
-  if (title && !title.startsWith('/') && !e.title) e.title = title.slice(0, 60); // /명령은 제목으로 쓰지 않는다
+  if (title && !title.startsWith('/') && !e.title) { e.title = title.slice(0, 60); setTimeout(drawTermSess); } // /명령은 제목으로 쓰지 않는다
   e.at = Date.now();
   list.sort((x, y) => y.at - x.at);
   list.splice(50); // 오래된 것은 목록에서만 뺀다 (기록 파일은 그대로)
@@ -1851,6 +1891,7 @@ function openSession(id, sid) {
   c.btn.classList.remove('stop');
   if (sid) st.chats[id] = sid; else delete st.chats[id];
   save();
+  drawTermSess();
   c.list.innerHTML = sid ? '' : `<div class="cempty">새 대화를 시작합니다.</div>`;
   if (sid) loadHistory(c);
   closeChatMenu();
@@ -1934,7 +1975,7 @@ async function openChatMenu() {
   menu.innerHTML = `<div class="cmi new" data-act="new">＋ 새 대화</div>` + (list.length
     ? list.map((x) => `<div class="cmi ${x.id === c.sessionId ? 'on' : ''}" data-sid="${x.id}">
         <span class="t">${esc(x.title || '(제목 없음)')}</span>${expiry(info.get(x.id))}<span class="d">${relTime(info.get(x.id)?.mtime || x.at)}</span>
-        <button data-act="copy" title="세션 ID 복사 (터미널에서 claude --resume <ID>)">ID</button><button data-act="del" title="목록에서 빼기 · 완전히 지우기">×</button></div>`).join('')
+        <button data-act="name" title="이름 바꾸기">이름</button><button data-act="copy" title="세션 ID 복사 (터미널에서 claude --resume <ID>)">ID</button><button data-act="del" title="목록에서 빼기 · 완전히 지우기">×</button></div>`).join('')
     : `<div class="cmi empty">아직 채팅으로 나눈 대화가 없어요</div>`);
   menu.classList.add('on');
 }
@@ -3451,6 +3492,12 @@ $('toggleTerm').onclick = () => setTerm(!st.term);
 $('hideTerm').onclick = () => setTerm(false);
 $('chatNew').onclick = () => chatReset(st.active);
 $('moveSess').onclick = () => moveSession();
+$('termSess').addEventListener('click', () => {
+  const el = $('termSess'), id = st.active, c = chats[id];
+  if (!el.classList.contains('chat') || !c?.sessionId || el.querySelector('input')) return;
+  const sid = c.sessionId;
+  editName(el, sessionsOf(id).find((x) => x.id === sid)?.title || '', (v) => { if (v != null) renameChat(id, sid, v); el.replaceChildren(); drawTermSess(); });
+});
 $('chatList').onclick = (e) => { e.stopPropagation(); $('chatMenu').classList.contains('on') ? closeChatMenu() : openChatMenu(); };
 $('chatMenu').addEventListener('click', (e) => {
   const row = e.target.closest('.cmi'), act = e.target.closest('[data-act]')?.dataset.act;
@@ -3459,6 +3506,11 @@ $('chatMenu').addEventListener('click', (e) => {
   if (act === 'new') return chatReset(st.active);
   const sid = row.dataset.sid;
   if (!sid) return;
+  if (act === 'name') {
+    const id = st.active, t = row.querySelector('.t');
+    return editName(t, sessionsOf(id).find((x) => x.id === sid)?.title || '', (v) => { if (v != null) renameChat(id, sid, v); if ($('chatMenu').classList.contains('on')) openChatMenu(); });
+  }
+  if (row.querySelector('.name-in')) return;
   if (act === 'copy') { navigator.clipboard.writeText(sid); toast('세션 ID 복사됨 · 터미널에서 <b>claude --resume ID</b>'); return; }
   if (act === 'del') return deleteSession(st.active, sid, row.querySelector('.t')?.textContent || '');
   if (sid !== chats[st.active]?.sessionId) openSession(st.active, sid); else closeChatMenu();

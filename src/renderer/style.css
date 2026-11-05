@@ -246,6 +246,10 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 .term-head .proj.dead::before{background:var(--term-dim)}
 .term-head .sess{flex:0 2 auto;min-width:0;display:flex;align-items:baseline;gap:6px;max-width:45%;padding:2px 8px;border-radius:6px;background:color-mix(in srgb,var(--term-ink) 8%,transparent);color:var(--term-ink);white-space:nowrap;overflow:hidden}
 .term-head .sess[hidden]{display:none}
+.term-head .sess.chat{cursor:text}
+.term-head .sess.chat:hover{background:color-mix(in srgb,var(--term-ink) 13%,transparent)}
+.name-in{font:inherit;font-weight:600;color:var(--term-ink);background:none;border:0;outline:0;padding:0;min-width:180px;width:100%}
+.cmi .name-in{font-weight:400}
 .term-head .sess b{font-weight:600;overflow:hidden;text-overflow:ellipsis}
 .term-head .sess small{flex:none;font-size:10.5px;color:var(--term-dim)}
 .term-head .cwd{color:var(--term-dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0;font:10.5px ui-monospace,Menlo,monospace;user-select:text}

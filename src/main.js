@@ -956,6 +956,12 @@ function cleanupDays() {
   } catch {}
   return 30;
 }
+// 대화 이름 바꾸기: Claude Code의 /rename과 같은 줄을 기록 끝에 붙인다 → 터미널 claude --resume 목록·작업 로그에도 같은 이름
+ipcMain.handle('chat:rename', async (_e, sessionId, title) => {
+  const f = sessionFile(sessionId), t = String(title || '').replace(/\s+/g, ' ').trim().slice(0, 100);
+  if (!f || !t) return false;
+  try { await fs.promises.appendFile(f, JSON.stringify({ type: 'custom-title', customTitle: t, sessionId }) + '\n'); return true; } catch { return false; }
+});
 ipcMain.handle('chat:exists', (_e, ids) => {
   const days = cleanupDays();
   return (ids || []).flatMap((id) => {
