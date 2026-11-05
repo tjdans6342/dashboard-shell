@@ -403,7 +403,7 @@ function fileRow(f, depth, name, roll, at) {
   }
   const tip = f.d ? (fresh ? ` · 새로 바뀐 파일 ${roll.get(f.p).n}개` : '') : ` · ${fileSize(f.s)}${fresh ? ' · 새로' : ''}`;
   return `<div class="fr ${f.d ? 'dir' : ''} ${open ? 'open' : ''} ${tier} ${fresh ? 'new' : ''}" data-p="${esc(f.p)}" draggable="true" style="--dp:${depth}" title="${esc(f.p)}${tip}">`
-    + `<i class="fa"></i>${mi(f.d ? 'folder' : 'file')}<span class="fn"><b>${esc(fileName(f.p))}</b>${sub}</span><i class="fnew"></i>${meta}</div>`;
+    + `<i class="fa"></i>${mi(f.d ? (open ? 'folderOpen' : 'folder') : 'file')}<span class="fn"><b>${esc(fileName(f.p))}</b>${sub}</span><i class="fnew"></i>${meta}</div>`;
 }
 function fileTree(list, dir, depth, kids, roll) {
   return (kids.get(dir) || []).map((f) => fileRow(f, depth, '', roll) + (f.d && fileOpenDirs[st.active]?.has(f.p) ? fileTree(list, f.p, depth + 1, kids, roll) : '')).join('');
@@ -3219,6 +3219,8 @@ const MI = {
   panelOut: '<rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2"/><path d="M6 3v10M8.75 8h3.5"/>',
   panelIn: '<rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2"/><path d="M6 3v10M10.5 6.25v3.5M8.75 8h3.5"/>',
   folder: '<path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h2.6l1.5 1.5h4.9A1.5 1.5 0 0 1 14 6v5.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5z"/>',
+  // 펼친 폴더(파일 패널): 앞판이 기울어 열린 모양 + 옅게 채움. 닫힌 폴더와 구분이 안 됐다(사용자 피드백)
+  folderOpen: '<path d="M2 11.5v-7A1.5 1.5 0 0 1 3.5 3h2.6l1.5 1.5h3.9A1.5 1.5 0 0 1 13 6v1"/><path d="M2.6 13h8.9a1.3 1.3 0 0 0 1.2-.85l1.7-4.1A.75.75 0 0 0 13.7 7H5.1a1.3 1.3 0 0 0-1.2.85L2 12.3a.5.5 0 0 0 .6.7z" fill="currentColor" fill-opacity=".22"/>',
   folderPlus: '<path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h2.6l1.5 1.5h4.9A1.5 1.5 0 0 1 14 6v5.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5z"/><path d="M8 7v4M6 9h4"/>',
   folderOut: '<path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h2.6l1.5 1.5h4.9A1.5 1.5 0 0 1 14 6v5.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5z"/><path d="M6 9h4"/>',
   pencil: '<path d="M10.5 2.5l3 3L6 13H3v-3z"/>',
