@@ -34,8 +34,13 @@ function running(app = TARGET) {
   const app = path.join(outDir, `${APP_NAME}.app`);
   // 빌드 시각: 실행 중인 앱이 설치본과 비교해 새 버전인지 안다
   fs.writeFileSync(path.join(app, 'Contents', 'Resources', 'app', 'build.json'), JSON.stringify({ builtAt: Date.now() }));
-  // Apple Silicon은 서명 없는 바이너리를 실행하지 않으므로 ad-hoc 서명
-  execFileSync('codesign', ['--force', '--deep', '--sign', '-', app], { stdio: 'inherit' });
+  // 서명: 키체인의 'Garden Local Signing'(자체 서명 인증서)이 있으면 그것으로. ad-hoc 서명은 macOS가 빌드마다 바뀌는 cdhash로
+  // 앱을 알아봐서 새 버전마다 파일·폴더 접근 권한을 다시 물었다(사용자 피드백). 인증서로 서명하면 '이 이름 + 이 인증서'로 알아봐 권한이 남는다.
+  // 인증서가 없는 맥(다른 사람)은 예전처럼 ad-hoc (Apple Silicon은 서명 없는 바이너리를 실행하지 않는다)
+  let id = '-';
+  try { if (/"Garden Local Signing"/.test(execFileSync('security', ['find-identity', '-p', 'codesigning'], { encoding: 'utf8' }))) id = 'Garden Local Signing'; } catch {}
+  execFileSync('codesign', ['--force', '--deep', '--sign', id, app], { stdio: 'inherit' });
+  console.log('서명:', id === '-' ? 'ad-hoc' : id);
   console.log('빌드:', app);
 
   if (!process.argv.includes('--install')) return;
