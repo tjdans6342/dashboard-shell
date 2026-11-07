@@ -138,6 +138,7 @@ const PV_HEAD_HTML = `<!doctype html><meta charset="utf-8"><style>
 html,body{margin:0;height:${PV_HEAD}px;overflow:hidden;background:var(--bg);font:12.5px -apple-system,"Apple SD Gothic Neo",sans-serif;color:var(--ink);user-select:none}
 body{display:flex;align-items:center;box-sizing:border-box;border-bottom:1px solid var(--line);padding:0 8px 0 14px;-webkit-app-region:drag}
 #t{position:absolute;left:96px;right:96px;text-align:center;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none}
+#t span{font-weight:400;color:var(--mute);margin-left:7px}
 body.blur #t{color:var(--mute)}
 .tl{display:flex;gap:8px;-webkit-app-region:no-drag}
 .tl i{width:12px;height:12px;border-radius:50%;box-sizing:border-box;display:flex;align-items:center;justify-content:center}
@@ -160,15 +161,24 @@ mn.onclick = () => say('min');
 zm.onclick = () => say('zoom');
 document.body.ondblclick = (e) => { if (!e.target.closest('button,.tl')) say('zoom'); };
 const active = (on) => document.body.classList.toggle('blur', !on);
-function set(title, on) {
-  t.textContent = title;
+// 파일이면 파일 이름을 굵게, 페이지 제목은 다르면 옆에 흐리게(사용자 피드백: 제목만 보여 파일 이름과 달라 헷갈렸다)
+function set(title, on, file) {
+  t.textContent = file || title;
+  if (file && title && title !== file) { const s = document.createElement('span'); s.textContent = title; t.append(s); }
   pin.classList.toggle('on', on);
   pin.title = on ? 'Garden 위에 고정됨 · 누르면 풀기' : 'Garden 위에 고정 (Garden 안에서 늘 맨 앞)';
 }
 </script>`;
+// 지금 보는 파일 이름(file: 주소일 때만, 마크다운은 그린 원본 파일)
+function pvFile(w) {
+  try {
+    const u = new URL(w._src || w._wc.getURL());
+    return u.protocol === 'file:' ? path.basename(fileURLToPath(u)) : '';
+  } catch { return ''; }
+}
 function pvHeadSync(w) {
   if (w.isDestroyed()) return;
-  w.webContents.executeJavaScript(`set(${JSON.stringify(w.getTitle())}, ${!!w._pinned}); active(${w.isFocused()}); 0`).catch(() => {});
+  w.webContents.executeJavaScript(`set(${JSON.stringify(w.getTitle())}, ${!!w._pinned}, ${JSON.stringify(pvFile(w))}); active(${w.isFocused()}); 0`).catch(() => {});
 }
 function pvPin(w, on = !w._pinned) {
   if (w.isDestroyed()) return;
@@ -226,7 +236,7 @@ function openPreview(url, sys = curSys) {
   pvPin(w, true); // 기본은 Garden 위에 고정(2026-11-07 사용자 결정: 안 하면 다른 앱에 다녀올 때마다 뒤로 숨는다). 머리 줄 핀으로 풀 수 있다
   w.on('closed', () => { previews.delete(w); sendPreviews(); if (!wc.isDestroyed()) wc.close(); });
   for (const ev of ['show', 'hide', 'minimize', 'restore', 'focus', 'blur']) w.on(ev, sendPreviews);
-  wc.on('did-finish-load', sendPreviews);
+  wc.on('did-finish-load', () => { pvHeadSync(w); sendPreviews(); });
   wc.on('page-favicon-updated', (_e, icons) => { w._favicon = icons[0] || ''; sendPreviews(); });
   sendPreviews();
   // esc = 상단 바 아이콘으로 접기 (노란 버튼과 같게, 사용자 결정: 닫기는 ⌘W·빨간 버튼)
