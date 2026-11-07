@@ -3177,7 +3177,7 @@ async function pickEntry(target) {
   const mark = (on) => (on ? '현재' : '');
   showList(`${target.dir} — 무엇을 열까요?`, [
     ...html.map((h) => ({ group: 'HTML', name: h, sub: mark(cur?.kind === 'html' && cur.entry === h), run: () => register(target, 'html', h) })),
-    ...(server ? [{ group: '기타', name: '서버형 (SwiftBar 로 켜는 서버)', sub: mark(cur?.kind === 'server'), run: () => register(target, 'server') }] : []),
+    ...(server ? [{ group: '기타', name: '서버형 (server.js를 Garden이 켜고 꺼요)', sub: mark(cur?.kind === 'server'), run: () => register(target, 'server') }] : []),
     { group: '기타', name: '터미널만 (대시보드 없음)', sub: mark(cur?.kind === 'term'), run: () => register(target, 'term') },
   ]);
 }
