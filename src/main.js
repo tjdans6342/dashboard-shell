@@ -223,6 +223,7 @@ function openPreview(url, sys = curSys) {
   });
   wc.on('page-title-updated', (_e, t) => { if (!w.isDestroyed()) { w.setTitle(t); pvHeadSync(w); sendPreviews(); } });
   previews.add(w);
+  pvPin(w, true); // 기본은 Garden 위에 고정(2026-11-07 사용자 결정: 안 하면 다른 앱에 다녀올 때마다 뒤로 숨는다). 머리 줄 핀으로 풀 수 있다
   w.on('closed', () => { previews.delete(w); sendPreviews(); if (!wc.isDestroyed()) wc.close(); });
   for (const ev of ['show', 'hide', 'minimize', 'restore', 'focus', 'blur']) w.on(ev, sendPreviews);
   wc.on('did-finish-load', sendPreviews);
