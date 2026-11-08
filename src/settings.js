@@ -11,6 +11,8 @@ const SKIP_DIRS = new Set(['node_modules', '.git']);
 
 let file = null;
 let data = null;
+let backup = null;       // 앱 내부의 마지막 정상 설정 사본
+let readOnly = false;    // 설정을 못 읽었고 사본도 없을 때: 멀쩡한 파일을 초기값으로 덮지 않는다
 
 const toTilde = (p) => (p.startsWith(HOME + path.sep) ? '~' + p.slice(HOME.length) : p);
 const fromTilde = (p) => (p.startsWith('~/') ? path.join(HOME, p.slice(2)) : p);
@@ -29,7 +31,7 @@ function seed() {
       { name: 'Cashflow', path: ms('cashflow-system'), kind: 'html', entry: 'cashflow.html' },
       { name: 'Self Care', path: ms('self-care-system'), kind: 'server', start: 'bin/selfcare.sh start', stop: 'bin/selfcare.sh stop' },
       { name: 'Vocal Log', path: ms('vocal-log-system'), kind: 'server', start: 'bin/server.sh start', stop: 'bin/server.sh stop' },
-      { name: 'Life Compass', path: ms('life-compass-system'), kind: 'html', entry: 'life-compass.html' },
+      { name: 'Life Compass', path: ms('life-compass-system'), kind: 'server' },
       { name: 'Personal Insight', path: ms('personal-insight-system'), kind: 'html', entry: 'dashboard.html' },
       { name: 'Self Exploration', path: ms('self-exploration-system'), kind: 'html', entry: 'self-exploration.html' },
       { name: 'Social Thinking', path: ms('social-thinking-system'), kind: 'html', entry: 'social-thinking.html' },
@@ -49,17 +51,30 @@ function seed() {
 function init(fallbackDir) {
   const dir = fs.existsSync(JSM) ? path.join(JSM, 'My System/.dashboard-shell') : fallbackDir;
   file = path.join(dir, 'settings.json');
+  backup = path.join(fallbackDir, 'settings.backup.json');
+  // 2026-11-08: 재부팅 직후 OneDrive가 폴더를 다시 훑는 동안 파일이 안 보여(ENOENT) 초기값으로 덮여 독 구성·그룹이 사라졌다.
+  // 짧게 다시 시도하고, 그래도 없으면 앱 내부 사본으로 되살린다. 초기값은 사본도 없는 진짜 첫 실행에만 쓴다
   try {
-    data = JSON.parse(fs.readFileSync(file, 'utf8'));
+    data = readSettings();
+    keepBackup();
   } catch (err) {
-    if (err.code !== 'ENOENT') {
-      // 깨진 파일은 덮어쓰지 않고 옆에 보관
-      const backup = `${file}.broken-${Date.now()}`;
-      try { fs.renameSync(file, backup); } catch {}
-      console.error('설정 파일을 읽지 못해 초기값으로 시작:', err.message, '→', backup);
+    const broken = err instanceof SyntaxError;
+    if (broken) { // 깨진 파일은 덮어쓰지 않고 옆에 보관
+      try { fs.renameSync(file, `${file}.broken-${Date.now()}`); } catch {}
     }
-    data = seed();
-    save();
+    let saved = null;
+    try { saved = JSON.parse(fs.readFileSync(backup, 'utf8')); } catch {}
+    console.error('설정 파일을 읽지 못함:', err.message, saved ? '→ 앱 내부 사본으로 복구' : '→ 초기값');
+    if (saved) {
+      data = saved;
+      try { save(); } catch {}
+    } else if (broken || err.code === 'ENOENT') {
+      data = seed();
+      save();
+    } else { // 읽기만 잠시 안 되는 경우(권한·동기화): 있는 파일을 초기값으로 덮지 않는다
+      data = seed();
+      readOnly = true;
+    }
   }
   data.roots = Array.isArray(data.roots) ? data.roots : [];
   data.systems = Array.isArray(data.systems) ? data.systems : [];
@@ -83,10 +98,31 @@ function migrateSidebar() {
 }
 
 function save() {
+  if (readOnly) return;
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = file + '.tmp';
   fs.writeFileSync(tmp, JSON.stringify(data, null, 2) + '\n');
   fs.renameSync(tmp, file);
+  keepBackup();
+}
+
+function readSettings() {
+  for (let i = 0; ; i++) {
+    try {
+      return JSON.parse(fs.readFileSync(file, 'utf8'));
+    } catch (err) {
+      if (err instanceof SyntaxError || i >= 5) throw err;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 300);
+    }
+  }
+}
+
+function keepBackup() {
+  try {
+    const tmp = backup + '.tmp';
+    fs.writeFileSync(tmp, JSON.stringify(data, null, 2) + '\n');
+    fs.renameSync(tmp, backup);
+  } catch {}
 }
 
 // 폴더 이름을 id로 쓴다 (탭·pty·감시의 키). 겹치면 뒤에 번호

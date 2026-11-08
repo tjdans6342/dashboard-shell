@@ -37,7 +37,7 @@
 | 루트 | 폴더 | 여는 방식 |
 |---|---|---|
 | My System | cashflow-system | `cashflow.html` (데이터가 HTML에 내장, file://로 열림) |
-| My System | life-compass-system | `life-compass.html` |
+| My System | life-compass-system | 서버형 · Garden이 `server.js`를 띄움 (2026-11-07 사용자가 서버형으로 바꿈) |
 | My System | personal-insight-system | `dashboard.html` |
 | My System | self-exploration-system | `self-exploration.html` |
 | My System | social-thinking-system | `social-thinking.html` |
@@ -83,6 +83,7 @@
 - 앱 설정은 두 곳에 나눠 둔다
   - 무엇을 열지(루트 폴더·시스템별 열 HTML·표시 이름): `# JSM/My System/.dashboard-shell/settings.json` (OneDrive 백업, 사용자 결정). 패키징하면 앱이 소스 폴더와 끊기므로 이 저장소에는 두지 않는다
   - 화면 상태(창 크기·위치, 터미널 크기·위치, 마지막 탭): 기기마다 다르므로 앱 내부(`userData`)
+  - **설정 사본**(2026-11-08 사고: 재부팅 직후 OneDrive가 폴더를 다시 훑는 동안 `settings.json`이 안 보여 초기값으로 덮이고 독 구성·그룹이 사라졌다): 읽을 때·저장할 때마다 `userData/settings.backup.json`에 사본을 둔다. 못 읽으면 1.5초 다시 시도 → 사본으로 복구 → 사본도 없고 파일이 정말 없을 때만 초기값. 파일이 있는데 읽기만 안 되고 사본도 없으면 초기값으로 띄우되 저장하지 않는다
 - **이 프로젝트는 commit·push를 Claude가 알아서 한다** (사용자 결정, 전역 규칙의 예외)
   - **main은 기능 단위 commit 하나씩, 자잘한 과정은 `history/detail` 브랜치에**(2026-10-28 사용자 결정. 피드백마다 commit·push하니 이틀에 70개로 기록이 너무 잘게 쪼개졌다. GitHub main 목록에 기능 단위만 보이게. merge commit으로 곁가지를 다는 방식은 GitHub 목록이 가지를 그리지 않고 전부 일렬로 늘어놓아 오히려 길어져서 버렸다)
     - 고치고 동작을 확인하면 main에 commit하고 `npm run install-app`. 이 commit은 **push하지 않고** 로컬에만 둔다(되돌릴 지점용)
