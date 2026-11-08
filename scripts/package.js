@@ -5,6 +5,7 @@
 const { packager } = require('@electron/packager');
 const { execFileSync } = require('child_process');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 
 const ROOT = path.join(__dirname, '..');
@@ -17,8 +18,21 @@ function running(app = TARGET) {
   try { execFileSync('pgrep', ['-f', `${app}/Contents/MacOS/`]); return true; } catch { return false; }
 }
 
+// 맥에 이미 받아 둔 Electron zip이 있으면 그 폴더를 쓴다. 없으면 패키저가 내려받는다
+// (캐시가 있어도 패키저는 검증하려고 GitHub에 묻는데, GitHub가 504를 내면 빌드가 통째로 실패했다, 2026-11-08)
+function cachedZipDir() {
+  const root = path.join(os.homedir(), 'Library/Caches/electron');
+  const zip = `electron-v${require('electron/package.json').version}-darwin-${process.arch}.zip`;
+  try {
+    const d = fs.readdirSync(root).find((x) => fs.existsSync(path.join(root, x, zip)));
+    return d ? path.join(root, d) : undefined;
+  } catch { return undefined; }
+}
+
 (async () => {
+  const electronZipDir = cachedZipDir();
   const [outDir] = await packager({
+    ...(electronZipDir ? { electronZipDir } : {}),
     dir: ROOT,
     name: APP_NAME,
     appBundleId: 'local.ally.dashboard-shell',
