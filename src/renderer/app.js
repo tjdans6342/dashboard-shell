@@ -1186,6 +1186,27 @@ function closeTab(id) {
   if (st.active === id) st.active = st.open[Math.max(0, i - 1)] || null;
   render();
 }
+// ⌘W: 바로 끄지 않고 그 시스템의 독 아이콘 아래에서 한 번 묻는다(사용자 요청). ⌘W를 또 눌러도 끄지 않는다(누르고 있으면 키가 반복된다)
+let askingClose = false;
+async function askCloseTab(id) {
+  const s = byId[id];
+  if (!s || askingClose) return;
+  askingClose = true;
+  // Garden 안의 Claude가 일하는 중이면 기본 선택을 취소로: 터미널에 치던 글의 ↩로 꺼지지 않게
+  const working = (terms[id] || chats[id]) && (busy[id] || ['busy', 'wait'].includes(CL[id]?.st));
+  const items = [
+    { type: 'header', label: `${s.name} 끌까요?` },
+    ...(working ? [{ type: 'note', label: 'Claude가 작업 중이에요 · 끄면 하던 일이 멈춰요' }] : []),
+    { id: 'off', label: '끄기', desc: s.kind === 'server' ? '화면·터미널·서버를 꺼요' : '화면·터미널을 닫아요', icon: 'x', danger: true, hint: working ? '' : '↩' },
+    { id: 'cancel', label: '취소', hint: working ? '↩' : 'esc' },
+  ];
+  lastPt = { x: innerWidth / 2 - 100, y: 46, el: dockEl(id) };
+  const picked = popMenu(items);
+  menuSel(0, items.findIndex((x) => x.id === (working ? 'cancel' : 'off')), false);
+  const pick = await picked;
+  askingClose = false;
+  if (pick === 'off') closeTab(id);
+}
 
 /* ---------- 대시보드 ---------- */
 
@@ -3620,7 +3641,7 @@ window.shell.onMenu((action, arg) => {
   else if (action === 'reload') reloadView(st.active);
   else if (action === 'print') savePdf(views[st.active]);
   else if (action === 'devtools') views[st.active]?.openDevTools();
-  else if (action === 'closeTab') { if (st.active) closeTab(st.active); }
+  else if (action === 'closeTab') { if (st.active) askCloseTab(st.active); }
   else if (action === 'tab') { const id = sideOrder()[arg]; if (id) activate(id); }
   else if (action === 'overview') toggleOverview();
   else if (action === 'overviewClose') closeOverview();
