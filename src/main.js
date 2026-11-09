@@ -129,7 +129,8 @@ const isPreview = (contents) => [...previews].some((w) => !w.isDestroyed() && w.
    다른 앱으로 가면 Garden과 함께 뒤로 간다. 풀면 지금처럼 따로 노는 창.
    macOS 기본 제목 줄에는 버튼을 넣을 수 없어 제목 줄을 숨기고(hiddenInset) 머리 줄 페이지를 직접 그린다. 내용은 그 아래 WebContentsView.
    신호등도 직접 그린다(사용자 요청: 노란 버튼을 누르면 Dock이 아니라 Garden 상단 바의 그 창 아이콘으로 접히게. Garden에서 띄운 창은 Garden이 관리한다).
-   기본 신호등의 최소화는 동작을 바꿀 수 없어(minimize 이벤트는 Dock으로 간 뒤에 온다) 숨기고 같은 모양으로 그린다. 초록 = 화면 채우기(maximize) */
+   기본 신호등의 최소화는 동작을 바꿀 수 없어(minimize 이벤트는 Dock으로 간 뒤에 온다) 숨기고 같은 모양으로 그린다. 초록 = 전체 화면, 머리 줄 두 번 클릭 = 화면 채우기(maximize).
+   머리 줄은 macOS가 모르는 페이지라 전체 화면에서도 저절로 사라지지 않는다 → 전체 화면이면 내용을 창 맨 위부터 채운다(pvTop) */
 const PV_HEAD = 38;
 const HEAD_SIGNAL = '__garden_head__:';
 const PV_HEAD_HTML = `<!doctype html><meta charset="utf-8"><style>
@@ -152,13 +153,13 @@ body.blur .tl:not(:hover) i{background:#d0d0ce !important;border-color:#bdbdbb !
 button{-webkit-app-region:no-drag;width:28px;height:26px;border:0;border-radius:7px;background:none;color:var(--mute);display:flex;align-items:center;justify-content:center;cursor:default}
 button:hover{background:var(--hover);color:var(--ink)}
 button.on{color:var(--on)}button.on svg{fill:currentColor}
-</style><div class="tl"><i id="cl" title="닫기"><svg viewBox="0 0 8 8"><path d="M2 2l4 4M6 2L2 6"/></svg></i><i id="mn" title="상단 바 아이콘으로 접기"><svg viewBox="0 0 8 8"><path d="M1.5 4h5"/></svg></i><i id="zm" title="화면 채우기"><svg viewBox="0 0 8 8"><path d="M4 1.5v5M1.5 4h5"/></svg></i></div><div id="t"></div><button id="pin" type="button"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4h6l-1 5 3 3v2H7v-2l3-3z"/><path d="M12 14v6"/></svg></button>
+</style><div class="tl"><i id="cl" title="닫기"><svg viewBox="0 0 8 8"><path d="M2 2l4 4M6 2L2 6"/></svg></i><i id="mn" title="상단 바 아이콘으로 접기"><svg viewBox="0 0 8 8"><path d="M1.5 4h5"/></svg></i><i id="zm" title="전체 화면"><svg viewBox="0 0 8 8"><path d="M4 1.5v5M1.5 4h5"/></svg></i></div><div id="t"></div><button id="pin" type="button"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4h6l-1 5 3 3v2H7v-2l3-3z"/><path d="M12 14v6"/></svg></button>
 <script>
 const say = (a) => console.log('${HEAD_SIGNAL}' + a);
 pin.onclick = () => say('pin');
 cl.onclick = () => say('close');
 mn.onclick = () => say('min');
-zm.onclick = () => say('zoom');
+zm.onclick = () => say('full');
 document.body.ondblclick = (e) => { if (!e.target.closest('button,.tl')) say('zoom'); };
 const active = (on) => document.body.classList.toggle('blur', !on);
 // 파일이면 파일 이름을 굵게, 페이지 제목은 다르면 옆에 흐리게(사용자 피드백: 제목만 보여 파일 이름과 달라 헷갈렸다)
@@ -190,13 +191,22 @@ function pvPin(w, on = !w._pinned) {
 // 창의 노란 버튼·⌘M: Garden 상단 바의 그 아이콘 자리를 화면에 물어 접는다. Garden 창이 안 보이면(최소화·숨김) Dock으로
 function pvTuckFromWindow(w) {
   if (w.isDestroyed()) return;
+  if (w.isFullScreen()) return pvExitFull(w); // 전체 화면이면 접기 전에 전체 화면부터 푼다
   if (!win || win.isDestroyed() || !win.isVisible() || win.isMinimized()) return w.minimize();
   send('preview-tuck', w.id);
 }
-// 내용 자리(화면 좌표): 머리 줄 아래
+// 페이지가 연 전체 화면(덱의 requestFullscreen 등)은 페이지 쪽에서 닫아야 document 상태가 남지 않는다
+function pvExitFull(w) {
+  if (w._htmlFull) w._wc.executeJavaScript('document.exitFullscreen().catch(() => {}); 0').catch(() => {});
+  else w.setFullScreen(false);
+}
+// 내용이 시작하는 높이: 머리 줄 아래, 전체 화면이면 맨 위
+const pvTop = (w) => (w.isFullScreen() ? 0 : PV_HEAD);
+// 내용 자리(화면 좌표)
 function pvViewRect(w) {
   const c = w.getContentBounds();
-  return { x: c.x, y: c.y + PV_HEAD, width: c.width, height: Math.max(1, c.height - PV_HEAD) };
+  const top = pvTop(w);
+  return { x: c.x, y: c.y + top, width: c.width, height: Math.max(1, c.height - top) };
 }
 function openPreview(url, sys = curSys) {
   const b = win?.getBounds() || { x: 80, y: 60, width: 1400, height: 900 };
@@ -215,9 +225,11 @@ function openPreview(url, sys = curSys) {
   const wc = view.webContents;
   w._wc = wc;
   w._sys = sys;
-  const layout = () => { const [cw, ch] = w.getContentSize(); view.setBounds({ x: 0, y: PV_HEAD, width: cw, height: Math.max(0, ch - PV_HEAD) }); };
+  const layout = () => { const [cw, ch] = w.getContentSize(); const top = pvTop(w); view.setBounds({ x: 0, y: top, width: cw, height: Math.max(0, ch - top) }); };
   layout();
-  w.on('resize', layout);
+  for (const ev of ['resize', 'enter-full-screen', 'leave-full-screen']) w.on(ev, layout);
+  wc.on('enter-html-full-screen', () => { w._htmlFull = true; });
+  wc.on('leave-html-full-screen', () => { w._htmlFull = false; });
   w.on('focus', () => { wc.focus(); w.webContents.executeJavaScript('active(true); 0').catch(() => {}); });
   w.on('blur', () => w.isDestroyed() || w.webContents.executeJavaScript('active(false); 0').catch(() => {}));
   w.on('page-title-updated', (e) => e.preventDefault()); // 창 제목은 내용 페이지 제목으로만
@@ -229,6 +241,7 @@ function openPreview(url, sys = curSys) {
     if (a === 'pin') pvPin(w);
     else if (a === 'close') w.close();
     else if (a === 'min') pvTuckFromWindow(w);
+    else if (a === 'full') w.setFullScreen(!w.isFullScreen());
     else if (a === 'zoom') w.isMaximized() ? w.unmaximize() : w.maximize();
   });
   wc.on('page-title-updated', (_e, t) => { if (!w.isDestroyed()) { w.setTitle(t); pvHeadSync(w); sendPreviews(); } });
@@ -239,7 +252,7 @@ function openPreview(url, sys = curSys) {
   wc.on('did-finish-load', () => { pvHeadSync(w); sendPreviews(); });
   wc.on('page-favicon-updated', (_e, icons) => { w._favicon = icons[0] || ''; sendPreviews(); });
   sendPreviews();
-  // esc = 상단 바 아이콘으로 접기 (노란 버튼과 같게, 사용자 결정: 닫기는 ⌘W·빨간 버튼)
+  // esc = 상단 바 아이콘으로 접기 (노란 버튼과 같게, 사용자 결정: 닫기는 ⌘W·빨간 버튼). 전체 화면이면 전체 화면만 푼다
   for (const c of [wc, w.webContents]) c.on('before-input-event', (e, input) => {
     if (input.type !== 'keyDown' || input.key !== 'Escape' || input.meta || input.control || input.alt || input.shift) return;
     e.preventDefault();
