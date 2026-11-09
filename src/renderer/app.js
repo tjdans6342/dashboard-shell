@@ -1057,12 +1057,13 @@ async function patchSystem(s, fields) {
 async function addMenu(fi) {
   const out = SYSTEMS.filter((s) => !inTree(s.id));
   const id = await popMenu([
-    ...(fi == null ? [{ id: 'folder', label: '새 그룹…', icon: 'folderPlus' }, { type: 'separator' }] : []),
+    ...(fi == null ? [{ id: 'create', label: '새 시스템 만들기…', icon: 'plus' }, { id: 'folder', label: '새 그룹…', icon: 'folderPlus' }, { type: 'separator' }] : []),
     { type: 'header', label: fi == null ? '독에 놓기' : `${TREE[fi].folder} 에 넣기` },
     ...(out.length ? out.map((s) => ({ id: 'sys:' + s.id, label: s.name, ico: iconHtml(s) })) : [{ id: 'none', label: '모든 시스템이 이미 독에 있어요', enabled: false }]),
     { type: 'separator' },
-    { id: 'register', label: '새 시스템 등록…', icon: 'search', hint: keyLabel(keyOf('palette')) },
+    { id: 'register', label: '있는 폴더 등록…', icon: 'search', hint: keyLabel(keyOf('palette')) },
   ]);
+  if (id === 'create') return newSystem();
   if (id === 'folder') return newFolder();
   if (id === 'register') return openPalette();
   if (!id?.startsWith('sys:')) return;
@@ -3095,6 +3096,7 @@ const COMMANDS = [
   { name: '현재 시스템 이름 바꾸기', run: () => renameSystem(activeSys()), when: activeSys, keep: true },
   { name: '현재 시스템 열 파일 바꾸기', run: () => pickEntry(activeSys()), when: activeSys, keep: true },
   { name: '현재 시스템 등록 해제', run: () => unregister(activeSys()), when: activeSys },
+  { name: '새 시스템 만들기…', run: () => newSystem(), keep: true },
   { name: '루트 폴더 추가…', run: addRoot },
   { name: '루트 폴더 제거', run: removeRoot, keep: true },
   { name: '화면 모드: 시스템 설정 따르기', run: () => setTheme('system', true) },
@@ -3133,11 +3135,11 @@ function showList(placeholder, items) {
   filter();
 }
 
-function showText(placeholder, value, onSubmit) {
+function showText(placeholder, value, onSubmit, hint = '↵ 저장 · esc 취소') {
   pal.onSubmit = onSubmit;
   pal.items = [];
   setPalette('text', placeholder, value);
-  $('plist').innerHTML = '<div class="pgroup">↵ 저장 · esc 취소</div>';
+  $('plist').innerHTML = `<div class="pgroup">${esc(hint)}</div>`;
 }
 
 function filter() {
@@ -3222,6 +3224,23 @@ function renameSystem(s) {
     setSystems(await window.shell.upsertSystem({ path: s.cwd, name: v, kind: s.kind, entry: s.entry }));
     renderSide();
   });
+}
+
+// 새 시스템: 영어 이름만 받아 시작 틀(서버·대시보드·CLAUDE.md)을 만들고, 채팅을 열어 바로 Claude에게 설명하게 한다 (2026-11-10 사용자 결정)
+function newSystem(value = '', problem = '') {
+  showText('새 시스템 이름 (영어, 예: Book Tracker)', value, async (v) => {
+    if (!v) return;
+    const r = await window.shell.createSystem(v);
+    if (r.error) return newSystem(v, r.error);
+    setSystems(r.systems);
+    TREE = await window.shell.sidebar();
+    loadMeta();
+    const s = SYSTEMS.find((x) => x.cwd === r.path);
+    if (!s) return;
+    activate(s.id);
+    setMode('chat');
+    toast(`<b>${esc(s.name)}</b> 시작 틀을 만들었어요 · 만들고 싶은 것을 Claude에게 설명해 보세요`);
+  }, problem || '서버·대시보드·CLAUDE.md까지 만들어 바로 열어요 · ↵ 만들기 · esc 취소');
 }
 
 async function unregister(s) {

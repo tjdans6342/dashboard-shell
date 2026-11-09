@@ -50,6 +50,8 @@
 
 등록 방식: 루트 폴더를 지정하면 `CLAUDE.md`/`AGENTS.md`가 있는 하위 폴더를 후보로 보여주고, 열 HTML을 한 번 고르게 한다.
 
+**새 시스템 만들기**(2026-11-10 사용자 결정: 폴더·`CLAUDE.md`·등록·열 파일 지정을 손으로 하는 흐름이 번거로웠다. 화면 없는 시스템은 Garden 취지에 안 맞고, Claude가 다 해 주니 서버가 불편할 일도 없어 **서버형으로 고정**): 독 ＋·⌘K `>`의 '새 시스템 만들기'에서 영어 이름만 받아(`Book Tracker` → 폴더 `book-tracker-system`, 첫 번째 루트 폴더 아래) `src/system-template/`을 복사해 서버형으로 등록하고, 독 끝에 놓은 뒤 채팅을 연다(`settings.create`, `newSystem`). 그 시스템의 Claude에게 만들고 싶은 것을 설명하면 이어진다. 틀의 `CLAUDE.md`에 처음 만들 때 할 일과 Garden 규칙(`PORT`·화면 새로고침·이름·아이콘·테마)을 적어 둔다. API는 `api.js`에 두고 저장하면 다음 요청부터 적용된다(`server.js`가 파일 시각을 보고 다시 읽는다. Claude가 고칠 때마다 서버를 껐다 켜지 않으려고. Garden이 `server.js` 변경으로 재시작하면 기존 시스템의 긴 작업이 끊길 수 있어 틀 안에서 해결했다). 틀은 npm 패키지 없이 node 내장 모듈만 쓴다(OneDrive의 `node_modules`는 깨지기 쉽다)
+
 ## 반드시 지킬 것
 
 - **경로 → URL은 반드시 `pathToFileURL`로 변환.** `# JSM`의 `#`이 URL fragment로 해석돼 경로가 잘린다. 한글·공백도 인코딩 필요.

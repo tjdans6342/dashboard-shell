@@ -290,4 +290,35 @@ function remove(p) {
   save();
 }
 
-module.exports = { init, systems, roots, addRoot, removeRoot, candidates, entries, upsert, remove, meta, patch, sidebar, setSidebar, nameOf, readHead, faceHtml, get file() { return file; } };
+// 새 시스템: 영어 이름만 받아 첫 번째 루트 폴더 아래에 시작 틀(서버·대시보드·CLAUDE.md)을 복사하고 서버형으로 등록한다
+function create(raw, templateDir) {
+  const input = String(raw || '').trim();
+  if (input.length > 40 || !/^[A-Za-z][A-Za-z0-9]*([ _-]+[A-Za-z0-9]+)*$/.test(input)) return { error: '영어 이름으로 적어 주세요 (예: Book Tracker)' };
+  if (readOnly) return { error: '설정 파일을 읽지 못해 지금은 만들 수 없어요' };
+  const root = data.roots.map(fromTilde).find((r) => fs.existsSync(r));
+  if (!root) return { error: '루트 폴더가 없어요. 먼저 ⌘K에서 >루트 폴더 추가를 해 주세요' };
+  const words = input.split(/[ _-]+/);
+  if (words.length > 1 && /^system$/i.test(words[words.length - 1])) words.pop(); // 폴더 이름의 -system은 늘 붙인다
+  const name = words.map((w) => w[0].toUpperCase() + w.slice(1)).join(' ');
+  const dir = `${words.join('-').toLowerCase()}-system`;
+  const cwd = path.join(root, dir);
+  if (fs.existsSync(cwd)) return { error: `이미 같은 이름의 폴더가 있어요: ${dir}` };
+  const fill = (text) => text.split('{{NAME}}').join(name).split('{{DIR}}').join(dir);
+  const copy = (from, to) => {
+    fs.mkdirSync(to);
+    for (const e of fs.readdirSync(from, { withFileTypes: true })) {
+      if (e.isDirectory()) copy(path.join(from, e.name), path.join(to, e.name));
+      else fs.writeFileSync(path.join(to, e.name), fill(fs.readFileSync(path.join(from, e.name), 'utf8')));
+    }
+  };
+  try {
+    copy(templateDir, cwd);
+  } catch (err) {
+    fs.rmSync(cwd, { recursive: true, force: true }); // 방금 새로 만든 폴더만 치운다 (이미 있으면 위에서 멈췄다)
+    return { error: `폴더를 만들지 못했어요: ${err.message}` };
+  }
+  upsert({ path: cwd, name, kind: 'server' });
+  return { path: cwd, name, systems: systems() };
+}
+
+module.exports = { init, systems, roots, addRoot, removeRoot, candidates, entries, upsert, remove, create, meta, patch, sidebar, setSidebar, nameOf, readHead, faceHtml, get file() { return file; } };

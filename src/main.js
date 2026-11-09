@@ -610,6 +610,7 @@ ipcMain.handle('systems:candidates', () => settings.candidates());
 ipcMain.handle('systems:entries', (_e, dir) => settings.entries(dir));
 ipcMain.handle('systems:upsert', (_e, item) => { settings.upsert(item); return settings.systems(); });
 ipcMain.handle('systems:remove', (_e, p) => { settings.remove(p); return settings.systems(); });
+ipcMain.handle('systems:create', (_e, name) => settings.create(name, path.join(__dirname, 'system-template')));
 ipcMain.handle('systems:meta', () => Object.fromEntries(settings.systems().filter((s) => s.exists).map((s) => [s.id, settings.meta(s)])));
 ipcMain.handle('systems:patch', (_e, p, fields) => { settings.patch(p, fields); return settings.systems(); });
 ipcMain.handle('sidebar:get', () => settings.sidebar());

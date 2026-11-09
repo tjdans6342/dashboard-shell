@@ -8,6 +8,7 @@ contextBridge.exposeInMainWorld('shell', {
   candidates: () => ipcRenderer.invoke('systems:candidates'),
   entries: (dir) => ipcRenderer.invoke('systems:entries', dir),
   upsertSystem: (item) => ipcRenderer.invoke('systems:upsert', item),
+  createSystem: (name) => ipcRenderer.invoke('systems:create', name),
   removeSystem: (p) => ipcRenderer.invoke('systems:remove', p),
   systemsMeta: () => ipcRenderer.invoke('systems:meta'),
   patchSystem: (p, fields) => ipcRenderer.invoke('systems:patch', p, fields),
