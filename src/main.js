@@ -1338,7 +1338,7 @@ function startWatch(id) {
 /* ---------- 서버형: Garden이 직접 띄우는 서버 · .server.json · 고정 URL ---------- */
 
 /* Garden이 직접 띄우는 서버(managed, 2026-11-04 사용자 결정: 시스템 쪽 규칙을 'server.js는 PORT에서 듣는다' 하나로).
-   고정 URL이 없고 폴더에 server.js가 있으면 Garden 안의 Node(ELECTRON_RUN_AS_NODE)로 PORT=빈 포트, IDLE_MINUTES=0을 주고
+   고정 URL이 없고 폴더에 server.js가 있으면 Garden 안의 Node(ELECTRON_RUN_AS_NODE)로 PORT=시스템마다 고정한 포트, IDLE_MINUTES=0을 주고
    자식 프로세스로 띄운다. 사는 사람 맥에 Node가 없어도 되고, start·stop 스크립트·.server.json·ping이 필요 없다.
    Garden이 비정상 종료돼도 남지 않게 stdin을 물려 두고, 끊기면(EOF) 서버 스스로 SIGTERM으로 정리하며 꺼지게 한다.
    이미 켜져 있는 서버(예전 방식·SwiftBar·터미널에서 직접)는 .server.json이 살아 있으면 그대로 쓰고, 끌 때는 그 pid를 끈다 */
@@ -1384,10 +1384,49 @@ function freePort() {
   });
 }
 
+// 시스템마다 포트를 고정한다(2026-11-10): 켤 때마다 빈 포트를 잡으면 주소(origin)가 바뀌어 그 화면의 localStorage가 사실상 초기화됐다.
+// 다른 시스템이 쓰던 포트를 받아 그 값을 읽는 일도 없게, 임시 포트 범위(49152~) 밖에서 시스템마다 하나씩 나눠 주고 기기별로 기억한다
+const PORT_FIRST = 47100, PORT_LAST = 48999;
+const portsFile = () => path.join(app.getPath('userData'), 'system-ports.json');
+let systemPorts = null;
+function portMap() {
+  if (!systemPorts) {
+    try { systemPorts = JSON.parse(fs.readFileSync(portsFile(), 'utf8')); } catch { systemPorts = {}; }
+  }
+  return systemPorts;
+}
+function isFree(port) {
+  return new Promise((resolve) => {
+    const srv = net.createServer();
+    srv.once('error', () => resolve(false));
+    srv.listen(port, '127.0.0.1', () => srv.close(() => resolve(true)));
+  });
+}
+async function portFor(id) {
+  const map = portMap();
+  if (map[id]) {
+    for (let i = 0; i < 5; i++) { // 방금 끈 서버가 아직 놓지 않았을 수 있다
+      if (await isFree(map[id])) return map[id];
+      await new Promise((r) => setTimeout(r, 200));
+    }
+  }
+  const taken = new Set(Object.entries(map).filter(([k]) => k !== id).map(([, v]) => v));
+  for (let p = PORT_FIRST; p <= PORT_LAST; p++) {
+    if (taken.has(p)) continue;
+    map[id] = p; // 기다리기 전에 잡아 둔다: 동시에 켜지는 다른 시스템이 같은 포트를 고르지 않게
+    taken.add(p);
+    if (!(await isFree(p))) continue;
+    try { fs.writeFileSync(portsFile(), JSON.stringify(map, null, 2) + '\n'); } catch {}
+    return p;
+  }
+  delete map[id];
+  return freePort();
+}
+
 async function startManaged(s) {
   if (serverUrl(s)) return { ok: true };
   const file = path.join(s.cwd, 'server.js');
-  const port = await freePort();
+  const port = await portFor(s.id);
   // argv[1]을 server.js로: '직접 실행했을 때만 listen' 같은 검사가 통하게. import()는 ESM·CommonJS 모두 된다
   const boot = `process.argv[1] = ${JSON.stringify(file)};
 process.stdin.on('end', () => process.kill(process.pid, 'SIGTERM'));
