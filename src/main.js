@@ -281,6 +281,8 @@ function openPreview(url, sys = curSys) {
       { type: 'separator' },
       { label: 'PDF로 저장…', click: () => savePdfOf(wc) },
       { label: '브라우저로 열기', click: () => shell.openExternal(w._src || wc.getURL()) },
+      { type: 'separator' },
+      { label: '요소 검사', click: () => { pvDevTools(wc); wc.inspectElement(p.x, p.y); } },
     ];
     Menu.buildFromTemplate(items).popup({ window: w });
   });
@@ -508,9 +510,12 @@ function previewNav(wc, dir) {
   const h = wc.navigationHistory;
   if (dir < 0 ? h.canGoBack() : h.canGoForward()) dir < 0 ? h.goBack() : h.goForward();
 }
+// 개발자 도구는 창에 붙여 연다: 따로 띄우면 기기 모드(모바일 화면) 버튼이 없다(can_dock)
+const pvDevTools = (wc) => { if (!wc.isDevToolsOpened()) wc.openDevTools({ mode: 'right' }); };
 function previewAction(w, action, arg) {
   const wc = w._wc;
   if (action === 'print') savePdfOf(wc);
+  else if (action === 'devtools') wc.isDevToolsOpened() ? wc.closeDevTools() : pvDevTools(wc);
   else if (action === 'nav') previewNav(wc, arg);
   else if (action === 'closeTab') w.close();
   else if (action === 'reload') wc.reload();
