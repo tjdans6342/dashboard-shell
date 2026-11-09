@@ -294,7 +294,7 @@ function openPreview(url, sys = curSys) {
    main에서 marked + highlight.js(채팅 답과 같은 라이브러리)로 HTML을 만들어 data: 페이지로 띄운다.
    baseURLForDataURL을 그 파일 폴더로 줘서 상대 경로 그림·링크가 그대로 된다.
    어느 파일인지는 페이지의 meta에 적어 두고 다 읽힌 뒤 읽는다(뒤로·앞으로로 다른 문서에 가도 맞게) */
-const MD_EXT = /\.(md|markdown|mdown|mkd)$/i;
+const MD_EXT = /\.(md|markdown|mdown|mkd|json)$/i;
 function mdFileOf(url) {
   try {
     const u = new URL(url);
@@ -303,6 +303,19 @@ function mdFileOf(url) {
   return null;
 }
 const htmlEsc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+// JSON(2026-11-10 사용자 요청: 기본 앱인 브라우저로 나갔다): 마크다운처럼 그려서 연다. 한 줄로 저장된 파일도 읽히게 들여쓰고 색칠한다
+const JSON_EXT = /\.json$/i;
+const JSON_COLOR_MAX = 300000; // 이보다 크면 색칠은 뺀다 (main을 오래 막지 않게)
+function mdBody(file, src) {
+  if (!JSON_EXT.test(file)) return mdRender(src);
+  let text = src.replace(/^\uFEFF/, '');
+  try { text = JSON.stringify(JSON.parse(text), null, 2); } catch {} // 깨진 JSON은 글자 그대로 보여 준다
+  let html = htmlEsc(text);
+  if (text.length <= JSON_COLOR_MAX) {
+    try { html = require('@highlightjs/cdn-assets/highlight.min.js').highlight(text, { language: 'json' }).value; } catch {}
+  }
+  return `<pre><code class="hljs">${html}</code></pre>`;
+}
 let mdLib = null;
 function mdRender(src) {
   if (!mdLib) {
@@ -363,6 +376,7 @@ img{max-width:100%;border-radius:6px}
 .hljs-meta,.hljs-doctag{color:var(--c-met)}
 #raw{display:none;margin:0;padding:40px 44px 96px;background:none;border-radius:0;overflow:visible;font:13.5px/1.65 D2Coding,ui-monospace,Menlo,monospace;white-space:pre-wrap;word-break:break-all;tab-size:4}
 body.raw main{display:none}body.raw #raw{display:block}
+body.json main{max-width:none;padding:32px 40px 80px}body.json main pre{margin:0;padding:0;background:none;border-radius:0;overflow:visible;white-space:pre-wrap;word-break:break-all;font-size:15px}
 #mode{position:fixed;top:12px;right:18px;z-index:9;height:28px;padding:0 12px;border:1px solid var(--line);border-radius:14px;
 background:color-mix(in srgb,Canvas 85%,transparent);backdrop-filter:blur(8px);color:var(--mute);font:12.5px -apple-system,"Apple SD Gothic Neo",sans-serif;cursor:pointer;opacity:.75}
 #mode:hover{opacity:1;color:var(--fg)}`;
@@ -372,7 +386,7 @@ const MD_JS = `const mode = document.getElementById('mode');
 mode.onclick = () => {
   const h = document.documentElement, r = h.scrollTop / Math.max(1, h.scrollHeight - h.clientHeight);
   const raw = document.body.classList.toggle('raw');
-  mode.textContent = raw ? '문서로 보기' : '원본 보기';
+  mode.textContent = raw ? mode.dataset.doc : '원본 보기';
   h.scrollTop = r * (h.scrollHeight - h.clientHeight);
 };
 addEventListener('click', (e) => {
@@ -384,37 +398,43 @@ addEventListener('click', (e) => {
 async function loadMd(w, file) {
   const src = await fs.promises.readFile(file, 'utf8').catch(() => null);
   if (w.isDestroyed()) return;
-  if (src == null || src.length > 1500000) return w._wc.loadURL(pathToFileURL(file).href); // 못 읽거나 너무 크면 글자 그대로
-  const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="garden-md" content="${htmlEsc(file)}"><title>${htmlEsc(path.basename(file))}</title>
-<style>${MD_CSS}</style></head><body><button id="mode" title="원본 ↔ 문서">원본 보기</button><main>${mdRender(src)}</main><pre id="raw">${htmlEsc(src)}</pre><script>${MD_JS}</script></body></html>`;
-  w._wc.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html), { baseURLForDataURL: pathToFileURL(path.dirname(file) + path.sep).href }).catch(() => {});
+  const json = JSON_EXT.test(file);
+  if (src == null || src.length > (json ? 10000000 : 1500000)) return w._wc.loadURL(pathToFileURL(file).href); // 못 읽거나 너무 크면 글자 그대로
+  const page = (body, raw) => 'data:text/html;charset=utf-8,' + encodeURIComponent(`<!doctype html><html><head><meta charset="utf-8"><meta name="garden-md" content="${htmlEsc(file)}"><title>${htmlEsc(path.basename(file))}</title>
+<style>${MD_CSS}</style></head><body${json ? ' class="json"' : ''}><button id="mode" title="원본 ↔ ${json ? '정리' : '문서'}" data-doc="${json ? '정리해서 보기' : '문서로 보기'}">원본 보기</button><main>${body}</main><pre id="raw">${raw}</pre><script>${MD_JS}</script></body></html>`);
+  // 주소 길이에 한도(2MB)가 있어 넘으면 빈 창이 된다(한글은 글자마다 9바이트로 늘어난다): 큰 파일은 빈 틀을 띄우고 다 읽힌 뒤 내용을 채운다(mdTrack)
+  const full = page(mdBody(file, src), htmlEsc(src));
+  w._wc.loadURL(full.length < 1500000 ? full : page('', ''), { baseURLForDataURL: pathToFileURL(path.dirname(file) + path.sep).href }).catch(() => {});
 }
 // 다 읽힌 페이지가 마크다운이면 그 파일을 감시한다(편집기가 지우고 새로 쓰는 경우가 있어 폴더를 본다)
 async function mdTrack(w) {
   if (w.isDestroyed()) return;
-  const file = await w._wc.executeJavaScript(`document.querySelector('meta[name=garden-md]')?.content || ''`).catch(() => '');
+  const { file, empty } = await w._wc.executeJavaScript(`({ file: document.querySelector('meta[name=garden-md]')?.content || '', empty: !document.querySelector('main')?.innerHTML })`).catch(() => ({ file: '', empty: false }));
   if (w.isDestroyed()) return;
   w._src = file ? pathToFileURL(file).href : '';
-  if (w._mdFile === file) return;
-  w._mdWatch?.close();
-  w._mdWatch = null;
-  w._mdFile = file;
-  if (!file) return;
-  let t = 0;
-  try {
-    w._mdWatch = fs.watch(path.dirname(file), (_ev, name) => {
-      if (name !== path.basename(file)) return;
-      clearTimeout(t);
-      t = setTimeout(() => mdRefresh(w, file), 250);
-    });
-  } catch {}
+  if (w._mdFile !== file) {
+    w._mdWatch?.close();
+    w._mdWatch = null;
+    w._mdFile = file;
+    if (file) {
+      let t = 0;
+      try {
+        w._mdWatch = fs.watch(path.dirname(file), (_ev, name) => {
+          if (name !== path.basename(file)) return;
+          clearTimeout(t);
+          t = setTimeout(() => mdRefresh(w, file), 250);
+        });
+      } catch {}
+    }
+  }
+  if (file && empty) mdRefresh(w, file); // 큰 파일: 빈 틀로 띄운 페이지 채우기 (뒤로·앞으로로 돌아왔을 때도)
 }
 // 다시 그리기: 페이지를 새로 읽지 않고 본문만 바꿔 스크롤 자리를 지키고 뒤로 가기 기록도 늘리지 않는다
 async function mdRefresh(w, file) {
   if (w.isDestroyed() || w._mdFile !== file) return;
   const src = await fs.promises.readFile(file, 'utf8').catch(() => null);
   if (src == null || w.isDestroyed()) return;
-  w._wc.executeJavaScript(`document.querySelector('main').innerHTML = ${JSON.stringify(mdRender(src))}; document.getElementById('raw').textContent = ${JSON.stringify(src)}; 0`).catch(() => {});
+  w._wc.executeJavaScript(`document.querySelector('main').innerHTML = ${JSON.stringify(mdBody(file, src))}; document.getElementById('raw').textContent = ${JSON.stringify(src)}; 0`).catch(() => {});
 }
 // 메뉴 단축키(⌘P·⌘W·⌘R·⌘+−0)는 미리보기 창에 포커스가 있으면 그 창에 쓴다
 /* 미리보기 창 표시(사용자 요청: 따로 뜬 창이 뭐가 있는지 몰랐다): 상단 바 신호등 옆에 창마다 작은 아이콘.
@@ -529,7 +549,7 @@ ipcMain.on('clip:write', (_e, text) => clipboard.writeText(String(text ?? '')));
 ipcMain.on('shell:showItem', (_e, p) => { if (p && fs.existsSync(p)) shell.showItemInFolder(p); });
 // 채팅 답 속 파일 경로·링크 열기: 상대 경로는 그 시스템 폴더 기준, ~는 홈, 끝의 :줄 번호는 뗀다.
 // 미리보기 되는 파일(HTML·PDF·그림·글)은 미리보기 창, 그 밖(코드 등)과 ⌘클릭·폴더는 Finder에서 보이기. 없으면 false
-const PREVIEWABLE = /\.(html?|pdf|png|jpe?g|gif|webp|svg|txt|md)$/i;
+const PREVIEWABLE = /\.(html?|pdf|png|jpe?g|gif|webp|svg|txt|md|markdown|mdown|mkd|json)$/i;
 ipcMain.handle('chat:openFile', async (_e, p, base, finder) => {
   p = String(p || '').replace(/:\d+(-\d+)?$/, '');
   if (!p) return false;
