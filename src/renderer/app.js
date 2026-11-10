@@ -138,13 +138,15 @@ function sessDone(o) {
   // 다른 앱을 쓰는 중이면 Dock 아이콘이 Garden을 앞으로 가져올 때까지 튄다(기다림과 같다).
   // 처음엔 한 번만 튀었는데 놓치는 일이 많았다(2026-11-10 사용자 요청)
   if (!document.hasFocus()) window.shell.bounce(true);
+  // 기록·할 일은 보고 있는 시스템이어도 갱신한다(아래 return은 끝남 알림만 건너뛴다)
+  delete LOGS[id]; // 방금 끝난 줄이 로그에 들어가게
+  organizeSoon(id); // 방금 끝난 요청을 할 일에 붙인다
   if (sessSeen(o)) return;
   (unseen[id] ||= []).push({ text: `${o.detail} · ${agoMin(o.since)} 걸림`, bg: o.bg });
   fresh[id] = Date.now();
   grown[id] = Date.now();
   setTimeout(() => $('dock').querySelector(`.d[data-id="${id}"]`)?.classList.remove('fresh'), 900);
   if (document.hasFocus()) islOpen(id); else popLater.add(id);
-  delete LOGS[id]; // 방금 끝난 줄이 로그에 들어가게
 }
 const SIDKIND = {};   // 세션 id → '터미널' | 'Garden 밖' (켜져 있을 때 본 것, 작업 로그의 세션 이름표)
 const agoMin = (t) => { const m = Math.floor((Date.now() - t) / 60000); return m < 1 ? '방금' : m < 60 ? `${m}분` : `${Math.floor(m / 60)}시간 ${m % 60}분`; };
@@ -181,6 +183,8 @@ async function pollClaude() {
   }
   // 세션이 끝남(작업 중·기다림 → 쉼 또는 꺼짐). 걸린 시간은 처음 본 때부터
   for (const [k, o] of Object.entries(SES)) if (!cur[k]) sessDone(o);
+  // 세션이 새 요청을 시작함(쉼 → 작업 중): 그 요청도 바로 할 일에 붙인다(사용자 결정: 끝날 때만 고르면 긴 작업 동안 '지금'이 이전 할 일에 붙어 있었다)
+  for (const [k, o] of Object.entries(cur)) if (!SES[k]) organizeSoon(o.id);
   for (const [k, o] of Object.entries(cur)) if (SES[k]) o.since = Math.min(o.since, SES[k].since);
   SES = cur;
   for (const id of new Set([...Object.keys(CL), ...Object.keys(next)])) {
@@ -285,17 +289,240 @@ async function loadLog(id, fresh) {
   } catch { LOGS[id] = { at: Date.now(), sessions: [] }; }
   if (logOpen() && id === st.active) drawLog();
 }
-/* 상단 바 '작업 로그': 지금 시스템의 로그. 열어 둔 동안 3초마다 다시 읽어 '지금' 줄이 따라간다 */
+/* 할 일(2026-11-11 사용자 요청: 채팅 한 번이 작업 하나가 아니다. 무엇이 병렬로 돌고, 하다 멈췄고, 미뤘는지 몰랐다).
+   시스템의 Claude가 docs/TODO.md 표에 적은 할 일(규칙은 시스템 폴더의 .garden/GARDEN.md, 원본은 src/garden)에 Garden이 진행 중을 붙인다.
+   요청마다 어느 할 일인지는 main이 Haiku로 목록에서 고른다(tasks.js). 진행 중 = 손댄 할 일: 맨 위에 지금 세션이 하는 일('지금'),
+   그 아래 마지막으로 손댄 시각순, 1시간 넘게 쉰 것은 빨갛게(2026-11-11 사용자 결정: 진행 중·멈춤 두 섹션으로 나누니 30분 안에 손댄 일이
+   셋씩 진행 중에 떠 지금 하는 일이 안 보였다). 할 일 = 아직 손 안 댐, 보류·끝남 = 표의 판단. 판단은 패널에서 바로 고친다(그 칸만 쓴다) */
+const TASKS = {};         // 시스템 id → tasks:get 결과 { linked, file, items, map, turns, busy, err }
+const taskErr = {};       // 시스템 id → 마지막 고르기 오류
+const taskFold = {};      // 할 일 이름 → 펼침
+const organizedAt = {};   // 시스템 id → 마지막으로 고르기를 부탁한 시각
+const STALE_MS = 3600000; // 진행 중인데 이만큼 손 안 대면 빨갛게
+const TASK_STATES = ['할 일', '보류', '끝남'];
+let TASK_ROWS = [];       // 지금 그린 할 일 (data-i)
+// 섹션 접기(2026-11-11 사용자 요청: 보류가 길게 쌓여 패널이 넘쳤다). 고른 것을 기억하고, 처음엔 지금 손댈 수 없는 보류를 접어 둔다
+const SEC_FOLD = { hold: true };
+// 끝난 일은 파일 패널의 '바뀐 파일'처럼 머리의 버튼으로 켜는 왼쪽 칸에 끝난 시각순으로(같은 날 사용자 제안: 맨 아래 끝남 더미에 방금 끝낸 일이 묻혔다).
+// 시각은 새것일수록 진하게(12시간 안 = 초록 굵게, 3일 안 = 보통, 그 전 = 흐리게). 칸을 끈 동안 24시간 안에 끝난 일이 있으면 버튼에 초록 점
+let doneCol = (() => { try { return localStorage.getItem('todo-done-col') !== '0'; } catch { return true; } })();
+const secFold = (() => { try { return JSON.parse(localStorage.getItem('todo-fold')) || {}; } catch { return {}; } })();
+const secOpen = (kind) => !(kind in secFold ? secFold[kind] : SEC_FOLD[kind]);
+// 남은 할 일 목록(이름). 바뀌면 main이 '목록에 없음'이던 최근 요청을 다시 고른다
+const openKey = (d) => (d?.items || []).filter((x) => x.state !== '끝남').map((x) => x.name).join('\n');
+async function loadTasks(id, organize) {
+  if (!byId[id]) return;
+  const was = TASKS[id] && openKey(TASKS[id]);
+  try { TASKS[id] = await window.shell.tasks(id); } catch {}
+  // 패널을 열어 둔 동안(3초마다 읽음) Claude가 표에 새 일을 적으면 바로 다시 고른다
+  if (was != null && TASKS[id]?.items?.length && openKey(TASKS[id]) !== was) organizeSoon(id);
+  if (logOpen() && id === st.active && logView === 'todo') drawLog();
+  if (organize && TASKS[id]?.items?.length && Date.now() - (organizedAt[id] || 0) > 10000) organizeTasks(id);
+}
+// 세션이 요청을 시작하거나 끝낼 때: 기록 파일은 조금 늦게 써지므로 5초 뒤, 그 사이에 또 불리면 한 번으로 모은다. 할 일 표가 없으면 main이 바로 돌려준다
+const orgTimer = {};
+function organizeSoon(id) { clearTimeout(orgTimer[id]); orgTimer[id] = setTimeout(() => organizeTasks(id), 5000); }
+// 새 요청을 할 일에 붙인다(새 요청이 없으면 main이 모델을 부르지 않는다)
+async function organizeTasks(id) {
+  organizedAt[id] = Date.now();
+  if (TASKS[id]) TASKS[id].busy = true;
+  if (logOpen() && id === st.active && logView === 'todo') drawLog();
+  const r = await window.shell.tasksOrganize(id).catch((e) => ({ err: e.message }));
+  if (r?.err) taskErr[id] = r.err; else delete taskErr[id];
+  loadTasks(id);
+}
+const sidKind = (id, sid) => sessionsOf(id).some((x) => x.id === sid) ? '채팅' : SIDKIND[sid] || '터미널';
+// 할 일마다 어디에 속하나: 세션의 마지막 요청이 그 할 일이고 그 세션이 지금 돌면 진행 중
+function taskGroups(id, d) {
+  const live = CL[id]?.sids || [];
+  const lastOf = {};
+  for (const t of d.turns || []) if (!lastOf[t.sid] || t.at >= lastOf[t.sid].at) lastOf[t.sid] = t;
+  const g = { run: [], todo: [], hold: [], done: [] };
+  // 끝남은 표(Claude·사용자)가 정한 것이 이긴다: 돌고 있는 세션의 마지막 요청이 끝난 일이어도 진행 중으로 올리지 않는다
+  // (2026-11-11 사용자 피드백: 끝남을 골라 둔 일이 진행 중에 '지금'으로 떠 있었다. 끝난 일 뒤에 시킨 새 일이 그 일로 골라졌다)
+  for (const it of d.items) {
+    const m = d.map?.[it.name], on = it.state === '끝남' ? [] : live.filter((sid) => lastOf[sid]?.item === it.name);
+    const x = { ...it, m, on };
+    if (it.state === '끝남') g.done.push(x);
+    else if (on.length || (m && it.state === '할 일')) g.run.push(x);
+    else if (it.state === '할 일') g.todo.push(x);
+    else g.hold.push(x);
+  }
+  const byLast = (a, b) => (b.m?.last || 0) - (a.m?.last || 0);
+  const byDone = (a, b) => (b.doneAt || 0) - (a.doneAt || 0);
+  g.run.sort((a, b) => (b.on.length > 0) - (a.on.length > 0) || byLast(a, b)); g.done.sort(byDone);
+  // 돌고 있는데 남은 할 일 어느 것도 아닌(아직 고르지 않음·목록에 없음·끝난 일) 세션
+  const names = new Set(d.items.filter((x) => x.state !== '끝남').map((x) => x.name));
+  const loose = live.filter((sid) => !names.has(lastOf[sid]?.item)).map((sid) => {
+    const ses = LOGS[id]?.sessions.find((x) => x.sid === sid);
+    return { sid, ask: lastOf[sid]?.ask || ses?.turns[ses.turns.length - 1]?.ask || '' };
+  });
+  return { g, loose };
+}
+function taskRow(id, x, kind) {
+  const i = TASK_ROWS.push(x) - 1, open = !!taskFold[x.name];
+  const idle = kind === 'run' && !x.on.length ? Date.now() - (x.m?.last || 0) : 0;
+  const meta = kind === 'run' ? (x.on.length ? `${sidKind(id, x.on[0])} · 지금` : idle < STALE_MS ? relTime(x.m.last) : whenTxt(x.m.last))
+    : kind === 'done' ? (!x.doneAt ? '' : Date.now() - x.doneAt < 3600000 ? relTime(x.doneAt) : whenTxt(x.doneAt))
+    : esc(x.when || (kind === 'hold' && x.state !== '보류' ? x.state : ''));
+  let body = '';
+  if (open) {
+    const turns = (TASKS[id].turns || []).filter((t) => t.item === x.name).slice(-4).reverse();
+    body = `<div class="tk-b">${x.why ? `<p class="tk-w">${esc(x.why)}</p>` : ''}${turns.map((t) => `<span class="lg"><time>${whenTxt(t.at)}</time><span class="lg-t"><b>${esc(t.ask)}</b>${t.reply ? `<small>→ ${esc(t.reply)}</small>` : ''}</span></span>`).join('')}
+      <div class="tk-act">${x.m?.sid ? '<button data-tact="go">그 대화로</button>' : ''}<button data-tact="cont" data-tip="터미널·채팅에 붙여 넣을 요약을 복사해요">이어서 하기 복사</button><span class="sp"></span><span class="tk-st">${TASK_STATES.map((v) => `<button data-tset="${v}" class="${x.state === v ? 'on' : ''}">${v}</button>`).join('')}</span></div></div>`;
+  }
+  const age = kind === 'run' ? (x.on.length ? 'now' : idle >= STALE_MS ? 'old' : '')
+    : kind !== 'done' || !x.doneAt ? '' : Date.now() - x.doneAt < 12 * 3600000 ? 'hot' : Date.now() - x.doneAt < 3 * 86400000 ? 'warm' : '';
+  return `<div class="tk ${kind} ${age} ${open ? 'open' : ''}" data-i="${i}"><button class="tk-h"><i class="tk-d"></i><span class="tk-n">${esc(x.name)}</span>${x.flow ? `<span class="tk-f">${esc(x.flow)}</span>` : ''}<em${age === 'old' ? ' data-tip="1시간 넘게 손 안 댔어요"' : ''}>${meta}</em></button>${body}</div>`;
+}
+// [본문, 바닥 줄, 칸 수]
+function todoHtml(id) {
+  const d = TASKS[id];
+  const foot = `<button class="tk-file" data-tact="file">${esc(d?.file || 'docs/TODO.md')}</button> · 할 일은 Claude가 적고, 진행 중은 Garden이 붙여요${d?.busy ? ' · <span class="tk-busy">고르는 중…</span>' : ''}${taskErr[id] ? ` · <span class="tk-err" title="${esc(taskErr[id])}">고르지 못했어요</span>` : ''}`;
+  if (!d) return ['<span class="lg-e">불러오는 중…</span>', foot];
+  const empty = (title, text, btn, act) => `<div class="tk-e"><b>${title}</b><p>${text}</p><button data-tact="${act}">${btn}</button></div>`;
+  if (!d.linked) return [empty('Garden 규칙이 연결되지 않았어요', '이 시스템의 Claude가 할 일을 <code>docs/TODO.md</code> 표에 적도록 규칙을 연결해요. 폴더에 <code>.garden/GARDEN.md</code>를 두고 <code>CLAUDE.md</code>에 한 줄을 넣어요. 새 대화부터 적용돼요.', 'Garden 규칙 연결', 'link'), foot];
+  if (d.err) return [`<span class="lg-e">${esc(d.err)}</span>`, foot];
+  if (!d.file) return [empty('아직 할 일 목록이 없어요', 'Claude와 이야기하다 할 일이 생기면 Claude가 <code>docs/TODO.md</code>에 적어요. 지금까지 한 일로 목록을 먼저 만들 수도 있어요.', '목록 만들어 달라고 하기', 'ask-make'), foot];
+  if (!d.items) return [empty(`${esc(d.file)}에 할 일 표가 없어요`, "Garden은 '할 일 · 흐름 · 판단 · 이유' 칸이 있는 첫 표를 읽어요.", '표로 바꿔 달라고 하기', 'ask-table'), foot];
+  if (!d.items.length) return ['<span class="lg-e">할 일이 없어요</span>', foot];
+  TASK_ROWS = [];
+  const { g, loose } = taskGroups(id, d);
+  const sec = (label, kind, rows, extra = '') => rows.length || extra ? `<div class="tk-s ${kind}"><button class="tk-sh" data-tact="fold" data-sec="${kind}"><i class="ls-a ${secOpen(kind) ? 'on' : ''}"></i>${label}<em>${rows.length + (extra ? loose.length : 0)}</em></button>${secOpen(kind) ? extra + rows.map((x) => taskRow(id, x, kind)).join('') : ''}</div>` : '';
+  const looseHtml = loose.map((x) => `<div class="tk run now loose"><button class="tk-h" data-tact="go-sid" data-sid="${esc(x.sid)}"><i class="tk-d"></i><span class="tk-n">${esc(x.ask || '고르는 중…')}</span><span class="tk-f">목록에 없음</span><em>${sidKind(id, x.sid)} · 지금</em></button></div>`).join('');
+  const main = sec('진행 중', 'run', g.run, looseHtml) + sec('할 일', 'todo', g.todo) + sec('보류', 'hold', g.hold);
+  if (!doneCol) return [main || '<span class="lg-e">남은 할 일이 없어요</span>', foot, 1];
+  const done = `<div class="fh">끝난 일 <em>${g.done.length}</em></div>${g.done.length ? g.done.map((x) => taskRow(id, x, 'done')).join('') : '<span class="lg-e">끝낸 일이 여기 끝난 시각순으로 쌓여요</span>'}`;
+  return [`<div class="tcol">${done}</div><div class="tcol">${main || '<span class="lg-e">남은 할 일이 없어요</span>'}</div>`, foot, 2];
+}
+// 채팅 입력창에 글을 채운다(이어서 하기·목록 부탁). 보내는 건 사용자가 ↩로. 새 대화에서 시작한다
+function askChat(text) {
+  const id = st.active;
+  setLog(false);
+  setMode('chat');
+  const c = chats[id];
+  if (!c) return;
+  if (c.sending) return toast('채팅이 답하는 중이에요 · 끝난 뒤 다시 눌러 주세요');
+  if (c.sessionId) chatReset(id);
+  c.input.value = c.input.value.trim() ? `${c.input.value.trim()}\n${text}` : text;
+  c.input.dispatchEvent(new Event('input'));
+  growInput(c);
+  c.input.focus();
+  c.input.setSelectionRange(c.input.value.length, c.input.value.length);
+}
+// 이어서 하기 = 요약을 복사만 한다(2026-11-11 사용자 요청: 채팅으로 바로 가지 않고, 터미널·채팅 어디든 원하는 곳에 붙여 넣게)
+function copyCont(id, x) {
+  window.shell.copy(contText(id, x));
+  toast(`<b>${esc(x.name)}</b> 이어서 하기를 복사했어요 · 터미널이나 채팅에 붙여 넣으세요`);
+}
+function contText(id, x) {
+  const recent = (TASKS[id]?.turns || []).filter((t) => t.item === x.name).slice(-3).map((t) => `- ${t.ask}`).join('\n');
+  return `docs/TODO.md의 '${x.name}' 이어서 하자.${x.why ? `\n표의 이유: ${x.why}` : ''}${recent ? `\n최근에 한 요청:\n${recent}` : ''}${x.m?.sid ? `\n전에 하던 대화의 세션 ID: ${x.m.sid} (기록은 ~/.claude/projects 아래 ${x.m.sid}.jsonl, 필요하면 읽어 줘)` : ''}`;
+}
+// 그 할 일을 마지막으로 한 대화로: 채팅 대화면 채팅에서 열고, 터미널 대화면 터미널에서 claude --resume
+async function goSession(id, sid) {
+  setLog(false);
+  if (sessionsOf(id).some((x) => x.id === sid) || chats[id]?.sessionId === sid) {
+    setMode('chat');
+    const c = chats[id];
+    if (c.sessionId !== sid) { if (c.sending) return toast('채팅이 답하는 중이에요 · 끝난 뒤 다시 눌러 주세요'); openSession(id, sid); }
+    return;
+  }
+  setMode('term');
+  for (let i = 0; i < 40 && !(await window.shell.ptyFg(id)); i++) await sleep(100); // 처음 여는 터미널이면 셸이 뜰 때까지
+  const info = await window.shell.ptyClaude(id).catch(() => null);
+  if (info?.sessionId === sid) return focusTerm();
+  if ((CL[id]?.sids || []).includes(sid)) return toast('다른 터미널에서 돌고 있는 대화예요 · 그 터미널에서 이어 가세요');
+  if (info) return toast('이 터미널에 다른 Claude가 켜져 있어요 · 끈 뒤 다시 눌러 주세요');
+  const fg = await window.shell.ptyFg(id);
+  if (!isShell(fg)) return toast(`터미널에서 ${esc(fg || '다른 프로그램')}이(가) 실행 중이에요`);
+  window.shell.ptyWrite(id, `claude --resume ${sid}\r`);
+  focusTerm();
+}
+async function setTaskState(id, x, v) {
+  if (x.state === v) return;
+  if (!(await window.shell.tasksSet(id, x.name, v))) return toast('TODO.md를 고치지 못했어요 · 표에서 그 줄을 찾지 못했어요');
+  toast(`<b>${esc(x.name)}</b> · ${v}`);
+  loadTasks(id);
+}
+async function linkGarden(id) {
+  const ok = await window.shell.gardenLink(id);
+  toast(ok ? 'Garden 규칙을 연결했어요 · 새 대화부터 Claude가 따라요' : '연결하지 못했어요');
+  loadTasks(id, true);
+}
+function todoClick(e) {
+  const a = e.target.closest('[data-tact], [data-tset], .tk-h');
+  if (!a) return false;
+  const id = st.active, s = byId[id], d = TASKS[id];
+  const row = a.closest('.tk[data-i]'), x = row ? TASK_ROWS[+row.dataset.i] : null;
+  if (a.dataset.tset) { if (x) setTaskState(id, x, a.dataset.tset); return true; }
+  const act = a.dataset.tact;
+  if (act === 'link') linkGarden(id);
+  else if (act === 'file') { if (d?.file) window.shell.filesOpen(s.cwd, d.file, false); }
+  else if (act === 'ask-make') askChat("GARDEN.md의 '할 일' 규칙에 맞춰 docs/TODO.md를 만들어 줘. 이 시스템의 문서와 최근 대화에서 지금 하는 일, 남은 일, 미뤄 둔 일을 찾아 정리해 줘.");
+  else if (act === 'ask-table') askChat(`${d.file}를 GARDEN.md의 '할 일' 형식(할 일 · 흐름 · 판단 · 이유 표)으로 바꿔 줘. 표 밖의 메모는 남겨 둬.`);
+  else if (act === 'done-col') {
+    doneCol = !doneCol;
+    try { localStorage.setItem('todo-done-col', doneCol ? '1' : '0'); } catch {}
+    drawLog();
+  }
+  else if (act === 'fold') {
+    const k = a.dataset.sec;
+    secFold[k] = secOpen(k);
+    try { localStorage.setItem('todo-fold', JSON.stringify(secFold)); } catch {}
+    drawLog();
+  }
+  else if (act === 'go-sid') goSession(id, a.dataset.sid);
+  else if (act === 'go' && x?.m?.sid) goSession(id, x.m.sid);
+  else if (act === 'cont' && x) copyCont(id, x);
+  else if (a.classList.contains('tk-h') && x) { taskFold[x.name] = !taskFold[x.name]; drawLog(); }
+  else return false;
+  return true;
+}
+async function todoMenu(e) {
+  const row = e.target.closest('.tk[data-i]');
+  if (!row) return;
+  e.preventDefault();
+  const id = st.active, x = TASK_ROWS[+row.dataset.i], s = byId[id];
+  if (!x) return;
+  const pick = await popMenu([
+    { type: 'header', label: x.name },
+    ...TASK_STATES.map((v) => ({ id: 'set:' + v, label: v, checked: x.state === v })),
+    { type: 'separator' },
+    ...(x.m?.sid ? [{ id: 'go', label: '그 대화로', icon: 'link' }] : []),
+    { id: 'cont', label: '이어서 하기 복사', desc: '터미널·채팅에 붙여 넣을 요약', icon: 'plus' },
+    { id: 'file', label: `${TASKS[id]?.file || 'TODO.md'} 열기`, icon: 'file' },
+  ]);
+  if (pick?.startsWith('set:')) setTaskState(id, x, pick.slice(4));
+  else if (pick === 'go') goSession(id, x.m.sid);
+  else if (pick === 'cont') copyCont(id, x);
+  else if (pick === 'file') window.shell.filesOpen(s.cwd, TASKS[id].file, false);
+}
+
+/* 상단 바 시계 버튼 '할 일 · 기록': 지금 시스템의 할 일(위) 또는 작업 기록(세션별 요청 → 답). 열어 둔 동안 3초마다 다시 읽는다 */
 const logOpen = () => $('logPop').classList.contains('on');
+let logView = (() => { try { return localStorage.getItem('log-view') || 'todo'; } catch { return 'todo'; } })();
 function drawLog() {
   const id = st.active, s = byId[id];
   if (!s) return;
-  const L = LOGS[id], stt = statusOf(id);
-  const live = stt.cls === 'wait' || stt.cls === 'busy';
-  const body = !L ? '<span class="lg-e">불러오는 중…</span>' : L.sessions.length ? logRows(id, L.sessions, live) : `<span class="lg-e">최근 ${LOG_DAYS}일 동안 이 폴더에서 Claude와 나눈 대화가 없어요</span>`;
-  const keep = $('logPop').querySelector('.lp-log')?.scrollTop || 0;
-  $('logPop').innerHTML = `<div class="lp-h">${iconHtml(s)}<b>${esc(s.name)}</b>${stateHtml(id)}</div><div class="lp-log">${body}</div><div class="lp-f">최근 ${LOG_DAYS}일 · 세션별 요청 → 마지막 답 · Garden 밖·하위 폴더 포함</div>`;
+  const todo = logView === 'todo';
+  let body, foot, cols = 1;
+  if (todo) [body, foot, cols = 1] = todoHtml(id);
+  else {
+    const L = LOGS[id], stt = statusOf(id), live = stt.cls === 'wait' || stt.cls === 'busy';
+    body = !L ? '<span class="lg-e">불러오는 중…</span>' : L.sessions.length ? logRows(id, L.sessions, live) : `<span class="lg-e">최근 ${LOG_DAYS}일 동안 이 폴더에서 Claude와 나눈 대화가 없어요</span>`;
+    foot = `최근 ${LOG_DAYS}일 · 세션별 요청 → 마지막 답 · Garden 밖·하위 폴더 포함`;
+  }
+  const seg = `<span class="lp-seg">${[['todo', '할 일'], ['log', '기록']].map(([v, n]) => `<button data-view="${v}" class="${logView === v ? 'on' : ''}">${n}</button>`).join('')}</span>`;
+  const d = TASKS[id], hasList = todo && d?.linked && d.items?.length;
+  const fresh = hasList && d.items.some((x) => x.state === '끝남' && Date.now() - (x.doneAt || 0) < 86400000);
+  const dc = hasList ? `<button class="fp-c ${doneCol ? 'on' : ''}" type="button" data-tact="done-col" data-tip="끝난 일 칸 ${doneCol ? '끄기' : '켜기'}">끝난 일${!doneCol && fresh ? '<i class="tk-dot"></i>' : ''}</button>` : '';
+  const keep = $('logPop').querySelector('.lp-log')?.scrollTop || 0, keepCols = [...$('logPop').querySelectorAll('.tcol')].map((c) => c.scrollTop);
+  $('logPop').classList.toggle('todo', todo);
+  $('logPop').style.setProperty('--cols', cols);
+  $('logPop').innerHTML = `<div class="lp-h">${iconHtml(s)}<b>${esc(s.name)}</b>${stateHtml(id)}${dc}${seg}</div><div class="lp-log ${cols > 1 ? 'two' : ''}">${body}</div><div class="lp-f">${foot}</div>`;
   $('logPop').querySelector('.lp-log').scrollTop = keep;
+  $('logPop').querySelectorAll('.tcol').forEach((c, i) => { c.scrollTop = keepCols[i] || 0; });
 }
 let logTimer = 0;
 function setLog(on) {
@@ -306,17 +533,28 @@ function setLog(on) {
   if (filesOpen()) setFiles(false);
   drawLog();
   loadLog(st.active, true);
-  logTimer = setInterval(() => { if (logOpen()) loadLog(st.active, true); }, 3000);
+  loadTasks(st.active, true);
+  logTimer = setInterval(() => { if (!logOpen()) return; if (logView === 'todo') loadTasks(st.active); else loadLog(st.active, true); }, 3000);
 }
 $('openLog').addEventListener('click', () => setLog(!logOpen()));
 $('logPop').addEventListener('click', (e) => {
+  const v = e.target.closest('[data-view]');
+  if (v) {
+    logView = v.dataset.view;
+    try { localStorage.setItem('log-view', logView); } catch {}
+    drawLog();
+    if (logView === 'log') loadLog(st.active, true); else loadTasks(st.active, true);
+    return;
+  }
+  if (logView === 'todo') { todoClick(e); return; }
   const h = e.target.closest('.ls-h');
   if (!h) return;
   logFold[h.dataset.sid] = !h.parentElement.classList.contains('open');
   drawLog();
 });
-document.addEventListener('mousedown', (e) => { if (logOpen() && !e.target.closest('#logPop, #openLog')) setLog(false); });
-window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && logOpen()) { setLog(false); e.stopPropagation(); } }, true);
+$('logPop').addEventListener('contextmenu', (e) => { if (logView === 'todo') todoMenu(e); });
+document.addEventListener('mousedown', (e) => { if (logOpen() && !e.target.closest('#logPop, #openLog, .cm-back, .cm')) setLog(false); });
+window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && logOpen() && !document.querySelector('.cm-back')) { setLog(false); e.stopPropagation(); } }, true);
 /* 파일 패널(상단 바 폴더 버튼, 사용자 요청: 프로젝트 폴더를 Finder처럼 보고 열기): 지금 시스템 폴더의 최근 바뀐 파일 · 폴더 나무 · 이름 찾기.
    보고 여는 것만 한다(옮기기·지우기는 Finder·Claude에게). 누르면 열기(미리보기 창 또는 기본 앱), ⌘클릭 = Finder,
    끌어서 채팅 입력창에 놓거나 오른쪽 클릭 '채팅에 붙이기' = @경로. 열어 둔 동안 10초마다 다시 읽는다.
