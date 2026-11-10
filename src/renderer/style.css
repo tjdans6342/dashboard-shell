@@ -797,6 +797,57 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 .logp .ls-h em{flex:none;font-style:normal;font-size:10.5px;color:var(--ink-3);font-variant-numeric:tabular-nums}
 .logp .ls.live .ls-h em{color:var(--isl-busy);font-weight:600}
 .logp .ls .lg{margin-left:12px}
+/* 할 일 (docs/TODO.md + 진행 중·멈춤) */
+.logp.todo{width:400px}
+.lp-seg{flex:none;display:flex;gap:1px;padding:2px;border-radius:8px;background:var(--hover)}
+.lp-seg button{height:22px;padding:0 9px;border-radius:6px;font:inherit;font-size:11.5px;font-weight:500;color:var(--ink-3)}
+.lp-seg button:hover{color:var(--ink)}
+.lp-seg button.on{background:var(--tab-on);color:var(--ink);box-shadow:0 0 0 1px var(--line)}
+.logp .tk-s{margin:0 0 6px}
+.logp .tk-sh{display:flex;align-items:center;gap:6px;width:100%;padding:6px 8px 3px;font:inherit;font-size:11px;font-weight:600;color:var(--ink-3);text-align:left;cursor:default}
+.logp .tk-sh[data-tact]{cursor:pointer}
+.logp .tk-sh[data-tact]:hover{color:var(--ink)}
+.logp .tk-sh em{font-style:normal;font-weight:500;font-variant-numeric:tabular-nums}
+.logp .tk-sh .ls-a.on{transform:rotate(90deg)}
+.logp .tk-s.run .tk-sh{color:var(--isl-busy)}
+.logp .tk{border-radius:10px}
+.logp .tk.open{background:var(--hover)}
+.logp .tk-h{display:flex;align-items:center;gap:8px;width:100%;padding:7px 8px;border-radius:10px;text-align:left;font:inherit;font-size:12px;color:var(--ink)}
+.logp .tk-h:hover{background:var(--hover)}
+.logp .tk-d{width:8px;height:8px;flex:none;border-radius:50%;box-shadow:inset 0 0 0 1.5px var(--ink-3)}
+.logp .tk.run .tk-d{background:var(--isl-busy);box-shadow:0 0 0 3px color-mix(in srgb,var(--isl-busy) 22%,transparent)}
+.logp .tk.stop .tk-d{box-shadow:inset 0 0 0 1.5px var(--isl-wait)}
+.logp .tk.done .tk-d{background:var(--ink-3);box-shadow:none;opacity:.5}
+.logp .tk-n{flex:1;min-width:0;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.logp .tk.done .tk-n{font-weight:500;color:var(--ink-3)}
+.logp .tk.loose .tk-n{font-weight:500}
+.logp .tk-f{flex:none;max-width:96px;padding:1px 6px;border-radius:6px;font-size:10.5px;color:var(--ink-3);background:var(--hover);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.logp .tk.open .tk-f{background:var(--isl-btn)}
+.logp .tk-h em{flex:none;max-width:120px;font-style:normal;font-size:10.5px;color:var(--ink-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+.logp .tk.run .tk-h em{color:var(--isl-busy);font-weight:600}
+.logp .tk.stop .tk-h em{color:var(--isl-wait)}
+.logp .tk-b{padding:0 8px 8px 24px}
+.logp .tk-w{margin:0 0 4px;font-size:11.5px;line-height:1.5;color:var(--ink-2);user-select:text}
+.logp .tk-b .lg{padding:4px 0}
+.logp .tk-b .lg:hover{background:none}
+.logp .tk-b .lg time{width:62px;white-space:nowrap}
+.logp .tk-act{display:flex;align-items:center;gap:4px;margin-top:6px}
+.logp .tk-act .sp{flex:1}
+.logp .tk-act > button{height:24px;padding:0 9px;border-radius:7px;font:inherit;font-size:11.5px;font-weight:500;color:var(--ink);background:var(--isl-btn)}
+.logp .tk-act > button:hover{background:color-mix(in srgb,var(--ink) 14%,transparent)}
+.logp .tk-st{display:flex;gap:1px;padding:2px;border-radius:8px;background:var(--isl-btn)}
+.logp .tk-st button{height:20px;padding:0 7px;border-radius:6px;font:inherit;font-size:11px;color:var(--ink-3)}
+.logp .tk-st button:hover{color:var(--ink)}
+.logp .tk-st button.on{background:var(--tab-on);color:var(--ink);box-shadow:0 0 0 1px var(--line)}
+.logp .tk-e{display:flex;flex-direction:column;align-items:flex-start;gap:6px;padding:10px 8px 14px}
+.logp .tk-e b{font-size:12.5px;font-weight:600}
+.logp .tk-e p{margin:0;font-size:11.5px;line-height:1.55;color:var(--ink-2)}
+.logp .tk-e code{font:11px 'D2Coding',ui-monospace,monospace;padding:0 3px;border-radius:4px;background:var(--hover)}
+.logp .tk-e button{margin-top:4px;height:26px;padding:0 11px;border-radius:8px;font:inherit;font-size:12px;font-weight:600;color:var(--isl-bg);background:var(--isl-busy)}
+.logp .tk-file{padding:0;font:inherit;color:inherit;text-decoration:underline;text-underline-offset:2px;text-decoration-color:var(--line)}
+.logp .tk-file:hover{color:var(--ink)}
+.logp .tk-busy{color:var(--isl-busy)}
+.logp .tk-err{color:var(--isl-wait)}
 .md{white-space:normal;line-height:1.6}
 .md>:first-child{margin-top:0}.md>:last-child{margin-bottom:0}
 .md p{margin:0 0 .6em}
