@@ -138,14 +138,15 @@ function sessDone(o) {
   // 다른 앱을 쓰는 중이면 Dock 아이콘이 Garden을 앞으로 가져올 때까지 튄다(기다림과 같다).
   // 처음엔 한 번만 튀었는데 놓치는 일이 많았다(2026-11-10 사용자 요청)
   if (!document.hasFocus()) window.shell.bounce(true);
+  // 기록·할 일은 보고 있는 시스템이어도 갱신한다(아래 return은 끝남 알림만 건너뛴다)
+  delete LOGS[id]; // 방금 끝난 줄이 로그에 들어가게
+  organizeSoon(id); // 방금 끝난 요청을 할 일에 붙인다
   if (sessSeen(o)) return;
   (unseen[id] ||= []).push({ text: `${o.detail} · ${agoMin(o.since)} 걸림`, bg: o.bg });
   fresh[id] = Date.now();
   grown[id] = Date.now();
   setTimeout(() => $('dock').querySelector(`.d[data-id="${id}"]`)?.classList.remove('fresh'), 900);
   if (document.hasFocus()) islOpen(id); else popLater.add(id);
-  delete LOGS[id]; // 방금 끝난 줄이 로그에 들어가게
-  setTimeout(() => organizeTasks(id), 5000); // 방금 한 요청을 할 일에 붙인다(기록 파일은 조금 늦게 써진다. 할 일 표가 없으면 main이 바로 돌려준다)
 }
 const SIDKIND = {};   // 세션 id → '터미널' | 'Garden 밖' (켜져 있을 때 본 것, 작업 로그의 세션 이름표)
 const agoMin = (t) => { const m = Math.floor((Date.now() - t) / 60000); return m < 1 ? '방금' : m < 60 ? `${m}분` : `${Math.floor(m / 60)}시간 ${m % 60}분`; };
@@ -182,6 +183,8 @@ async function pollClaude() {
   }
   // 세션이 끝남(작업 중·기다림 → 쉼 또는 꺼짐). 걸린 시간은 처음 본 때부터
   for (const [k, o] of Object.entries(SES)) if (!cur[k]) sessDone(o);
+  // 세션이 새 요청을 시작함(쉼 → 작업 중): 그 요청도 바로 할 일에 붙인다(사용자 결정: 끝날 때만 고르면 긴 작업 동안 '지금'이 이전 할 일에 붙어 있었다)
+  for (const [k, o] of Object.entries(cur)) if (!SES[k]) organizeSoon(o.id);
   for (const [k, o] of Object.entries(cur)) if (SES[k]) o.since = Math.min(o.since, SES[k].since);
   SES = cur;
   for (const id of new Set([...Object.keys(CL), ...Object.keys(next)])) {
@@ -310,6 +313,9 @@ async function loadTasks(id, organize) {
   if (logOpen() && id === st.active && logView === 'todo') drawLog();
   if (organize && TASKS[id]?.items?.length && Date.now() - (organizedAt[id] || 0) > 10000) organizeTasks(id);
 }
+// 세션이 요청을 시작하거나 끝낼 때: 기록 파일은 조금 늦게 써지므로 5초 뒤, 그 사이에 또 불리면 한 번으로 모은다. 할 일 표가 없으면 main이 바로 돌려준다
+const orgTimer = {};
+function organizeSoon(id) { clearTimeout(orgTimer[id]); orgTimer[id] = setTimeout(() => organizeTasks(id), 5000); }
 // 새 요청을 할 일에 붙인다(새 요청이 없으면 main이 모델을 부르지 않는다)
 async function organizeTasks(id) {
   organizedAt[id] = Date.now();
