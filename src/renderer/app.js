@@ -297,9 +297,11 @@ const organizedAt = {};   // 시스템 id → 마지막으로 고르기를 부�
 const STOP_MIN = 30;
 const TASK_STATES = ['할 일', '보류', '끝남'];
 let TASK_ROWS = [];       // 지금 그린 할 일 (data-i)
-// 섹션 접기(2026-11-11 사용자 요청: 보류가 길게 쌓여 패널이 넘쳤다). 고른 것을 기억하고, 처음엔 지금 손댈 수 없는 보류·끝남을 접어 둔다
-const SEC_FOLD = { hold: true, done: true };
-const RECENT_H = 24; // 최근 끝남: 끝난 지 24시간 안 (진행 중·멈춤·할 일 다음, 보류 앞에 펼쳐 둔다)
+// 섹션 접기(2026-11-11 사용자 요청: 보류가 길게 쌓여 패널이 넘쳤다). 고른 것을 기억하고, 처음엔 지금 손댈 수 없는 보류를 접어 둔다
+const SEC_FOLD = { hold: true };
+// 끝난 일은 파일 패널의 '바뀐 파일'처럼 머리의 버튼으로 켜는 왼쪽 칸에 끝난 시각순으로(같은 날 사용자 제안: 맨 아래 끝남 더미에 방금 끝낸 일이 묻혔다).
+// 시각은 새것일수록 진하게(12시간 안 = 초록 굵게, 3일 안 = 보통, 그 전 = 흐리게). 칸을 끈 동안 24시간 안에 끝난 일이 있으면 버튼에 초록 점
+let doneCol = (() => { try { return localStorage.getItem('todo-done-col') !== '0'; } catch { return true; } })();
 const secFold = (() => { try { return JSON.parse(localStorage.getItem('todo-fold')) || {}; } catch { return {}; } })();
 const secOpen = (kind) => !(kind in secFold ? secFold[kind] : SEC_FOLD[kind]);
 async function loadTasks(id, organize) {
@@ -323,18 +325,18 @@ function taskGroups(id, d) {
   const now = Date.now(), live = CL[id]?.sids || [];
   const lastOf = {};
   for (const t of d.turns || []) if (!lastOf[t.sid] || t.at >= lastOf[t.sid].at) lastOf[t.sid] = t;
-  const g = { run: [], stop: [], todo: [], recent: [], hold: [], done: [] };
+  const g = { run: [], stop: [], todo: [], hold: [], done: [] };
   for (const it of d.items) {
     const m = d.map?.[it.name], on = live.filter((sid) => lastOf[sid]?.item === it.name);
     const x = { ...it, m, on };
     if (on.length || (m && it.state !== '끝남' && now - m.last < STOP_MIN * 60000)) g.run.push(x);
-    else if (it.state === '끝남') (now - (it.doneAt || 0) < RECENT_H * 3600000 ? g.recent : g.done).push(x);
+    else if (it.state === '끝남') g.done.push(x);
     else if (it.state === '할 일') (m ? g.stop : g.todo).push(x);
     else g.hold.push(x);
   }
   const byLast = (a, b) => (b.m?.last || 0) - (a.m?.last || 0);
   const byDone = (a, b) => (b.doneAt || 0) - (a.doneAt || 0);
-  g.run.sort(byLast); g.stop.sort(byLast); g.recent.sort(byDone); g.done.sort(byDone);
+  g.run.sort(byLast); g.stop.sort(byLast); g.done.sort(byDone);
   // 돌고 있는데 목록의 어느 할 일도 아닌(또는 아직 고르지 않은) 세션
   const names = new Set(d.items.map((x) => x.name));
   const loose = live.filter((sid) => !names.has(lastOf[sid]?.item)).map((sid) => {
@@ -347,8 +349,7 @@ function taskRow(id, x, kind) {
   const i = TASK_ROWS.push(x) - 1, open = !!taskFold[x.name];
   const meta = kind === 'run' ? (x.on.length ? `${sidKind(id, x.on[0])} · 지금` : relTime(x.m.last))
     : kind === 'stop' ? `${whenTxt(x.m.last)} 멈춤`
-    : kind === 'recent' ? `${relTime(x.doneAt)} 끝남`
-    : kind === 'done' ? (x.doneAt ? whenTxt(x.doneAt) : '')
+    : kind === 'done' ? (!x.doneAt ? '' : Date.now() - x.doneAt < 3600000 ? relTime(x.doneAt) : whenTxt(x.doneAt))
     : esc(x.when || (kind === 'hold' && x.state !== '보류' ? x.state : ''));
   let body = '';
   if (open) {
@@ -356,9 +357,10 @@ function taskRow(id, x, kind) {
     body = `<div class="tk-b">${x.why ? `<p class="tk-w">${esc(x.why)}</p>` : ''}${turns.map((t) => `<span class="lg"><time>${whenTxt(t.at)}</time><span class="lg-t"><b>${esc(t.ask)}</b>${t.reply ? `<small>→ ${esc(t.reply)}</small>` : ''}</span></span>`).join('')}
       <div class="tk-act">${x.m?.sid ? '<button data-tact="go">그 대화로</button>' : ''}<button data-tact="cont">이어서 하기</button><span class="sp"></span><span class="tk-st">${TASK_STATES.map((v) => `<button data-tset="${v}" class="${x.state === v ? 'on' : ''}">${v}</button>`).join('')}</span></div></div>`;
   }
-  return `<div class="tk ${kind} ${open ? 'open' : ''}" data-i="${i}"><button class="tk-h"><i class="tk-d"></i><span class="tk-n">${esc(x.name)}</span>${x.flow ? `<span class="tk-f">${esc(x.flow)}</span>` : ''}<em>${meta}</em></button>${body}</div>`;
+  const age = kind !== 'done' || !x.doneAt ? '' : Date.now() - x.doneAt < 12 * 3600000 ? 'hot' : Date.now() - x.doneAt < 3 * 86400000 ? 'warm' : '';
+  return `<div class="tk ${kind} ${age} ${open ? 'open' : ''}" data-i="${i}"><button class="tk-h"><i class="tk-d"></i><span class="tk-n">${esc(x.name)}</span>${x.flow ? `<span class="tk-f">${esc(x.flow)}</span>` : ''}<em>${meta}</em></button>${body}</div>`;
 }
-// [본문, 바닥 줄]
+// [본문, 바닥 줄, 칸 수]
 function todoHtml(id) {
   const d = TASKS[id];
   const foot = `<button class="tk-file" data-tact="file">${esc(d?.file || 'docs/TODO.md')}</button> · 할 일은 Claude가 적고, 진행 중·멈춤은 Garden이 붙여요${d?.busy ? ' · <span class="tk-busy">고르는 중…</span>' : ''}${taskErr[id] ? ` · <span class="tk-err" title="${esc(taskErr[id])}">고르지 못했어요</span>` : ''}`;
@@ -373,7 +375,10 @@ function todoHtml(id) {
   const { g, loose } = taskGroups(id, d);
   const sec = (label, kind, rows, extra = '') => rows.length || extra ? `<div class="tk-s ${kind}"><button class="tk-sh" data-tact="fold" data-sec="${kind}"><i class="ls-a ${secOpen(kind) ? 'on' : ''}"></i>${label}<em>${rows.length + (extra ? loose.length : 0)}</em></button>${secOpen(kind) ? extra + rows.map((x) => taskRow(id, x, kind)).join('') : ''}</div>` : '';
   const looseHtml = loose.map((x) => `<div class="tk run loose"><button class="tk-h" data-tact="go-sid" data-sid="${esc(x.sid)}"><i class="tk-d"></i><span class="tk-n">${esc(x.ask || '고르는 중…')}</span><span class="tk-f">목록에 없음</span><em>${sidKind(id, x.sid)} · 지금</em></button></div>`).join('');
-  return [sec('진행 중', 'run', g.run, looseHtml) + sec('멈춤', 'stop', g.stop) + sec('할 일', 'todo', g.todo) + sec('최근 끝남', 'recent', g.recent) + sec('보류', 'hold', g.hold) + sec(g.recent.length ? '그 전에 끝남' : '끝남', 'done', g.done), foot];
+  const main = sec('진행 중', 'run', g.run, looseHtml) + sec('멈춤', 'stop', g.stop) + sec('할 일', 'todo', g.todo) + sec('보류', 'hold', g.hold);
+  if (!doneCol) return [main || '<span class="lg-e">남은 할 일이 없어요</span>', foot, 1];
+  const done = `<div class="fh">끝난 일 <em>${g.done.length}</em></div>${g.done.length ? g.done.map((x) => taskRow(id, x, 'done')).join('') : '<span class="lg-e">끝낸 일이 여기 끝난 시각순으로 쌓여요</span>'}`;
+  return [`<div class="tcol">${done}</div><div class="tcol">${main || '<span class="lg-e">남은 할 일이 없어요</span>'}</div>`, foot, 2];
 }
 // 채팅 입력창에 글을 채운다(이어서 하기·목록 부탁). 보내는 건 사용자가 ↩로. 새 대화에서 시작한다
 function askChat(text) {
@@ -436,6 +441,11 @@ function todoClick(e) {
   else if (act === 'file') { if (d?.file) window.shell.filesOpen(s.cwd, d.file, false); }
   else if (act === 'ask-make') askChat("GARDEN.md의 '할 일' 규칙에 맞춰 docs/TODO.md를 만들어 줘. 이 시스템의 문서와 최근 대화에서 지금 하는 일, 남은 일, 미뤄 둔 일을 찾아 정리해 줘.");
   else if (act === 'ask-table') askChat(`${d.file}를 GARDEN.md의 '할 일' 형식(할 일 · 흐름 · 판단 · 이유 표)으로 바꿔 줘. 표 밖의 메모는 남겨 둬.`);
+  else if (act === 'done-col') {
+    doneCol = !doneCol;
+    try { localStorage.setItem('todo-done-col', doneCol ? '1' : '0'); } catch {}
+    drawLog();
+  }
   else if (act === 'fold') {
     const k = a.dataset.sec;
     secFold[k] = secOpen(k);
@@ -476,18 +486,23 @@ function drawLog() {
   const id = st.active, s = byId[id];
   if (!s) return;
   const todo = logView === 'todo';
-  let body, foot;
-  if (todo) [body, foot] = todoHtml(id);
+  let body, foot, cols = 1;
+  if (todo) [body, foot, cols = 1] = todoHtml(id);
   else {
     const L = LOGS[id], stt = statusOf(id), live = stt.cls === 'wait' || stt.cls === 'busy';
     body = !L ? '<span class="lg-e">불러오는 중…</span>' : L.sessions.length ? logRows(id, L.sessions, live) : `<span class="lg-e">최근 ${LOG_DAYS}일 동안 이 폴더에서 Claude와 나눈 대화가 없어요</span>`;
     foot = `최근 ${LOG_DAYS}일 · 세션별 요청 → 마지막 답 · Garden 밖·하위 폴더 포함`;
   }
   const seg = `<span class="lp-seg">${[['todo', '할 일'], ['log', '기록']].map(([v, n]) => `<button data-view="${v}" class="${logView === v ? 'on' : ''}">${n}</button>`).join('')}</span>`;
-  const keep = $('logPop').querySelector('.lp-log')?.scrollTop || 0;
+  const d = TASKS[id], hasList = todo && d?.linked && d.items?.length;
+  const fresh = hasList && d.items.some((x) => x.state === '끝남' && Date.now() - (x.doneAt || 0) < 86400000);
+  const dc = hasList ? `<button class="fp-c ${doneCol ? 'on' : ''}" type="button" data-tact="done-col" data-tip="끝난 일 칸 ${doneCol ? '끄기' : '켜기'}">끝난 일${!doneCol && fresh ? '<i class="tk-dot"></i>' : ''}</button>` : '';
+  const keep = $('logPop').querySelector('.lp-log')?.scrollTop || 0, keepCols = [...$('logPop').querySelectorAll('.tcol')].map((c) => c.scrollTop);
   $('logPop').classList.toggle('todo', todo);
-  $('logPop').innerHTML = `<div class="lp-h">${iconHtml(s)}<b>${esc(s.name)}</b>${stateHtml(id)}${seg}</div><div class="lp-log">${body}</div><div class="lp-f">${foot}</div>`;
+  $('logPop').style.setProperty('--cols', cols);
+  $('logPop').innerHTML = `<div class="lp-h">${iconHtml(s)}<b>${esc(s.name)}</b>${stateHtml(id)}${dc}${seg}</div><div class="lp-log ${cols > 1 ? 'two' : ''}">${body}</div><div class="lp-f">${foot}</div>`;
   $('logPop').querySelector('.lp-log').scrollTop = keep;
+  $('logPop').querySelectorAll('.tcol').forEach((c, i) => { c.scrollTop = keepCols[i] || 0; });
 }
 let logTimer = 0;
 function setLog(on) {

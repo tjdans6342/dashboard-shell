@@ -798,7 +798,16 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 .logp .ls.live .ls-h em{color:var(--isl-busy);font-weight:600}
 .logp .ls .lg{margin-left:12px}
 /* 할 일 (docs/TODO.md + 진행 중·멈춤) */
-.logp.todo{width:400px}
+.logp.todo{--cols:1;width:min(calc(400px * var(--cols)),calc(100vw - 16px));transition:width .2s ease}
+.logp .lp-log.two{display:grid;grid-template-columns:repeat(var(--cols),minmax(0,1fr));overflow:hidden;padding:0}
+.logp .lp-log.two .tcol{min-height:0;overflow-y:auto;padding:0 6px}
+.logp .lp-log.two .tcol+.tcol{border-left:1px solid var(--line)}
+.logp .fh{padding:8px 8px 3px;font-size:11px;font-weight:600;color:var(--ink-3)}
+.logp .fh em{font-style:normal;font-weight:500;font-variant-numeric:tabular-nums}
+.logp .lp-h .fp-c{position:relative;flex:none;height:24px;padding:0 9px;border-radius:7px;font:inherit;font-size:11.5px;font-weight:500;color:var(--ink-3);box-shadow:inset 0 0 0 1px var(--line)}
+.logp .lp-h .fp-c:hover{background:var(--hover);color:var(--ink)}
+.logp .lp-h .fp-c.on{background:var(--hover);color:var(--ink);box-shadow:none}
+.logp .tk-dot{position:absolute;top:3px;right:3px;width:6px;height:6px;border-radius:50%;background:var(--isl-ok)}
 .lp-seg{flex:none;display:flex;gap:1px;padding:2px;border-radius:8px;background:var(--hover)}
 .lp-seg button{height:22px;padding:0 9px;border-radius:6px;font:inherit;font-size:11.5px;font-weight:500;color:var(--ink-3)}
 .lp-seg button:hover{color:var(--ink)}
@@ -818,9 +827,11 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 .logp .tk.run .tk-d{background:var(--isl-busy);box-shadow:0 0 0 3px color-mix(in srgb,var(--isl-busy) 22%,transparent)}
 .logp .tk.stop .tk-d{box-shadow:inset 0 0 0 1.5px var(--isl-wait)}
 .logp .tk.done .tk-d{background:var(--ink-3);box-shadow:none;opacity:.5}
-.logp .tk.recent .tk-d{background:var(--isl-ok);box-shadow:none}
-.logp .tk.recent .tk-h em{color:var(--isl-ok)}
-.logp .tk-s.recent .tk-sh{color:var(--isl-ok)}
+.logp .tk.done.hot .tk-d,.logp .tk.done.warm .tk-d{background:var(--isl-ok);opacity:1}
+.logp .tk.done.hot .tk-n{font-weight:600;color:var(--ink)}
+.logp .tk.done.warm .tk-n{color:var(--ink-2)}
+.logp .tk.done.hot .tk-h em{color:var(--isl-ok);font-weight:600}
+.logp .tk.done.warm .tk-h em{color:var(--ink-2)}
 .logp .tk-n{flex:1;min-width:0;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .logp .tk.done .tk-n{font-weight:500;color:var(--ink-3)}
 .logp .tk.loose .tk-n{font-weight:500}
