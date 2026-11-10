@@ -307,9 +307,14 @@ const SEC_FOLD = { hold: true };
 let doneCol = (() => { try { return localStorage.getItem('todo-done-col') !== '0'; } catch { return true; } })();
 const secFold = (() => { try { return JSON.parse(localStorage.getItem('todo-fold')) || {}; } catch { return {}; } })();
 const secOpen = (kind) => !(kind in secFold ? secFold[kind] : SEC_FOLD[kind]);
+// 남은 할 일 목록(이름). 바뀌면 main이 '목록에 없음'이던 최근 요청을 다시 고른다
+const openKey = (d) => (d?.items || []).filter((x) => x.state !== '끝남').map((x) => x.name).join('\n');
 async function loadTasks(id, organize) {
   if (!byId[id]) return;
+  const was = TASKS[id] && openKey(TASKS[id]);
   try { TASKS[id] = await window.shell.tasks(id); } catch {}
+  // 패널을 열어 둔 동안(3초마다 읽음) Claude가 표에 새 일을 적으면 바로 다시 고른다
+  if (was != null && TASKS[id]?.items?.length && openKey(TASKS[id]) !== was) organizeSoon(id);
   if (logOpen() && id === st.active && logView === 'todo') drawLog();
   if (organize && TASKS[id]?.items?.length && Date.now() - (organizedAt[id] || 0) > 10000) organizeTasks(id);
 }
@@ -332,19 +337,21 @@ function taskGroups(id, d) {
   const lastOf = {};
   for (const t of d.turns || []) if (!lastOf[t.sid] || t.at >= lastOf[t.sid].at) lastOf[t.sid] = t;
   const g = { run: [], stop: [], todo: [], hold: [], done: [] };
+  // 끝남은 표(Claude·사용자)가 정한 것이 이긴다: 돌고 있는 세션의 마지막 요청이 끝난 일이어도 진행 중으로 올리지 않는다
+  // (2026-11-11 사용자 피드백: 끝남을 골라 둔 일이 진행 중에 '지금'으로 떠 있었다. 끝난 일 뒤에 시킨 새 일이 그 일로 골라졌다)
   for (const it of d.items) {
-    const m = d.map?.[it.name], on = live.filter((sid) => lastOf[sid]?.item === it.name);
+    const m = d.map?.[it.name], on = it.state === '끝남' ? [] : live.filter((sid) => lastOf[sid]?.item === it.name);
     const x = { ...it, m, on };
-    if (on.length || (m && it.state !== '끝남' && now - m.last < STOP_MIN * 60000)) g.run.push(x);
-    else if (it.state === '끝남') g.done.push(x);
+    if (it.state === '끝남') g.done.push(x);
+    else if (on.length || (m && now - m.last < STOP_MIN * 60000)) g.run.push(x);
     else if (it.state === '할 일') (m ? g.stop : g.todo).push(x);
     else g.hold.push(x);
   }
   const byLast = (a, b) => (b.m?.last || 0) - (a.m?.last || 0);
   const byDone = (a, b) => (b.doneAt || 0) - (a.doneAt || 0);
   g.run.sort(byLast); g.stop.sort(byLast); g.done.sort(byDone);
-  // 돌고 있는데 목록의 어느 할 일도 아닌(또는 아직 고르지 않은) 세션
-  const names = new Set(d.items.map((x) => x.name));
+  // 돌고 있는데 남은 할 일 어느 것도 아닌(아직 고르지 않음·목록에 없음·끝난 일) 세션
+  const names = new Set(d.items.filter((x) => x.state !== '끝남').map((x) => x.name));
   const loose = live.filter((sid) => !names.has(lastOf[sid]?.item)).map((sid) => {
     const ses = LOGS[id]?.sessions.find((x) => x.sid === sid);
     return { sid, ask: lastOf[sid]?.ask || ses?.turns[ses.turns.length - 1]?.ask || '' };

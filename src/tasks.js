@@ -116,6 +116,7 @@ async function setState(cwd, name, state) {
 const FIRST_DAYS = 3;            // 처음 고를 때 거슬러 읽는 날
 const BATCH = 40;                // 한 번에 보내는 요청 수
 const TURN_KEEP = 7 * 86400000;  // 고른 요청을 기억하는 기간(펼친 할 일에 보인다)
+const REPICK = 12 * 3600000;     // 목록이 바뀌면 다시 고르는 '목록에 없음' 요청의 기간
 // 작업이 아닌 Claude Code 명령 (스킬 /deck-maker 같은 건 작업이다)
 const NOT_WORK = /^\/(usage|context|clear|model|compact|cost|status|help|config|login|logout|resume|rename|exit|effort|theme|doctor|permissions|memory|agents|mcp|hooks|init|fast|vim)\b/;
 const SYSTEM = '너는 사용자가 Claude에게 한 요청이 할 일 목록의 어느 항목을 하는 것인지 고르는 도구다. 설명 없이 JSON만 출력한다.';
@@ -130,7 +131,8 @@ function prompt(name, items, before, turns) {
   const lines = turns.map((x, n) => `${n}. [${at(x.at)} · 대화 ${tag(x.sid)}] 요청: ${x.ask}${x.reply ? ` → 답: ${x.reply}` : ''}`);
   return `'${name}' 시스템의 할 일 목록과, 사용자가 Claude에게 한 새 요청들이 있다. 새 요청마다 목록의 어느 할 일을 하는 것인지 번호를 골라 줘.
 - 그 할 일을 하거나, 그 일 안의 수정·피드백·확인·질문·커밋이면 그 할 일이다.
-- "진행", "ㅇㅇ", "커밋해"처럼 짧게 이어 가는 요청은 같은 대화의 바로 앞 요청과 같은 할 일이다.
+- "진행", "ㅇㅇ", "커밋해"처럼 짧게 이어 가는 요청은 같은 대화의 바로 앞 요청과 같은 할 일이다. 다만 그 요청이 새 일을 시키면 아래 규칙을 따른다.
+- 판단이 끝남인 할 일은 그 일을 하던 요청이나 결과를 확인·질문하는 요청일 때만 고른다. 끝난 일에 이어 새 일을 시작하거나 범위를 넓히는 요청은 목록에서 그 새 일을 고르고, 없으면 null.
 - 목록의 어느 것과도 관계없으면 null.
 
 할 일 목록:
@@ -226,15 +228,28 @@ function createTasks({ dir, env, track }) {
     // 목록이 없으면 고를 것이 없다. 나중에 목록이 생기면 그때 최근 요청부터 고른다
     if (items?.length) {
       const names = items.map((x) => x.name);
-      for (let i = 0; i < todo.length; i += BATCH) {
-        const part = todo.slice(i, i + BATCH), sids = new Set(part.map((x) => x.sid));
-        const before = s.turns.filter((x) => sids.has(x.sid)).slice(-12);
+      // 남은 할 일 목록이 바뀌면(Claude가 새 일을 적음 등) 목록에 없던 최근 요청을 다시 고른다.
+      // 새 일은 Claude가 일을 시작한 뒤에 적는 일이 많아, 시작할 때 고른 요청이 '목록에 없음'으로 남았다(2026-11-11)
+      // 끝난 일에 붙은 세션의 마지막 요청도 다시 고른다(끝난 일 뒤에 시킨 새 일이 그 일로 골라지는 일이 있다. 패널은 이것도 '목록에 없음'으로 보인다)
+      const listKey = items.filter((x) => x.state !== '끝남').map((x) => x.name).join('\n');
+      const done = new Set(items.filter((x) => x.state === '끝남').map((x) => x.name)), lastAt = {};
+      for (const x of s.turns) lastAt[x.sid] = Math.max(lastAt[x.sid] || 0, x.at);
+      const again = new Set(s.listKey === listKey ? [] : s.turns.filter((x) => now - x.at < REPICK && (!x.item || (done.has(x.item) && x.at === lastAt[x.sid]))));
+      const all = [...again, ...todo].sort((a, b) => a.at - b.at);
+      let ok = true;
+      for (let i = 0; i < all.length; i += BATCH) {
+        const part = all.slice(i, i + BATCH), sids = new Set(part.map((x) => x.sid));
+        const before = s.turns.filter((x) => sids.has(x.sid) && !again.has(x) && x.at < part[0].at).slice(-12);
         const r = await askClaude(runDir, env(), prompt(name, items, before, part), track);
-        if (r.err) { err = r.err; break; }
+        if (r.err) { err = r.err; ok = false; break; }
         const pick = new Map();
         for (const a of Array.isArray(r.data.assign) ? r.data.assign : []) if (Number.isInteger(a?.n)) pick.set(a.n, names[a.item - 1] || null);
-        part.forEach((x, n) => { s.turns.push({ ...x, item: pick.get(n) || null }); s.seen[key(x)] = 1; s.upto = Math.max(s.upto, x.at); });
+        part.forEach((x, n) => {
+          if (again.has(x)) { x.item = pick.get(n) || null; return; }
+          s.turns.push({ ...x, item: pick.get(n) || null }); s.seen[key(x)] = 1; s.upto = Math.max(s.upto, x.at);
+        });
       }
+      if (ok) s.listKey = listKey;
     }
     touch(s);
     s.turns = s.turns.filter((x) => now - x.at < TURN_KEEP).sort((a, b) => a.at - b.at);
