@@ -135,8 +135,9 @@ function sessSeen(o) {
 function sessDone(o) {
   const id = o.id;
   if (!byId[id]) return;
-  // 다른 앱을 쓰는 중이면 Dock 아이콘이 한 번 튄다(사용자 요청: 언제 끝났는지 알 수 없었다). 기다림처럼 계속 튀지는 않는다
-  if (!document.hasFocus()) window.shell.bounce(false);
+  // 다른 앱을 쓰는 중이면 Dock 아이콘이 Garden을 앞으로 가져올 때까지 튄다(기다림과 같다).
+  // 처음엔 한 번만 튀었는데 놓치는 일이 많았다(2026-11-10 사용자 요청)
+  if (!document.hasFocus()) window.shell.bounce(true);
   if (sessSeen(o)) return;
   (unseen[id] ||= []).push({ text: `${o.detail} · ${agoMin(o.since)} 걸림`, bg: o.bg });
   fresh[id] = Date.now();
