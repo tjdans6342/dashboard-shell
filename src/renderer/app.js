@@ -355,7 +355,7 @@ function taskRow(id, x, kind) {
   if (open) {
     const turns = (TASKS[id].turns || []).filter((t) => t.item === x.name).slice(-4).reverse();
     body = `<div class="tk-b">${x.why ? `<p class="tk-w">${esc(x.why)}</p>` : ''}${turns.map((t) => `<span class="lg"><time>${whenTxt(t.at)}</time><span class="lg-t"><b>${esc(t.ask)}</b>${t.reply ? `<small>→ ${esc(t.reply)}</small>` : ''}</span></span>`).join('')}
-      <div class="tk-act">${x.m?.sid ? '<button data-tact="go">그 대화로</button>' : ''}<button data-tact="cont">이어서 하기</button><span class="sp"></span><span class="tk-st">${TASK_STATES.map((v) => `<button data-tset="${v}" class="${x.state === v ? 'on' : ''}">${v}</button>`).join('')}</span></div></div>`;
+      <div class="tk-act">${x.m?.sid ? '<button data-tact="go">그 대화로</button>' : ''}<button data-tact="cont" data-tip="터미널·채팅에 붙여 넣을 요약을 복사해요">이어서 하기 복사</button><span class="sp"></span><span class="tk-st">${TASK_STATES.map((v) => `<button data-tset="${v}" class="${x.state === v ? 'on' : ''}">${v}</button>`).join('')}</span></div></div>`;
   }
   const age = kind !== 'done' || !x.doneAt ? '' : Date.now() - x.doneAt < 12 * 3600000 ? 'hot' : Date.now() - x.doneAt < 3 * 86400000 ? 'warm' : '';
   return `<div class="tk ${kind} ${age} ${open ? 'open' : ''}" data-i="${i}"><button class="tk-h"><i class="tk-d"></i><span class="tk-n">${esc(x.name)}</span>${x.flow ? `<span class="tk-f">${esc(x.flow)}</span>` : ''}<em>${meta}</em></button>${body}</div>`;
@@ -394,6 +394,11 @@ function askChat(text) {
   growInput(c);
   c.input.focus();
   c.input.setSelectionRange(c.input.value.length, c.input.value.length);
+}
+// 이어서 하기 = 요약을 복사만 한다(2026-11-11 사용자 요청: 채팅으로 바로 가지 않고, 터미널·채팅 어디든 원하는 곳에 붙여 넣게)
+function copyCont(id, x) {
+  window.shell.copy(contText(id, x));
+  toast(`<b>${esc(x.name)}</b> 이어서 하기를 복사했어요 · 터미널이나 채팅에 붙여 넣으세요`);
 }
 function contText(id, x) {
   const recent = (TASKS[id]?.turns || []).filter((t) => t.item === x.name).slice(-3).map((t) => `- ${t.ask}`).join('\n');
@@ -454,7 +459,7 @@ function todoClick(e) {
   }
   else if (act === 'go-sid') goSession(id, a.dataset.sid);
   else if (act === 'go' && x?.m?.sid) goSession(id, x.m.sid);
-  else if (act === 'cont' && x) askChat(contText(id, x));
+  else if (act === 'cont' && x) copyCont(id, x);
   else if (a.classList.contains('tk-h') && x) { taskFold[x.name] = !taskFold[x.name]; drawLog(); }
   else return false;
   return true;
@@ -470,12 +475,12 @@ async function todoMenu(e) {
     ...TASK_STATES.map((v) => ({ id: 'set:' + v, label: v, checked: x.state === v })),
     { type: 'separator' },
     ...(x.m?.sid ? [{ id: 'go', label: '그 대화로', icon: 'link' }] : []),
-    { id: 'cont', label: '이어서 하기', desc: '새 대화에 이 할 일을 채워요', icon: 'plus' },
+    { id: 'cont', label: '이어서 하기 복사', desc: '터미널·채팅에 붙여 넣을 요약', icon: 'plus' },
     { id: 'file', label: `${TASKS[id]?.file || 'TODO.md'} 열기`, icon: 'file' },
   ]);
   if (pick?.startsWith('set:')) setTaskState(id, x, pick.slice(4));
   else if (pick === 'go') goSession(id, x.m.sid);
-  else if (pick === 'cont') askChat(contText(id, x));
+  else if (pick === 'cont') copyCont(id, x);
   else if (pick === 'file') window.shell.filesOpen(s.cwd, TASKS[id].file, false);
 }
 
