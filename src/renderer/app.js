@@ -297,7 +297,10 @@ const organizedAt = {};   // 시스템 id → 마지막으로 고르기를 부�
 const STOP_MIN = 30;
 const TASK_STATES = ['할 일', '보류', '끝남'];
 let TASK_ROWS = [];       // 지금 그린 할 일 (data-i)
-let doneOpen = false;
+// 섹션 접기(2026-11-11 사용자 요청: 보류가 길게 쌓여 패널이 넘쳤다). 고른 것을 기억하고, 처음엔 지금 손댈 수 없는 보류·끝남을 접어 둔다
+const SEC_FOLD = { hold: true, done: true };
+const secFold = (() => { try { return JSON.parse(localStorage.getItem('todo-fold')) || {}; } catch { return {}; } })();
+const secOpen = (kind) => !(kind in secFold ? secFold[kind] : SEC_FOLD[kind]);
 async function loadTasks(id, organize) {
   if (!byId[id]) return;
   try { TASKS[id] = await window.shell.tasks(id); } catch {}
@@ -365,9 +368,9 @@ function todoHtml(id) {
   if (!d.items.length) return ['<span class="lg-e">할 일이 없어요</span>', foot];
   TASK_ROWS = [];
   const { g, loose } = taskGroups(id, d);
-  const sec = (label, kind, rows, extra = '', fold) => rows.length || extra ? `<div class="tk-s ${kind}"><button class="tk-sh" ${fold ? 'data-tact="done-fold"' : 'tabindex="-1"'}>${fold ? `<i class="ls-a ${doneOpen ? 'on' : ''}"></i>` : ''}${label}<em>${rows.length + (extra ? loose.length : 0)}</em></button>${fold && !doneOpen ? '' : extra + rows.map((x) => taskRow(id, x, kind)).join('')}</div>` : '';
+  const sec = (label, kind, rows, extra = '') => rows.length || extra ? `<div class="tk-s ${kind}"><button class="tk-sh" data-tact="fold" data-sec="${kind}"><i class="ls-a ${secOpen(kind) ? 'on' : ''}"></i>${label}<em>${rows.length + (extra ? loose.length : 0)}</em></button>${secOpen(kind) ? extra + rows.map((x) => taskRow(id, x, kind)).join('') : ''}</div>` : '';
   const looseHtml = loose.map((x) => `<div class="tk run loose"><button class="tk-h" data-tact="go-sid" data-sid="${esc(x.sid)}"><i class="tk-d"></i><span class="tk-n">${esc(x.ask || '고르는 중…')}</span><span class="tk-f">목록에 없음</span><em>${sidKind(id, x.sid)} · 지금</em></button></div>`).join('');
-  return [sec('진행 중', 'run', g.run, looseHtml) + sec('멈춤', 'stop', g.stop) + sec('할 일', 'todo', g.todo) + sec('보류', 'hold', g.hold) + sec('끝남', 'done', g.done, '', true), foot];
+  return [sec('진행 중', 'run', g.run, looseHtml) + sec('멈춤', 'stop', g.stop) + sec('할 일', 'todo', g.todo) + sec('보류', 'hold', g.hold) + sec('끝남', 'done', g.done), foot];
 }
 // 채팅 입력창에 글을 채운다(이어서 하기·목록 부탁). 보내는 건 사용자가 ↩로. 새 대화에서 시작한다
 function askChat(text) {
@@ -430,7 +433,12 @@ function todoClick(e) {
   else if (act === 'file') { if (d?.file) window.shell.filesOpen(s.cwd, d.file, false); }
   else if (act === 'ask-make') askChat("GARDEN.md의 '할 일' 규칙에 맞춰 docs/TODO.md를 만들어 줘. 이 시스템의 문서와 최근 대화에서 지금 하는 일, 남은 일, 미뤄 둔 일을 찾아 정리해 줘.");
   else if (act === 'ask-table') askChat(`${d.file}를 GARDEN.md의 '할 일' 형식(할 일 · 흐름 · 판단 · 이유 표)으로 바꿔 줘. 표 밖의 메모는 남겨 둬.`);
-  else if (act === 'done-fold') { doneOpen = !doneOpen; drawLog(); }
+  else if (act === 'fold') {
+    const k = a.dataset.sec;
+    secFold[k] = secOpen(k);
+    try { localStorage.setItem('todo-fold', JSON.stringify(secFold)); } catch {}
+    drawLog();
+  }
   else if (act === 'go-sid') goSession(id, a.dataset.sid);
   else if (act === 'go' && x?.m?.sid) goSession(id, x.m.sid);
   else if (act === 'cont' && x) askChat(contText(id, x));

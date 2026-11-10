@@ -804,9 +804,9 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 .lp-seg button:hover{color:var(--ink)}
 .lp-seg button.on{background:var(--tab-on);color:var(--ink);box-shadow:0 0 0 1px var(--line)}
 .logp .tk-s{margin:0 0 6px}
-.logp .tk-sh{display:flex;align-items:center;gap:6px;width:100%;padding:6px 8px 3px;font:inherit;font-size:11px;font-weight:600;color:var(--ink-3);text-align:left;cursor:default}
-.logp .tk-sh[data-tact]{cursor:pointer}
-.logp .tk-sh[data-tact]:hover{color:var(--ink)}
+.logp .tk-sh{display:flex;align-items:center;gap:6px;width:100%;padding:6px 8px 3px;border-radius:8px;font:inherit;font-size:11px;font-weight:600;color:var(--ink-3);text-align:left}
+.logp .tk-sh:hover{color:var(--ink)}
+.logp .tk-sh .ls-a{border-left-color:currentColor}
 .logp .tk-sh em{font-style:normal;font-weight:500;font-variant-numeric:tabular-nums}
 .logp .tk-sh .ls-a.on{transform:rotate(90deg)}
 .logp .tk-s.run .tk-sh{color:var(--isl-busy)}
