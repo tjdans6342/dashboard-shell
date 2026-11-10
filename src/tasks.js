@@ -174,6 +174,26 @@ function createTasks({ dir, env, track }) {
   const load = (cwd) => { try { return { ...fresh(), ...JSON.parse(fs.readFileSync(file(cwd), 'utf8')) }; } catch { return fresh(); } };
   const store = (cwd, s) => writeAtomic(file(cwd), JSON.stringify(s));
   const key = (x) => `${x.sid}@${x.at}`;
+  // 끝난 시각(최근 끝남, 2026-11-11 사용자 요청: 방금 끝낸 일이 맨 아래 끝남 더미에 묻혔다): 표의 판단이 끝남으로 바뀌는 것을 본 순간.
+  // 처음 보는 표에서 이미 끝남이던 것은 마지막으로 손댄 시각, 없으면 이유의 날짜. 고르기(run)와 따로 저장해 서로 덮어쓰지 않는다
+  const doneFile = (cwd) => file(cwd).replace(/\.json$/, '.done.json');
+  function doneTimes(cwd, items, map) {
+    let st = null;
+    try { st = JSON.parse(fs.readFileSync(doneFile(cwd), 'utf8')); } catch {}
+    const first = !st, now = Date.now();
+    let changed = first;
+    st ||= {};
+    const guess = (it) => { const d = it.why.match(/(\d{4})-(\d{2})-(\d{2})/); return map[it.name]?.last || (d ? new Date(+d[1], d[2] - 1, d[3], 12).getTime() : 0); };
+    for (const it of items) {
+      const p = st[it.name];
+      if (it.state !== '끝남') { if (p?.state !== it.state) { st[it.name] = { state: it.state }; changed = true; } continue; }
+      if (!p) { st[it.name] = { state: '끝남', at: first ? guess(it) : now }; changed = true; } else if (p.state !== '끝남') { st[it.name] = { state: '끝남', at: now }; changed = true; }
+    }
+    const names = new Set(items.map((x) => x.name));
+    for (const n of Object.keys(st)) if (!names.has(n)) { delete st[n]; changed = true; }
+    if (changed) try { writeAtomic(doneFile(cwd), JSON.stringify(st)); } catch {}
+    return items.map((x) => (x.state === '끝남' ? { ...x, doneAt: st[x.name]?.at || 0 } : x));
+  }
   const busy = new Map(); // cwd → 진행 중인 고르기 (같은 시스템은 하나씩. 도중에 또 부르면 끝난 뒤 한 번 더)
 
   // 할 일마다 마지막으로 손댄 시각·세션. 기억하는 요청에서 다시 계산하고, 기간이 지나 빠진 요청의 시각은 그대로 둔다
@@ -230,7 +250,8 @@ function createTasks({ dir, env, track }) {
     // 패널이 읽는 것: 연결 여부, TODO 표, 할 일마다 마지막 손댄 시각·세션, 최근 고른 요청
     async get(cwd) {
       const s = load(cwd), t = await readTodo(cwd);
-      return { linked: linked(cwd), file: t.rel, items: t.items, err: t.err, map: s.items, turns: s.turns.slice(-200), busy: busy.has(cwd) };
+      const items = t.items && doneTimes(cwd, t.items, s.items);
+      return { linked: linked(cwd), file: t.rel, items, err: t.err, map: s.items, turns: s.turns.slice(-200), busy: busy.has(cwd) };
     },
     // 고르기: 새 요청이 없으면 모델을 부르지 않는다
     organize(cwd, name) {

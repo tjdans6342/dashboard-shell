@@ -299,6 +299,7 @@ const TASK_STATES = ['할 일', '보류', '끝남'];
 let TASK_ROWS = [];       // 지금 그린 할 일 (data-i)
 // 섹션 접기(2026-11-11 사용자 요청: 보류가 길게 쌓여 패널이 넘쳤다). 고른 것을 기억하고, 처음엔 지금 손댈 수 없는 보류·끝남을 접어 둔다
 const SEC_FOLD = { hold: true, done: true };
+const RECENT_H = 24; // 최근 끝남: 끝난 지 24시간 안 (진행 중·멈춤·할 일 다음, 보류 앞에 펼쳐 둔다)
 const secFold = (() => { try { return JSON.parse(localStorage.getItem('todo-fold')) || {}; } catch { return {}; } })();
 const secOpen = (kind) => !(kind in secFold ? secFold[kind] : SEC_FOLD[kind]);
 async function loadTasks(id, organize) {
@@ -322,17 +323,18 @@ function taskGroups(id, d) {
   const now = Date.now(), live = CL[id]?.sids || [];
   const lastOf = {};
   for (const t of d.turns || []) if (!lastOf[t.sid] || t.at >= lastOf[t.sid].at) lastOf[t.sid] = t;
-  const g = { run: [], stop: [], todo: [], hold: [], done: [] };
+  const g = { run: [], stop: [], todo: [], recent: [], hold: [], done: [] };
   for (const it of d.items) {
     const m = d.map?.[it.name], on = live.filter((sid) => lastOf[sid]?.item === it.name);
     const x = { ...it, m, on };
     if (on.length || (m && it.state !== '끝남' && now - m.last < STOP_MIN * 60000)) g.run.push(x);
-    else if (it.state === '끝남') g.done.push(x);
+    else if (it.state === '끝남') (now - (it.doneAt || 0) < RECENT_H * 3600000 ? g.recent : g.done).push(x);
     else if (it.state === '할 일') (m ? g.stop : g.todo).push(x);
     else g.hold.push(x);
   }
   const byLast = (a, b) => (b.m?.last || 0) - (a.m?.last || 0);
-  g.run.sort(byLast); g.stop.sort(byLast); g.done.sort(byLast);
+  const byDone = (a, b) => (b.doneAt || 0) - (a.doneAt || 0);
+  g.run.sort(byLast); g.stop.sort(byLast); g.recent.sort(byDone); g.done.sort(byDone);
   // 돌고 있는데 목록의 어느 할 일도 아닌(또는 아직 고르지 않은) 세션
   const names = new Set(d.items.map((x) => x.name));
   const loose = live.filter((sid) => !names.has(lastOf[sid]?.item)).map((sid) => {
@@ -345,7 +347,8 @@ function taskRow(id, x, kind) {
   const i = TASK_ROWS.push(x) - 1, open = !!taskFold[x.name];
   const meta = kind === 'run' ? (x.on.length ? `${sidKind(id, x.on[0])} · 지금` : relTime(x.m.last))
     : kind === 'stop' ? `${whenTxt(x.m.last)} 멈춤`
-    : kind === 'done' ? (x.m ? whenTxt(x.m.last) : '')
+    : kind === 'recent' ? `${relTime(x.doneAt)} 끝남`
+    : kind === 'done' ? (x.doneAt ? whenTxt(x.doneAt) : '')
     : esc(x.when || (kind === 'hold' && x.state !== '보류' ? x.state : ''));
   let body = '';
   if (open) {
@@ -370,7 +373,7 @@ function todoHtml(id) {
   const { g, loose } = taskGroups(id, d);
   const sec = (label, kind, rows, extra = '') => rows.length || extra ? `<div class="tk-s ${kind}"><button class="tk-sh" data-tact="fold" data-sec="${kind}"><i class="ls-a ${secOpen(kind) ? 'on' : ''}"></i>${label}<em>${rows.length + (extra ? loose.length : 0)}</em></button>${secOpen(kind) ? extra + rows.map((x) => taskRow(id, x, kind)).join('') : ''}</div>` : '';
   const looseHtml = loose.map((x) => `<div class="tk run loose"><button class="tk-h" data-tact="go-sid" data-sid="${esc(x.sid)}"><i class="tk-d"></i><span class="tk-n">${esc(x.ask || '고르는 중…')}</span><span class="tk-f">목록에 없음</span><em>${sidKind(id, x.sid)} · 지금</em></button></div>`).join('');
-  return [sec('진행 중', 'run', g.run, looseHtml) + sec('멈춤', 'stop', g.stop) + sec('할 일', 'todo', g.todo) + sec('보류', 'hold', g.hold) + sec('끝남', 'done', g.done), foot];
+  return [sec('진행 중', 'run', g.run, looseHtml) + sec('멈춤', 'stop', g.stop) + sec('할 일', 'todo', g.todo) + sec('최근 끝남', 'recent', g.recent) + sec('보류', 'hold', g.hold) + sec(g.recent.length ? '그 전에 끝남' : '끝남', 'done', g.done), foot];
 }
 // 채팅 입력창에 글을 채운다(이어서 하기·목록 부탁). 보내는 건 사용자가 ↩로. 새 대화에서 시작한다
 function askChat(text) {
