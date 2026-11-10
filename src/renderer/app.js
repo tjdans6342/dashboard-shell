@@ -290,14 +290,15 @@ async function loadLog(id, fresh) {
   if (logOpen() && id === st.active) drawLog();
 }
 /* 할 일(2026-11-11 사용자 요청: 채팅 한 번이 작업 하나가 아니다. 무엇이 병렬로 돌고, 하다 멈췄고, 미뤘는지 몰랐다).
-   시스템의 Claude가 docs/TODO.md 표에 적은 할 일(규칙은 시스템 폴더의 .garden/GARDEN.md, 원본은 src/garden)에 Garden이 진행 중·멈춤을 붙인다.
-   요청마다 어느 할 일인지는 main이 Haiku로 목록에서 고른다(tasks.js). 진행 중 = 그 할 일을 하는 세션이 지금 돌거나 30분 안에 손댐,
-   멈춤 = 손댔는데 30분 넘게 쉼(사용자 결정), 할 일 = 아직 손 안 댐, 보류·끝남 = 표의 판단. 판단은 패널에서 바로 고친다(그 칸만 쓴다) */
+   시스템의 Claude가 docs/TODO.md 표에 적은 할 일(규칙은 시스템 폴더의 .garden/GARDEN.md, 원본은 src/garden)에 Garden이 진행 중을 붙인다.
+   요청마다 어느 할 일인지는 main이 Haiku로 목록에서 고른다(tasks.js). 진행 중 = 손댄 할 일: 맨 위에 지금 세션이 하는 일('지금'),
+   그 아래 마지막으로 손댄 시각순, 1시간 넘게 쉰 것은 빨갛게(2026-11-11 사용자 결정: 진행 중·멈춤 두 섹션으로 나누니 30분 안에 손댄 일이
+   셋씩 진행 중에 떠 지금 하는 일이 안 보였다). 할 일 = 아직 손 안 댐, 보류·끝남 = 표의 판단. 판단은 패널에서 바로 고친다(그 칸만 쓴다) */
 const TASKS = {};         // 시스템 id → tasks:get 결과 { linked, file, items, map, turns, busy, err }
 const taskErr = {};       // 시스템 id → 마지막 고르기 오류
 const taskFold = {};      // 할 일 이름 → 펼침
 const organizedAt = {};   // 시스템 id → 마지막으로 고르기를 부탁한 시각
-const STOP_MIN = 30;
+const STALE_MS = 3600000; // 진행 중인데 이만큼 손 안 대면 빨갛게
 const TASK_STATES = ['할 일', '보류', '끝남'];
 let TASK_ROWS = [];       // 지금 그린 할 일 (data-i)
 // 섹션 접기(2026-11-11 사용자 요청: 보류가 길게 쌓여 패널이 넘쳤다). 고른 것을 기억하고, 처음엔 지금 손댈 수 없는 보류를 접어 둔다
@@ -333,23 +334,23 @@ async function organizeTasks(id) {
 const sidKind = (id, sid) => sessionsOf(id).some((x) => x.id === sid) ? '채팅' : SIDKIND[sid] || '터미널';
 // 할 일마다 어디에 속하나: 세션의 마지막 요청이 그 할 일이고 그 세션이 지금 돌면 진행 중
 function taskGroups(id, d) {
-  const now = Date.now(), live = CL[id]?.sids || [];
+  const live = CL[id]?.sids || [];
   const lastOf = {};
   for (const t of d.turns || []) if (!lastOf[t.sid] || t.at >= lastOf[t.sid].at) lastOf[t.sid] = t;
-  const g = { run: [], stop: [], todo: [], hold: [], done: [] };
+  const g = { run: [], todo: [], hold: [], done: [] };
   // 끝남은 표(Claude·사용자)가 정한 것이 이긴다: 돌고 있는 세션의 마지막 요청이 끝난 일이어도 진행 중으로 올리지 않는다
   // (2026-11-11 사용자 피드백: 끝남을 골라 둔 일이 진행 중에 '지금'으로 떠 있었다. 끝난 일 뒤에 시킨 새 일이 그 일로 골라졌다)
   for (const it of d.items) {
     const m = d.map?.[it.name], on = it.state === '끝남' ? [] : live.filter((sid) => lastOf[sid]?.item === it.name);
     const x = { ...it, m, on };
     if (it.state === '끝남') g.done.push(x);
-    else if (on.length || (m && now - m.last < STOP_MIN * 60000)) g.run.push(x);
-    else if (it.state === '할 일') (m ? g.stop : g.todo).push(x);
+    else if (on.length || (m && it.state === '할 일')) g.run.push(x);
+    else if (it.state === '할 일') g.todo.push(x);
     else g.hold.push(x);
   }
   const byLast = (a, b) => (b.m?.last || 0) - (a.m?.last || 0);
   const byDone = (a, b) => (b.doneAt || 0) - (a.doneAt || 0);
-  g.run.sort(byLast); g.stop.sort(byLast); g.done.sort(byDone);
+  g.run.sort((a, b) => (b.on.length > 0) - (a.on.length > 0) || byLast(a, b)); g.done.sort(byDone);
   // 돌고 있는데 남은 할 일 어느 것도 아닌(아직 고르지 않음·목록에 없음·끝난 일) 세션
   const names = new Set(d.items.filter((x) => x.state !== '끝남').map((x) => x.name));
   const loose = live.filter((sid) => !names.has(lastOf[sid]?.item)).map((sid) => {
@@ -360,8 +361,8 @@ function taskGroups(id, d) {
 }
 function taskRow(id, x, kind) {
   const i = TASK_ROWS.push(x) - 1, open = !!taskFold[x.name];
-  const meta = kind === 'run' ? (x.on.length ? `${sidKind(id, x.on[0])} · 지금` : relTime(x.m.last))
-    : kind === 'stop' ? `${whenTxt(x.m.last)} 멈춤`
+  const idle = kind === 'run' && !x.on.length ? Date.now() - (x.m?.last || 0) : 0;
+  const meta = kind === 'run' ? (x.on.length ? `${sidKind(id, x.on[0])} · 지금` : idle < STALE_MS ? relTime(x.m.last) : whenTxt(x.m.last))
     : kind === 'done' ? (!x.doneAt ? '' : Date.now() - x.doneAt < 3600000 ? relTime(x.doneAt) : whenTxt(x.doneAt))
     : esc(x.when || (kind === 'hold' && x.state !== '보류' ? x.state : ''));
   let body = '';
@@ -370,13 +371,14 @@ function taskRow(id, x, kind) {
     body = `<div class="tk-b">${x.why ? `<p class="tk-w">${esc(x.why)}</p>` : ''}${turns.map((t) => `<span class="lg"><time>${whenTxt(t.at)}</time><span class="lg-t"><b>${esc(t.ask)}</b>${t.reply ? `<small>→ ${esc(t.reply)}</small>` : ''}</span></span>`).join('')}
       <div class="tk-act">${x.m?.sid ? '<button data-tact="go">그 대화로</button>' : ''}<button data-tact="cont" data-tip="터미널·채팅에 붙여 넣을 요약을 복사해요">이어서 하기 복사</button><span class="sp"></span><span class="tk-st">${TASK_STATES.map((v) => `<button data-tset="${v}" class="${x.state === v ? 'on' : ''}">${v}</button>`).join('')}</span></div></div>`;
   }
-  const age = kind !== 'done' || !x.doneAt ? '' : Date.now() - x.doneAt < 12 * 3600000 ? 'hot' : Date.now() - x.doneAt < 3 * 86400000 ? 'warm' : '';
-  return `<div class="tk ${kind} ${age} ${open ? 'open' : ''}" data-i="${i}"><button class="tk-h"><i class="tk-d"></i><span class="tk-n">${esc(x.name)}</span>${x.flow ? `<span class="tk-f">${esc(x.flow)}</span>` : ''}<em>${meta}</em></button>${body}</div>`;
+  const age = kind === 'run' ? (x.on.length ? 'now' : idle >= STALE_MS ? 'old' : '')
+    : kind !== 'done' || !x.doneAt ? '' : Date.now() - x.doneAt < 12 * 3600000 ? 'hot' : Date.now() - x.doneAt < 3 * 86400000 ? 'warm' : '';
+  return `<div class="tk ${kind} ${age} ${open ? 'open' : ''}" data-i="${i}"><button class="tk-h"><i class="tk-d"></i><span class="tk-n">${esc(x.name)}</span>${x.flow ? `<span class="tk-f">${esc(x.flow)}</span>` : ''}<em${age === 'old' ? ' data-tip="1시간 넘게 손 안 댔어요"' : ''}>${meta}</em></button>${body}</div>`;
 }
 // [본문, 바닥 줄, 칸 수]
 function todoHtml(id) {
   const d = TASKS[id];
-  const foot = `<button class="tk-file" data-tact="file">${esc(d?.file || 'docs/TODO.md')}</button> · 할 일은 Claude가 적고, 진행 중·멈춤은 Garden이 붙여요${d?.busy ? ' · <span class="tk-busy">고르는 중…</span>' : ''}${taskErr[id] ? ` · <span class="tk-err" title="${esc(taskErr[id])}">고르지 못했어요</span>` : ''}`;
+  const foot = `<button class="tk-file" data-tact="file">${esc(d?.file || 'docs/TODO.md')}</button> · 할 일은 Claude가 적고, 진행 중은 Garden이 붙여요${d?.busy ? ' · <span class="tk-busy">고르는 중…</span>' : ''}${taskErr[id] ? ` · <span class="tk-err" title="${esc(taskErr[id])}">고르지 못했어요</span>` : ''}`;
   if (!d) return ['<span class="lg-e">불러오는 중…</span>', foot];
   const empty = (title, text, btn, act) => `<div class="tk-e"><b>${title}</b><p>${text}</p><button data-tact="${act}">${btn}</button></div>`;
   if (!d.linked) return [empty('Garden 규칙이 연결되지 않았어요', '이 시스템의 Claude가 할 일을 <code>docs/TODO.md</code> 표에 적도록 규칙을 연결해요. 폴더에 <code>.garden/GARDEN.md</code>를 두고 <code>CLAUDE.md</code>에 한 줄을 넣어요. 새 대화부터 적용돼요.', 'Garden 규칙 연결', 'link'), foot];
@@ -387,8 +389,8 @@ function todoHtml(id) {
   TASK_ROWS = [];
   const { g, loose } = taskGroups(id, d);
   const sec = (label, kind, rows, extra = '') => rows.length || extra ? `<div class="tk-s ${kind}"><button class="tk-sh" data-tact="fold" data-sec="${kind}"><i class="ls-a ${secOpen(kind) ? 'on' : ''}"></i>${label}<em>${rows.length + (extra ? loose.length : 0)}</em></button>${secOpen(kind) ? extra + rows.map((x) => taskRow(id, x, kind)).join('') : ''}</div>` : '';
-  const looseHtml = loose.map((x) => `<div class="tk run loose"><button class="tk-h" data-tact="go-sid" data-sid="${esc(x.sid)}"><i class="tk-d"></i><span class="tk-n">${esc(x.ask || '고르는 중…')}</span><span class="tk-f">목록에 없음</span><em>${sidKind(id, x.sid)} · 지금</em></button></div>`).join('');
-  const main = sec('진행 중', 'run', g.run, looseHtml) + sec('멈춤', 'stop', g.stop) + sec('할 일', 'todo', g.todo) + sec('보류', 'hold', g.hold);
+  const looseHtml = loose.map((x) => `<div class="tk run now loose"><button class="tk-h" data-tact="go-sid" data-sid="${esc(x.sid)}"><i class="tk-d"></i><span class="tk-n">${esc(x.ask || '고르는 중…')}</span><span class="tk-f">목록에 없음</span><em>${sidKind(id, x.sid)} · 지금</em></button></div>`).join('');
+  const main = sec('진행 중', 'run', g.run, looseHtml) + sec('할 일', 'todo', g.todo) + sec('보류', 'hold', g.hold);
   if (!doneCol) return [main || '<span class="lg-e">남은 할 일이 없어요</span>', foot, 1];
   const done = `<div class="fh">끝난 일 <em>${g.done.length}</em></div>${g.done.length ? g.done.map((x) => taskRow(id, x, 'done')).join('') : '<span class="lg-e">끝낸 일이 여기 끝난 시각순으로 쌓여요</span>'}`;
   return [`<div class="tcol">${done}</div><div class="tcol">${main || '<span class="lg-e">남은 할 일이 없어요</span>'}</div>`, foot, 2];
