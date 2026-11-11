@@ -94,18 +94,20 @@ function createWindow() {
 }
 
 /* 대시보드(webview)에는 브라우저의 기본 기능(링크·새 창·다운로드·인쇄·PDF 보기·오른쪽 클릭)을 다 준다.
-   다만 바깥 웹사이트를 돌아다니는 건 기본 브라우저에 맡긴다 (사용자 결정) */
-// 내 시스템 안: 내 파일(file:)과 이 컴퓨터의 서버(localhost). 새 창이면 미리보기 창으로 연다
+   바깥 웹사이트도 미리보기 창에서 연다(2026-11-11 사용자 결정. 처음(10-27)엔 기본 브라우저에 맡겼는데, 대시보드의 채용 사이트 링크를
+   누를 때마다 Garden 밖으로 나갔다). 기본 브라우저 = ⌘클릭·미리보기 머리 줄 버튼·오른쪽 클릭 '브라우저로 열기' */
+// 내 시스템 안: 내 파일(file:)과 이 컴퓨터의 서버(localhost)
 const isLocalUrl = (url) => {
   try {
     const u = new URL(url);
     return u.protocol === 'file:' || (/^https?:$/.test(u.protocol) && ['127.0.0.1', 'localhost', '[::1]'].includes(u.hostname));
   } catch { return false; }
 };
-// from: 링크를 연 화면(webContents). 미리보기 창에서 연 것은 그 창의 시스템을 물려받는다
-function openLink(url, from) {
-  if (isLocalUrl(url)) openPreview(url, [...previews].find((w) => !w.isDestroyed() && w._wc === from)?._sys ?? curSys);
-  else if (/^https?:/.test(url)) shell.openExternal(url);
+const isWebUrl = (url) => /^https?:/i.test(url) && !isLocalUrl(url);
+// from: 링크를 연 화면(webContents). 미리보기 창에서 연 것은 그 창의 시스템을 물려받는다. ext: 기본 브라우저로(⌘클릭)
+function openLink(url, from, ext) {
+  if (ext && isWebUrl(url)) return shell.openExternal(url);
+  if (isLocalUrl(url) || isWebUrl(url)) openPreview(url, [...previews].find((w) => !w.isDestroyed() && w._wc === from)?._sys ?? curSys);
 }
 /* 미리보기 창: 대시보드에서 새 창으로 연 내 파일·로컬 페이지(PDF 원본 등)를 별도 창으로.
    옮기고 크기를 바꿀 수 있게 진짜 창으로 띄운다(사용자 피드백: 대시보드 위 고정 카드는 불편). esc·⌘W로 닫는다 */
@@ -136,13 +138,17 @@ const isPreview = (contents) => [...previews].some((w) => !w.isDestroyed() && w.
 const PV_HEAD = 38;
 const HEAD_SIGNAL = '__garden_head__:';
 const PV_HEAD_HTML = `<!doctype html><meta charset="utf-8"><style>
-:root{color-scheme:light dark;--bg:#f2f2f0;--line:#dcdcd8;--ink:#2a2a28;--mute:#8a8a85;--hover:rgba(0,0,0,.06);--on:#2f6fe0}
-@media (prefers-color-scheme:dark){:root{--bg:#2a2a2d;--line:#3a3a3e;--ink:#e6e6e2;--mute:#9a9a95;--hover:rgba(255,255,255,.08);--on:#7fb0ff}}
+:root{color-scheme:light dark;--bg:#f2f2f0;--line:#dcdcd8;--ink:#2a2a28;--mute:#8a8a85;--hover:rgba(0,0,0,.06);--on:#2f6fe0;--field:#ffffff}
+@media (prefers-color-scheme:dark){:root{--bg:#2a2a2d;--line:#3a3a3e;--ink:#e6e6e2;--mute:#9a9a95;--hover:rgba(255,255,255,.08);--on:#7fb0ff;--field:#1f1f22}}
 html,body{margin:0;height:${PV_HEAD}px;overflow:hidden;background:var(--bg);font:12.5px -apple-system,"Apple SD Gothic Neo",sans-serif;color:var(--ink);user-select:none}
 body{display:flex;align-items:center;box-sizing:border-box;border-bottom:1px solid var(--line);padding:0 8px 0 14px;-webkit-app-region:drag}
-#t{position:absolute;left:96px;right:96px;text-align:center;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none}
-#t span{font-weight:400;color:var(--mute);margin-left:7px}
-body.blur #t{color:var(--mute)}
+#t{position:absolute;left:96px;right:96px;display:flex;justify-content:center;pointer-events:none}
+#tt{max-width:100%;box-sizing:border-box;padding:3px 9px;border-radius:7px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:auto;-webkit-app-region:no-drag}
+#tt:hover{background:var(--hover)}
+#tt span{font-weight:400;color:var(--mute);margin-left:7px}
+body.blur #tt{color:var(--mute)}
+#u{position:absolute;left:96px;right:96px;height:26px;display:none;box-sizing:border-box;padding:0 10px;border:0;border-radius:7px;outline:none;background:var(--field);color:var(--ink);box-shadow:0 0 0 1px var(--line),0 0 0 3px color-mix(in srgb,var(--on) 35%,transparent);font:12.5px -apple-system,"Apple SD Gothic Neo",sans-serif;-webkit-app-region:no-drag;user-select:text}
+body.edit #t{display:none}body.edit #u{display:block}
 .tl{display:flex;gap:8px;-webkit-app-region:no-drag}
 .tl i{width:12px;height:12px;border-radius:50%;box-sizing:border-box;display:flex;align-items:center;justify-content:center}
 .tl i svg{opacity:0;width:8px;height:8px;stroke:rgba(0,0,0,.6);stroke-width:1.6;stroke-linecap:round;fill:none}
@@ -151,23 +157,40 @@ body.blur #t{color:var(--mute)}
 body.blur .tl:not(:hover) i{background:#d0d0ce !important;border-color:#bdbdbb !important}
 @media (prefers-color-scheme:dark){body.blur .tl:not(:hover) i{background:#4b4b4f !important;border-color:#58585c !important}}
 .tl i:active{filter:brightness(.85)}
-#pin{margin-left:auto}
+#ext{margin-left:auto}#ext[hidden]{display:none}#ext[hidden]+#pin{margin-left:auto}
 button{-webkit-app-region:no-drag;width:28px;height:26px;border:0;border-radius:7px;background:none;color:var(--mute);display:flex;align-items:center;justify-content:center;cursor:default}
 button:hover{background:var(--hover);color:var(--ink)}
 button.on{color:var(--on)}button.on svg{fill:currentColor}
-</style><div class="tl"><i id="cl" title="닫기"><svg viewBox="0 0 8 8"><path d="M2 2l4 4M6 2L2 6"/></svg></i><i id="mn" title="상단 바 아이콘으로 접기"><svg viewBox="0 0 8 8"><path d="M1.5 4h5"/></svg></i><i id="zm" title="전체 화면"><svg viewBox="0 0 8 8"><path d="M4 1.5v5M1.5 4h5"/></svg></i></div><div id="t"></div><button id="pin" type="button"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4h6l-1 5 3 3v2H7v-2l3-3z"/><path d="M12 14v6"/></svg></button>
+</style><div class="tl"><i id="cl" title="닫기"><svg viewBox="0 0 8 8"><path d="M2 2l4 4M6 2L2 6"/></svg></i><i id="mn" title="상단 바 아이콘으로 접기"><svg viewBox="0 0 8 8"><path d="M1.5 4h5"/></svg></i><i id="zm" title="전체 화면"><svg viewBox="0 0 8 8"><path d="M4 1.5v5M1.5 4h5"/></svg></i></div><div id="t"><b id="tt" title="주소 보기·고치기 (⌘L)"></b></div><input id="u" spellcheck="false" autocomplete="off"><button id="ext" type="button" title="기본 브라우저로 열기" hidden><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h6v6"/><path d="M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg></button><button id="pin" type="button"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4h6l-1 5 3 3v2H7v-2l3-3z"/><path d="M12 14v6"/></svg></button>
 <script>
 const say = (a) => console.log('${HEAD_SIGNAL}' + a);
 pin.onclick = () => say('pin');
 cl.onclick = () => say('close');
 mn.onclick = () => say('min');
 zm.onclick = () => say('full');
-document.body.ondblclick = (e) => { if (!e.target.closest('button,.tl')) say('zoom'); };
+document.body.ondblclick = (e) => { if (!e.target.closest('button,.tl,#tt,#u')) say('zoom'); };
+ext.onclick = () => say('ext');
+/* 주소(2026-11-11 사용자 요청: 늘 보이지 않아도 되지만 눌러서 보고 고칠 수 있게): 제목을 누르거나 ⌘L → 입력칸, ↩ 이동, esc·바깥 클릭 = 그대로 */
+let url = '';
+function edit(on) {
+  document.body.classList.toggle('edit', on);
+  say(on ? 'edit:1' : 'edit:0');
+  if (on) { u.value = url; u.focus(); u.select(); }
+}
+tt.onclick = () => edit(true);
+u.onkeydown = (e) => {
+  if (e.isComposing || e.keyCode === 229) return;
+  if (e.key === 'Enter') { const v = u.value.trim(); edit(false); if (v) say('go:' + v); }
+  else if (e.key === 'Escape') { e.preventDefault(); edit(false); }
+};
+u.onblur = () => { if (document.body.classList.contains('edit')) edit(false); };
 const active = (on) => document.body.classList.toggle('blur', !on);
 // 파일이면 파일 이름을 굵게, 페이지 제목은 다르면 옆에 흐리게(사용자 피드백: 제목만 보여 파일 이름과 달라 헷갈렸다)
-function set(title, on, file) {
-  t.textContent = file || title;
-  if (file && title && title !== file) { const s = document.createElement('span'); s.textContent = title; t.append(s); }
+function set(title, on, file, u, web) {
+  tt.textContent = file || title || u;
+  if (file && title && title !== file) { const s = document.createElement('span'); s.textContent = title; tt.append(s); }
+  url = u;
+  ext.hidden = !web;
   pin.classList.toggle('on', on);
   pin.title = on ? 'Garden 위에 고정됨 · 누르면 풀기' : 'Garden 위에 고정 (Garden 안에서 늘 맨 앞)';
 }
@@ -179,9 +202,36 @@ function pvFile(w) {
     return u.protocol === 'file:' ? path.basename(fileURLToPath(u)) : '';
   } catch { return ''; }
 }
+// 지금 주소: 마크다운은 그린 원본 파일. 보일 때는 읽기 쉽게(파일은 경로, 웹은 한글을 풀어서)
+const pvUrl = (w) => w._src || w._wc.getURL();
+function pvShowUrl(u) {
+  try { return new URL(u).protocol === 'file:' ? fileURLToPath(u) : decodeURI(u); } catch { return u; }
+}
 function pvHeadSync(w) {
   if (w.isDestroyed()) return;
-  w.webContents.executeJavaScript(`set(${JSON.stringify(w.getTitle())}, ${!!w._pinned}, ${JSON.stringify(pvFile(w))}); active(${w.isFocused()}); 0`).catch(() => {});
+  const u = pvUrl(w);
+  w.webContents.executeJavaScript(`set(${JSON.stringify(w.getTitle())}, ${!!w._pinned}, ${JSON.stringify(pvFile(w))}, ${JSON.stringify(pvShowUrl(u))}, ${isWebUrl(u)}); active(${w.isFocused()}); 0`).catch(() => {});
+}
+// 주소 입력칸에서 ↩: localhost·경로·도메인은 그 주소로, 그 밖의 글은 검색. http·https·file만 연다(javascript: 등은 열지 않는다)
+function pvGo(w, text) {
+  const t = String(text).trim();
+  let url;
+  if (/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/i.test(t)) url = 'http://' + t;
+  else if (/^[a-z][\w+.-]*:\/\//i.test(t)) url = t;
+  else if (/^(\/|~\/|~$)/.test(t)) url = pathToFileURL(t.replace(/^~/, os.homedir())).href;
+  else if (!/\s/.test(t) && /^[^/]+\.[a-z]{2,}(:\d+)?(\/|$)/i.test(t)) url = 'https://' + t;
+  else url = 'https://www.google.com/search?q=' + encodeURIComponent(t);
+  if (!/^(https?|file):/i.test(url) || w.isDestroyed()) return;
+  const md = mdFileOf(url);
+  if (md) loadMd(w, md);
+  else w._wc.loadURL(url).catch(() => {});
+  w._wc.focus();
+}
+// ⌘L: 주소 입력칸 (머리 줄 페이지에 포커스를 줘야 글자가 들어간다)
+function pvEditUrl(w) {
+  if (w.isDestroyed() || w.isFullScreen()) return;
+  w.webContents.focus();
+  w.webContents.executeJavaScript('edit(true); 0').catch(() => {});
 }
 function pvPin(w, on = !w._pinned) {
   if (w.isDestroyed()) return;
@@ -232,7 +282,7 @@ function openPreview(url, sys = curSys) {
   for (const ev of ['resize', 'enter-full-screen', 'leave-full-screen']) w.on(ev, layout);
   wc.on('enter-html-full-screen', () => { w._htmlFull = true; });
   wc.on('leave-html-full-screen', () => { w._htmlFull = false; });
-  w.on('focus', () => { wc.focus(); w.webContents.executeJavaScript('active(true); 0').catch(() => {}); });
+  w.on('focus', () => { (w._editing ? w.webContents : wc).focus(); w.webContents.executeJavaScript('active(true); 0').catch(() => {}); }); // 주소를 고치는 중이면 머리 줄에
   w.on('blur', () => w.isDestroyed() || w.webContents.executeJavaScript('active(false); 0').catch(() => {}));
   w.on('page-title-updated', (e) => e.preventDefault()); // 창 제목은 내용 페이지 제목으로만
   w.webContents.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(PV_HEAD_HTML)).then(() => pvHeadSync(w)).catch(() => {});
@@ -245,7 +295,13 @@ function openPreview(url, sys = curSys) {
     else if (a === 'min') pvTuckFromWindow(w);
     else if (a === 'full') w.setFullScreen(!w.isFullScreen());
     else if (a === 'zoom') w.isMaximized() ? w.unmaximize() : w.maximize();
+    else if (a === 'ext') { const u = pvUrl(w); if (isWebUrl(u)) shell.openExternal(u); }
+    else if (a === 'edit:1') { w._editing = true; w.webContents.focus(); }
+    else if (a === 'edit:0') { w._editing = false; if (w.isFocused()) wc.focus(); }
+    else if (a.startsWith('go:')) pvGo(w, a.slice(3));
   });
+  wc.on('did-navigate', () => pvHeadSync(w));
+  wc.on('did-navigate-in-page', () => pvHeadSync(w));
   wc.on('page-title-updated', (_e, t) => { if (!w.isDestroyed()) { w.setTitle(t); pvHeadSync(w); sendPreviews(); } });
   previews.add(w);
   pvPin(w, true); // 기본은 Garden 위에 고정(2026-11-07 사용자 결정: 안 하면 다른 앱에 다녀올 때마다 뒤로 숨는다). 머리 줄 핀으로 풀 수 있다
@@ -254,9 +310,13 @@ function openPreview(url, sys = curSys) {
   wc.on('did-finish-load', () => { pvHeadSync(w); sendPreviews(); });
   wc.on('page-favicon-updated', (_e, icons) => { w._favicon = icons[0] || ''; sendPreviews(); });
   sendPreviews();
-  // esc = 상단 바 아이콘으로 접기 (노란 버튼과 같게, 사용자 결정: 닫기는 ⌘W·빨간 버튼). 전체 화면이면 전체 화면만 푼다
+  // esc = 상단 바 아이콘으로 접기 (노란 버튼과 같게, 사용자 결정: 닫기는 ⌘W·빨간 버튼). 전체 화면이면 전체 화면만 푼다.
+  // 주소를 고치는 중이면 esc는 입력칸이 받는다(고치기 취소). ⌘L = 주소
   for (const c of [wc, w.webContents]) c.on('before-input-event', (e, input) => {
-    if (input.type !== 'keyDown' || input.key !== 'Escape' || input.meta || input.control || input.alt || input.shift) return;
+    if (input.type !== 'keyDown') return;
+    if (input.meta && !input.control && !input.alt && !input.shift && input.code === 'KeyL') { e.preventDefault(); return pvEditUrl(w); } // 한글 입력 중에도 되게 code로
+    if (input.key !== 'Escape' || input.meta || input.control || input.alt || input.shift) return;
+    if (c === w.webContents && w._editing) return;
     e.preventDefault();
     pvTuckFromWindow(w);
   });
@@ -277,12 +337,12 @@ function openPreview(url, sys = curSys) {
   w.on('closed', () => w._mdWatch?.close());
   wc.on('context-menu', (_e, p) => {
     const items = [
-      ...(p.linkURL ? [{ label: '링크 열기', click: () => openLink(p.linkURL, wc) }, { type: 'separator' }] : []),
+      ...(p.linkURL ? [{ label: '링크 열기', click: () => openLink(p.linkURL, wc) }, ...(isWebUrl(p.linkURL) ? [{ label: '링크를 기본 브라우저로 열기', click: () => shell.openExternal(p.linkURL) }] : []), { type: 'separator' }] : []),
       ...(p.selectionText ? [{ label: '복사', role: 'copy' }] : []),
       { label: '전체 선택', role: 'selectAll' },
       { type: 'separator' },
       { label: 'PDF로 저장…', click: () => savePdfOf(wc) },
-      { label: '브라우저로 열기', click: () => shell.openExternal(w._src || wc.getURL()) },
+      { label: '기본 브라우저로 열기', click: () => shell.openExternal(pvUrl(w)) },
       { type: 'separator' },
       { label: '요소 검사', click: () => { pvDevTools(wc); wc.inspectElement(p.x, p.y); } },
     ];
@@ -414,6 +474,7 @@ async function mdTrack(w) {
   const { file, empty } = await w._wc.executeJavaScript(`({ file: document.querySelector('meta[name=garden-md]')?.content || '', empty: !document.querySelector('main')?.innerHTML })`).catch(() => ({ file: '', empty: false }));
   if (w.isDestroyed()) return;
   w._src = file ? pathToFileURL(file).href : '';
+  pvHeadSync(w); // 머리 줄 주소 = 그린 원본 파일 (data: 주소가 아니라)
   if (w._mdFile !== file) {
     w._mdWatch?.close();
     w._mdWatch = null;
@@ -545,7 +606,7 @@ function previewAction(w, action, arg) {
   else if (action === 'zoom') wc.setZoomFactor(arg === 0 ? 1 : Math.min(3, Math.max(0.3, wc.getZoomFactor() + arg * 0.1)));
   else { win?.focus(); send('menu', action, arg); }
 }
-ipcMain.on('view:open', (_e, url) => openLink(url));
+ipcMain.on('view:open', (_e, url, ext) => openLink(String(url || ''), null, !!ext));
 // 복사: navigator.clipboard는 창에 포커스가 없으면 거절돼서 main의 clipboard로
 ipcMain.on('clip:write', (_e, text) => clipboard.writeText(String(text ?? '')));
 ipcMain.on('shell:showItem', (_e, p) => { if (p && fs.existsSync(p)) shell.showItemInFolder(p); });
@@ -608,20 +669,21 @@ app.on('web-contents-created', (_e, contents) => {
     webPreferences.contextIsolation = true;
     webPreferences.plugins = true; // PDF 뷰어
   });
-  contents.setWindowOpenHandler(({ url }) => {
-    if (contents.getType() === 'webview' || isPreview(contents)) openLink(url, contents);
+  // ⌘클릭(background-tab)은 기본 브라우저로
+  contents.setWindowOpenHandler(({ url, disposition }) => {
+    if (contents.getType() === 'webview' || isPreview(contents)) openLink(url, contents, disposition === 'background-tab');
     else if (/^https?:/.test(url)) shell.openExternal(url);
     return { action: 'deny' };
   });
-  // 대시보드 안의 일반 링크도 바깥 웹이면 기본 브라우저로. 대시보드 자리를 웹사이트가 차지하지 않게 한다
-  // (로컬 파일끼리, 같은 서버 안의 이동은 그대로)
+  // 대시보드 안의 일반 링크도 다른 곳(바깥 웹 등)이면 미리보기 창으로. 대시보드 자리를 웹사이트가 차지하지 않게 한다
+  // (로컬 파일끼리, 같은 서버 안의 이동은 그대로). 미리보기 창은 브라우저처럼 그 자리에서 간다(⌘[ ⌘]로 오간다)
   contents.on('will-navigate', (ev, url) => {
-    if ((contents.getType() !== 'webview' && !isPreview(contents)) || !/^https?:/.test(url)) return;
+    if (contents.getType() !== 'webview' || !/^https?:/.test(url)) return;
     let from = null;
     try { from = new URL(contents.getURL()).origin; } catch {}
     if (new URL(url).origin === from) return;
     ev.preventDefault();
-    shell.openExternal(url);
+    openLink(url, contents);
   });
 });
 
@@ -1559,6 +1621,7 @@ app.whenReady().then(() => {
   syncGuides(settings.systems().filter((s) => s.exists).map((s) => s.cwd));
   setupDownloads();
   setupLocalCache();
+  setupPermissions();
   buildMenu();
   createWindow();
   if (app.isPackaged) setInterval(checkUpdate, 5000);
@@ -1635,6 +1698,16 @@ function setupLocalCache() {
     h['Cache-Control'] = ['no-cache'];
     cb({ responseHeaders: h });
   });
+}
+
+/* 권한(알림·카메라·마이크·위치 등): Electron은 처리기가 없으면 모두 허락한다. 바깥 웹사이트도 미리보기 창에서 열게 되어(2026-11-11)
+   내 시스템(file·localhost)과 PDF 뷰어만 전처럼 주고, 바깥 웹에는 전체 화면·복사만 준다 */
+const WEB_PERMS = new Set(['fullscreen', 'clipboard-sanitized-write', 'pointerLock']);
+const permOk = (perm, url) => isLocalUrl(url) || /^chrome-extension:/.test(url) || WEB_PERMS.has(perm);
+function setupPermissions() {
+  const ses = session.fromPartition('persist:dashboards');
+  ses.setPermissionRequestHandler((_wc, perm, cb, d) => cb(permOk(perm, d?.requestingUrl || '')));
+  ses.setPermissionCheckHandler((_wc, perm, origin) => permOk(perm, origin || ''));
 }
 
 // 대시보드의 다운로드: ~/Downloads에 바로 저장한다(같은 이름이면 " (1)"). 끝나면 렌더러가 토스트로 알린다
