@@ -1834,6 +1834,61 @@ function termLinks(term, s) {
   });
 }
 
+/* 고른 글 인용(2026-11-12 사용자 요청: 답의 한 줄을 끌어 고르고 그것에 대해 묻는 일이 많다. 지금은 복사해 붙여 넣는다).
+   고르고 놓은 자리 위에 '인용해서 묻기' → 지금 입력칸에 '> 고른 글' + 줄바꿈을 넣고 이어서 묻는다(claude.ai의 답 인용처럼).
+   터미널: Claude Code는 끌어 고른 글을 스스로 칠하고, 놓는 순간 복사하며(copyOnSelect, 기본 켬) pbcopy와 함께 터미널에도
+   OSC 52로 보낸다(2.1.322 확인). xterm은 OSC 52를 버리므로 받아서 쓴다. 셸 등에서 xterm이 직접 고른 글(⌥끌기)도 같다.
+   넣기는 붙여넣기(bracketed paste)라 Claude Code·zsh 모두 보내지 않고 입력칸에만 들어간다. 채팅: 말풍선에서 고른 글 */
+let quoteSel = null;  // { id, mode: 'term'|'chat', text }
+let termUp = null;    // 터미널에서 마우스를 놓은 때 { id, x, y, t } (OSC 52가 고르기에서 온 것인지 가린다)
+const quoteText = (text) => text.replace(/\s+$/, '').split('\n').map((l) => '> ' + l.replace(/\s+$/, '')).join('\n') + '\n';
+function showQuote(sel, x, y) {
+  if (!sel.text.trim()) return;
+  quoteSel = sel;
+  const b = $('quoteBtn');
+  b.classList.add('on');
+  const w = b.offsetWidth, h = b.offsetHeight;
+  b.style.left = Math.max(8, Math.min(innerWidth - w - 8, x - w / 2)) + 'px';
+  b.style.top = (y - h - 10 < 48 ? y + 14 : y - h - 10) + 'px';
+}
+function hideQuote() { quoteSel = null; $('quoteBtn').classList.remove('on'); }
+function insertQuote() {
+  const q = quoteSel;
+  hideQuote();
+  if (!q) return;
+  if (q.mode === 'term') {
+    const t = terms[q.id];
+    if (!t || t.dead) return;
+    t.term.paste(quoteText(q.text));
+    t.term.focus();
+    return;
+  }
+  const c = chats[q.id];
+  if (!c) return;
+  // 인용은 입력칸 맨 위 인용 묶음 끝에 차례로 쌓고, 쓰던 질문은 그 아래에 둔다. 커서는 맨 끝(질문 자리)
+  const ta = c.input, head = ta.value.match(/^(?:>.*\n)*/)[0];
+  ta.value = head + quoteText(q.text) + ta.value.slice(head.length);
+  ta.focus();
+  ta.setSelectionRange(ta.value.length, ta.value.length);
+  ta.dispatchEvent(new Event('input', { bubbles: true }));
+}
+$('quoteBtn').addEventListener('mousedown', (e) => e.preventDefault()); // 누르는 순간 고른 글·포커스가 풀리지 않게
+$('quoteBtn').addEventListener('click', insertQuote);
+// 다른 곳을 누르거나 키를 치면 닫는다
+document.addEventListener('mousedown', (e) => { if (quoteSel && !e.target.closest('#quoteBtn')) hideQuote(); }, true);
+document.addEventListener('keydown', () => { if (quoteSel) hideQuote(); }, true);
+addEventListener('blur', () => { if (quoteSel) hideQuote(); });
+// 채팅: 말풍선 안에서 고르고 놓으면
+document.addEventListener('mouseup', (e) => {
+  const c = chats[st.active];
+  if (!c || !c.list.contains(e.target)) return;
+  const x = e.clientX, y = e.clientY;
+  setTimeout(() => {
+    const sel = getSelection(), text = sel?.toString() || '';
+    if (!text.trim() || !sel.anchorNode || !c.list.contains(sel.anchorNode)) return;
+    showQuote({ id: c.id, mode: 'chat', text }, x, y);
+  }, 0);
+});
 function termFor(s) {
   if (terms[s.id]) return terms[s.id];
   const host = document.createElement('div');
@@ -1874,6 +1929,20 @@ function termFor(s) {
   });
   // OSC 11(바탕색 질의)에 실제 바탕색으로 답한다. xterm 테마 바탕은 투명이라 그대로 두면 검정으로 답해
   // Claude Code 'Auto (match terminal)' 테마가 밝은 터미널에서도 다크를 고른다
+  // 고른 글 인용: Claude Code가 고른 글을 OSC 52(클립보드에 쓰기)로 보낸다. 놓은 지 1.5초 안이면 고르기에서 온 것.
+  // 읽기 질의(?)에는 답하지 않는다(클립보드를 프로그램에 내주지 않는다). 클립보드는 Claude Code가 pbcopy로 이미 썼다
+  host.addEventListener('mouseup', (e) => {
+    termUp = { id: s.id, x: e.clientX, y: e.clientY, t: Date.now() };
+    setTimeout(() => { if (term.hasSelection()) showQuote({ id: s.id, mode: 'term', text: term.getSelection() }, e.clientX, e.clientY); }, 0); // xterm이 직접 고른 글(셸, ⌥끌기)
+  }, true);
+  term.parser.registerOscHandler(52, (data) => {
+    const b64 = data.slice(data.indexOf(';') + 1);
+    if (!data.includes(';') || !b64 || b64 === '?') return true;
+    let text = '';
+    try { text = new TextDecoder().decode(Uint8Array.from(atob(b64), (ch) => ch.charCodeAt(0))); } catch { return true; }
+    if (termUp?.id === s.id && Date.now() - termUp.t < 1500) showQuote({ id: s.id, mode: 'term', text }, termUp.x, termUp.y);
+    return true;
+  });
   term.parser.registerOscHandler(11, (data) => {
     if (data !== '?') return false;
     const hex = (n) => Math.round(n).toString(16).padStart(2, '0').repeat(2);

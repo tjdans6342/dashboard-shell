@@ -959,3 +959,9 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 .pv-pdf{color:#d6453d}.pv-page{color:#4d7fe0}
 .pv-pdf:hover{color:#d6453d}.pv-page:hover{color:#4d7fe0}
 .pv .pv-pin{position:absolute;top:1px;right:1px;width:5px;height:5px;border-radius:50%;background:#2f6fe0;box-shadow:0 0 0 1.5px var(--sys-bg,transparent)}
+/* 고른 글 인용 버튼: 고르고 놓은 자리 위에 */
+.quote{position:fixed;z-index:60;display:none;align-items:center;gap:6px;height:28px;padding:0 11px 0 9px;border-radius:14px;font:inherit;font-size:12px;font-weight:600;
+  color:var(--ink);background:var(--panel);box-shadow:var(--shadow),0 0 0 .5px var(--line);cursor:default;animation:tipin .12s ease-out}
+.quote.on{display:flex}
+.quote svg{color:var(--focus)}
+.quote:hover{background:var(--tab-on)}
