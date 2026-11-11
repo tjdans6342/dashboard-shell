@@ -94,8 +94,8 @@ function createWindow() {
 }
 
 /* 대시보드(webview)에는 브라우저의 기본 기능(링크·새 창·다운로드·인쇄·PDF 보기·오른쪽 클릭)을 다 준다.
-   바깥 웹사이트도 미리보기 창에서 연다(2026-11-11 사용자 결정. 처음(10-27)엔 기본 브라우저에 맡겼는데, 대시보드의 채용 사이트 링크를
-   누를 때마다 Garden 밖으로 나갔다). 기본 브라우저 = ⌘클릭·미리보기 머리 줄 버튼·오른쪽 클릭 '브라우저로 열기' */
+   바깥 웹사이트도 미리보기 창에서 연다(2026-11-11 사용자 결정. 처음(10-27)엔 기본 브라우저면 된다고 봤는데, job-manager처럼
+   채용 공고 사이트를 시스템과 나란히 관리하며 보는 게 편했다). Garden이 기본, 기본 브라우저도 언제든: ⌘클릭·미리보기 머리 줄 버튼·오른쪽 클릭 */
 // 내 시스템 안: 내 파일(file:)과 이 컴퓨터의 서버(localhost)
 const isLocalUrl = (url) => {
   try {
@@ -754,7 +754,7 @@ function shellEnv() {
 
 /* Garden 터미널·채팅의 open (2026-11-06 사용자 요청: 시스템의 Claude가 만든 HTML을 `open`하면 기본 브라우저로 열렸다).
    macOS에는 터미널마다 다른 기본 브라우저가 없어서, Garden이 띄운 셸에서만 PATH 맨 앞에 Garden의 open을 둔다(BROWSER도).
-   로컬 HTML·PDF·그림·글이나 localhost 주소 하나면 Garden 미리보기 창(그 시스템 소속), 그 밖(폴더·웹·옵션·-a 앱 등)은 진짜 /usr/bin/open.
+   로컬 HTML·PDF·그림·글·localhost·웹 주소 하나면 Garden 미리보기 창(그 시스템 소속), 그 밖(폴더·옵션·-a 앱·로그인 주소 등)은 진짜 /usr/bin/open.
    로그인 셸은 /etc/zprofile의 path_helper가 PATH 순서를 다시 짜서 앞에 넣은 폴더가 /usr/bin 뒤로 밀린다
    → ZDOTDIR을 Garden 폴더로 돌려 사용자 설정 파일을 그대로 읽게 하고, 마지막(.zlogin)에 PATH 맨 앞에 넣은 뒤 ZDOTDIR을 되돌린다(VS Code 셸 연동과 같은 방식).
    Garden ↔ 셸은 Garden마다 따로인 유닉스 소켓(npm start 확인용 Garden이 설치본의 소켓을 뺏지 않게 pid로) */
@@ -767,7 +767,7 @@ function gardenShell() {
     fs.mkdirSync(bin, { recursive: true });
     fs.mkdirSync(zdot, { recursive: true });
     fs.writeFileSync(path.join(bin, 'open'), `#!/bin/sh
-# Garden이 만든 파일 · Garden 터미널·채팅의 open: 로컬 HTML·PDF·그림·글이나 localhost 주소 하나면 Garden 미리보기 창, 그 밖은 macOS open 그대로
+# Garden이 만든 파일 · Garden 터미널·채팅의 open: 로컬 HTML·PDF·그림·글·웹 주소 하나면 Garden 미리보기 창, 그 밖(로그인 주소 등)은 macOS open 그대로
 if [ $# -eq 1 ] && [ -S "$GARDEN_SOCK" ]; then
   t=$1
   case "$t" in
@@ -816,10 +816,14 @@ path=("$GARDEN_BIN" \${path:#$GARDEN_BIN}); export PATH
   } catch (err) { console.error('garden shell:', err.message); gsh = {}; }
   return gsh;
 }
-// 셸의 open이 넘긴 것: 미리보기 되는 로컬 파일·localhost 주소면 미리보기 창으로 열고 true, 아니면 false(셸이 진짜 open으로)
+// 로그인 주소는 기본 브라우저로: claude /login·gh auth login 등도 같은 open(·BROWSER)으로 로그인 페이지를 연다.
+// 로그인은 이미 로그인된 기본 브라우저에서 해야 하고, Google 로그인은 앱 안 브라우저를 막기도 한다
+const LOGIN_URL = /oauth|authori[sz]e|\/log-?in\b|sign-?in|\/auth\b|\/sso\b|\/device\b|accounts\.google\./i;
+// 셸의 open이 넘긴 것: 미리보기 되는 로컬 파일·localhost·웹 주소면 미리보기 창으로 열고 true, 아니면 false(셸이 진짜 open으로)
 function gardenOpen(sys, t) {
   let url = t.startsWith('/') ? pathToFileURL(t).href : t;
-  if (!isLocalUrl(url)) return false;
+  if (isWebUrl(url) && LOGIN_URL.test(url)) return false;
+  if (!isLocalUrl(url) && !isWebUrl(url)) return false;
   if (url.startsWith('file:')) {
     let p;
     try { p = fileURLToPath(url); } catch { return false; }
