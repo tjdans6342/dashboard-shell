@@ -798,7 +798,9 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 .logp .ls.live .ls-h em{color:var(--isl-busy);font-weight:600}
 .logp .ls .lg{margin-left:12px}
 /* 할 일 (docs/TODO.md + 진행 중) */
-.logp.todo{--cols:1;width:min(calc(400px * var(--cols)),calc(100vw - 16px));transition:width .2s ease}
+/* 칸을 켜고 끌 때 넓이는 바로 바꾼다(2026-11-11 사용자 피드백: 넓어지는 0.2초 동안 두 칸이 반씩 나눠 가져 원래 목록이 눌렸다 펴지며 왼쪽으로 밀려 보였다).
+   패널이 오른쪽에 붙어 있어 원래 칸은 제자리, 새 칸만 왼쪽에 생긴다 */
+.logp.todo{--cols:1;width:min(calc(400px * var(--cols)),calc(100vw - 16px))}
 .logp .lp-log.two{display:grid;grid-template-columns:repeat(var(--cols),minmax(0,1fr));overflow:hidden;padding:0}
 .logp .lp-log.two .tcol{min-height:0;overflow-y:auto;padding:0 6px}
 .logp .lp-log.two .tcol+.tcol{border-left:1px solid var(--line)}
