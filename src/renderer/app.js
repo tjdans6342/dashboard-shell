@@ -1576,7 +1576,7 @@ async function viewMenu(v, p) {
   const sel = (p.selectionText || '').trim(), link = p.linkURL, img = p.mediaType === 'image' && p.srcURL;
   const f = p.editFlags || {};
   const items = [
-    ...(link ? [{ id: 'open', label: '링크 열기', icon: 'reveal' }, { id: 'copyLink', label: '링크 주소 복사' }, { type: 'separator' }] : []),
+    ...(link ? [{ id: 'open', label: '링크 열기', icon: 'reveal' }, ...(/^https?:/i.test(link) && !/^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])[:/]/i.test(link) ? [{ id: 'openExt', label: '기본 브라우저로 열기' }] : []), { id: 'copyLink', label: '링크 주소 복사' }, { type: 'separator' }] : []),
     ...(img ? [{ id: 'saveImg', label: '이미지 저장', icon: 'file' }, { id: 'copyImg', label: '이미지 주소 복사' }, { type: 'separator' }] : []),
     ...(p.isEditable
       ? [{ id: 'cut', label: '잘라내기', hint: '⌘X', enabled: !!f.canCut }, { id: 'copy', label: '복사', hint: '⌘C', enabled: !!f.canCopy }, { id: 'paste', label: '붙여넣기', hint: '⌘V', enabled: !!f.canPaste }]
@@ -1589,7 +1589,7 @@ async function viewMenu(v, p) {
     { id: 'inspect', label: '요소 검사' },
   ];
   const id = await popMenu(items);
-  if (id === 'open') window.shell.openLink(link);
+  if (id === 'open' || id === 'openExt') window.shell.openLink(link, id === 'openExt');
   else if (id === 'copyLink' || id === 'copyImg') navigator.clipboard.writeText(id === 'copyLink' ? link : img).then(() => toast('주소를 복사했어요'), () => {});
   else if (id === 'saveImg') v.downloadURL(img);
   else if (id === 'cut') v.cut();
@@ -1784,12 +1784,12 @@ const MAC_KEYS = {
 
 /* 터미널 화면의 경로·주소를 눌러 열기(2026-11-06 사용자 요청: Claude Code 답에 나온 파일을 바로 열고 싶다).
    경로처럼 보이는 것(/·~/가 있거나 확장자가 있는 이름) 중 실제로 있는 것만 밑줄(상대 경로는 시스템 폴더 기준).
-   누르면 채팅의 파일 경로와 같다: HTML·PDF·그림·글은 미리보기 창, 그 밖과 폴더·⌘클릭은 Finder. 웹 주소는 localhost면 미리보기 창, 아니면 기본 브라우저.
+   누르면 채팅의 파일 경로와 같다: HTML·PDF·그림·글은 미리보기 창, 그 밖과 폴더·⌘클릭은 Finder. 웹 주소는 미리보기 창, ⌘클릭은 기본 브라우저.
    프로그램이 OSC 8로 건 링크(file:// 등)도 같은 방식으로 연다 */
 const TERM_LINK_RE = /https?:\/\/[^\s<>"'`]+[^\s<>"'`.,;:!?)\]}]|(?:~|\.{1,2})?[\w.@+\-가-힣]*\/[\w.@+\-\/가-힣]*[\w가-힣\/](?::\d+)?|[\w@+\-가-힣][\w.@+\-가-힣]*\.[A-Za-z][A-Za-z0-9]{0,7}(?::\d+)?/g;
 const termPathOk = new Map(); // `${시스템}|${경로}` → { ok, at }
 function termOpen(s, text, e) {
-  if (/^https?:/i.test(text)) return window.shell.openLink(text);
+  if (/^https?:/i.test(text)) return window.shell.openLink(text, e?.metaKey);
   let p = text;
   if (/^file:/i.test(p)) { try { p = decodeURIComponent(new URL(p).pathname); } catch { return; } }
   window.shell.openFile(p, s.cwd, !!e?.metaKey).then((ok) => { if (!ok) toast('파일을 찾지 못했어요: ' + esc(p)); });
@@ -2802,7 +2802,7 @@ function mdClick(e, base) {
   if (a) {
     e.preventDefault();
     const h = a.dataset.href;
-    if (/^https?:/i.test(h)) return window.shell.openLink(h);
+    if (/^https?:/i.test(h)) return window.shell.openLink(h, e.metaKey); // 미리보기 창, ⌘클릭 = 기본 브라우저
     if (/^[a-z][\w+.-]*:/i.test(h) && !/^file:/i.test(h)) return; // javascript: 등은 열지 않는다
     return openPathIn(h.replace(/^file:\/\//i, ''), base, e.metaKey);
   }

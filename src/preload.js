@@ -73,7 +73,7 @@ contextBridge.exposeInMainWorld('shell', {
   previewSys: (id) => ipcRenderer.send('preview:sys', id),
   previewClose: (id) => ipcRenderer.send('preview:close', id),
   previewPin: (id) => ipcRenderer.send('preview:pin', id),
-  openLink: (url) => ipcRenderer.send('view:open', url),
+  openLink: (url, ext) => ipcRenderer.send('view:open', url, !!ext), // ext: 웹 주소를 기본 브라우저로(⌘클릭)
   showItem: (p) => ipcRenderer.send('shell:showItem', p),
   openFile: (p, base, finder) => ipcRenderer.invoke('chat:openFile', p, base, finder),
   filesScan: (root) => ipcRenderer.invoke('files:scan', root),
