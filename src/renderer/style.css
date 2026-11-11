@@ -68,7 +68,9 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 .dock .d .st{position:absolute;top:2px;left:20px;width:6px;height:6px;box-shadow:0 0 0 1.5px var(--sys-bg)}
 /* Claude 상태는 아이콘 자체로: 작업 중 = 도는 파란 호, 허락 기다림 = 통통 튀기 + 주황 빛, 끝남(안 봄) = 초록 고리가 한 번 채워지고 ✓.
    독이 가로 스크롤이라 위아래로 넘친 것은 잘린다 → 튀는 높이·빛을 칸(28px) 안에 둔다 */
-.dock .d .ring{position:absolute;left:2px;top:2px;width:24px;height:24px;border-radius:8px;padding:2px;opacity:0;pointer-events:none;
+/* 고리는 칸(28px) 테두리에, 지금 보는 칸의 흰 바탕과 같은 모서리로. 아이콘(20px)과 2px 띄운다(2026-11-11 사용자 피드백: 칸 안쪽 24px에 두께 2px라
+   안쪽 끝이 아이콘 끝과 딱 붙어 여백이 없었다. 아이콘을 줄이면 안 보이므로 아이콘은 그대로) */
+.dock .d .ring{position:absolute;inset:0;border-radius:10px;padding:2px;opacity:0;pointer-events:none;
   -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude}
 @property --ra{syntax:"<angle>";inherits:false;initial-value:0deg}
 .dock .d.cl-busy .ring{opacity:1;background:conic-gradient(from var(--ra),transparent 0 35%,#2f86ff 80%,#7ab4ff);animation:ringSpin 1.6s steps(48) infinite}
