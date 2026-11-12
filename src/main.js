@@ -669,6 +669,10 @@ app.on('web-contents-created', (_e, contents) => {
     webPreferences.contextIsolation = true;
     webPreferences.plugins = true; // PDF 뷰어
   });
+  // 트랙패드 핀치 확대(Chrome처럼 화면 배치는 그대로 두고 키워 본다). Electron은 기본으로 꺼 둔다. 대시보드·미리보기 창만, Garden 화면은 그대로
+  contents.on('dom-ready', () => {
+    if (isPreview(contents)) contents.setVisualZoomLevelLimits(1, 3).catch(() => {});
+  });
   // ⌘클릭(background-tab)은 기본 브라우저로
   contents.setWindowOpenHandler(({ url, disposition }) => {
     if (contents.getType() === 'webview' || isPreview(contents)) openLink(url, contents, disposition === 'background-tab');

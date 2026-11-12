@@ -3276,6 +3276,25 @@ function applyZoom(id) {
   try { v.setZoomFactor(zoomPct(id) / 100); } catch {} // 아직 로드 전이면 dom-ready에서 적용
 }
 
+// 트랙패드 핀치 = ⌘+−와 같은 대시보드 배율(5%씩, 시스템마다 기억). 대시보드 위의 핀치는 페이지가 아니라
+// 이 화면의 webview 요소에 ctrl+휠로 온다(Chromium이 핀치를 바깥 창으로 보낸다. 페이지 확대를 켜면 Garden 창 전체가 커졌다).
+// 휠 값의 합 = -100 × ln(핀치 배율). 마우스 ctrl+휠은 한 칸이 커서(±100쯤) 한 번에 10%쯤만
+let pinch = null;
+document.addEventListener('wheel', (e) => {
+  const v = views[st.active];
+  if (!e.ctrlKey || !v || e.target !== v) return;
+  const now = performance.now();
+  if (!pinch || now - pinch.t > 300) pinch = { base: zoomPct(st.active), s: 1 };
+  pinch.t = now;
+  pinch.s = Math.min(200 / pinch.base, Math.max(50 / pinch.base, pinch.s * Math.exp(-Math.max(-10, Math.min(10, e.deltaY)) / 100)));
+  const p = Math.round((pinch.base * pinch.s) / 5) * 5;
+  if (p === zoomPct(st.active)) return;
+  if (p !== 100) st.zoom[st.active] = p; else delete st.zoom[st.active];
+  applyZoom(st.active);
+  toast(`대시보드 배율 <b>${p}%</b>`);
+  save();
+}, { passive: true, capture: true });
+
 function focusTerm() {
   if (!st.term) return;
   if (st.mode === 'chat') chats[st.active]?.input.focus();
