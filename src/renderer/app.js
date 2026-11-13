@@ -3567,6 +3567,13 @@ function newSystem(value = '', problem = '') {
     activate(s.id);
     setMode('chat');
     toast(`<b>${esc(s.name)}</b> 시작 틀을 만들었어요 · 만들고 싶은 것을 Claude에게 설명해 보세요`);
+    // 무엇을 할 시스템인지 한 줄 받아 첫 메시지로 보낸다(2026-11-13: 빈 채팅에서 "멀 하면 돼?"부터 물었고, Claude는 이름만 보고 짐작했다)
+    showText('무엇을 하는 시스템인가요? 한 줄로 (예: 읽은 책과 메모를 모아 보기)', '', (d) => {
+      const c = chats[s.id];
+      if (!c) return;
+      if (d) { c.input.value = d; chatSend(s.id); }
+      c.input.focus();
+    }, '↵ Claude에게 보내기 · esc 건너뛰고 채팅에서 직접 설명');
   }, problem || '서버·대시보드·CLAUDE.md까지 만들어 바로 열어요 · ↵ 만들기 · esc 취소');
 }
 

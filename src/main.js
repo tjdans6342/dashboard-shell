@@ -1287,7 +1287,8 @@ function watchTarget(s) {
       const name = path.basename(face).normalize('NFC');
       return { dir: path.dirname(face), recursive: false, match: (n) => n === name };
     }
-    return { dir, recursive: true, match: (n) => !n.split(path.sep).some((p) => p.startsWith('.') || p === 'node_modules') };
+    // public/dev/는 한 번 쓰는 점검·비교 페이지 자리라 바뀌어도 화면을 새로고침하지 않는다(2026-11-13, job-manager에 6개가 쌓였다)
+    return { dir, recursive: true, match: (n) => { const p = n.split(path.sep); return p[0] !== 'dev' && !p.some((x) => x.startsWith('.') || x === 'node_modules'); } };
   }
   return null;
 }
