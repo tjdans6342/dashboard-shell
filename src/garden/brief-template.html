@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<!-- 브리프 틀. docs/briefs/<날짜>-<짧은 이름>.html로 복사해 채운다. 아래 부품 중 필요한 것만 남기고 나머지는 지운다.
+     모양은 공통 CSS(.garden/brief.css)가 맡는다. 두 줄 중 있는 쪽을 읽으니 그대로 둔다. 브리프 안에 <style>을 새로 쓰지 않는다 -->
+<link rel="stylesheet" href="../../.garden/brief.css">
+<link rel="stylesheet" href="brief.css">
+<title>메모 저장 방식 정하기</title>
+</head>
+<body>
+<main>
+
+  <!-- 머리: 날짜 · 시스템 · 무엇에 대한 것 / 제목 / 결론. 사용자가 이것만 읽어도 알게 쓴다 -->
+  <div class="meta">2026-11-13 · Reading Log · 결정 필요</div>
+  <h1>메모 저장 방식 정하기</h1>
+  <div class="tldr">
+    <b>책마다 파일 하나로 묶는 B를 추천해요.</b> 메모가 수천 개로 늘어도 파일은 책 수만큼만 생겨요.
+    <ul><li>지금은 메모 하나 = 파일 하나라 1년이면 3,000개쯤 돼요</li><li>바꾸는 데 30분, 화면은 그대로예요</li></ul>
+  </div>
+
+  <!-- 정할 것: 사용자가 답해야 하는 것만. 없으면 이 덩어리를 지운다 -->
+  <section class="ask">
+    <h2>정할 것</h2>
+    <ol><li>A·B·C 중 어느 방식으로 할지</li><li>지난 메모 412개도 옮길지</li></ol>
+  </section>
+
+  <!-- 선택지: 2~3개. 추천에는 .pick과 '추천' 표시 -->
+  <section>
+    <h2>선택지</h2>
+    <div class="options">
+      <div class="option">
+        <h3>A. 지금처럼</h3><p>메모 하나 = 파일 하나</p>
+        <ul class="pros"><li>바꿀 것이 없음</li></ul>
+        <ul class="cons"><li>파일 수가 계속 늘어 동기화가 느려짐</li></ul>
+      </div>
+      <div class="option pick">
+        <span class="tag accent">추천</span>
+        <h3>B. 책마다 한 파일</h3><p><code>data/notes/&lt;책&gt;.json</code></p>
+        <ul class="pros"><li>파일 수 = 책 수</li><li>책 단위로 읽기 쉬움</li></ul>
+        <ul class="cons"><li>한 책에 메모가 아주 많으면 파일이 커짐</li></ul>
+      </div>
+      <div class="option">
+        <h3>C. 전부 한 파일</h3><p><code>data/notes.json</code></p>
+        <ul class="pros"><li>가장 단순</li></ul>
+        <ul class="cons"><li>저장할 때마다 전체를 다시 씀</li></ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- 비교 표: 칸을 나란히 봐야 할 때. 좋음·나쁨은 td.yes / td.no / td.mid -->
+  <section>
+    <h2>비교</h2>
+    <table>
+      <thead><tr><th>기준</th><th>A</th><th>B</th><th>C</th></tr></thead>
+      <tbody>
+        <tr><td>1년 뒤 파일 수</td><td class="no">약 3,000</td><td class="yes">약 40</td><td class="yes">1</td></tr>
+        <tr><td>저장 한 번에 쓰는 양</td><td class="yes">메모 하나</td><td class="mid">책 하나</td><td class="no">전부</td></tr>
+        <tr><td>바꾸는 데 드는 시간</td><td class="yes">없음</td><td class="mid">30분</td><td class="mid">30분</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <!-- 흐름: 가로로 이어지는 단계. 지금 단계는 .now, 지난 단계는 .done -->
+  <section>
+    <h2>저장이 일어나는 흐름</h2>
+    <div class="flow">
+      <div class="step done"><b>메모 입력</b>화면의 입력칸</div><div class="arrow">→</div>
+      <div class="step now"><b>API</b><code>PATCH /api/notes</code></div><div class="arrow">→</div>
+      <div class="step"><b>저장</b>책 파일에 더하기</div><div class="arrow">→</div>
+      <div class="step"><b>동기화</b>클라우드에 올라감</div>
+    </div>
+  </section>
+
+  <!-- 전·후: 바뀌는 것을 나란히 -->
+  <section>
+    <h2>바뀌는 것</h2>
+    <div class="compare">
+      <div><div class="meta">지금</div><code>data/notes/2026-11-13-0912.json</code><br><code>data/notes/2026-11-13-0915.json</code><br>…</div>
+      <div class="after"><div class="meta">B로 바꾸면</div><code>data/notes/fish-dont-exist.json</code><br><code>data/notes/stolen-focus.json</code></div>
+    </div>
+  </section>
+
+  <!-- 구조: 상자로 그린 묶음. 강조 .hl, 아직 없음·바깥 .dim. 선과 화살표가 필요하면 <svg>로 그린다 -->
+  <section>
+    <h2>건드리는 곳</h2>
+    <div class="boxes">
+      <div class="box hl"><b>api.js</b>notes 저장·읽기</div>
+      <div class="box"><b>public/notes.js</b>그대로</div>
+      <div class="box dim"><b>옮기기 스크립트</b>한 번만 실행</div>
+    </div>
+  </section>
+
+  <!-- 단계: 할 순서. 지금 할 것은 .now -->
+  <section>
+    <h2>B로 하면 할 일</h2>
+    <ol class="steps">
+      <li class="now"><b>저장 방식 바꾸기</b><br>api.js의 notes 부분만</li>
+      <li><b>지난 메모 옮기기</b><br>412개 → 책 파일 38개. 옮기기 전 원본은 그대로 둔다</li>
+      <li><b>확인</b><br>화면에서 메모 수가 412개 그대로인지</li>
+    </ol>
+  </section>
+
+  <!-- 알림: 꼭 알아야 할 위험·주의 -->
+  <div class="note warn" style="margin-top:24px"><b>주의</b> 옮기는 동안 다른 대화가 메모를 저장하면 그 메모는 다시 옮겨야 해요.</div>
+
+  <!-- 근거·자세히: 결론을 믿을 만하게 하는 것. 접어 둔다 -->
+  <details><summary>근거: 파일 수를 센 방법</summary><div><p>지난 30일 메모 수 × 12개월. <code>data/notes/</code> 파일 412개 중 지난 30일 것이 251개.</p></div></details>
+
+  <footer>Claude가 대화 중에 만든 브리프 · 이 시스템의 <code>docs/briefs/</code></footer>
+</main>
+</body>
+</html>

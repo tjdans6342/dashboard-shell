@@ -12,7 +12,7 @@ const { readLog, oneLine } = require('./claude-log');
    프로젝트 밖 파일을 @로 불러오면 처음에 허락을 묻는데 headless(채팅 모드)에서는 답할 곳이 없어 멈췄다(2026-11-11 확인). 그래서 사본을 둔다 */
 const GUIDE_DIR = path.join(__dirname, 'garden');
 // .garden/에 두는 사본들. GARDEN.md만 CLAUDE.md가 @로 불러오고(대화마다 읽힘), 나머지는 GARDEN.md가 가리켜 필요할 때 읽는다
-const GUIDE_FILES = ['GARDEN.md', 'style-guide.md', 'style-guide.html'];
+const GUIDE_FILES = ['GARDEN.md', 'style-guide.md', 'style-guide.html', 'brief.css', 'brief-template.html'];
 const GUIDE_LINE = '@.garden/GARDEN.md';
 const guidePath = (cwd, f = 'GARDEN.md') => path.join(cwd, '.garden', f);
 function writeAtomic(f, text) {
