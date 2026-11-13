@@ -1,0 +1,116 @@
+/* Garden 브리프 공통 모양. Garden이 관리하는 사본이라 고치지 않는다(.garden/brief.css).
+   브리프(docs/briefs/*.html)가 <link rel="stylesheet" href="../../.garden/brief.css">로 불러 쓴다.
+   부품 쓰는 법은 .garden/brief-template.html */
+:root {
+  --bg: #F5F6F8; --surface: #FFFFFF; --surface-2: #F1F3F5; --line: #E3E6EA; --line-2: #EDEFF2;
+  --ink: #191F28; --ink-2: #4E5968; --ink-3: #636C78; --ink-4: #AEB5BE;
+  --accent: #3B5BDB; --on-accent: #FFFFFF; --accent-soft: color-mix(in srgb, var(--accent) 10%, var(--surface));
+  --good: #237032; --warn: #9C4F00; --bad: #C92A2A;
+  --good-soft: color-mix(in srgb, var(--good) 10%, var(--surface));
+  --warn-soft: color-mix(in srgb, var(--warn) 10%, var(--surface));
+  --bad-soft: color-mix(in srgb, var(--bad) 9%, var(--surface));
+  --r: 12px; --r-sm: 8px;
+  --font: "Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", sans-serif;
+  --mono: "SF Mono", ui-monospace, Menlo, monospace;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #101216; --surface: #181B21; --surface-2: #1F232A; --line: #2A2F37; --line-2: #22262D;
+    --ink: #ECEEF1; --ink-2: #C3C8D0; --ink-3: #8D96A2; --ink-4: #4F5661;
+    --accent: #748FFC; --on-accent: #0E1220; --accent-soft: color-mix(in srgb, var(--accent) 14%, var(--surface));
+    --good: #69DB7C; --warn: #FFA94D; --bad: #FF8787;
+    --good-soft: color-mix(in srgb, var(--good) 12%, var(--surface));
+    --warn-soft: color-mix(in srgb, var(--warn) 12%, var(--surface));
+    --bad-soft: color-mix(in srgb, var(--bad) 12%, var(--surface));
+    color-scheme: dark;
+  }
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { background: var(--bg); color: var(--ink-2); font: 14px/1.65 var(--font); word-break: keep-all; overflow-wrap: anywhere; -webkit-font-smoothing: antialiased; }
+main { max-width: 860px; margin: 0 auto; padding: 40px 28px 80px; }
+h1, h2, h3, b, strong { color: var(--ink); }
+a { color: var(--accent); }
+code { font: 12.5px var(--mono); padding: 1px 5px; border-radius: 5px; background: var(--surface-2); color: var(--ink); }
+.num { font-variant-numeric: tabular-nums; }
+
+/* 머리: 무엇에 대한 브리프인지 + 결론 한 문장 */
+.meta { font-size: 12px; font-weight: 600; color: var(--ink-3); }
+h1 { margin-top: 6px; font-size: 26px; line-height: 1.35; letter-spacing: -.025em; }
+.tldr { margin-top: 16px; padding: 16px 18px; border-radius: var(--r); background: var(--surface); border: 1px solid var(--line); box-shadow: inset 4px 0 0 var(--accent); font-size: 15px; color: var(--ink); }
+.tldr ul { margin: 6px 0 0 18px; font-size: 14px; color: var(--ink-2); }
+
+/* 덩어리 */
+section { margin-top: 36px; }
+h2 { font-size: 18px; letter-spacing: -.02em; margin-bottom: 12px; }
+h3 { font-size: 15px; margin: 16px 0 6px; }
+p + p { margin-top: 8px; }
+ul, ol { padding-left: 20px; } li + li { margin-top: 4px; }
+.lead { color: var(--ink-3); margin: -6px 0 12px; }
+
+/* 정할 것: 사용자가 답해야 하는 것 */
+.ask { padding: 16px 18px; border-radius: var(--r); background: var(--warn-soft); box-shadow: inset 4px 0 0 var(--warn); }
+.ask h2 { margin-bottom: 6px; color: var(--warn); font-size: 15px; }
+.ask ol { color: var(--ink); }
+
+/* 선택지 카드 */
+.options { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; }
+.option { position: relative; padding: 16px 18px; border-radius: var(--r); background: var(--surface); border: 1px solid var(--line); }
+.option.pick { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.option h3 { margin: 0 0 6px; }
+.option .tag { position: absolute; top: 14px; right: 14px; }
+.option ul { margin-top: 8px; font-size: 13px; }
+.pros li::marker { content: '+  '; color: var(--good); font-weight: 700; }
+.cons li::marker { content: '−  '; color: var(--bad); font-weight: 700; }
+
+/* 표 */
+table { width: 100%; border-collapse: collapse; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); overflow: hidden; font-size: 13px; }
+th { text-align: left; padding: 9px 12px; background: var(--surface-2); color: var(--ink-3); font-size: 12px; font-weight: 600; white-space: nowrap; }
+td { padding: 9px 12px; border-top: 1px solid var(--line-2); vertical-align: top; }
+td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+td.yes { color: var(--good); font-weight: 600; } td.no { color: var(--bad); font-weight: 600; } td.mid { color: var(--warn); font-weight: 600; }
+
+/* 흐름: 가로로 이어지는 단계 (좁으면 세로) */
+.flow { display: flex; align-items: stretch; gap: 0; overflow-x: auto; padding-bottom: 4px; }
+.flow .step { flex: 1; min-width: 140px; padding: 12px 14px; border-radius: var(--r-sm); background: var(--surface); border: 1px solid var(--line); font-size: 13px; }
+.flow .step b { display: block; font-size: 13.5px; margin-bottom: 2px; }
+.flow .step.now { border-color: var(--accent); background: var(--accent-soft); }
+.flow .step.done { color: var(--ink-3); }
+.flow .arrow { flex: 0 0 26px; display: grid; place-items: center; color: var(--ink-4); font-size: 16px; }
+@media (max-width: 640px) { .flow { flex-direction: column; } .flow .arrow { flex-basis: 22px; transform: rotate(90deg); } }
+
+/* 단계 목록: 번호가 붙은 세로 순서 */
+.steps { list-style: none; padding: 0; counter-reset: s; display: grid; gap: 10px; }
+.steps > li { counter-increment: s; position: relative; padding: 12px 14px 12px 50px; border-radius: var(--r-sm); background: var(--surface); border: 1px solid var(--line); margin: 0; }
+.steps > li::before { content: counter(s); position: absolute; left: 14px; top: 12px; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; background: var(--surface-2); color: var(--ink); font-size: 12px; font-weight: 700; }
+.steps > li.now::before { background: var(--accent); color: var(--on-accent); }
+
+/* 전·후 */
+.compare { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.compare > div { padding: 14px 16px; border-radius: var(--r); background: var(--surface); border: 1px solid var(--line); }
+.compare > div > .meta { margin-bottom: 6px; }
+.compare > div.after { border-color: var(--accent); }
+@media (max-width: 640px) { .compare { grid-template-columns: 1fr; } }
+
+/* 구조: 상자와 선으로 그린 묶음 (간단한 것은 이것으로, 복잡하면 <svg>) */
+.boxes { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+.box { padding: 12px 14px; border-radius: var(--r-sm); border: 1px solid var(--line); background: var(--surface); font-size: 13px; }
+.box b { display: block; }
+.box.hl { border-color: var(--accent); background: var(--accent-soft); }
+.box.dim { border-style: dashed; color: var(--ink-3); }
+
+/* 표시 */
+.tag { display: inline-flex; align-items: center; height: 21px; padding: 0 8px; border-radius: 999px; font-size: 11.5px; font-weight: 700; background: var(--surface-2); color: var(--ink-2); white-space: nowrap; }
+.tag.accent { background: var(--accent-soft); color: var(--accent); }
+.tag.good { background: var(--good-soft); color: var(--good); }
+.tag.warn { background: var(--warn-soft); color: var(--warn); }
+.tag.bad { background: var(--bad-soft); color: var(--bad); }
+.note { padding: 11px 14px; border-radius: var(--r-sm); background: var(--surface-2); font-size: 13px; }
+.note.warn { background: var(--warn-soft); box-shadow: inset 3px 0 0 var(--warn); }
+
+/* 근거·자세히: 접어 둔다 */
+details { margin-top: 12px; border-radius: var(--r-sm); border: 1px solid var(--line); background: var(--surface); }
+details > summary { cursor: pointer; padding: 10px 14px; font-size: 13px; font-weight: 600; color: var(--ink-2); }
+details > div { padding: 0 14px 12px; font-size: 13px; }
+
+footer { margin-top: 48px; font-size: 12px; color: var(--ink-3); }
