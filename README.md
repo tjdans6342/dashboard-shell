@@ -43,7 +43,7 @@ npm run dist          # 빌드만 (out/)
 
 모든 시스템에 공통인 규칙(할 일 적는 법·화면·파일 두는 곳·여러 대화가 함께 일할 때·서버 약속)은 `src/garden/GARDEN.md` 한 곳에 있다. 시스템 폴더에는 그 사본 `.garden/GARDEN.md`를 두고 `CLAUDE.md`에 `@.garden/GARDEN.md` 한 줄을 넣어 그 시스템의 Claude가 읽게 한다. 새로 만든 시스템은 처음부터 연결되고, 기존 시스템은 할 일 패널의 **Garden 규칙 연결**을 누를 때만 연결된다. Garden이 켜질 때 사본이 원본과 다르면 새로 쓴다.
 
-화면을 만들 때 참고하는 스타일 가이드도 같은 방식으로 둔다: `src/garden/style-guide.md`(원칙)와 `style-guide.html`(토큰·부품. 앱형/기록형 톤과 라이트/다크를 바꿔 볼 수 있다)이 `.garden/`에 복사되고, GARDEN.md가 화면을 새로 만들거나 크게 고칠 때 읽으라고 가리킨다. 대시보드는 가이드를 보고 자기 CSS로 옮겨 쓴다(직접 불러오지 않는다).
+화면을 만들 때 참고하는 스타일 가이드도 같은 방식으로 둔다: `src/garden/style-guide.md`(원칙)와 `style-guide.html`(토큰·부품·차트·움직임. 앱형/기록형 톤과 라이트/다크를 바꿔 볼 수 있다)이 `.garden/`에 복사되고, GARDEN.md가 화면을 새로 만들거나 크게 고칠 때 읽으라고 가리킨다. 대시보드는 가이드를 보고 자기 CSS로 옮겨 쓴다(직접 불러오지 않는다).
 
 **브리프**: 글로 읽기 힘든 답(정할 선택지, 여러 단계 계획, 구조·흐름, 표가 많은 결과)은 시스템의 Claude가 HTML 한 쪽(`docs/briefs/<날짜>-<이름>.html`)으로 만들어 Garden 미리보기 창에 띄우고, 채팅에는 결론과 경로만 남긴다. 틀은 `.garden/brief-template.html`, 모양은 `.garden/brief.css`(브리프가 직접 불러 써서 Garden에서 바꾸면 지난 브리프도 함께 바뀐다).
 
