@@ -1,0 +1,475 @@
+<!doctype html>
+<html lang="ko" data-tone="app">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Garden Style Guide</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='3' y='3' width='11' height='11' rx='3' fill='%23636C78'/%3E%3Crect x='18' y='3' width='11' height='11' rx='3' fill='%23636C78'/%3E%3Crect x='3' y='18' width='11' height='11' rx='3' fill='%23636C78'/%3E%3Cpath d='M23.5 29v-6.5M23.5 23c0-3 2-4.5 4.5-4.5 0 3-2 4.5-4.5 4.5zM23.5 24.5c0-2.4-1.6-3.6-3.6-3.6 0 2.4 1.6 3.6 3.6 3.6z' stroke='%233B5BDB' stroke-width='1.6' fill='%233B5BDB' stroke-linecap='round'/%3E%3C/svg%3E">
+<style>
+/* =====================================================================
+   1. 토큰 — 시스템 화면에 복사해 쓰는 부분
+   톤 하나를 골라 그 값을 :root에 둔다(앱형 = 아래 :root, 기록형 = [data-tone="paper"] 블록).
+   다크는 같은 이름을 @media (prefers-color-scheme: dark) 안에서 다시 정한다. 화면 안에 테마 버튼은 두지 않는다.
+   ===================================================================== */
+:root {
+  /* 바탕·면·선 */
+  --bg: #F5F6F8;          /* 화면 바탕 */
+  --surface: #FFFFFF;     /* 카드·입력칸 */
+  --surface-2: #F1F3F5;   /* 카드 안의 옅은 칸, 표 머리, 눌린 세그먼트 바탕 */
+  --line: #E3E6EA;        /* 카드 테두리·구분선 */
+  --line-2: #EDEFF2;      /* 카드 안의 더 옅은 구분선 */
+  --hover: rgba(25, 31, 40, .04);
+  /* 글자 4단계: ink = 제목·값, ink-2 = 본문, ink-3 = 보조 설명·라벨(대비 4.5:1 이상), ink-4 = 꾸밈·비활성만 */
+  --ink: #191F28;
+  --ink-2: #4E5968;
+  --ink-3: #636C78;
+  --ink-4: #AEB5BE;
+  /* 포인트 색 하나: 선택·주요 동작·링크·강조 값. 상태(좋음·주의·나쁨)와 따로 쓴다 */
+  --accent: #3B5BDB;
+  --on-accent: #FFFFFF;
+  --accent-soft: color-mix(in srgb, var(--accent) 11%, var(--surface));
+  /* 상태 색: 값의 상태에만 쓴다 */
+  --good: #237032;
+  --warn: #9C4F00;
+  --bad: #C92A2A;
+  --good-soft: color-mix(in srgb, var(--good) 11%, var(--surface));
+  --warn-soft: color-mix(in srgb, var(--warn) 11%, var(--surface));
+  --bad-soft: color-mix(in srgb, var(--bad) 10%, var(--surface));
+  /* 모양 */
+  --r: 12px;              /* 카드 */
+  --r-sm: 8px;            /* 버튼·입력칸·안쪽 칸 */
+  --shadow: 0 1px 2px rgba(25, 31, 40, .04), 0 2px 8px rgba(25, 31, 40, .04);
+  /* 간격 */
+  --gap: 14px;            /* 카드 사이 */
+  --gap-lg: 24px;         /* 덩어리 사이 */
+  --pad: 28px;            /* 화면 가장자리 */
+  --maxw: 1440px;
+  /* 글꼴: 웹폰트를 쓰려면 public/fonts/에 파일로 둔다(외부 CDN에 기대지 않는다). 없으면 시스템 글꼴로 보인다 */
+  --font: "Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", sans-serif;
+  --font-mono: "JetBrains Mono", "SF Mono", ui-monospace, Menlo, monospace;
+  --font-label: var(--font);
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #101216; --surface: #181B21; --surface-2: #1F232A; --line: #2A2F37; --line-2: #22262D; --hover: rgba(255, 255, 255, .04);
+    --ink: #ECEEF1; --ink-2: #C3C8D0; --ink-3: #8D96A2; --ink-4: #4F5661;
+    --accent: #748FFC; --on-accent: #0E1220;
+    --good: #69DB7C; --warn: #FFA94D; --bad: #FF8787;
+    --accent-soft: color-mix(in srgb, var(--accent) 15%, var(--surface));
+    --good-soft: color-mix(in srgb, var(--good) 13%, var(--surface));
+    --warn-soft: color-mix(in srgb, var(--warn) 13%, var(--surface));
+    --bad-soft: color-mix(in srgb, var(--bad) 13%, var(--surface));
+    --shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 2px 8px rgba(0, 0, 0, .2);
+    color-scheme: dark;
+  }
+}
+/* 기록형(종이) 톤: 읽고 돌아보는 시스템(기록·회고·리포트). 따뜻한 종이색, 작은 모서리, 고정폭 라벨 */
+[data-tone="paper"] {
+  --bg: #EFEBE1; --surface: #F7F5EF; --surface-2: #E9E5DA; --line: #CFC8B8; --line-2: #DED8C9; --hover: rgba(27, 36, 48, .025);
+  --ink: #1B2430; --ink-2: #4A5461; --ink-3: #5F6670; --ink-4: #A9A493;
+  --accent: #3D6E8C;
+  --r: 4px; --r-sm: 3px;
+  --shadow: 0 1px 2px rgba(27, 36, 48, .05), 0 1px 3px rgba(27, 36, 48, .04);
+  --font: "IBM Plex Sans KR", -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", sans-serif;
+  --font-mono: "IBM Plex Mono", "SF Mono", ui-monospace, Menlo, monospace;
+  --font-label: var(--font-mono);
+}
+@media (prefers-color-scheme: dark) {
+  [data-tone="paper"] {
+    --bg: #0F141A; --surface: #171E26; --surface-2: #1E262F; --line: #39434F; --line-2: #252E38; --hover: rgba(255, 255, 255, .035);
+    --ink: #E8EAED; --ink-2: #AEB6BF; --ink-3: #8E9AA8; --ink-4: #4D5866;
+    --accent: #6FA3C4;
+    --shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 1px 3px rgba(0, 0, 0, .24);
+  }
+}
+
+/* =====================================================================
+   2. 바탕 글자
+   ===================================================================== */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body {
+  background: var(--bg); color: var(--ink-2);
+  font: 13px/1.55 var(--font); letter-spacing: -.005em;
+  word-break: keep-all; overflow-wrap: anywhere; -webkit-font-smoothing: antialiased;
+}
+h1, h2, h3, b, strong { color: var(--ink); }
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+.num { font-variant-numeric: tabular-nums; }   /* 금액·개수·날짜처럼 위아래로 비교하는 숫자 */
+.unit { font-size: .82em; color: var(--ink-3); margin-left: 1px; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* =====================================================================
+   3. 부품 — 필요한 것만 시스템 CSS로 옮긴다
+   ===================================================================== */
+/* 화면 틀: 왼쪽 탐색(선택) + 본문 */
+.page { max-width: var(--maxw); margin: 0 auto; padding: var(--pad); }
+.layout { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: var(--gap-lg); align-items: start; }
+.side { position: sticky; top: var(--pad); display: grid; gap: 2px; }
+.brand { display: flex; align-items: center; gap: 9px; padding: 4px 10px 16px; }
+.brand img, .brand .mark { width: 24px; height: 24px; border-radius: 7px; }
+.brand-name { font-size: 15px; font-weight: 700; color: var(--ink); letter-spacing: -.02em; }
+.nav { display: flex; align-items: center; gap: 9px; padding: 7px 10px; border-radius: var(--r-sm); color: var(--ink-2); font-weight: 500; }
+.nav:hover { background: var(--hover); text-decoration: none; }
+.nav.on { background: var(--surface); color: var(--ink); font-weight: 650; box-shadow: inset 0 0 0 1px var(--line); }
+.nav .count { margin-left: auto; font-size: 11.5px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.grid { display: grid; gap: var(--gap); grid-template-columns: repeat(12, minmax(0, 1fr)); }
+.span-4 { grid-column: span 4; } .span-6 { grid-column: span 6; } .span-8 { grid-column: span 8; } .span-12 { grid-column: span 12; }
+@media (max-width: 900px) {
+  :root { --pad: 16px; }
+  .layout { grid-template-columns: 1fr; }
+  .side { position: static; grid-auto-flow: column; overflow-x: auto; }
+  .grid > * { grid-column: span 12; }
+}
+
+/* 머리: 지금 상태를 한 문장으로 */
+.head { display: flex; align-items: flex-end; gap: 16px; margin-bottom: var(--gap-lg); }
+.head-text { flex: 1; min-width: 0; }
+.eyebrow { font: 600 12px/1.4 var(--font-label); color: var(--ink-3); margin-bottom: 6px; }
+.headline { font-size: 26px; line-height: 1.32; font-weight: 700; letter-spacing: -.025em; color: var(--ink); }
+.headline em { font-style: normal; color: var(--accent); }
+.head-sub { margin-top: 6px; color: var(--ink-3); }
+.head-actions { display: flex; gap: 8px; flex-shrink: 0; }
+
+/* 라벨: 카드·덩어리의 이름 */
+.label { font: 600 12px/1.4 var(--font-label); color: var(--ink-3); }
+
+/* 카드 */
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); padding: 18px 20px; min-width: 0; }
+.card-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 12px; }
+.card-head .more { margin-left: auto; font-size: 12px; color: var(--ink-3); }
+.card-title { font-size: 15px; font-weight: 650; color: var(--ink); letter-spacing: -.015em; }
+
+/* 지표 */
+.stat .value { margin-top: 4px; font-size: 26px; line-height: 1.2; font-weight: 700; color: var(--ink); letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.stat .delta { margin-top: 4px; font-size: 12px; color: var(--ink-3); }
+.delta .up { color: var(--good); font-weight: 600; } .delta .down { color: var(--bad); font-weight: 600; }
+
+/* 목록 줄 */
+.rows { display: grid; }
+.row { display: flex; align-items: center; gap: 12px; padding: 10px 8px; margin: 0 -8px; border-radius: var(--r-sm); }
+.row + .row { box-shadow: 0 -1px 0 var(--line-2); }
+.row:hover { background: var(--hover); }
+.row-main { flex: 1; min-width: 0; }
+.row-title { color: var(--ink); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row-sub { font-size: 12px; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row-meta { font-size: 12px; color: var(--ink-3); font-variant-numeric: tabular-nums; flex-shrink: 0; }
+
+/* 표 */
+.tbl { width: 100%; border-collapse: collapse; }
+.tbl th { text-align: left; font: 600 11.5px/1.4 var(--font-label); color: var(--ink-3); padding: 8px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.tbl td { padding: 9px 10px; border-bottom: 1px solid var(--line-2); vertical-align: top; }
+.tbl tr:last-child td { border-bottom: 0; }
+.tbl tbody tr:hover td { background: var(--hover); }
+.tbl td.num, .tbl th.num { text-align: right; font-variant-numeric: tabular-nums; }   /* 개수·금액 칸. 날짜처럼 왼쪽에 둘 숫자는 <span class="num"> */
+
+/* 칩·배지 */
+.chip { display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 8px; border-radius: 999px; background: var(--surface-2); color: var(--ink-2); font-size: 11.5px; font-weight: 600; white-space: nowrap; }
+.chip.accent { background: var(--accent-soft); color: var(--accent); }
+.chip.good { background: var(--good-soft); color: var(--good); }
+.chip.warn { background: var(--warn-soft); color: var(--warn); }
+.chip.bad { background: var(--bad-soft); color: var(--bad); }
+.dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; flex-shrink: 0; }
+
+/* 버튼 */
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 32px; padding: 0 13px; border-radius: var(--r-sm); border: 1px solid var(--line); background: var(--surface); color: var(--ink); font: 600 13px/1 var(--font); cursor: pointer; white-space: nowrap; }
+.btn:hover { background: var(--hover); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.btn.primary:hover { background: color-mix(in srgb, var(--accent) 88%, var(--ink)); }
+.btn.ghost { border-color: transparent; background: none; color: var(--ink-2); }
+.btn.ghost:hover { background: var(--hover); }
+.btn.danger { color: var(--bad); }
+.btn.sm { height: 26px; padding: 0 9px; font-size: 12px; }
+.btn:disabled { opacity: .45; cursor: default; }
+
+/* 입력 */
+.field { display: grid; gap: 6px; }
+.field > span { font-size: 12px; font-weight: 600; color: var(--ink-2); }
+.input { width: 100%; height: 34px; padding: 0 11px; border-radius: var(--r-sm); border: 1px solid var(--line); background: var(--surface); color: var(--ink); font: 13px var(--font); }
+textarea.input { height: auto; min-height: 76px; padding: 9px 11px; line-height: 1.55; resize: vertical; }
+.input::placeholder { color: var(--ink-3); opacity: .8; }
+.input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.hint { font-size: 12px; color: var(--ink-3); }
+
+/* 세그먼트(보기 바꾸기)·탭(같은 자리의 다른 내용) */
+.seg { display: inline-flex; padding: 2px; gap: 2px; border-radius: var(--r-sm); background: var(--surface-2); }
+.seg button { height: 26px; padding: 0 11px; border: 0; border-radius: calc(var(--r-sm) - 2px); background: none; color: var(--ink-3); font: 600 12px var(--font); cursor: pointer; }
+.seg button.on { background: var(--surface); color: var(--ink); box-shadow: 0 1px 2px rgba(0, 0, 0, .08); }
+.tabs { display: flex; gap: 18px; border-bottom: 1px solid var(--line); }
+.tabs button { padding: 0 0 9px; border: 0; background: none; color: var(--ink-3); font: 600 13px var(--font); cursor: pointer; box-shadow: inset 0 -2px 0 transparent; }
+.tabs button.on { color: var(--ink); box-shadow: inset 0 -2px 0 var(--accent); }
+
+/* 진행 막대 */
+.bar { height: 6px; border-radius: 999px; background: var(--surface-2); overflow: hidden; }
+.bar > i { display: block; height: 100%; border-radius: inherit; background: var(--accent); }
+.bar.warn > i { background: var(--warn); } .bar.bad > i { background: var(--bad); }
+
+/* 알림 줄: 화면 안에 남는 안내·경고 */
+.callout { display: flex; gap: 10px; padding: 11px 14px; border-radius: var(--r-sm); background: var(--surface-2); color: var(--ink-2); box-shadow: inset 3px 0 0 var(--ink-4); }
+.callout b { color: var(--ink); }
+.callout.accent { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
+.callout.warn { background: var(--warn-soft); box-shadow: inset 3px 0 0 var(--warn); }
+
+/* 빈 상태: 무엇이 비었는지 + 할 수 있는 일 하나 */
+.empty { display: grid; justify-items: center; gap: 8px; padding: 32px 20px; border: 1px dashed var(--line); border-radius: var(--r); text-align: center; color: var(--ink-3); }
+.empty b { font-size: 14px; }
+
+/* 기록형 톤의 라벨: 고정폭 대문자 */
+[data-tone="paper"] .eyebrow, [data-tone="paper"] .label, [data-tone="paper"] .tbl th { font-size: 10.5px; font-weight: 600; letter-spacing: .1em; text-transform: uppercase; }
+[data-tone="paper"] .chip { border-radius: var(--r-sm); }
+
+/* =====================================================================
+   4. 가이드 페이지 전용 — 복사하지 않는다 (sg- 로 시작)
+   ===================================================================== */
+.sg-bar { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 14px; flex-wrap: wrap; padding: 12px var(--pad); background: color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter: blur(10px); border-bottom: 1px solid var(--line); }
+.sg-bar .brand { padding: 0; margin-right: auto; }
+.sg-sec { margin-top: 44px; }
+.sg-sec > h2 { font-size: 18px; letter-spacing: -.02em; }
+.sg-sec > p { margin: 6px 0 16px; color: var(--ink-3); max-width: 72ch; }
+.sg-swatches { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+.sg-sw { border: 1px solid var(--line); border-radius: var(--r-sm); overflow: hidden; background: var(--surface); }
+.sg-sw i { display: block; height: 44px; border-bottom: 1px solid var(--line-2); }
+.sg-sw div { padding: 7px 9px; font-size: 11.5px; }
+.sg-sw code { font-family: var(--font-mono); color: var(--ink); }
+.sg-sw small { display: block; color: var(--ink-3); font-family: var(--font-mono); font-size: 10.5px; }
+.sg-accents { display: flex; flex-wrap: wrap; gap: 8px; }
+.sg-accent { display: flex; align-items: center; gap: 8px; padding: 6px 12px 6px 6px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); cursor: pointer; font: 600 12px var(--font); color: var(--ink-2); }
+.sg-accent i { width: 22px; height: 22px; border-radius: 50%; }
+.sg-accent.on { border-color: var(--ink); color: var(--ink); }
+.sg-type > div { display: flex; align-items: baseline; gap: 16px; padding: 8px 0; border-bottom: 1px solid var(--line-2); }
+.sg-type small { width: 150px; flex-shrink: 0; color: var(--ink-3); font-family: var(--font-mono); font-size: 11px; }
+.sg-frame { border: 1px solid var(--line); border-radius: var(--r); background: var(--bg); padding: 22px; overflow: hidden; }
+.sg-demo + details { margin-top: 10px; }
+details.sg-code summary { cursor: pointer; font-size: 12px; color: var(--ink-3); }
+details.sg-code pre { margin-top: 8px; padding: 12px 14px; border-radius: var(--r-sm); background: var(--surface-2); font: 11.5px/1.55 var(--font-mono); color: var(--ink-2); white-space: pre-wrap; overflow-wrap: anywhere; }
+.sg-dos { display: grid; grid-template-columns: 1fr 1fr; gap: var(--gap); }
+.sg-dos ul { padding-left: 18px; display: grid; gap: 6px; margin-top: 8px; }
+@media (max-width: 900px) { .sg-dos { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+
+<div class="sg-bar">
+  <div class="brand"><span class="brand-name">Garden Style Guide</span></div>
+  <div class="seg" id="sgTone" aria-label="톤"><button data-v="app" class="on">앱형</button><button data-v="paper">기록형</button></div>
+  <div class="seg" id="sgTheme" aria-label="밝기"><button data-v="auto" class="on">자동</button><button data-v="light">라이트</button><button data-v="dark">다크</button></div>
+</div>
+
+<main class="page">
+
+  <section class="sg-sec" style="margin-top:8px">
+    <div class="eyebrow">Garden에서 여는 시스템 화면</div>
+    <h1 class="headline">데이터가 주인공인 <em>조용한 화면</em>을 만든다</h1>
+    <p class="head-sub">바탕은 무채색, 색은 포인트 색 하나와 상태 색만. 선으로 나누고 그림자는 거의 쓰지 않는다. 글자는 작고 촘촘하게, 맨 위에는 지금 상태를 한 문장으로. 설명은 <code>style-guide.md</code>.</p>
+  </section>
+
+  <section class="sg-sec">
+    <h2>예시 화면</h2>
+    <p>부품을 모은 한 화면. 위의 버튼으로 톤과 밝기를 바꿔 본다.</p>
+    <div class="sg-frame sg-demo">
+      <div class="layout">
+        <nav class="side">
+          <div class="brand"><span class="mark" style="background:var(--accent)"></span><span class="brand-name">Reading Log</span></div>
+          <a class="nav on" href="#">오늘 <span class="count">3</span></a>
+          <a class="nav" href="#">읽는 책 <span class="count">5</span></a>
+          <a class="nav" href="#">메모</a>
+          <a class="nav" href="#">통계</a>
+        </nav>
+        <div>
+          <header class="head">
+            <div class="head-text">
+              <div class="eyebrow">11월 13일 · 목요일</div>
+              <h1 class="headline">이번 달 목표의 <em>72%</em>를 읽었어요. 남은 주에 두 권이면 돼요.</h1>
+              <p class="head-sub">마지막 기록 2시간 전 · 읽는 중 3권</p>
+            </div>
+            <div class="head-actions"><button class="btn">내보내기</button><button class="btn primary">기록 추가</button></div>
+          </header>
+          <div class="grid">
+            <div class="card stat span-4"><div class="label">이번 달 읽은 쪽</div><div class="value">1,284<span class="unit">쪽</span></div><div class="delta"><span class="up">▲ 18%</span> 지난달보다</div></div>
+            <div class="card stat span-4"><div class="label">끝낸 책</div><div class="value">4<span class="unit">권</span></div><div class="delta">목표 6권</div></div>
+            <div class="card stat span-4"><div class="label">하루 평균</div><div class="value">99<span class="unit">쪽</span></div><div class="delta"><span class="down">▼ 6%</span> 지난주보다</div></div>
+            <div class="card span-8">
+              <div class="card-head"><span class="card-title">읽는 책</span><span class="chip">3</span><a class="more" href="#">모두 보기</a></div>
+              <div class="rows">
+                <div class="row"><div class="row-main"><div class="row-title">물고기는 존재하지 않는다</div><div class="row-sub">룰루 밀러 · 어제 42쪽</div></div><div style="width:120px"><div class="bar"><i style="width:68%"></i></div></div><span class="row-meta">68%</span></div>
+                <div class="row"><div class="row-main"><div class="row-title">도둑맞은 집중력</div><div class="row-sub">요한 하리 · 5일 전</div></div><div style="width:120px"><div class="bar warn"><i style="width:31%"></i></div></div><span class="row-meta">31%</span></div>
+                <div class="row"><div class="row-main"><div class="row-title">우리가 빛의 속도로 갈 수 없다면</div><div class="row-sub">김초엽 · 오늘 시작</div></div><div style="width:120px"><div class="bar"><i style="width:6%"></i></div></div><span class="row-meta">6%</span></div>
+              </div>
+            </div>
+            <div class="card span-4">
+              <div class="card-head"><span class="card-title">이번 주</span></div>
+              <div class="callout warn"><span><b>도둑맞은 집중력</b>을 5일째 안 읽었어요.</span></div>
+              <div style="margin-top:12px; display:flex; gap:6px; flex-wrap:wrap"><span class="chip good"><i class="dot"></i>목표 안</span><span class="chip accent">소설 2</span><span class="chip">인문 3</span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="sg-sec">
+    <h2>토큰</h2>
+    <p>이름은 모든 시스템이 같게 쓴다. 값은 톤과 밝기에 따라 바뀐다. 색을 직접 쓰지 않고 이 이름으로만 쓴다.</p>
+    <div class="sg-swatches" id="sgTokens"></div>
+  </section>
+
+  <section class="sg-sec">
+    <h2>포인트 색</h2>
+    <p>시스템마다 하나. 사용자의 다른 시스템과 다른 색을 고르고, 고른 색을 사용자에게 알린다. 아래 색은 모두 흰 글자·바탕 위 글자 대비 4.5:1을 넘는다(라이트 / 다크 값). 눌러서 예시 화면에 입혀 본다.</p>
+    <div class="sg-accents" id="sgAccents"></div>
+  </section>
+
+  <section class="sg-sec">
+    <h2>글자</h2>
+    <p>기본은 13px. 크기 단계를 늘리지 말고 아래 안에서 고른다. 위계는 크기보다 굵기와 글자색(ink 단계)으로 먼저 만든다.</p>
+    <div class="card sg-type">
+      <div><small>26 / 700 · 머리 문장</small><span class="headline" style="font-size:26px">이번 달 목표의 72%</span></div>
+      <div><small>18 / 700 · 덩어리 제목</small><b style="font-size:18px; letter-spacing:-.02em">읽는 책</b></div>
+      <div><small>15 / 650 · 카드 제목</small><span class="card-title">이번 주 기록</span></div>
+      <div><small>13 / 400 · 본문</small><span>읽으면서 남긴 메모가 날짜순으로 쌓인다.</span></div>
+      <div><small>12 / 600 · 라벨</small><span class="label">이번 달 읽은 쪽</span></div>
+      <div><small>12 / 400 · 보조</small><span class="hint">마지막 기록 2시간 전</span></div>
+      <div><small>26 / 700 · 숫자</small><span class="stat"><span class="value" style="margin:0">1,284</span></span><span class="hint">tabular-nums로 자리를 맞춘다</span></div>
+    </div>
+  </section>
+
+  <section class="sg-sec">
+    <h2>부품</h2>
+    <p>필요한 것만 시스템 CSS로 옮긴다. 각 부품 아래 'HTML 보기'로 쓰는 법을 본다.</p>
+    <div class="grid">
+      <div class="card span-6">
+        <div class="card-head"><span class="card-title">버튼</span></div>
+        <div class="sg-demo" style="display:flex; gap:8px; flex-wrap:wrap"><button class="btn primary">저장</button><button class="btn">취소</button><button class="btn ghost">더 보기</button><button class="btn danger">지우기</button><button class="btn sm">작게</button><button class="btn" disabled>비활성</button></div>
+        <details class="sg-code"><summary>HTML 보기</summary><pre></pre></details>
+        <p class="hint" style="margin-top:10px">주요 동작(primary)은 한 화면 또는 한 카드에 하나.</p>
+      </div>
+      <div class="card span-6">
+        <div class="card-head"><span class="card-title">칩 · 상태</span></div>
+        <div class="sg-demo" style="display:flex; gap:6px; flex-wrap:wrap"><span class="chip">보통</span><span class="chip accent">선택됨</span><span class="chip good"><i class="dot"></i>좋음</span><span class="chip warn"><i class="dot"></i>주의</span><span class="chip bad"><i class="dot"></i>나쁨</span></div>
+        <details class="sg-code"><summary>HTML 보기</summary><pre></pre></details>
+        <p class="hint" style="margin-top:10px">상태 색은 값의 상태에만. 분류(카테고리)는 회색 칩이나 포인트 색 칩으로.</p>
+      </div>
+      <div class="card span-6">
+        <div class="card-head"><span class="card-title">입력</span></div>
+        <div class="sg-demo" style="display:grid; gap:12px">
+          <label class="field"><span>책 제목</span><input class="input" placeholder="예: 물고기는 존재하지 않는다"></label>
+          <label class="field"><span>메모</span><textarea class="input" placeholder="읽으며 떠오른 것"></textarea><span class="hint">↵ 줄바꿈 · ⌘↵ 저장</span></label>
+        </div>
+        <details class="sg-code"><summary>HTML 보기</summary><pre></pre></details>
+      </div>
+      <div class="card span-6">
+        <div class="card-head"><span class="card-title">세그먼트 · 탭 · 진행</span></div>
+        <div class="sg-demo" style="display:grid; gap:16px">
+          <div class="seg"><button class="on">주</button><button>월</button><button>년</button></div>
+          <div class="tabs"><button class="on">기록</button><button>메모</button><button>통계</button></div>
+          <div class="bar"><i style="width:72%"></i></div>
+        </div>
+        <details class="sg-code"><summary>HTML 보기</summary><pre></pre></details>
+        <p class="hint" style="margin-top:10px">세그먼트 = 같은 내용을 다르게 보기, 탭 = 다른 내용으로 바꾸기.</p>
+      </div>
+      <div class="card span-12">
+        <div class="card-head"><span class="card-title">표</span></div>
+        <div class="sg-demo">
+          <table class="tbl">
+            <thead><tr><th>날짜</th><th>책</th><th>메모</th><th class="num">쪽</th></tr></thead>
+            <tbody>
+              <tr><td><span class="num">11-13</span></td><td>물고기는 존재하지 않는다</td><td>분류는 세계를 보는 방식이다</td><td class="num">42</td></tr>
+              <tr><td><span class="num">11-12</span></td><td>도둑맞은 집중력</td><td>—</td><td class="num">18</td></tr>
+              <tr><td><span class="num">11-11</span></td><td>물고기는 존재하지 않는다</td><td>데이비드 스타 조던의 집착</td><td class="num">1,036</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <details class="sg-code"><summary>HTML 보기</summary><pre></pre></details>
+      </div>
+      <div class="card span-6">
+        <div class="card-head"><span class="card-title">알림 줄</span></div>
+        <div class="sg-demo" style="display:grid; gap:8px">
+          <div class="callout"><span>기록은 이 맥에만 저장돼요.</span></div>
+          <div class="callout accent"><span><b>새 기능</b> 메모를 태그로 묶을 수 있어요.</span></div>
+          <div class="callout warn"><span><b>3일째</b> 기록이 없어요.</span></div>
+        </div>
+        <details class="sg-code"><summary>HTML 보기</summary><pre></pre></details>
+      </div>
+      <div class="card span-6">
+        <div class="card-head"><span class="card-title">빈 상태</span></div>
+        <div class="sg-demo"><div class="empty"><b>아직 기록이 없어요</b><span>첫 책을 더하면 여기에 쌓여요.</span><button class="btn primary sm">책 더하기</button></div></div>
+        <details class="sg-code"><summary>HTML 보기</summary><pre></pre></details>
+      </div>
+    </div>
+  </section>
+
+  <section class="sg-sec">
+    <h2>하기 · 하지 않기</h2>
+    <div class="sg-dos">
+      <div class="card"><div class="card-title">하기</div><ul>
+        <li>맨 위에 지금 상태를 한 문장으로(숫자 하나를 포인트 색으로)</li>
+        <li>색은 이 토큰 이름으로만. 새 색이 필요하면 토큰을 더한다</li>
+        <li>숫자는 오른쪽 정렬 + tabular-nums, 단위는 작고 흐리게</li>
+        <li>라이트·다크를 모두 열어 보고 끝낸다</li>
+        <li>좁은 창(900px 아래)에서 한 줄로 쌓이는지 본다</li>
+      </ul></div>
+      <div class="card"><div class="card-title">하지 않기</div><ul>
+        <li>포인트 색을 둘 이상 쓰기, 상태 색으로 장식하기</li>
+        <li>큰 그림자·진한 그라데이션·두꺼운 테두리로 나누기</li>
+        <li>보조 글자를 ink-4로(대비가 모자란다. ink-4는 꾸밈·비활성만)</li>
+        <li>화면 안 테마 버튼, 외부 CDN 글꼴·라이브러리</li>
+        <li>설명 문단을 화면에 길게 두기(설명은 docs/, 화면은 값과 행동)</li>
+      </ul></div>
+    </div>
+  </section>
+
+</main>
+
+<script>
+// 가이드 페이지 전용: 톤·밝기 미리보기, 토큰 견본, 포인트 색, 코드 보기
+const html = document.documentElement;
+const darkRules = [...document.styleSheets].flatMap((s) => [...s.cssRules]).filter((r) => r.media && /prefers-color-scheme/.test(r.media.mediaText));
+let theme = 'auto', accent = null;
+const isDark = () => theme === 'dark' || (theme === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
+function applyTheme() {
+  // 시스템 CSS는 @media 하나만 쓰므로, 미리보기는 그 미디어 조건을 바꿔 흉내 낸다
+  for (const r of darkRules) r.media.mediaText = theme === 'auto' ? '(prefers-color-scheme: dark)' : theme === 'dark' ? 'all' : 'not all';
+  html.style.colorScheme = theme === 'auto' ? '' : theme;
+  if (accent) html.style.setProperty('--accent', isDark() ? accent[2] : accent[1]); else html.style.removeProperty('--accent');
+  drawTokens();
+}
+function seg(id, on) {
+  document.getElementById(id).addEventListener('click', (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    for (const x of e.currentTarget.children) x.classList.toggle('on', x === b);
+    on(b.dataset.v);
+  });
+}
+seg('sgTone', (v) => { html.dataset.tone = v; accent = null; drawAccents(); applyTheme(); });
+seg('sgTheme', (v) => { theme = v; applyTheme(); });
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme);
+
+const TOKENS = [['--bg', '화면 바탕'], ['--surface', '카드·입력칸'], ['--surface-2', '옅은 칸'], ['--line', '테두리'], ['--line-2', '옅은 구분선'],
+  ['--ink', '제목·값'], ['--ink-2', '본문'], ['--ink-3', '보조·라벨'], ['--ink-4', '꾸밈·비활성'], ['--accent', '포인트'], ['--accent-soft', '포인트 옅게'],
+  ['--good', '좋음'], ['--warn', '주의'], ['--bad', '나쁨']];
+function drawTokens() {
+  const cs = getComputedStyle(html);
+  document.getElementById('sgTokens').innerHTML = TOKENS.map(([v, d]) => `<div class="sg-sw"><i style="background:var(${v})"></i><div><code>${v}</code><small>${cs.getPropertyValue(v).trim().slice(0, 34)}</small>${d}</div></div>`).join('');
+}
+const ACCENTS = [['인디고', '#3B5BDB', '#748FFC'], ['파랑', '#1864AB', '#4DABF7'], ['청록', '#0B7285', '#3BC9DB'], ['보라', '#6741D9', '#9775FA'],
+  ['자두', '#A61E4D', '#F06595'], ['슬레이트', '#3D6E8C', '#6FA3C4'], ['갈색', '#8C5A2B', '#D9A066'], ['먹', '#1B1F27', '#E9ECEF']];
+function drawAccents() {
+  document.getElementById('sgAccents').innerHTML = ACCENTS.map((a, i) => `<button class="sg-accent${accent === a ? ' on' : ''}" data-i="${i}"><i style="background:linear-gradient(135deg, ${a[1]} 50%, ${a[2]} 50%)"></i>${a[0]} <small class="hint">${a[1]} / ${a[2]}</small></button>`).join('');
+}
+document.getElementById('sgAccents').addEventListener('click', (e) => {
+  const b = e.target.closest('.sg-accent'); if (!b) return;
+  const a = ACCENTS[+b.dataset.i];
+  accent = accent === a ? null : a;
+  drawAccents(); applyTheme();
+});
+// 'HTML 보기': 바로 위 예시의 HTML을 그대로 보여 준다
+for (const d of document.querySelectorAll('details.sg-code')) {
+  const demo = d.previousElementSibling;
+  d.querySelector('pre').textContent = demo.innerHTML.replace(/^\s*\n/, '').replace(/\n\s{8,}/g, '\n').trim();
+}
+drawAccents(); applyTheme();
+</script>
+</body>
+</html>

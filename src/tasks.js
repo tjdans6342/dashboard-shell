@@ -10,9 +10,11 @@ const { readLog, oneLine } = require('./claude-log');
 
 /* ---------- Garden 규칙(GARDEN.md): 원본은 앱 안 하나, 시스템마다 사본 .garden/GARDEN.md + CLAUDE.md의 @.garden/GARDEN.md 한 줄 ----------
    프로젝트 밖 파일을 @로 불러오면 처음에 허락을 묻는데 headless(채팅 모드)에서는 답할 곳이 없어 멈췄다(2026-11-11 확인). 그래서 사본을 둔다 */
-const GUIDE = path.join(__dirname, 'garden', 'GARDEN.md');
+const GUIDE_DIR = path.join(__dirname, 'garden');
+// .garden/에 두는 사본들. GARDEN.md만 CLAUDE.md가 @로 불러오고(대화마다 읽힘), 나머지는 GARDEN.md가 가리켜 필요할 때 읽는다
+const GUIDE_FILES = ['GARDEN.md', 'style-guide.md', 'style-guide.html'];
 const GUIDE_LINE = '@.garden/GARDEN.md';
-const guidePath = (cwd) => path.join(cwd, '.garden', 'GARDEN.md');
+const guidePath = (cwd, f = 'GARDEN.md') => path.join(cwd, '.garden', f);
 function writeAtomic(f, text) {
   fs.mkdirSync(path.dirname(f), { recursive: true });
   fs.writeFileSync(f + '.tmp', text);
@@ -21,7 +23,7 @@ function writeAtomic(f, text) {
 const linked = (cwd) => fs.existsSync(guidePath(cwd));
 // 연결: 사본을 두고 CLAUDE.md 첫 제목 아래에 한 줄을 넣는다(이미 있으면 그대로). CLAUDE.md가 없으면 그 한 줄로 만든다
 function link(cwd) {
-  writeAtomic(guidePath(cwd), fs.readFileSync(GUIDE, 'utf8'));
+  for (const g of GUIDE_FILES) writeAtomic(guidePath(cwd, g), fs.readFileSync(path.join(GUIDE_DIR, g), 'utf8'));
   const f = path.join(cwd, 'CLAUDE.md');
   let s = '';
   try { s = fs.readFileSync(f, 'utf8'); } catch {}
@@ -33,14 +35,17 @@ function link(cwd) {
   else L.splice(h + 1, 0, '', GUIDE_LINE);
   writeAtomic(f, L.join('\n'));
 }
-// 원본이 바뀌면(Garden 새 버전) 연결된 시스템의 사본을 새로 쓴다. 동기화 폴더라 비동기로
+// 원본이 바뀌면(Garden 새 버전) 연결된 시스템(.garden/GARDEN.md가 있음)의 사본을 새로 쓴다. 나중에 더한 파일은 없으면 만든다. 동기화 폴더라 비동기로
 async function syncGuides(cwds) {
-  const text = fs.readFileSync(GUIDE, 'utf8');
+  const texts = GUIDE_FILES.map((g) => [g, fs.readFileSync(path.join(GUIDE_DIR, g), 'utf8')]);
   for (const cwd of cwds) {
-    const f = guidePath(cwd);
-    try {
-      if ((await fs.promises.readFile(f, 'utf8')) !== text) { await fs.promises.writeFile(f + '.tmp', text); await fs.promises.rename(f + '.tmp', f); }
-    } catch {} // 연결 안 된 시스템
+    if (!(await fs.promises.access(guidePath(cwd)).then(() => true, () => false))) continue; // 연결 안 된 시스템
+    for (const [g, text] of texts) {
+      const f = guidePath(cwd, g);
+      try {
+        if ((await fs.promises.readFile(f, 'utf8').catch(() => null)) !== text) { await fs.promises.writeFile(f + '.tmp', text); await fs.promises.rename(f + '.tmp', f); }
+      } catch {}
+    }
   }
 }
 
