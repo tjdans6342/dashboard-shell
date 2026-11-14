@@ -733,6 +733,46 @@ ipcMain.on('theme:set', (_e, mode) => {
   nativeTheme.themeSource = mode;
 });
 ipcMain.handle('settings:reveal', () => shell.showItemInFolder(settings.file));
+
+/* ---------- 메모 (상단 바 연필 버튼, Garden 전체에 하나) ----------
+   설정 파일 옆(OneDrive)의 memo.md. 2026-11-08 설정 사고처럼 OneDrive가 잠시 파일을 못 보이면 빈 메모로 덮지 않게:
+   사본(userData/memo.backup.md)이 있는데 파일이 없으면 잠깐 다시 시도하고 사본으로 되살린다. 읽지 못했으면 쓰지 않는다 */
+const memoFile = () => path.join(path.dirname(settings.file), 'memo.md');
+const memoBackup = () => path.join(app.getPath('userData'), 'memo.backup.md');
+let memoOk = false;
+function memoKeep(text) { try { fs.writeFileSync(memoBackup() + '.tmp', text); fs.renameSync(memoBackup() + '.tmp', memoBackup()); } catch {} }
+ipcMain.handle('memo:get', async () => {
+  const file = memoFile(), saved = await fs.promises.readFile(memoBackup(), 'utf8').catch(() => null);
+  let err;
+  for (let i = 0; i < 6; i++) {
+    try {
+      const text = await fs.promises.readFile(file, 'utf8');
+      memoOk = true;
+      if (text !== saved) memoKeep(text);
+      return { text, file };
+    } catch (e) {
+      err = e;
+      if (e.code === 'ENOENT' && saved == null) break; // 사본도 없으면 처음 쓰는 것
+      await new Promise((r) => setTimeout(r, 300));
+    }
+  }
+  if (saved != null) { memoOk = true; return { text: saved, file }; }
+  memoOk = err.code === 'ENOENT';
+  return memoOk ? { text: '', file } : { error: err.message, file };
+});
+function memoWrite(text) {
+  if (!memoOk || typeof text !== 'string') return false;
+  try {
+    const f = memoFile();
+    fs.mkdirSync(path.dirname(f), { recursive: true });
+    fs.writeFileSync(f + '.tmp', text);
+    fs.renameSync(f + '.tmp', f);
+    memoKeep(text);
+    return true;
+  } catch { return false; }
+}
+ipcMain.handle('memo:set', (_e, text) => memoWrite(text));
+ipcMain.on('memo:saveSync', (e, text) => { e.returnValue = memoWrite(text); }); // 창이 닫힐 때(beforeunload)
 ipcMain.handle('shell:reveal', (_e, p) => { if (fs.existsSync(p)) shell.openPath(p); });
 
 /* ---------- 터미널 (zsh -l) ---------- */

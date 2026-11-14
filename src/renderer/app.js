@@ -580,6 +580,51 @@ $('logPop').addEventListener('click', (e) => {
 $('logPop').addEventListener('contextmenu', (e) => { if (logView === 'todo') todoMenu(e); });
 document.addEventListener('mousedown', (e) => { if (logOpen() && !e.target.closest('#logPop, #openLog, .cm-back, .cm')) setLog(false); });
 window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && logOpen() && !document.querySelector('.cm-back')) { setLog(false); e.stopPropagation(); } }, true);
+/* 메모(상단 바 연필 버튼, 2026-11-15 사용자 요청: 시스템을 보다가 생각난 것을 간단히 적어 두기). 시스템마다가 아니라 Garden 전체에 하나.
+   main이 설정 파일 옆 memo.md에 둔다. 적는 대로 0.4초 뒤 저장, 닫을 때·Garden에서 다른 앱으로 갈 때·창이 닫힐 때 바로 저장 */
+const memo = { loaded: false, dirty: false, timer: 0, file: '' };
+const memoOpen = () => $('memoPop').classList.contains('on');
+function memoNote(t, err) { $('memoState').textContent = t; $('memoState').classList.toggle('err', !!err); }
+function memoSave() {
+  clearTimeout(memo.timer);
+  if (!memo.dirty) return;
+  memo.dirty = false;
+  window.shell.memoSet($('memoIn').value).then((ok) => memoNote(ok ? '' : '저장하지 못했어요', !ok));
+}
+async function memoLoad() {
+  const ta = $('memoIn');
+  if (!memo.loaded) { ta.disabled = true; memoNote('불러오는 중…'); }
+  const r = await window.shell.memoGet();
+  memo.file = r.file || memo.file;
+  if (memo.dirty) return; // 읽는 사이에 적기 시작했으면 적은 것을 그대로 둔다
+  if (r.error) { if (!memo.loaded) memoNote('메모 파일을 읽지 못했어요', true); return; }
+  if (ta.value !== r.text) { // 다른 곳(편집기·다른 Mac)에서 바뀌었으면 새 내용으로
+    const at = memo.loaded ? Math.min(ta.selectionStart, r.text.length) : r.text.length;
+    ta.value = r.text;
+    ta.setSelectionRange(at, at);
+    if (!memo.loaded) ta.scrollTop = ta.scrollHeight;
+  }
+  memo.loaded = true;
+  ta.disabled = false;
+  memoNote('');
+  if (memoOpen()) ta.focus();
+}
+function setMemo(on) {
+  $('memoPop').classList.toggle('on', on);
+  $('openMemo').classList.toggle('on', on);
+  if (!on) { memoSave(); if (document.activeElement === $('memoIn')) $('memoIn').blur(); return; }
+  if (logOpen()) setLog(false);
+  if (filesOpen()) setFiles(false);
+  if (memo.loaded) $('memoIn').focus();
+  if (!memo.dirty) memoLoad();
+}
+$('openMemo').addEventListener('click', () => setMemo(!memoOpen()));
+$('memoIn').addEventListener('input', () => { memo.dirty = true; clearTimeout(memo.timer); memo.timer = setTimeout(memoSave, 400); });
+$('memoReveal').addEventListener('click', () => { if (memo.file) window.shell.showItem(memo.file); });
+document.addEventListener('mousedown', (e) => { if (memoOpen() && !e.target.closest('#memoPop, #openMemo, .cm-back, .cm')) setMemo(false); });
+window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && memoOpen() && !e.isComposing && !document.querySelector('.cm-back')) { setMemo(false); e.stopPropagation(); } }, true);
+window.addEventListener('blur', memoSave);
+window.addEventListener('beforeunload', () => { if (memo.dirty) { clearTimeout(memo.timer); memo.dirty = false; window.shell.memoSaveSync($('memoIn').value); } });
 /* 파일 패널(상단 바 폴더 버튼, 사용자 요청: 프로젝트 폴더를 Finder처럼 보고 열기): 지금 시스템 폴더의 최근 바뀐 파일 · 폴더 나무 · 이름 찾기.
    보고 여는 것만 한다(옮기기·지우기는 Finder·Claude에게). 누르면 열기(미리보기 창 또는 기본 앱), ⌘클릭 = Finder,
    끌어서 채팅 입력창에 놓거나 오른쪽 클릭 '채팅에 붙이기' = @경로. 열어 둔 동안 10초마다 다시 읽는다.
@@ -3540,6 +3585,7 @@ const COMMANDS = [
   { name: '화면 모드: 시스템 설정 따르기', run: () => setTheme('system', true) },
   { name: '화면 모드: 라이트', run: () => setTheme('light', true) },
   { name: '화면 모드: 다크', run: () => setTheme('dark', true) },
+  { name: '메모', run: () => setMemo(true) },
   { name: '설정…', hint: '⌘,', run: () => openSettings() },
   { name: '설정 파일 위치 열기', run: () => window.shell.revealSettings() },
 ].map((c) => ({ ...c, group: '명령' }));
