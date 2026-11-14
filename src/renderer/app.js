@@ -1860,13 +1860,22 @@ function termLinks(term, s) {
 }
 
 /* 고른 글 인용(2026-11-12 사용자 요청: 답의 한 줄을 끌어 고르고 그것에 대해 묻는 일이 많다. 지금은 복사해 붙여 넣는다).
-   고르고 놓은 자리 위에 '인용해서 묻기' → 지금 입력칸에 '> 고른 글' + 줄바꿈을 넣고 이어서 묻는다(claude.ai의 답 인용처럼).
+   고르고 놓은 자리 위에 '인용해서 묻기' → 지금 입력칸에 고른 글을 넣고 이어서 묻는다(claude.ai의 답 인용처럼. 터미널 「고른 글」, 채팅 '> 고른 글' + 줄바꿈).
    터미널: Claude Code는 끌어 고른 글을 스스로 칠하고, 놓는 순간 복사하며(copyOnSelect, 기본 켬) pbcopy와 함께 터미널에도
    OSC 52로 보낸다(2.1.322 확인). xterm은 OSC 52를 버리므로 받아서 쓴다. 셸 등에서 xterm이 직접 고른 글(⌥끌기)도 같다.
    넣기는 붙여넣기(bracketed paste)라 Claude Code·zsh 모두 보내지 않고 입력칸에만 들어간다. 채팅: 말풍선에서 고른 글 */
 let quoteSel = null;  // { id, mode: 'term'|'chat', text }
 let termUp = null;    // 터미널에서 마우스를 놓은 때 { id, x, y, t } (OSC 52가 고르기에서 온 것인지 가린다)
 const quoteText = (text) => text.replace(/\s+$/, '').split('\n').map((l) => '> ' + l.replace(/\s+$/, '')).join('\n') + '\n';
+// 터미널은 「고른 글」로 묶고 한 칸 띄워 같은 줄에서 이어 묻는다(2026-11-14 사용자 피드백: 줄마다 '> '를 붙이니 어디까지가 인용인지 묶이는 느낌이 없었다.
+// 채팅은 말풍선에서 인용 막대로 그려져 그대로 둔다). 줄 끝 공백·앞뒤 빈 줄·공통 들여쓰기(Claude Code 답의 왼쪽 여백)는 뗀다
+function termQuoteText(text) {
+  const lines = text.split('\n').map((l) => l.replace(/\s+$/, ''));
+  while (lines.length && !lines[0]) lines.shift();
+  while (lines.length && !lines.at(-1)) lines.pop();
+  const cut = Math.min(...lines.filter(Boolean).map((l) => l.match(/^ */)[0].length));
+  return `「${lines.map((l) => l.slice(cut)).join('\n')}」 `;
+}
 function showQuote(sel, x, y) {
   if (!sel.text.trim()) return;
   quoteSel = sel;
@@ -1884,7 +1893,7 @@ function insertQuote() {
   if (q.mode === 'term') {
     const t = terms[q.id];
     if (!t || t.dead) return;
-    t.term.paste(quoteText(q.text));
+    t.term.paste(termQuoteText(q.text));
     t.term.focus();
     return;
   }
