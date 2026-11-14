@@ -129,6 +129,8 @@ const unseenTxt = (id) => { const a = unseen[id] || []; return a.length > 1 ? `$
 let SES = {};         // 세션 키 → { id, since, name, detail, bg, chat }
 function sessSeen(o) {
   if (o.id !== st.active) return false;
+  // 채팅은 대화마다: 같은 시스템이어도 뒤에서 돌던 대화가 끝나면 알린다. 화면을 버린 대화는 보던 중에 끝난 것이다(쉬는 대화만 버린다)
+  if (o.key) return !convs[o.key] || chats[o.id] === convs[o.key];
   if (!o.bg) return true;
   return st.term && st.mode === 'term' && !!o.name && terms[o.id]?.title === o.name;
 }
@@ -142,7 +144,8 @@ function sessDone(o) {
   delete LOGS[id]; // 방금 끝난 줄이 로그에 들어가게
   organizeSoon(id); // 방금 끝난 요청을 할 일에 붙인다
   if (sessSeen(o)) return;
-  (unseen[id] ||= []).push({ text: `${o.detail} · ${agoMin(o.since)} 걸림`, bg: o.bg });
+  (unseen[id] ||= []).push({ text: `${o.detail} · ${agoMin(o.since)} 걸림`, bg: o.bg, key: o.key });
+  if (o.key && convs[o.key]) convs[o.key].doneUnseen = true;
   fresh[id] = Date.now();
   grown[id] = Date.now();
   setTimeout(() => $('dock').querySelector(`.d[data-id="${id}"]`)?.classList.remove('fresh'), 900);
@@ -158,9 +161,10 @@ async function pollClaude() {
   try { list = await window.shell.claudeStatus(); } catch {}
   const next = {};
   // sids: 지금 돌고 있는 세션 ID들 (작업 로그에서 '지금' 줄을 찾는다)
-  const put = (id, st, why, since, detail, sid) => {
+  // key: 기다림이 채팅 대화에서 왔으면 그 대화 (섬을 누르면 그 대화로)
+  const put = (id, st, why, since, detail, sid, key) => {
     const o = next[id];
-    if (!o || (st === 'wait' && o.st !== 'wait')) next[id] = { st, why, since, detail, sids: [...(o?.sids || [])] };
+    if (!o || (st === 'wait' && o.st !== 'wait')) next[id] = { st, why, since, detail, sids: [...(o?.sids || [])], key };
     else if (st === o.st && since < o.since) o.since = since;
     if (sid) next[id].sids.push(sid);
   };
@@ -173,13 +177,14 @@ async function pollClaude() {
     put(id, x.status === 'waiting' ? 'wait' : 'busy', WAIT_WHY[x.waitingFor] || '기다림', x.since, where, x.sessionId);
     cur[x.sessionId || 'pid:' + x.pid] = { id, since: x.since, name: x.name, detail: where, bg: !x.termId && x.bg };
   }
-  for (const [id, c] of Object.entries(chats)) {
+  // 채팅은 대화마다 (뒤에서 도는 대화도)
+  for (const c of Object.values(convs)) {
     if (!c.sending) continue;
-    const card = c.list.querySelector('.cperm .cbtns');
+    const id = c.id, card = c.list.querySelector('.cperm .cbtns');
     const what = c.lastAsk ? `채팅 · ${c.lastAsk}` : '채팅';
-    if (card) put(id, 'wait', card.closest('.cplan') ? '계획 확인 기다림' : '허락 기다림', c.busySince, what, c.sessionId);
+    if (card) put(id, 'wait', card.closest('.cplan') ? '계획 확인 기다림' : '허락 기다림', c.busySince, what, c.sessionId, c.key);
     else put(id, 'busy', '', c.busySince || Date.now(), what, c.sessionId);
-    cur['chat:' + id] = { id, since: c.busySince || Date.now(), detail: what, chat: true };
+    cur['chat:' + c.key] = { id, since: c.busySince || Date.now(), detail: what, chat: true, key: c.key };
   }
   // 세션이 끝남(작업 중·기다림 → 쉼 또는 꺼짐). 걸린 시간은 처음 본 때부터
   for (const [k, o] of Object.entries(SES)) if (!cur[k]) sessDone(o);
@@ -400,10 +405,9 @@ function askChat(text) {
   const id = st.active;
   setLog(false);
   setMode('chat');
+  if (!chats[id]) return;
+  if (chats[id].sessionId || convLive(chats[id])) chatReset(id); // 하던 대화는 뒤에서 계속 돈다
   const c = chats[id];
-  if (!c) return;
-  if (c.sending) return toast('채팅이 답하는 중이에요 · 끝난 뒤 다시 눌러 주세요');
-  if (c.sessionId) chatReset(id);
   c.input.value = c.input.value.trim() ? `${c.input.value.trim()}\n${text}` : text;
   c.input.dispatchEvent(new Event('input'));
   growInput(c);
@@ -422,10 +426,9 @@ function contText(id, x) {
 // 그 할 일을 마지막으로 한 대화로: 채팅 대화면 채팅에서 열고, 터미널 대화면 터미널에서 claude --resume
 async function goSession(id, sid) {
   setLog(false);
-  if (sessionsOf(id).some((x) => x.id === sid) || chats[id]?.sessionId === sid) {
+  if (sessionsOf(id).some((x) => x.id === sid) || convOf(id, sid)) {
     setMode('chat');
-    const c = chats[id];
-    if (c.sessionId !== sid) { if (c.sending) return toast('채팅이 답하는 중이에요 · 끝난 뒤 다시 눌러 주세요'); openSession(id, sid); }
+    if (chats[id]?.sessionId !== sid) openSession(id, sid);
     return;
   }
   setMode('term');
@@ -1421,7 +1424,7 @@ function closeTab(id) {
   dropView(id);
   stopServer(id);
   if (terms[id]) { window.shell.ptyKill(id); terms[id].term.dispose(); terms[id].host.remove(); delete terms[id]; }
-  if (chats[id]) { window.shell.chatStop(id); chats[id].host.remove(); delete chats[id]; } // 대화 기록(st.chats)은 남겨 다시 열면 이어진다
+  Object.values(convs).filter((c) => c.id === id).forEach(dropConv); // 대화 기록(st.chats)은 남겨 다시 열면 이어진다
   clearBusy(id);
   if (st.active === id) st.active = st.open[Math.max(0, i - 1)] || null;
   render();
@@ -2044,7 +2047,7 @@ setInterval(drawTermSess, 2000); // claude를 끄고 셸로 돌아온 것은 제
 function showTerm() {
   const s = byId[st.active];
   Object.values(terms).forEach((t) => t.host.classList.remove('on'));
-  Object.values(chats).forEach((c) => c.host.classList.remove('on'));
+  Object.values(convs).forEach((c) => c.host.classList.remove('on'));
   drawTermSess();
   if (!s) { $('termProj').textContent = ''; $('termCwd').textContent = ''; return; }
   $('termProj').textContent = s.dir;
@@ -2064,11 +2067,20 @@ function showTerm() {
 
 /* ---------- 채팅 모드 (실험) ---------- */
 
-// 터미널 대신 말풍선으로 Claude Code를 쓴다. 탭마다 대화와 claude 프로세스를 따로 유지
-const chats = {}; // 탭 id → { host, list, input, btn, pop, strip, attach, sessionId, sending, cur }
+/* 터미널 대신 말풍선으로 Claude Code를 쓴다. 대화마다 화면(말풍선·입력창)과 claude 프로세스를 따로 둔다
+   (2026-11-14 사용자 요청: 답하는 중에 다른 대화로 넘어가면 하던 일이 끊겼다. 전에는 시스템마다 화면·프로세스가 하나였다).
+   시스템은 그중 지금 보는 대화 하나를 보인다(chats). 다른 대화로 넘어갈 때 작업 중인 대화는 뒤에서 계속 돌고(끝나면 프로세스만 내린다),
+   쉬는 대화는 화면을 버린다(다시 열면 기록에서 되살린다) */
+const convs = {}; // 대화 키('<시스템 id>~c<번호>', main의 프로세스 키) → 대화 화면 { id(시스템), key, host, list, input, sessionId, sending, … }
+const chats = {}; // 시스템 id → 지금 보는 대화 화면
+let convSeq = 0;
+const convLive = (c) => !!(c && (c.sending || c.queue.length));
 
 function chatFor(s) {
   if (chats[s.id]) return chats[s.id];
+  return (chats[s.id] = newConv(s, st.chats[s.id] || null));
+}
+function newConv(s, sid) {
   const host = document.createElement('div');
   host.className = 'chost';
   host.innerHTML = `<div class="clist"><div class="cempty">이 폴더(<b>${esc(s.dir)}</b>)에서 Claude Code에게 말로 요청하세요.<br>
@@ -2078,11 +2090,11 @@ function chatFor(s) {
       <div class="cfoot"><button type="button" class="cfb" data-cf="perm"></button><span class="sp"></span><button type="button" class="cfb" data-cf="model"></button><button type="button" class="cctx" data-cf="ctx" hidden></button><button type="button" class="cring" data-cf="usage" title="사용량 한도"></button><div class="cupop" data-pop="usage"></div><div class="cupop" data-pop="ctx"></div></div></div>`;
   $('termBody').appendChild(host);
   const c = {
-    id: s.id, host, list: host.querySelector('.clist'), input: host.querySelector('textarea'), btn: host.querySelector('.cform > button'),
+    id: s.id, key: `${s.id}~c${++convSeq}`, host, list: host.querySelector('.clist'), input: host.querySelector('textarea'), btn: host.querySelector('.cform > button'),
     pop: host.querySelector('.cpop'), strip: host.querySelector('.cattach'), hl: host.querySelector('.chl'), attach: [], popItems: [], popSel: 0,
-    sessionId: st.chats[s.id] || null, sending: false, cur: null, queue: [], qbox: host.querySelector('.cqueue'), ctx: null,
+    sessionId: sid || null, sending: false, cur: null, queue: [], qbox: host.querySelector('.cqueue'), ctx: null,
   };
-  chats[s.id] = c;
+  convs[c.key] = c;
   if (c.sessionId) loadHistory(c);
   c.input.addEventListener('keydown', (e) => {
     if (e.isComposing) return;
@@ -2095,7 +2107,7 @@ function chatFor(s) {
       if (e.key === 'Enter' || e.key === 'Tab') { pickPop(c, c.popSel); return e.preventDefault(); }
       if (e.key === 'Escape') { closePop(c); return e.preventDefault(); }
     }
-    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); chatSend(s.id); }
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); chatSend(c); }
     else if (e.key === 'ArrowUp' && !c.input.value && takeQueued(c, null, true)) e.preventDefault(); // Claude Code처럼 ↑로 대기 메시지 꺼내기
     else if (e.key === 'Escape') { e.preventDefault(); setTerm(false); }
   });
@@ -2136,7 +2148,7 @@ function chatFor(s) {
       return;
     }
     const m = e.target.closest('[data-model]');
-    if (m && !c.sending) { c.input.value = `/model ${m.dataset.model}`; chatSend(s.id); }
+    if (m && !c.sending) { c.input.value = `/model ${m.dataset.model}`; chatSend(c); }
      const pic = e.target.closest('img.cpic');
     if (pic && /^file:/.test(pic.src)) window.shell.openLink(pic.src);
     mdClick(e, chatBase(c));
@@ -2160,7 +2172,7 @@ function chatFor(s) {
     const it = e.target.closest('.cpi');
     if (it) { e.preventDefault(); pickPop(c, +it.dataset.i); }
   });
-  c.btn.onclick = () => (c.sending ? chatStop(s.id) : chatSend(s.id));
+  c.btn.onclick = () => (c.sending ? chatStop(c) : chatSend(c));
   host.querySelector('.cfoot').addEventListener('click', (e) => {
     const b = e.target.closest('[data-cf]');
     if (!b) return;
@@ -2211,15 +2223,15 @@ function editName(host, cur, done) {
   inp.addEventListener('mousedown', (e) => e.stopPropagation());
   inp.addEventListener('click', (e) => e.stopPropagation());
 }
-function touchSession(id, sid, title) {
-  const list = sessionsOf(id);
+function touchSession(c, sid, title) {
+  const list = sessionsOf(c.id);
   let e = list.find((x) => x.id === sid);
   if (!e) { e = { id: sid, title: '', at: Date.now() }; list.unshift(e); }
   if (title && !title.startsWith('/') && !e.title) { e.title = title.slice(0, 60); setTimeout(drawTermSess); } // /명령은 제목으로 쓰지 않는다
   e.at = Date.now();
   list.sort((x, y) => y.at - x.at);
   list.splice(50); // 오래된 것은 목록에서만 뺀다 (기록 파일은 그대로)
-  st.chats[id] = sid;
+  if (chats[c.id] === c) st.chats[c.id] = sid; // 다시 열 때 이어 볼 대화 = 지금 보는 대화 (뒤에서 도는 대화는 아니다)
   save();
 }
 
@@ -2228,12 +2240,12 @@ async function loadHistory(c) {
   const sid = c.sessionId;
   const evs = await window.shell.chatHistory(sid);
   if (c.sessionId !== sid) return;
-  window.shell.chatSeen(c.id, sid);
+  window.shell.chatSeen(c.key, sid);
   if (!evs) {
     // 기록이 지워진 대화(Claude Code는 기본 30일 지난 기록을 지운다): 목록에서 빼고 새 대화로
     st.chatSessions[c.id] = sessionsOf(c.id).filter((x) => x.id !== sid);
     c.sessionId = null;
-    delete st.chats[c.id];
+    if (st.chats[c.id] === sid) delete st.chats[c.id];
     save();
     c.list.innerHTML = `<div class="cempty">지난 대화 기록이 만료되어 새 대화로 시작합니다.</div>`;
     return;
@@ -2279,28 +2291,63 @@ async function loadHistory(c) {
   c.list.scrollTop = c.list.scrollHeight;
 }
 
-// 진행 중이던 프로세스를 끄고 화면을 비운다. sid가 있으면 그 대화를 불러온다
+// 다른 대화로. sid가 있으면 그 대화(뒤에서 돌던 화면이 있으면 그것), 없으면 새 대화
 function openSession(id, sid) {
-  const c = chats[id];
-  if (!c) return;
-  window.shell.chatStop(id);
-  typing.forEach((el) => { if (el.chat === c) typing.delete(el); });
-  c.sessionId = sid || null;
-  c.cur = null;
-  c.ctx = null;
-  dropQueue(c);
-  c.sending = false;
-  c.btn.textContent = '보내기';
-  c.btn.classList.remove('stop');
-  if (sid) st.chats[id] = sid; else delete st.chats[id];
-  save();
-  drawTermSess();
-  c.list.innerHTML = sid ? '' : `<div class="cempty">새 대화를 시작합니다.</div>`;
-  if (sid) loadHistory(c);
-  closeChatMenu();
-  c.input.focus();
+  const s = byId[id], cur = chats[id];
+  if (!s) return;
+  if (sid && cur?.sessionId === sid) return closeChatMenu();
+  // 아무것도 안 한 새 대화에서 또 새 대화: 그대로 쓴다
+  if (!sid && cur && !cur.sessionId && !convLive(cur)) { cur.list.innerHTML = `<div class="cempty">새 대화를 시작합니다.</div>`; closeChatMenu(); return cur.input.focus(); }
+  const next = (sid && Object.values(convs).find((x) => x.id === id && x.sessionId === sid)) || newConv(s, sid);
+  if (!sid) next.list.innerHTML = `<div class="cempty">새 대화를 시작합니다.</div>`;
+  showConv(next);
 }
 const chatReset = (id) => openSession(id, null);
+// 그 대화를 시스템의 지금 대화로 보인다. 떠나는 대화가 작업 중이면 뒤에서 계속 돌고, 쉬는 중이면 화면을 버린다(쓰던 입력은 새 화면으로)
+function showConv(next) {
+  const id = next.id, cur = chats[id];
+  if (cur && cur !== next) {
+    if (!convLive(cur)) {
+      if (!next.input.value && (cur.input.value.trim() || cur.attach.length)) {
+        next.input.value = cur.input.value;
+        next.attach = cur.attach;
+        cur.attach = [];
+        growInput(next);
+        drawAttach(next);
+      }
+      dropConv(cur);
+    }
+  }
+  chats[id] = next;
+  next.doneUnseen = false;
+  if (unseen[id]) {
+    unseen[id] = unseen[id].filter((x) => x.key !== next.key);
+    if (!unseen[id].length) delete unseen[id];
+    renderSide();
+  }
+  if (next.sessionId) st.chats[id] = next.sessionId; else delete st.chats[id];
+  save();
+  showTerm();
+  closeChatMenu();
+  next.input.focus();
+}
+// 대화 화면을 버린다 (프로세스도 내린다). 대화 기록은 남아 다시 열면 되살린다
+function dropConv(c) {
+  window.shell.chatStop(c.key);
+  typing.forEach((el) => { if (el.chat === c) typing.delete(el); });
+  c.host.remove();
+  delete convs[c.key];
+  if (chats[c.id] === c) delete chats[c.id];
+}
+const convOf = (id, sid) => Object.values(convs).find((x) => x.id === id && x.sessionId === sid);
+// 섬·목록에서 그 대화로 (다른 시스템이면 그 시스템을 열고 채팅으로)
+function goConv(key) {
+  const c = convs[key];
+  if (!c) return;
+  if (st.active !== c.id) activate(c.id);
+  setMode('chat');
+  if (chats[c.id] !== c) showConv(c);
+}
 // 대화 목록의 ×: 목록에서만 빼기, 또는 기록 파일까지 휴지통으로 (사용자 요청 '완전히 지우기')
 async function deleteSession(id, sid, title) {
   const pick = await popMenu([
@@ -2309,16 +2356,19 @@ async function deleteSession(id, sid, title) {
     { id: 'trash', label: '완전히 지우기', desc: '기록 파일을 휴지통으로 (되살리려면 휴지통에서)', icon: 'trash', danger: true },
   ]);
   if (!pick) return;
+  const v = convOf(id, sid);
+  if (convLive(v)) return toast('작업 중인 대화예요 · 끝난 뒤에 다시 해 주세요');
   if (pick === 'trash') {
     const tc = await window.shell.ptyClaude(id).catch(() => null);
     if (tc?.sessionId === sid) return toast('터미널에서 열려 있는 대화예요 · 터미널의 Claude를 끈 뒤 지워 주세요');
-    if (chats[id]?.sessionId === sid) window.shell.chatStop(id);
+    if (v) window.shell.chatStop(v.key);
     if (!(await window.shell.chatTrash(sid))) toast('기록 파일을 찾지 못했어요 · 목록에서만 뺐어요');
     else toast('대화 기록을 휴지통으로 옮겼어요');
   }
   st.chatSessions[id] = sessionsOf(id).filter((x) => x.id !== sid);
   save();
-  if (chats[id]?.sessionId === sid) chatReset(id); else openChatMenu();
+  if (v && chats[id] === v) chatReset(id);
+  else { if (v) dropConv(v); openChatMenu(); }
 }
 
 /* 대화 옮기기: 한 대화는 터미널과 채팅 중 한쪽에서만 열리게 (사용자 결정. 양쪽에서 이어 쓰면 대화가 갈라진다)
@@ -2341,7 +2391,7 @@ async function moveToTerm() {
   const id = st.active, c = chats[id], sid = c?.sessionId;
   if (!sid) { toast('채팅에 옮길 대화가 없어요 · 터미널로만 바꿉니다'); return setMode('term'); }
   if (c.sending) return toast('답변이 끝난 뒤 옮길 수 있어요');
-  window.shell.chatStop(id);
+  window.shell.chatStop(c.key);
   setMode('term');
   for (let i = 0; i < 40 && !(await window.shell.ptyFg(id)); i++) await sleep(100); // 처음 여는 터미널이면 셸이 뜰 때까지
   const info = await window.shell.ptyClaude(id);
@@ -2366,6 +2416,13 @@ function relTime(t) {
 }
 // 삭제가 7일 이내로 다가온 대화에만 남은 날짜를 표시한다 (이어서 대화하면 다시 늘어난다)
 const expiry = (f) => (f && f.left <= 7 ? `<span class="x" title="마지막 대화 후 보관 기간이 지나면 Claude Code가 기록을 지웁니다. 이어서 대화하면 다시 늘어납니다">${f.left ? `${f.left}일 후 삭제` : '곧 삭제'}</span>` : '');
+// 뒤에서 도는 대화·뒤에서 끝나고 아직 안 본 대화 표시
+function convTag(c, sid) {
+  const v = convOf(c.id, sid);
+  if (!v || v === c) return '';
+  if (convLive(v)) return v.list.querySelector('.cperm .cbtns') ? '<span class="run wait" title="허락·확인을 기다려요">기다림</span>' : '<span class="run" title="다른 대화를 보는 동안에도 계속 일해요">작업 중</span>';
+  return v.doneUnseen ? '<span class="fin">끝남</span>' : '';
+}
 async function openChatMenu() {
   const menu = $('chatMenu'), c = chats[st.active];
   if (!c) return;
@@ -2377,7 +2434,7 @@ async function openChatMenu() {
   const list = sessionsOf(st.active).filter((x) => x.title || x.id === c.sessionId);
   menu.innerHTML = `<div class="cmi new" data-act="new">＋ 새 대화</div>` + (list.length
     ? list.map((x) => `<div class="cmi ${x.id === c.sessionId ? 'on' : ''}" data-sid="${x.id}">
-        <span class="t">${esc(x.title || '(제목 없음)')}</span>${expiry(info.get(x.id))}<span class="d">${relTime(info.get(x.id)?.mtime || x.at)}</span>
+        <span class="t">${esc(x.title || '(제목 없음)')}</span>${convTag(c, x.id)}${expiry(info.get(x.id))}<span class="d">${relTime(info.get(x.id)?.mtime || x.at)}</span>
         <button data-act="name" title="이름 바꾸기">이름</button><button data-act="copy" title="세션 ID 복사 (터미널에서 claude --resume <ID>)">ID</button><button data-act="del" title="목록에서 빼기 · 완전히 지우기">×</button></div>`).join('')
     : `<div class="cmi empty">아직 채팅으로 나눈 대화가 없어요</div>`);
   menu.classList.add('on');
@@ -2576,8 +2633,8 @@ function setSending(c, v) {
   else markLastAct(c);
 }
 
-async function chatSend(id) {
-  const c = chats[id], text = c.input.value.trim();
+async function chatSend(x) {
+  const c = x?.key ? x : chats[x], id = c?.id, text = c?.input.value.trim();
   if (!text || c.syncing) return;
   if (c.sending) return chatQueue(c, text);
   // 같은 대화를 터미널 등에서 이어갔으면 최신 기록을 다시 불러온 뒤 보낸다 (예전 기억으로 이어 쓰면 대화가 갈라진다)
@@ -2590,13 +2647,14 @@ async function chatSend(id) {
       chatAdd(c, 'cnote warn', '이 대화는 지금 터미널에서 열려 있어요. 헤더의 <b>채팅으로 옮기기</b>로 가져온 뒤 이어가세요');
       return;
     }
-    const stale = await window.shell.chatStale(id, c.sessionId).catch(() => false);
+    const stale = await window.shell.chatStale(c.key, c.sessionId).catch(() => false);
     if (stale) {
       c.list.innerHTML = '';
       await loadHistory(c);
       chatAdd(c, 'cnote', '다른 곳(터미널 등)에서 이어진 대화를 불러왔어요');
     }
     c.syncing = false;
+    if (!convs[c.key]) return; // 확인하는 동안 다른 대화로 넘어가 이 화면을 버렸다
   }
   const cmd = text.match(/^\/([\w:-]+)/);
   if (cmd && isTerminalOnly(cmd[1])) {
@@ -2616,13 +2674,14 @@ async function chatSend(id) {
   c.list.scrollTop = c.list.scrollHeight;
   setSending(c, true);
   const content = chatContent(text, imgs);
-  if (c.sessionId) touchSession(id, c.sessionId, text || '이미지');
+  if (c.sessionId) touchSession(c, c.sessionId, text || '이미지');
   else c.pendingTitle = text || '이미지';
-  window.shell.chatSend(id, content, c.sessionId, chatOpts(id));
+  window.shell.chatSend(c.key, content, c.sessionId, chatOpts(id));
 }
-function chatStop(id) {
-  const c = chats[id];
-  window.shell.chatStop(id);
+function chatStop(x) {
+  const c = x?.key ? x : chats[x];
+  if (!c) return;
+  window.shell.chatStop(c.key);
   endPerms(c);
   c.cur = null;
   setSending(c, false);
@@ -2664,7 +2723,7 @@ function flushQueue(c) {
     q.el.classList.add('sent');
     q.el.querySelector('.cqs span').textContent = '전달하는 중 · 다음 틈에 끼어들어요';
     q.el.querySelectorAll('[data-edit], [data-del]').forEach((b) => b.remove());
-    window.shell.chatSend(c.id, q.content, c.sessionId, chatOpts(c.id));
+    window.shell.chatSend(c.key, q.content, c.sessionId, chatOpts(c.id));
   }
 }
 // 넘기지 않은 대기 메시지를 입력창으로 꺼낸다(edit) 또는 버린다. q가 없으면 넘기지 않은 것 모두
@@ -2697,7 +2756,7 @@ function placeQueued(c, q) {
 function sendNow(c) {
   const items = c.queue.splice(0);
   if (!items.length) return;
-  window.shell.chatStop(c.id);
+  window.shell.chatStop(c.key);
   endPerms(c);
   typing.forEach((el) => { if (el.chat === c) { el.innerHTML = md(el.target, chatBase(c)); typing.delete(el); } });
   c.cur = null;
@@ -2708,7 +2767,7 @@ function sendNow(c) {
     : items.every((q) => typeof q.content === 'string') ? items.map((q) => q.content).join('\n\n')
     : items.flatMap((q, i) => [...(i ? [{ type: 'text', text: '\n\n' }] : []), ...(typeof q.content === 'string' ? [{ type: 'text', text: q.content }] : q.content)]);
   setSending(c, true);
-  window.shell.chatSend(c.id, content, c.sessionId, chatOpts(c.id));
+  window.shell.chatSend(c.key, content, c.sessionId, chatOpts(c.id));
 }
 // 중지·종료로 전달되지 못한 대기 메시지는 입력창에 돌려놓는다
 function unqueue(c) {
@@ -2920,9 +2979,10 @@ function toolLabel(t) {
   return `<b>${esc(t.name)}</b> ${esc(String(arg).split('\n')[0].slice(0, 160))}`;
 }
 
-function onChatEvent(id, o) {
-  const c = chats[id];
+function onChatEvent(key, o) {
+  const c = convs[key];
   if (!c) return;
+  const id = c.id;
   if (id !== st.active) markBusy(id);
   if (o.isReplay) {
     // 답하는 중에 보낸 메시지가 전달됐다 (그 밖의 다시 보내기는 /compact 뒤 지난 메시지 등이라 무시)
@@ -2937,7 +2997,7 @@ function onChatEvent(id, o) {
     c.resetPending = false;
     c.sessionId = o.session_id;
     if (o.model) { c.model = o.model; learnModel(o.model); drawFoot(c); }
-    touchSession(id, o.session_id, c.pendingTitle);
+    touchSession(c, o.session_id, c.pendingTitle);
     c.pendingTitle = null;
     // 다음부터는 첫 메시지 전에도 / 목록에 보이도록 기억해 둔다
     cmdCache.names = o.slash_commands || cmdCache.names;
@@ -3023,7 +3083,7 @@ function onChatEvent(id, o) {
       const b = e.target.closest('button');
       if (!b) return;
       const allow = b.dataset.allow === '1';
-      window.shell.chatReply(id, o.request_id, allow, r.input);
+      window.shell.chatReply(c.key, o.request_id, allow, r.input);
       el.classList.add(allow ? 'allowed' : 'denied');
       el.querySelector('.cbtns').outerHTML = `<div class="cdesc">${allow ? '허용함' : '거부함'}</div>`;
     };
@@ -3044,6 +3104,7 @@ function onChatEvent(id, o) {
     // 끼어들 틈 없이 답이 끝났으면 대기 메시지는 다음 답이 된다 → 계속 진행 중
     flushQueue(c);
     if (!c.queue.length) setSending(c, false);
+    if (!c.sending && chats[c.id] !== c) window.shell.chatStop(c.key); // 뒤에서 돌던 대화가 끝남: 프로세스만 내린다(화면은 다시 볼 때까지 두고, 다음 메시지는 --resume)
     const denied = o.permission_denials || [];
     if (denied.length) chatAdd(c, 'cnote warn', `실행하지 않은 작업: ${denied.map((d) => esc(d.tool_name)).join(', ')}`);
     else if (o.is_error) chatAdd(c, 'cnote warn', esc(o.result || o.subtype || '오류'));
@@ -3098,7 +3159,7 @@ function setChatOpt(c, k, v, note) {
   if (v) o[k] = v; else delete o[k];
   if (k === 'model') c.model = null; // 다음 init에서 실제 모델명을 다시 받는다
   save();
-  window.shell.chatStop(c.id);
+  window.shell.chatStop(c.key);
   drawFoot(c);
   if (note) chatAdd(c, 'cnote', note);
 }
@@ -3141,7 +3202,7 @@ function planCard(c, o) {
     const b = e.target.closest('button');
     if (!b) return;
     const allow = b.dataset.allow === '1';
-    window.shell.chatReply(c.id, o.request_id, allow, r.input, allow ? undefined : '아직 진행하지 말고, 사용자의 다음 말을 듣고 계획을 다듬어 주세요');
+    window.shell.chatReply(c.key, o.request_id, allow, r.input, allow ? undefined : '아직 진행하지 말고, 사용자의 다음 말을 듣고 계획을 다듬어 주세요');
     el.classList.add(allow ? 'allowed' : 'denied');
     el.querySelector('.cbtns').outerHTML = `<div class="cdesc">${allow ? '진행함' : '계획을 더 다듬어요. 바꿀 점을 말해 주세요'}</div>`;
     if (allow) { delete chatOpts(c.id).perm; save(); drawFoot(c); }
@@ -3156,14 +3217,14 @@ const USAGE_RE = /^Current (session|week)(?: \(([^)]+)\))?: (\d+)% used(?: · re
 async function loadUsage() {
   if (usage.loading) return;
   usage.loading = true;
-  Object.values(chats).forEach(drawRing);
+  Object.values(convs).forEach(drawRing);
   const text = await window.shell.chatUsage();
   usage.loading = false;
   if (text) {
     usage.rows = [...text.matchAll(USAGE_RE)].map((r) => ({ label: r[1] === 'session' ? '세션 한도' : `주간 · ${r[2] === 'all models' ? '모든 모델' : r[2] || ''}`, pct: +r[3], reset: r[4] ? koReset(r[4].trim()) : '' }));
     usage.at = Date.now();
   }
-  Object.values(chats).forEach((c) => { drawRing(c); if (c.host.querySelector('.cupop[data-pop="usage"].on')) drawUsage(c); });
+  Object.values(convs).forEach((c) => { drawRing(c); if (c.host.querySelector('.cupop[data-pop="usage"].on')) drawUsage(c); });
 }
 function drawRing(c) {
   const b = c.host.querySelector('.cring');
@@ -3199,8 +3260,8 @@ function toggleUsage(c) {
   }
 }
 
-function onChatExit(id, code, err, current) {
-  const c = chats[id];
+function onChatExit(key, code, err, current) {
+  const c = convs[key];
   if (!c || current === false) return; // 화면에서 끈 것 (중지·바로 보내기·옵션 바꾸기)
   endPerms(c);
   if (!c.sending) return;
@@ -3571,7 +3632,7 @@ function newSystem(value = '', problem = '') {
     showText('무엇을 하는 시스템인가요? 한 줄로 (예: 읽은 책과 메모를 모아 보기)', '', (d) => {
       const c = chats[s.id];
       if (!c) return;
-      if (d) { c.input.value = d; chatSend(s.id); }
+      if (d) { c.input.value = d; chatSend(c); }
       c.input.focus();
     }, '↵ Claude에게 보내기 · esc 건너뛰고 채팅에서 직접 설명');
   }, problem || '서버·대시보드·CLAUDE.md까지 만들어 바로 열어요 · ↵ 만들기 · esc 취소');
@@ -3611,9 +3672,13 @@ $('dock').addEventListener('click', (e) => {
     // 펼친 카드의 × = 카드만 닫기(✓·섬은 그대로). 카드를 누르면 접고 그 시스템으로 (기다림이면 터미널·채팅도)
     if (e.target.closest('.ib-x')) return islClose(b.dataset.id);
     if (b.classList.contains('big')) islClose(b.dataset.id);
-    // claude agents 세션이 끝난 것이면 터미널도 연다(거기서 그 세션으로 들어간다)
-    const agent = unseen[b.dataset.id]?.some((x) => x.bg);
-    closeOverview(true); activate(b.dataset.id); if (b.classList.contains('cl-wait') || agent) setTerm(true);
+    // claude agents 세션이 끝난 것이면 터미널도 연다(거기서 그 세션으로 들어간다).
+    // 채팅 대화에서 온 기다림·끝남이면 그 대화를 연다(뒤에서 돌던 대화일 수 있다)
+    const id = b.dataset.id, agent = unseen[id]?.some((x) => x.bg);
+    const ck = b.classList.contains('cl-wait') ? CL[id]?.key : unseen[id]?.findLast((x) => x.key && convs[x.key])?.key;
+    closeOverview(true); activate(id);
+    if (ck && convs[ck]) goConv(ck);
+    else if (b.classList.contains('cl-wait') || agent) setTerm(true);
   }
 });
 $('dock').addEventListener('contextmenu', (e) => {

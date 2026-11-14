@@ -1015,13 +1015,16 @@ ipcMain.on('pty:kill', (_e, id) => {
 
 /* ---------- 채팅 모드 (실험): claude headless를 stream-json으로 주고받는다 ---------- */
 
-// 탭마다 프로세스 하나를 띄워 두고 메시지를 한 줄씩 보낸다. 끊긴 뒤에는 session id로 이어간다
+// 대화마다 프로세스 하나를 띄워 두고 메시지를 한 줄씩 보낸다. 끊긴 뒤에는 session id로 이어간다
+// 키 = '<시스템 id>~c<번호>'(화면이 대화마다 붙인다). 2026-11-14 사용자 요청: 답하는 중에 다른 대화로 넘어가면 하던 일이 끊겼다(시스템마다 프로세스가 하나라서)
 // 모드(권한)·모델·노력은 채팅 하단에서 고른다(opts). 바꾸면 프로세스를 내렸다가 다음 메시지에 새 옵션 + --resume으로 이어간다
 // 허용 목록에 없는 도구는 --permission-prompt-tool stdio로 control_request(can_use_tool)가 오고, 화면의 허용·거부 카드가 control_response로 답한다
 const CHAT_PERMS = ['auto', 'manual', 'acceptEdits', 'plan', 'bypassPermissions'];
 const CHAT_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
-function chatProc(id, sessionId, opts = {}) {
-  if (chats.has(id)) return chats.get(id);
+const sysOfKey = (key) => String(key).replace(/~c\d+$/, '');
+function chatProc(key, sessionId, opts = {}) {
+  if (chats.has(key)) return chats.get(key);
+  const id = sysOfKey(key);
   const perm = CHAT_PERMS.includes(opts.perm) ? opts.perm : 'acceptEdits';
   // --replay-user-messages: 답하는 중에 보낸 메시지가 실제로 전달될 때(다음 틈) 다시 알려 준다 → 화면의 '대기 중'을 푼다
   let args = `claude -p --input-format stream-json --output-format stream-json --verbose --include-partial-messages --replay-user-messages --permission-mode ${perm} --permission-prompt-tool stdio`;
@@ -1041,31 +1044,31 @@ function chatProc(id, sessionId, opts = {}) {
       if (o.type === 'stream_event') {
         // 글자 단위 조각만 넘긴다 (나머지는 완성된 assistant 메시지로 다시 온다)
         const d = o.event?.delta;
-        if (o.event?.type === 'content_block_delta' && d?.type === 'text_delta') send('chat:event', id, { type: 'delta', text: d.text });
+        if (o.event?.type === 'content_block_delta' && d?.type === 'text_delta') send('chat:event', key, { type: 'delta', text: d.text });
         continue;
       }
-      send('chat:event', id, o);
+      send('chat:event', key, o);
       // 이 앱이 본 기록 파일 시각 (기록은 결과 뒤에 조금 늦게 써질 수 있어 잠시 뒤에 잰다)
-      if (o.type === 'result' && o.session_id) setTimeout(() => markSeen(id, o.session_id), 1000);
-      if (o.type === 'result') chatBusy.delete(id);
+      if (o.type === 'result' && o.session_id) setTimeout(() => markSeen(key, o.session_id), 1000);
+      if (o.type === 'result') chatBusy.delete(key);
     }
   });
   p.stderr.on('data', (d) => { err = (err + d).slice(-2000); });
   p.stdin.on('error', () => {}); // 이미 끝난 프로세스에 쓰면 EPIPE
   p.on('exit', (code) => {
-    const current = chats.get(id) === p; // 화면에서 끈 것(중지·바로 보내기)은 이미 새 프로세스로 넘어갔을 수 있다
-    if (current) { chats.delete(id); chatBusy.delete(id); }
-    send('chat:exit', id, code, err.trim(), current);
+    const current = chats.get(key) === p; // 화면에서 끈 것(중지·바로 보내기)은 이미 새 프로세스로 넘어갔을 수 있다
+    if (current) { chats.delete(key); chatBusy.delete(key); }
+    send('chat:exit', key, code, err.trim(), current);
   });
-  p.on('error', (e) => send('chat:exit', id, -1, e.message));
-  chats.set(id, p);
+  p.on('error', (e) => send('chat:exit', key, -1, e.message));
+  chats.set(key, p);
   return p;
 }
 // content: 글자만이면 문자열, 이미지가 있으면 [{type:'image',…}, {type:'text',…}]
-const chatBusy = new Set(); // 답하는 중인 채팅 (보낸 뒤 result 전까지)
-ipcMain.on('chat:send', (_e, id, content, sessionId, opts) => {
-  chatBusy.add(id);
-  chatProc(id, sessionId, opts || {}).stdin.write(JSON.stringify({ type: 'user', message: { role: 'user', content } }) + '\n');
+const chatBusy = new Set(); // 답하는 중인 채팅 키 (보낸 뒤 result 전까지)
+ipcMain.on('chat:send', (_e, key, content, sessionId, opts) => {
+  chatBusy.add(key);
+  chatProc(key, sessionId, opts || {}).stdin.write(JSON.stringify({ type: 'user', message: { role: 'user', content } }) + '\n');
 });
 
 // 저장된 대화 다시 보기: claude가 남긴 ~/.claude/projects/<폴더>/<세션id>.jsonl을 말풍선용으로 줄인다
@@ -1207,9 +1210,9 @@ ipcMain.handle('chat:commands', (_e, id) => {
   }
   return out;
 });
-ipcMain.on('chat:reply', (_e, id, requestId, allow, input, message) => {
+ipcMain.on('chat:reply', (_e, key, requestId, allow, input, message) => {
   const response = allow ? { behavior: 'allow', updatedInput: input } : { behavior: 'deny', message: message || '사용자가 거부했습니다' };
-  chats.get(id)?.stdin.write(JSON.stringify({ type: 'control_response', response: { subtype: 'success', request_id: requestId, response } }) + '\n');
+  chats.get(key)?.stdin.write(JSON.stringify({ type: 'control_response', response: { subtype: 'success', request_id: requestId, response } }) + '\n');
 });
 // 대화 완전히 지우기: 기록 파일(과 같은 이름의 하위 폴더)을 휴지통으로. 되살릴 수 있게 바로 지우지 않는다
 ipcMain.handle('chat:trash', async (_e, sid) => {
@@ -1222,16 +1225,16 @@ ipcMain.handle('chat:trash', async (_e, sid) => {
 });
 // 같은 대화를 터미널 등 다른 곳에서 이어갔는지: 기록 파일이 이 앱이 마지막으로 본 뒤에 바뀌었으면
 // 띄워 둔 claude(예전 기억 그대로)를 내리고 true. 다음 메시지는 --resume으로 최신 기록부터 잇는다
-const chatSeen = new Map(); // 탭 id → 기록 파일 수정 시각
+const chatSeen = new Map(); // 대화 키 → 기록 파일 수정 시각
 const mtimeOf = (sid) => { try { const f = sessionFile(sid); return f ? fs.statSync(f).mtimeMs : 0; } catch { return 0; } };
-const markSeen = (id, sid) => { const m = mtimeOf(sid); if (m) chatSeen.set(id, m); };
-ipcMain.on('chat:seen', (_e, id, sid) => markSeen(id, sid));
-ipcMain.handle('chat:stale', (_e, id, sid) => {
-  const m = mtimeOf(sid), seen = chatSeen.get(id);
+const markSeen = (key, sid) => { const m = mtimeOf(sid); if (m) chatSeen.set(key, m); };
+ipcMain.on('chat:seen', (_e, key, sid) => markSeen(key, sid));
+ipcMain.handle('chat:stale', (_e, key, sid) => {
+  const m = mtimeOf(sid), seen = chatSeen.get(key);
   if (!m || seen == null || m <= seen + 2000) return false;
-  chatSeen.set(id, m);
-  const p = chats.get(id);
-  if (p) { chats.delete(id); chatBusy.delete(id); p.kill(); }
+  chatSeen.set(key, m);
+  const p = chats.get(key);
+  if (p) { chats.delete(key); chatBusy.delete(key); p.kill(); }
   return true;
 });
 // 사용량 한도: 대화와 따로 /usage를 실행해 원문을 돌려준다 (모델 호출 없음, 기록 안 남김)
@@ -1262,11 +1265,11 @@ ipcMain.handle('chat:context', (_e, id, sessionId, model) => new Promise((resolv
     try { resolve(String(JSON.parse(out).result || '')); } catch { resolve(null); }
   });
 }));
-ipcMain.on('chat:stop', (_e, id) => {
-  const p = chats.get(id);
+ipcMain.on('chat:stop', (_e, key) => {
+  const p = chats.get(key);
   if (!p) return;
-  chats.delete(id);
-  chatBusy.delete(id);
+  chats.delete(key);
+  chatBusy.delete(key);
   p.kill();
 });
 
@@ -1736,7 +1739,7 @@ function confirmQuit() {
   const nameOf = (id) => systemOf(id)?.name || id;
   const busy = [
     ...[...ptys.keys()].filter((id) => ptyClaude(id)?.status === 'busy').map((id) => `${nameOf(id)} (터미널)`),
-    ...[...chatBusy].filter((id) => chats.has(id)).map((id) => `${nameOf(id)} (채팅)`),
+    ...new Set([...chatBusy].filter((key) => chats.has(key)).map((key) => `${nameOf(sysOfKey(key))} (채팅)`)),
   ];
   if (!busy.length) return true;
   const r = dialog.showMessageBoxSync(win, {
