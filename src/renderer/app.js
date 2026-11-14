@@ -1448,7 +1448,14 @@ function closeTab(id) {
   if (terms[id]) { window.shell.ptyKill(id); terms[id].term.dispose(); terms[id].host.remove(); delete terms[id]; }
   Object.values(convs).filter((c) => c.id === id).forEach(dropConv); // 대화 기록(st.chats)은 남겨 다시 열면 이어진다
   clearBusy(id);
-  if (st.active === id) st.active = st.open[Math.max(0, i - 1)] || null;
+  // 지금 보던 것을 끄면 켜져 있는 것 중 마지막으로 본 시스템으로. 탭 순서의 앞 칸으로 가면 꺼져 있던 시스템이 켜졌다(2026-11-14 사용자 피드백).
+  // 켜진 게 없으면 빈 화면(독·전체 보기·⌘K에서 고르게)
+  if (st.active === id) {
+    const next = st.open.filter(isOn).sort((a, b) => (lastSeen[b] || 0) - (lastSeen[a] || 0))[0];
+    st.active = null;
+    if (next) return activate(next); // 그 시스템의 터미널·배치·미리보기 창까지 함께
+    st.term = false;
+  }
   render();
 }
 // ⌘W: 바로 끄지 않고 그 시스템의 독 아이콘 아래에서 한 번 묻는다(사용자 요청). ⌘W를 또 눌러도 끄지 않는다(누르고 있으면 키가 반복된다)
