@@ -156,9 +156,31 @@ const agoMin = (t) => { const m = Math.floor((Date.now() - t) / 60000); return m
 const WAIT_WHY = { 'permission prompt': '허락 기다림', 'input needed': '답 기다림', 'dialog open': '선택 기다림', 'goal proposal': '확인 기다림' };
 const WAIT_SAY = { '허락 기다림': '허락을 기다려요', '답 기다림': '답을 기다려요', '선택 기다림': '선택을 기다려요', '확인 기다림': '확인을 기다려요', '계획 확인 기다림': '계획 확인을 기다려요' };
 const sysOfCwd = (cwd) => SYSTEMS.filter((s) => cwd === s.cwd || cwd.startsWith(s.cwd + '/')).sort((a, b) => b.cwd.length - a.cwd.length)[0]?.id;
+/* '선택 기다림'(waitingFor: dialog open)은 사용자가 직접 연 /usage·/model·/resume·/permissions·/config 화면도 같은 값이다
+   (Claude Code는 둘을 구별해 적지 않는다, 2.1.325 확인). 그래서 /usage만 열어도 섬이 뜨고 Dock이 튀었다(2026-11-14 사용자 피드백).
+   Claude가 띄우는 것(사용량 소진으로 멈춤·다른 모델로 넘어감 등)은 작업 중에 뜬다 → 직전 상황으로 가린다:
+   쉬던 중에 열렸거나 그 Garden 터미널에서 ↩를 누른 직후면 사용자가 연 것으로 보고, 열기 전 상태(쉼·작업 중)로 친다 */
+const RAW_ST = {};    // 세션 키 → { status, self } 지난번 상태
+const termEnter = {}; // 터미널(시스템 id) → 마지막으로 ↩를 누른 시각
+function selfDialog(x, k) {
+  if (x.status !== 'waiting' || x.waitingFor !== 'dialog open') return null;
+  const p = RAW_ST[k];
+  if (!p) return null; // 처음 보는 세션: 모르니 지금처럼 기다림
+  if (p.self) return p.self;
+  if (p.status === 'waiting') return null;
+  if (p.status === 'idle' || (x.termId && Date.now() - (termEnter[x.termId] || 0) < 6000)) return p.status;
+  return null;
+}
 async function pollClaude() {
   let list = [];
   try { list = await window.shell.claudeStatus(); } catch {}
+  for (const x of list) {
+    const k = x.sessionId || 'pid:' + x.pid;
+    x.self = selfDialog(x, k);
+    if (x.self) { x.status = x.self; x.waitingFor = undefined; }
+    RAW_ST[k] = { status: x.status, self: x.self, seen: Date.now() };
+  }
+  for (const [k, o] of Object.entries(RAW_ST)) if (Date.now() - o.seen > 60000) delete RAW_ST[k];
   const next = {};
   // sids: 지금 돌고 있는 세션 ID들 (작업 로그에서 '지금' 줄을 찾는다)
   // key: 기다림이 채팅 대화에서 왔으면 그 대화 (섬을 누르면 그 대화로)
@@ -1993,6 +2015,7 @@ function termFor(s) {
   term.onTitleChange((x) => { t.title = x.replace(/^[^\p{L}\p{N}]+/u, '').trim(); if (st.active === s.id) drawTermSess(); });
   term.onData((d) => {
     if (t.dead) { if (d === '\r') restartPty(s.id); return; }
+    if (d === '\r') termEnter[s.id] = Date.now(); // 이 뒤에 열린 '선택' 화면은 사용자가 연 것(/usage 등, pollClaude)
     window.shell.ptyWrite(s.id, d);
   });
   term.onResize(({ cols, rows }) => window.shell.ptyResize(s.id, cols, rows));
