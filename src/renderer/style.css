@@ -570,14 +570,20 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
   background:var(--dash-bg);box-shadow:0 0 0 1px var(--card-line),0 10px 32px rgba(0,0,0,.18);color:var(--term-ink);animation:cin .14s ease-out}
 .cupop.on{display:block}
 .cuhead{display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;color:var(--term-dim)}
-.cuhead button{font-size:12px;color:var(--term-ink);padding:2px 6px;border-radius:5px}
-.cuhead button:hover{background:var(--card-hover)}
+.cuhead button{position:relative;width:26px;height:24px;display:flex;align-items:center;justify-content:center;color:var(--term-dim);border-radius:6px}
+.cuhead button:hover{background:var(--card-hover);color:var(--term-ink)}
+.cuhead button.loading{color:var(--term-ink);cursor:default}
+.cuhead button.loading svg{animation:spin .9s linear infinite}
+.cuhead button[data-tip]:not(.loading):hover::after{content:attr(data-tip);position:absolute;top:calc(100% + 6px);right:0;white-space:nowrap;padding:4px 8px;border-radius:6px;
+  font:11.5px -apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo",sans-serif;color:var(--ink);background:var(--panel);box-shadow:0 0 0 1px var(--line),0 4px 14px rgba(0,0,0,.14);z-index:20;pointer-events:none;animation:tipin .12s ease-out}
+.cubody{transition:opacity .2s}
+.cubody.stale{opacity:.45}
 .curow{padding:6px 0}
 .cutop{display:flex;justify-content:space-between;gap:10px;margin-bottom:5px}
 .cur{color:var(--term-dim);white-space:nowrap}
 .cur b{color:var(--term-ink);font-weight:600}
 .cubar{height:5px;border-radius:3px;background:var(--card-line);overflow:hidden}
-.cubar i{display:block;height:100%;border-radius:3px;background:#3b6fd8}
+.cubar i{display:block;height:100%;border-radius:3px;background:#3b6fd8;transition:width .5s cubic-bezier(.2,.7,.2,1)}
 .ccbar{display:flex;gap:1px;height:8px;border-radius:4px;overflow:hidden;margin:4px 0 8px;background:var(--card-line)}
 .ccbar i{min-width:2px}
 .ccbar s{background:transparent}

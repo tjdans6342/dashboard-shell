@@ -3237,17 +3237,21 @@ function planCard(c, o) {
 // 사용량 한도: 계정 전체라 하나만 둔다. 채팅을 열 때·답이 끝날 때 5분이 지났으면, 링을 누르면 바로 새로
 const usage = { at: 0, rows: [], loading: false };
 const USAGE_RE = /^Current (session|week)(?: \(([^)]+)\))?: (\d+)% used(?: · resets ([^(\n]+))?/gm;
+// 읽는 동안(약 4초)도 열린 창에 보인다: 버튼이 돌고 값은 흐리게. 전엔 끝날 때만 다시 그려 멈춰 있다 갑자기 바뀌었다(사용자 피드백)
+const redrawUsage = () => Object.values(convs).forEach((c) => { drawRing(c); if (c.host.querySelector('.cupop[data-pop="usage"].on')) drawUsage(c); });
 async function loadUsage() {
   if (usage.loading) return;
   usage.loading = true;
-  Object.values(convs).forEach(drawRing);
+  redrawUsage();
   const text = await window.shell.chatUsage();
   usage.loading = false;
-  if (text) {
-    usage.rows = [...text.matchAll(USAGE_RE)].map((r) => ({ label: r[1] === 'session' ? '세션 한도' : `주간 · ${r[2] === 'all models' ? '모든 모델' : r[2] || ''}`, pct: +r[3], reset: r[4] ? koReset(r[4].trim()) : '' }));
+  const rows = text ? [...text.matchAll(USAGE_RE)] : [];
+  usage.failed = !rows.length;
+  if (rows.length) {
+    usage.rows = rows.map((r) => ({ label: r[1] === 'session' ? '세션 한도' : `주간 · ${r[2] === 'all models' ? '모든 모델' : r[2] || ''}`, pct: +r[3], reset: r[4] ? koReset(r[4].trim()) : '' }));
     usage.at = Date.now();
   }
-  Object.values(convs).forEach((c) => { drawRing(c); if (c.host.querySelector('.cupop[data-pop="usage"].on')) drawUsage(c); });
+  redrawUsage();
 }
 function drawRing(c) {
   const b = c.host.querySelector('.cring');
@@ -3262,10 +3266,17 @@ function drawRing(c) {
 function drawUsage(c) {
   const p = c.host.querySelector('.cupop[data-pop="usage"]');
   const ago = usage.at ? Math.round((Date.now() - usage.at) / 60000) : null;
-  p.innerHTML = `<div class="cuhead"><span>플랜 사용량 한도</span><button type="button" data-cu="refresh">${usage.loading ? '확인 중…' : '새로 고침'}</button></div>
-    ${usage.rows.length ? usage.rows.map((r) => `<div class="curow"><div class="cutop"><span>${esc(r.label)}</span><span class="cur">${r.reset ? esc(r.reset) + ' 초기화 · ' : ''}<b>${r.pct}%</b></span></div><div class="cubar"><i style="width:${Math.min(100, r.pct)}%"></i></div></div>`).join('')
-      : `<div class="cuempty">${usage.loading ? '확인하는 중…' : '사용량을 읽지 못했어요'}</div>`}
-    ${ago != null ? `<div class="cufoot">${ago < 1 ? '방금' : ago + '분 전'} 확인</div>` : ''}`;
+  const was = {}; // 막대는 예전 길이에서 새 길이로 자라게
+  p.querySelectorAll('.curow').forEach((r) => { was[r.dataset.k] = r.querySelector('.cubar i').style.width; });
+  const foot = usage.loading ? '확인하는 중…'
+    : usage.failed ? `다시 읽지 못했어요${ago != null ? ` · ${ago < 1 ? '방금' : ago + '분 전'} 값` : ''}`
+    : ago != null ? `${ago < 1 ? '방금' : ago + '분 전'} 확인` : '';
+  p.innerHTML = `<div class="cuhead"><span>플랜 사용량 한도</span><button type="button" data-cu="refresh" data-tip="새로 고침"${usage.loading ? ' class="loading"' : ''}>${mi('reload')}</button></div>
+    <div class="cubody${usage.loading ? ' stale' : ''}">${usage.rows.length ? usage.rows.map((r) => `<div class="curow" data-k="${esc(r.label)}"><div class="cutop"><span>${esc(r.label)}</span><span class="cur">${r.reset ? esc(r.reset) + ' 초기화 · ' : ''}<b>${r.pct}%</b></span></div><div class="cubar"><i style="width:${was[r.label] || Math.min(100, r.pct) + '%'}" data-w="${Math.min(100, r.pct)}"></i></div></div>`).join('')
+      : `<div class="cuempty">${usage.loading ? '확인하는 중…' : '사용량을 읽지 못했어요'}</div>`}</div>
+    ${foot ? `<div class="cufoot">${foot}</div>` : ''}`;
+  void p.offsetWidth; // 예전 길이를 한 번 그려 둬야 새 길이로 넘어가는 움직임이 보인다
+  p.querySelectorAll('.cubar i').forEach((i) => { i.style.width = i.dataset.w + '%'; });
 }
 function toggleUsage(c) {
   const p = c.host.querySelector('.cupop[data-pop="usage"]');
@@ -3758,6 +3769,7 @@ const MI = {
   chev: '<path d="M6 3.5L10.5 8 6 12.5"/>',
   link: '<path d="M6.75 9.25a2.75 2.75 0 0 0 3.9 0l2-2a2.75 2.75 0 0 0-3.9-3.9l-.6.6M9.25 6.75a2.75 2.75 0 0 0-3.9 0l-2 2a2.75 2.75 0 0 0 3.9 3.9l.6-.6"/>',
   warn: '<path d="M8 2.5l6 10.5H2zM8 6.75v2.75M8 11.25h.01"/>',
+  reload: '<path d="M13 8a5 5 0 1 1-1.46-3.54"/><path d="M13 2.75v2.5h-2.5"/>',
 };
 const mi = (name) => `<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">${MI[name] || ''}</svg>`;
 // 메뉴를 어디에 띄울지: 버튼을 눌렀으면 그 버튼 아래, 오른쪽 클릭이면 커서 자리
