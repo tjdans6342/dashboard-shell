@@ -3588,20 +3588,22 @@ async function pickEntry(target) {
   const mark = (on) => (on ? '현재' : '');
   showList(`${target.dir} — 무엇을 열까요?`, [
     ...html.map((h) => ({ group: 'HTML', name: h, sub: mark(cur?.kind === 'html' && cur.entry === h), run: () => register(target, 'html', h) })),
-    ...(server ? [{ group: '기타', name: '서버형 (server.js를 Garden이 켜고 꺼요)', sub: mark(cur?.kind === 'server'), run: () => register(target, 'server') }] : []),
+    ...(server ? [{ group: '기타', name: '서버형 (server.js를 Garden이 켜고 꺼요)', sub: cur?.kind === 'server' && !cur.managed ? '지금은 설정의 명령으로 켜요 · 고르면 Garden이 직접 띄워요' : mark(cur?.kind === 'server'), run: () => register(target, 'server', undefined, true) }] : []),
     { group: '기타', name: '터미널만 (대시보드 없음)', sub: mark(cur?.kind === 'term'), run: () => register(target, 'term') },
   ]);
 }
 
-async function register(target, kind, entry) {
+async function register(target, kind, entry, managed) {
   const old = byId[target.id];
   const name = old ? old.name : (await window.shell.suggestName(target.cwd, entry)) || target.name;
-  setSystems(await window.shell.upsertSystem({ path: target.cwd, name, kind, entry }));
+  // 명령 방식 서버 → Garden이 띄우는 서버: 예전 명령으로 켜 둔 서버를 먼저 끈다(설정을 바꾸기 전에 불러야 예전 stop 명령을 쓴다)
+  if (managed && old?.kind === 'server' && !old.managed) { window.shell.serverStop(old.id).catch(() => {}); serverUp[old.id] = false; delete serverStart[old.id]; }
+  setSystems(await window.shell.upsertSystem({ path: target.cwd, name, kind, entry, managed }));
   loadMeta();
   const s = SYSTEMS.find((x) => x.cwd === target.cwd);
   if (!s) return;
   // 열 파일이 바뀌었으면 기존 화면을 버리고 새로 연다
-  if (old && (old.kind !== s.kind || old.entry !== s.entry)) dropView(s.id);
+  if (old && (old.kind !== s.kind || old.entry !== s.entry || old.managed !== s.managed)) dropView(s.id);
   activate(s.id);
   toast(`<b>${esc(s.name)}</b> ${old ? '설정을 바꿨어요' : '등록했어요'}`);
 }
