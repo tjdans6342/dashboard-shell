@@ -276,12 +276,21 @@ function entries(dir) {
 }
 
 // 등록·수정: path가 같은 항목이 있으면 덮어쓴다
-function upsert({ path: p, name, kind, entry }) {
+// managed: 열 파일로 '서버형'을 골랐다 = Garden이 server.js를 직접 띄운다. 예전 명령 방식의 url·start·stop을 지운다
+// (2026-11-14: study-materials를 server.js 틀로 옮겼는데 남은 url 때문에 managed가 되지 않았고, Garden 안에서 지울 방법이 없었다)
+function upsert({ path: p, name, kind, entry, managed }) {
   const item = { name, path: toTilde(p), kind, ...(kind === 'html' ? { entry } : {}) };
   const i = data.systems.findIndex((s) => samePath(fromTilde(s.path), p));
   if (i >= 0) data.systems[i] = { ...data.systems[i], ...item };
-  else { data.systems.push(item); data.sidebar.push({ path: item.path }); } // 새로 등록하면 사이드바 맨 아래에 놓는다
-  if (kind !== 'html' && i >= 0) delete data.systems[i].entry;
+  else {
+    data.systems.push(item);
+    // 새로 등록하면 독 맨 끝에. 등록 해제해도 독 자리는 남으므로, 남아 있으면 그 자리를 쓴다(전엔 다시 등록하면 하나가 더 생겼다)
+    const inTree = data.sidebar.some((e) => (e.items || [e]).some((x) => x.path && samePath(fromTilde(x.path), p)));
+    if (!inTree) data.sidebar.push({ path: item.path });
+  }
+  const cur = data.systems[i >= 0 ? i : data.systems.length - 1];
+  if (kind !== 'html') delete cur.entry;
+  if (kind === 'server' && managed && fs.existsSync(path.join(p, 'server.js'))) { delete cur.url; delete cur.start; delete cur.stop; }
   save();
 }
 
