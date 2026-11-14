@@ -779,6 +779,17 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 .logp{position:absolute;top:calc(100% + 6px);right:8px;width:360px;max-height:min(560px,calc(100vh - 80px));display:none;flex-direction:column;z-index:30;-webkit-app-region:no-drag;
   border-radius:16px;background:var(--isl-bg);color:var(--ink);box-shadow:var(--isl-shadow);font-size:12px;animation:tipin .14s ease-out}
 .logp.on{display:flex}
+/* 메모(상단 바 연필): Garden 전체에 하나, 적는 대로 저장 */
+.memop{width:340px}
+.mm-s{font-size:11px;color:var(--ink-3)}
+.mm-s.err{color:var(--danger)}
+.memop textarea{display:block;margin:0 10px;padding:8px 10px;height:min(320px,calc(100vh - 190px));resize:none;border:0;outline:0;border-radius:10px;
+  background:var(--hover);color:var(--ink);font:inherit;font-size:13px;line-height:1.65;user-select:text}
+.memop textarea::placeholder{color:var(--ink-3)}
+.memop textarea:disabled{opacity:.5}
+.memop .lp-f{margin-top:10px}
+.mm-f{padding:0;font:inherit;color:var(--ink-2);text-decoration:underline;text-underline-offset:2px;text-decoration-color:var(--line)}
+.mm-f:hover{color:var(--ink)}
 .lp-h{display:flex;align-items:center;gap:8px;padding:12px 14px 8px}
 .lp-h .ico{width:20px;height:20px;border-radius:6px}
 .lp-h b{flex:1;min-width:0;font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
