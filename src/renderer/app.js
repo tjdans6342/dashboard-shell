@@ -949,7 +949,7 @@ async function captureThumb(id = st.active) {
 }
 setInterval(() => { if (!ovOpen()) captureThumb(); }, 45000);
 // 그룹 색: 고르지 않으면 순서대로 자동
-const OV_COLORS = [['green', '초록', '48,164,108'], ['violet', '보라', '94,92,230'], ['amber', '주황', '214,140,40'], ['blue', '파랑', '10,132,255'], ['pink', '분홍', '200,80,140'], ['teal', '청록', '60,150,170'], ['gray', '회색', '120,120,128']];
+const OV_COLORS = [['green', '초록', '48,164,108'], ['violet', '보라', '94,92,230'], ['amber', '주황', '214,140,40'], ['blue', '파랑', '10,132,255'], ['pink', '분홍', '200,80,140'], ['teal', '청록', '60,150,170'], ['brown', '갈색', '160,105,50'], ['gray', '회색', '120,120,128']]; // 자동은 앞 여섯 개(k % 6)라 갈색·회색은 고를 때만
 const tintOf = (color, k) => (OV_COLORS.find(([n]) => n === color) || OV_COLORS[k % 6])[2];
 let ovSel = null, ovShowHidden = false;
 function ovTile(id, i, extra = '') {
