@@ -214,6 +214,7 @@ async function pollClaude() {
   for (const [k, o] of Object.entries(cur)) if (!SES[k]) organizeSoon(o.id);
   for (const [k, o] of Object.entries(cur)) if (SES[k]) o.since = Math.min(o.since, SES[k].since);
   SES = cur;
+  if (Object.keys(cur).length) usageSoon(5 * 60000); // Claude가 일하는 동안만 사용량이 바뀐다
   for (const id of new Set([...Object.keys(CL), ...Object.keys(next)])) {
     const was = CL[id]?.st, now = next[id]?.st, s = byId[id];
     if (!s || was === now) continue;
@@ -556,6 +557,7 @@ function setLog(on) {
   clearInterval(logTimer);
   if (!on) return;
   if (filesOpen()) setFiles(false);
+  if ($('usagePop').classList.contains('on')) setUsage(false);
   drawLog();
   loadLog(st.active, true);
   loadTasks(st.active, true);
@@ -615,6 +617,7 @@ function setMemo(on) {
   if (!on) { memoSave(); if (document.activeElement === $('memoIn')) $('memoIn').blur(); return; }
   if (logOpen()) setLog(false);
   if (filesOpen()) setFiles(false);
+  if ($('usagePop').classList.contains('on')) setUsage(false);
   if (memo.loaded) $('memoIn').focus();
   if (!memo.dirty) memoLoad();
 }
@@ -789,6 +792,7 @@ function setFiles(on) {
   clearInterval(fileTimer);
   if (!on) return fileSeenNow(fileFor);
   if (logOpen()) setLog(false);
+  if ($('usagePop').classList.contains('on')) setUsage(false);
   fileQ = ''; fileFinding = false;
   fileFor = st.active;
   fileBegin(fileFor);
@@ -2171,7 +2175,7 @@ function newConv(s, sid) {
       이미지는 붙여넣거나 끌어다 놓고, <kbd>@</kbd> 로 파일, <kbd>/</kbd> 로 스킬을 고릅니다.<br>파일 수정은 자동으로 허용되고, 명령 실행처럼 권한이 필요한 작업은 여기서 물어봅니다.</div></div>
     <div class="cbox"><div class="cpop"></div><div class="cqueue"></div>
       <div class="cform"><div class="cattach"></div><div class="cinput"><div class="chl"></div><textarea rows="1" placeholder="무엇을 할까요?  ↵ 보내기 · esc 숨기기"></textarea></div><button type="button">보내기</button></div>
-      <div class="cfoot"><button type="button" class="cfb" data-cf="perm"></button><span class="sp"></span><button type="button" class="cfb" data-cf="model"></button><button type="button" class="cctx" data-cf="ctx" hidden></button><button type="button" class="cring" data-cf="usage" title="사용량 한도"></button><div class="cupop" data-pop="usage"></div><div class="cupop" data-pop="ctx"></div></div></div>`;
+      <div class="cfoot"><button type="button" class="cfb" data-cf="perm"></button><span class="sp"></span><button type="button" class="cfb" data-cf="model"></button><button type="button" class="cctx" data-cf="ctx" hidden></button><div class="cupop" data-pop="ctx"></div></div></div>`;
   $('termBody').appendChild(host);
   const c = {
     id: s.id, key: `${s.id}~c${++convSeq}`, host, list: host.querySelector('.clist'), input: host.querySelector('textarea'), btn: host.querySelector('.cform > button'),
@@ -2263,7 +2267,6 @@ function newConv(s, sid) {
     if (b.dataset.cf === 'perm') permMenu(c);
     else if (b.dataset.cf === 'model') modelMenu(c);
     else if (b.dataset.cf === 'ctx') toggleCtx(c);
-    else toggleUsage(c);
   });
   c.qbox.addEventListener('click', (e) => {
     const q = c.queue.find((x) => x.el.contains(e.target));
@@ -2272,7 +2275,6 @@ function newConv(s, sid) {
     else if (q && (e.target.closest('[data-edit]') || e.target.closest('.cmsg'))) takeQueued(c, q, true);
   });
   drawFoot(c);
-  if (Date.now() - usage.at > 5 * 60000) loadUsage();
   return c;
 }
 
@@ -2927,7 +2929,6 @@ async function loadCtxInfo(c) {
 }
 function toggleCtx(c) {
   const p = c.host.querySelector('.cupop[data-pop="ctx"]');
-  c.host.querySelector('.cupop[data-pop="usage"]').classList.remove('on');
   if (p.classList.toggle('on')) {
     drawCtxPop(c);
     loadCtxInfo(c);
@@ -3193,7 +3194,7 @@ function onChatEvent(key, o) {
     if (denied.length) chatAdd(c, 'cnote warn', `실행하지 않은 작업: ${denied.map((d) => esc(d.tool_name)).join(', ')}`);
     else if (o.is_error) chatAdd(c, 'cnote warn', esc(o.result || o.subtype || '오류'));
     chatScroll(c);
-    if (Date.now() - usage.at > 5 * 60000) loadUsage(); // 답이 끝날 때 사용량도 가끔 새로
+    usageSoon(5 * 60000); // 답이 끝날 때 사용량도 가끔 새로
   }
 }
 
@@ -3233,7 +3234,6 @@ function drawFoot(c) {
   const name = o.model && !c.model?.includes(o.model) ? aliasName(o.model) : modelName(c.model) || '기본 모델';
   foot.querySelector('[data-cf="model"]').innerHTML = `${esc(name)}${o.effort ? ` <span>${EFFORTS.find(([v]) => v === o.effort)[1]}</span>` : ''}`;
   drawCtx(c);
-  drawRing(c);
 }
 // 바꾸기: 답하는 중에는 막는다. 쉬는 중이면 프로세스만 내려 두고(다음 메시지에 --resume) 안내를 남긴다
 function setChatOpt(c, k, v, note) {
@@ -3295,65 +3295,75 @@ function planCard(c, o) {
   if (think) c.list.append(think);
   chatScroll(c);
 }
-// 사용량 한도: 계정 전체라 하나만 둔다. 채팅을 열 때·답이 끝날 때 5분이 지났으면, 링을 누르면 바로 새로
+/* 플랜 사용량 한도(상단 바, 2026-11-15 사용자 요청: 계정 전체에 하나라 채팅 아래가 아니라 Garden 상단 바에. 화면 모드 오른쪽 = Garden 전체 것).
+   링 = 가장 높은 한도. 평소엔 무채색, 70% 넘으면 주황, 90% 빨강(숫자는 링 옆에 띄우지 않는다: 신경 쓰인다, 사용자 결정). 누르면 한도별 막대 카드.
+   읽기(/usage, 모델 호출 없음, 약 4초): 켤 때, Claude가 일하는 동안(Garden 안팎)·Garden으로 돌아올 때 5분이 지났으면, 카드를 열 때 1분이 지났으면 */
 const usage = { at: 0, rows: [], loading: false };
 const USAGE_RE = /^Current (session|week)(?: \(([^)]+)\))?: (\d+)% used(?: · resets ([^(\n]+))?/gm;
-// 읽는 동안(약 4초)도 열린 창에 보인다: 버튼이 돌고 값은 흐리게. 전엔 끝날 때만 다시 그려 멈춰 있다 갑자기 바뀌었다(사용자 피드백)
-const redrawUsage = () => Object.values(convs).forEach((c) => { drawRing(c); if (c.host.querySelector('.cupop[data-pop="usage"].on')) drawUsage(c); });
+const usageOpen = () => $('usagePop').classList.contains('on');
+const usageName = (r, short) => (r.kind === 'session' ? (short ? '세션' : '세션 한도') : r.sub === 'all models' ? (short ? '주간' : '주간 · 모든 모델') : short ? `주간(${r.sub})` : `주간 · ${r.sub || ''}`);
 async function loadUsage() {
   if (usage.loading) return;
   usage.loading = true;
-  redrawUsage();
+  drawUsageAll();
   const text = await window.shell.chatUsage();
   usage.loading = false;
   const rows = text ? [...text.matchAll(USAGE_RE)] : [];
   usage.failed = !rows.length;
   if (rows.length) {
-    usage.rows = rows.map((r) => ({ label: r[1] === 'session' ? '세션 한도' : `주간 · ${r[2] === 'all models' ? '모든 모델' : r[2] || ''}`, pct: +r[3], reset: r[4] ? koReset(r[4].trim()) : '' }));
+    usage.rows = rows.map((r) => ({ kind: r[1], sub: r[2] || '', pct: +r[3], reset: r[4] ? koReset(r[4].trim()) : '' }));
     usage.at = Date.now();
   }
-  redrawUsage();
+  drawUsageAll();
 }
-function drawRing(c) {
-  const b = c.host.querySelector('.cring');
+function usageSoon(ms) { if (!usage.loading && Date.now() - usage.at > ms) loadUsage(); }
+// 읽는 동안(약 4초)도 열린 카드에 보인다: 버튼이 돌고 값은 흐리게. 전엔 끝날 때만 다시 그려 멈춰 있다 갑자기 바뀌었다(사용자 피드백)
+function drawUsageAll() { drawUsageBtn(); if (usageOpen()) drawUsage(); }
+const usageLevel = (pct) => (pct >= 90 ? 'full' : pct >= 70 ? 'warn' : '');
+function drawUsageBtn() {
+  const b = $('openUsage');
   const pct = usage.rows.length ? Math.max(...usage.rows.map((r) => r.pct)) : 0;
-  const R = 6.5, L = 2 * Math.PI * R;
+  const R = 6, L = 2 * Math.PI * R, lv = usageLevel(pct);
   b.classList.toggle('loading', usage.loading && !usage.rows.length);
-  b.classList.toggle('warn', pct >= 70);
-  b.classList.toggle('full', pct >= 90);
-  b.innerHTML = `<svg width="18" height="18" viewBox="0 0 18 18"><circle cx="9" cy="9" r="${R}" class="trk"/><circle cx="9" cy="9" r="${R}" class="val" stroke-dasharray="${(L * pct) / 100} ${L}" transform="rotate(-90 9 9)"/></svg>`;
-  b.title = usage.rows.length ? `사용량 한도 · 가장 높은 것 ${pct}%` : '사용량 한도';
+  b.classList.toggle('warn', lv === 'warn');
+  b.classList.toggle('full', lv === 'full');
+  b.innerHTML = `<svg width="16" height="16" viewBox="0 0 16 16"><circle cx="8" cy="8" r="${R}" class="trk"/>${pct > 0 ? `<circle cx="8" cy="8" r="${R}" class="val" stroke-dasharray="${((L * Math.min(100, pct)) / 100).toFixed(2)} ${L.toFixed(2)}" transform="rotate(-90 8 8)"/>` : ''}</svg>`;
+  b.dataset.tip = usage.rows.length ? `플랜 사용량 · ${usage.rows.map((r) => `${usageName(r, true)} ${r.pct}%`).join(' · ')}`
+    : usage.loading ? '플랜 사용량 · 확인하는 중…' : usage.failed ? '플랜 사용량 · 읽지 못했어요' : '플랜 사용량';
 }
-function drawUsage(c) {
-  const p = c.host.querySelector('.cupop[data-pop="usage"]');
+function drawUsage() {
+  const p = $('usagePop');
   const ago = usage.at ? Math.round((Date.now() - usage.at) / 60000) : null;
   const was = {}; // 막대는 예전 길이에서 새 길이로 자라게
-  p.querySelectorAll('.curow').forEach((r) => { was[r.dataset.k] = r.querySelector('.cubar i').style.width; });
-  const foot = usage.loading ? '확인하는 중…'
-    : usage.failed ? `다시 읽지 못했어요${ago != null ? ` · ${ago < 1 ? '방금' : ago + '분 전'} 값` : ''}`
-    : ago != null ? `${ago < 1 ? '방금' : ago + '분 전'} 확인` : '';
-  p.innerHTML = `<div class="cuhead"><span>플랜 사용량 한도</span><button type="button" data-cu="refresh" data-tip="새로 고침"${usage.loading ? ' class="loading"' : ''}>${mi('reload')}</button></div>
-    <div class="cubody${usage.loading ? ' stale' : ''}">${usage.rows.length ? usage.rows.map((r) => `<div class="curow" data-k="${esc(r.label)}"><div class="cutop"><span>${esc(r.label)}</span><span class="cur">${r.reset ? esc(r.reset) + ' 초기화 · ' : ''}<b>${r.pct}%</b></span></div><div class="cubar"><i style="width:${was[r.label] || Math.min(100, r.pct) + '%'}" data-w="${Math.min(100, r.pct)}"></i></div></div>`).join('')
-      : `<div class="cuempty">${usage.loading ? '확인하는 중…' : '사용량을 읽지 못했어요'}</div>`}</div>
-    ${foot ? `<div class="cufoot">${foot}</div>` : ''}`;
+  p.querySelectorAll('.us-row').forEach((r) => { was[r.dataset.k] = r.querySelector('.us-bar i').style.width; });
+  const when = ago == null ? '' : ago < 1 ? '방금' : ago + '분 전';
+  const foot = usage.loading ? '확인하는 중…' : usage.failed ? `다시 읽지 못했어요${when ? ` · ${when} 값` : ''}` : when ? `${when} 확인` : '';
+  p.innerHTML = `<div class="lp-h"><b>플랜 사용량 한도</b><button type="button" class="us-re${usage.loading ? ' loading' : ''}" data-tip="새로 고침" aria-label="새로 고침">${mi('reload')}</button></div>
+    <div class="us-b${usage.loading && usage.rows.length ? ' stale' : ''}">${usage.rows.length ? usage.rows.map((r) => {
+      const k = r.kind + r.sub;
+      return `<div class="us-row ${usageLevel(r.pct)}" data-k="${esc(k)}"><div class="us-top"><span>${esc(usageName(r))}</span><span class="us-v">${r.reset ? esc(r.reset) + ' 초기화 · ' : ''}<b>${r.pct}%</b></span></div><div class="us-bar"><i style="width:${was[k] || Math.min(100, r.pct) + '%'}" data-w="${Math.min(100, r.pct)}"></i></div></div>`;
+    }).join('') : `<div class="us-e">${usage.loading ? '확인하는 중…' : '사용량을 읽지 못했어요. Claude Code에 로그인돼 있는지 확인해 주세요'}</div>`}</div>
+    <div class="lp-f">Garden 안팎의 모든 Claude 대화 공통${foot ? ' · ' + foot : ''}</div>`;
   void p.offsetWidth; // 예전 길이를 한 번 그려 둬야 새 길이로 넘어가는 움직임이 보인다
-  p.querySelectorAll('.cubar i').forEach((i) => { i.style.width = i.dataset.w + '%'; });
+  p.querySelectorAll('.us-bar i').forEach((i) => { i.style.width = i.dataset.w + '%'; });
 }
-function toggleUsage(c) {
-  const p = c.host.querySelector('.cupop[data-pop="usage"]');
-  c.host.querySelector('.cupop[data-pop="ctx"]').classList.remove('on');
-  if (p.classList.toggle('on')) {
-    drawUsage(c);
-    if (Date.now() - usage.at > 60000) loadUsage();
-    const close = (e) => {
-      if (e.target.closest?.('.cupop [data-cu]')) return loadUsage();
-      if (e.target.closest?.('.cupop[data-pop="usage"], .cring')) return;
-      p.classList.remove('on');
-      document.removeEventListener('mousedown', close, true);
-    };
-    setTimeout(() => document.addEventListener('mousedown', close, true));
-  }
+function setUsage(on) {
+  $('usagePop').classList.toggle('on', on);
+  $('openUsage').classList.toggle('on', on);
+  if (!on) return;
+  if (logOpen()) setLog(false);
+  if (filesOpen()) setFiles(false);
+  if (memoOpen()) setMemo(false);
+  drawUsage();
+  usageSoon(60000);
 }
+$('openUsage').addEventListener('click', () => setUsage(!usageOpen()));
+$('usagePop').addEventListener('click', (e) => { if (e.target.closest('.us-re')) loadUsage(); });
+document.addEventListener('mousedown', (e) => { if (usageOpen() && !e.target.closest('#usagePop, #openUsage')) setUsage(false); });
+window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && usageOpen() && !document.querySelector('.cm-back')) { setUsage(false); e.stopPropagation(); } }, true);
+window.addEventListener('focus', () => usageSoon(5 * 60000));
+drawUsageBtn();
+setTimeout(loadUsage, 4000);
 
 function onChatExit(key, code, err, current) {
   const c = convs[key];
@@ -3585,6 +3595,7 @@ const COMMANDS = [
   { name: '화면 모드: 시스템 설정 따르기', run: () => setTheme('system', true) },
   { name: '화면 모드: 라이트', run: () => setTheme('light', true) },
   { name: '화면 모드: 다크', run: () => setTheme('dark', true) },
+  { name: '플랜 사용량', run: () => setUsage(true) },
   { name: '메모', run: () => setMemo(true) },
   { name: '설정…', hint: '⌘,', run: () => openSettings() },
   { name: '설정 파일 위치 열기', run: () => window.shell.revealSettings() },
