@@ -214,7 +214,7 @@ async function pollClaude() {
   for (const [k, o] of Object.entries(cur)) if (!SES[k]) organizeSoon(o.id);
   for (const [k, o] of Object.entries(cur)) if (SES[k]) o.since = Math.min(o.since, SES[k].since);
   SES = cur;
-  if (Object.keys(cur).length) usageSoon(5 * 60000); // Claude가 일하는 동안만 사용량이 바뀐다
+  usageWatch(list);
   for (const id of new Set([...Object.keys(CL), ...Object.keys(next)])) {
     const was = CL[id]?.st, now = next[id]?.st, s = byId[id];
     if (!s || was === now) continue;
@@ -3225,7 +3225,7 @@ function onChatEvent(key, o) {
     if (denied.length) chatAdd(c, 'cnote warn', `실행하지 않은 작업: ${denied.map((d) => esc(d.tool_name)).join(', ')}`);
     else if (o.is_error) chatAdd(c, 'cnote warn', esc(o.result || o.subtype || '오류'));
     chatScroll(c);
-    usageSoon(5 * 60000); // 답이 끝날 때 사용량도 가끔 새로
+    usage.dirty = true; // 답이 끝났다: 사용량이 바뀌었다
   }
 }
 
@@ -3328,26 +3328,53 @@ function planCard(c, o) {
 }
 /* 플랜 사용량 한도(상단 바, 2026-11-15 사용자 요청: 계정 전체에 하나라 채팅 아래가 아니라 Garden 상단 바에. 화면 모드 오른쪽 = Garden 전체 것).
    링 = 가장 높은 한도. 평소엔 무채색, 70% 넘으면 주황, 90% 빨강(숫자는 링 옆에 띄우지 않는다: 신경 쓰인다, 사용자 결정). 누르면 한도별 막대 카드.
-   읽기(/usage, 모델 호출 없음, 약 4초): 켤 때, Claude가 일하는 동안(Garden 안팎)·Garden으로 돌아올 때 5분이 지났으면, 카드를 열 때 1분이 지났으면 */
-const usage = { at: 0, rows: [], loading: false };
-const USAGE_RE = /^Current (session|week)(?: \(([^)]+)\))?: (\d+)% used(?: · resets ([^(\n]+))?/gm;
+   읽기(/usage, 모델 호출 없음, 약 4초)는 카드를 열 때가 아니라 미리 해 둔다(같은 날 사용자 피드백: 열 때마다 값이 흐려졌다 바뀌었다).
+   사용량은 Claude가 일할 때만 오르므로: 어디서든(시스템 밖 폴더·Garden 밖 포함) 세션이 하나 끝나면 3분 안에, 계속 일하는 동안 5분마다,
+   Garden으로 돌아올 때(claude.ai 등 다른 데서 썼을 수 있다) 5분이 지났으면, 초기화 시각이 지나면. 카드를 열 때는 10분 넘었을 때만.
+   시계로 계속 돌리지 않는다: 읽을 때마다 zsh -l과 claude를 띄운다 */
+const usage = { at: 0, tried: 0, rows: [], loading: false, dirty: false, timer: 0 };
+const USAGE_RE = /^Current (session|week)(?: \(([^)]+)\))?: (\d+)% used(?: · resets ([^(\n]+)(?:\(([^)\n]+)\))?)?/gm;
+let USAGE_WORK = new Set(); // 지난번에 일하던 세션들 (끝난 것을 알아보려고)
 const usageOpen = () => $('usagePop').classList.contains('on');
 const usageName = (r, short) => (r.kind === 'session' ? (short ? '세션' : '세션 한도') : r.sub === 'all models' ? (short ? '주간' : '주간 · 모든 모델') : short ? `주간(${r.sub})` : `주간 · ${r.sub || ''}`);
 async function loadUsage() {
   if (usage.loading) return;
   usage.loading = true;
+  usage.tried = Date.now(); // 못 읽어도 다음 시도는 기준 시간 뒤에 (전엔 실패하면 3초마다 다시 띄웠다)
+  usage.dirty = false;
   drawUsageAll();
   const text = await window.shell.chatUsage();
   usage.loading = false;
   const rows = text ? [...text.matchAll(USAGE_RE)] : [];
   usage.failed = !rows.length;
   if (rows.length) {
-    usage.rows = rows.map((r) => ({ kind: r[1], sub: r[2] || '', pct: +r[3], reset: r[4] ? koReset(r[4].trim()) : '' }));
+    usage.rows = rows.map((r) => ({ kind: r[1], sub: r[2] || '', pct: +r[3], reset: r[4] ? koReset(r[4].trim()) : '', resetAt: r[4] ? resetAt(r[4], r[5]) : 0 }));
     usage.at = Date.now();
+    // 가장 가까운 초기화 시각 1분 뒤에 다시 읽는다 (그때 값이 내려간다)
+    clearTimeout(usage.timer);
+    const next = Math.min(...usage.rows.map((r) => r.resetAt).filter((t) => t > Date.now()));
+    if (isFinite(next)) usage.timer = setTimeout(loadUsage, Math.min(next - Date.now() + 60000, 2 ** 31 - 1));
   }
   drawUsageAll();
 }
-function usageSoon(ms) { if (!usage.loading && Date.now() - usage.at > ms) loadUsage(); }
+function usageSoon(ms) { if (!usage.loading && Date.now() - usage.tried > ms) loadUsage(); }
+// 'Nov 16 at 2:40am' → 시각. 시간대가 이 맥과 다르면 모른다(0)
+function resetAt(s, tz) {
+  const m = s.match(/(\w{3}) (\d+) at (\d+)(?::(\d+))?\s*(am|pm)/i);
+  if (!m || !MONTHS[m[1]] || (tz && tz !== Intl.DateTimeFormat().resolvedOptions().timeZone)) return 0;
+  const now = new Date(), d = new Date(now.getFullYear(), MONTHS[m[1]] - 1, +m[2], (+m[3] % 12) + (m[5].toLowerCase() === 'pm' ? 12 : 0), +(m[4] || 0));
+  if (d < now - 180 * 864e5) d.setFullYear(d.getFullYear() + 1); // 12월에 본 1월 초기화
+  return +d;
+}
+// pollClaude(3초마다)에서: Garden이 시스템으로 묶지 않는 세션(이 저장소 같은 폴더)도 같은 계정 한도를 쓴다
+function usageWatch(list) {
+  const work = new Set(list.filter((x) => x.status === 'busy' || x.status === 'waiting').map((x) => x.sessionId || 'pid:' + x.pid));
+  for (const c of Object.values(convs)) if (c.sending) work.add('chat:' + c.key);
+  for (const k of USAGE_WORK) if (!work.has(k)) usage.dirty = true; // 하나 끝남(작업 중 → 쉼·꺼짐)
+  USAGE_WORK = work;
+  if (usage.dirty) usageSoon(3 * 60000);
+  else if (work.size) usageSoon(5 * 60000);
+}
 // 읽는 동안(약 4초)도 열린 카드에 보인다: 버튼이 돌고 값은 흐리게. 전엔 끝날 때만 다시 그려 멈춰 있다 갑자기 바뀌었다(사용자 피드백)
 function drawUsageAll() { drawUsageBtn(); if (usageOpen()) drawUsage(); }
 const usageLevel = (pct) => (pct >= 90 ? 'full' : pct >= 70 ? 'warn' : '');
@@ -3370,7 +3397,7 @@ function drawUsage() {
   const when = ago == null ? '' : ago < 1 ? '방금' : ago + '분 전';
   const foot = usage.loading ? '확인하는 중…' : usage.failed ? `다시 읽지 못했어요${when ? ` · ${when} 값` : ''}` : when ? `${when} 확인` : '';
   p.innerHTML = `<div class="lp-h"><b>플랜 사용량 한도</b><button type="button" class="us-re${usage.loading ? ' loading' : ''}" data-tip="새로 고침" aria-label="새로 고침">${mi('reload')}</button></div>
-    <div class="us-b${usage.loading && usage.rows.length ? ' stale' : ''}">${usage.rows.length ? usage.rows.map((r) => {
+    <div class="us-b">${usage.rows.length ? usage.rows.map((r) => {
       const k = r.kind + r.sub;
       return `<div class="us-row ${usageLevel(r.pct)}" data-k="${esc(k)}"><div class="us-top"><span>${esc(usageName(r))}</span><span class="us-v">${r.reset ? esc(r.reset) + ' 초기화 · ' : ''}<b>${r.pct}%</b></span></div><div class="us-bar"><i style="width:${was[k] || Math.min(100, r.pct) + '%'}" data-w="${Math.min(100, r.pct)}"></i></div></div>`;
     }).join('') : `<div class="us-e">${usage.loading ? '확인하는 중…' : '사용량을 읽지 못했어요. Claude Code에 로그인돼 있는지 확인해 주세요'}</div>`}</div>
@@ -3386,7 +3413,7 @@ function setUsage(on) {
   if (filesOpen()) setFiles(false);
   if (memoOpen()) setMemo(false);
   drawUsage();
-  usageSoon(60000);
+  usageSoon(10 * 60000); // 미리 읽어 두므로 열 때는 오래됐을 때만 (읽는 동안에도 값은 흐리게 하지 않는다: 새로 고침 아이콘만 돈다)
 }
 $('openUsage').addEventListener('click', () => setUsage(!usageOpen()));
 $('usagePop').addEventListener('click', (e) => { if (e.target.closest('.us-re')) loadUsage(); });
