@@ -3385,7 +3385,6 @@ function setUsage(on) {
   if (logOpen()) setLog(false);
   if (filesOpen()) setFiles(false);
   if (memoOpen()) setMemo(false);
-  $('usagePop').style.left = Math.max(8, $('openUsage').offsetLeft - 8) + 'px'; // 상단 바 왼쪽: 버튼 아래에서 연다
   drawUsage();
   usageSoon(60000);
 }

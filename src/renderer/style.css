@@ -782,7 +782,7 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 .tool.use.full{color:var(--isl-late)}
 .tool.use.loading svg{animation:spin 1.2s linear infinite}
 .tool.use.loading .trk{stroke-dasharray:9 29}
-.usep{width:320px;right:auto}
+.usep{width:320px}
 .us-re{position:relative;width:26px;height:24px;margin:-4px -6px -4px 0;display:flex;align-items:center;justify-content:center;border-radius:6px;color:var(--ink-3)}
 .us-re:hover{background:var(--isl-btn);color:var(--ink)}
 .us-re.loading{color:var(--ink);cursor:default}
