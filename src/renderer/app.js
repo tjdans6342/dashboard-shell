@@ -3788,7 +3788,7 @@ $('dock').addEventListener('contextmenu', (e) => {
 });
 $('dock').addEventListener('mouseover', (e) => {
   const pv = e.target.closest('.pv');
-  if (pv) return dockTip(pv);
+  if (pv) return dockTip(pvDrag?.on ? null : pv);
   const d = e.target.closest('.d');
   // 기다리는 섬에 올리면 그 자리에서 펼치고, 다른 데로 옮기면 접는다. 나머지 아이콘은 이름표
   const id = d?.classList.contains('isl') ? d.dataset.id : null;
@@ -4202,6 +4202,7 @@ function pvGroupHtml(list) {
   }).join('') + (more ? `<button class="pv pv-more" type="button" data-name="미리보기 창 ${more}개 더" data-hide="${list.slice(0, more).map((p) => p.id).join(',')}">+${more}</button>` : '');
 }
 function placePreviews() {
+  if (dockDrag) { dockDirty = true; return; } // 아이콘을 끄는 동안 다시 그리면 드래그가 끊긴다
   const dock = $('dock');
   dock.querySelectorAll('.pvg').forEach((g) => g.remove());
   const by = new Map();
@@ -4219,8 +4220,15 @@ function placePreviews() {
     if (k) dockEl(k).after(g); else $('dockAdd').before(g);
   }
 }
+// 끌어서 정한 순서(창 id). 창은 다시 켜면 남지 않으므로 이번 실행 동안만. 정하지 않은 새 창은 뒤에 연 순서대로
+let pvOrder = [];
+function pvSorted(list) {
+  const r = new Map(pvOrder.map((id, i) => [id, i]));
+  return list.map((p, i) => [p, r.has(p.id) ? r.get(p.id) : 1e6 + i]).sort((a, b) => a[1] - b[1]).map(([p]) => p);
+}
 function drawPreviews(list) {
-  PV_LIST = list;
+  pvOrder = pvOrder.filter((id) => list.some((p) => p.id === id));
+  PV_LIST = pvSorted(list);
   fileOpenedFromPreviews(list);
   placePreviews();
 }
@@ -4260,6 +4268,75 @@ $('dock').addEventListener('contextmenu', async (e) => {
   if (id === 'pin') window.shell.previewPin(+b.dataset.id);
   else if (id === 'close') window.shell.previewClose(+b.dataset.id);
 }, true);
+/* 끌어서 순서 바꾸기(2026-11-15 사용자 요청): 같은 시스템 묶음 안에서만. 4px 넘게 움직이면 아이콘이 떠올라 커서를 따라오고,
+   지나간 아이콘 가운데를 넘으면 자리를 바꾼다(다른 아이콘은 비켜나며 미끄러진다). 놓으면 그 순서를 기억한다.
+   위치 계산은 transform에 영향받지 않는 offsetLeft로(비켜나는 중인 아이콘의 원래 자리, 상단 바 CSS zoom과 무관) */
+let pvDrag = null, pvDropAt = 0;
+$('dock').addEventListener('pointerdown', (e) => {
+  const b = e.button === 0 && !e.ctrlKey && e.target.closest('.pv[data-id]');
+  if (!b || dockDrag || b.parentElement.querySelectorAll('.pv[data-id]').length < 2) return;
+  const r = b.getBoundingClientRect(), zf = r.width / b.offsetWidth || 1;
+  pvDrag = { b, g: b.parentElement, pid: e.pointerId, x0: e.clientX, zf, off0: b.offsetLeft, grab: (e.clientX - r.left) / zf, on: false };
+});
+function pvDragMove(e) {
+  const d = pvDrag;
+  if (!d || e.pointerId !== d.pid) return;
+  if (!d.on) {
+    if (Math.abs(e.clientX - d.x0) < 4) return;
+    d.on = true;
+    dockDrag = true;
+    dockTip(null);
+    d.g.classList.add('dragging');
+    d.b.classList.add('drag');
+  }
+  const P = d.off0 + d.grab + (e.clientX - d.x0) / d.zf; // 커서 자리(offsetLeft 기준)
+  const all = [...d.g.querySelectorAll('.pv[data-id]')], sibs = all.filter((x) => x !== d.b);
+  const before = sibs.find((x) => x.offsetLeft + x.offsetWidth / 2 > P) || null;
+  if (before ? d.b.nextElementSibling !== before : all.at(-1) !== d.b) {
+    const was = new Map(sibs.map((x) => [x, x.offsetLeft]));
+    if (before) before.before(d.b); else sibs.at(-1).after(d.b);
+    for (const x of sibs) { // 비켜나기(FLIP)
+      const dx = was.get(x) - x.offsetLeft;
+      if (!dx) continue;
+      x.style.transition = 'none';
+      x.style.transform = `translateX(${dx}px)`;
+      void x.offsetWidth;
+      x.style.transition = x.style.transform = '';
+    }
+  }
+  const lo = Math.min(...all.map((x) => x.offsetLeft)) - d.b.offsetLeft;
+  const hi = Math.max(...all.map((x) => x.offsetLeft)) - d.b.offsetLeft;
+  const tx = Math.max(lo - 4, Math.min(hi + 4, P - d.grab - d.b.offsetLeft));
+  d.b.style.transform = `translateX(${tx}px) scale(1.1)`;
+}
+function pvDragEnd(e, cancel) {
+  const d = pvDrag;
+  if (!d || e.pointerId !== d.pid) return;
+  pvDrag = null;
+  if (!d.on) return;
+  pvDropAt = Date.now();
+  if (!cancel) {
+    // 이 묶음의 새 순서('+N'에 숨은 것은 앞)를 전체 순서 속 그 묶음 자리들에 차례로 넣는다
+    const hid = (d.g.querySelector('.pv-more')?.dataset.hide || '').split(',').filter(Boolean).map(Number);
+    const mine = [...hid, ...[...d.g.querySelectorAll('.pv[data-id]')].map((x) => +x.dataset.id)];
+    const set = new Set(mine);
+    let k = 0;
+    pvOrder = PV_LIST.map((p) => (set.has(p.id) ? mine[k++] : p.id));
+    PV_LIST = pvSorted(PV_LIST);
+  }
+  d.b.classList.remove('drag');
+  d.b.classList.add('drop');
+  d.b.style.transform = '';
+  setTimeout(() => {
+    dockDrag = null;
+    if (dockDirty) { dockDirty = false; renderSide(); } else placePreviews();
+  }, 160);
+}
+window.addEventListener('pointermove', pvDragMove);
+window.addEventListener('pointerup', (e) => pvDragEnd(e, false));
+window.addEventListener('pointercancel', (e) => pvDragEnd(e, true));
+// 끌고 놓은 직후의 click은 창 열기·접기로 보지 않는다
+$('dock').addEventListener('click', (e) => { if (Date.now() - pvDropAt < 400 && e.target.closest('.pv')) { e.stopImmediatePropagation(); e.preventDefault(); } }, true);
 
 window.shell.onPtyData((id, data) => {
   terms[id]?.term.write(data);

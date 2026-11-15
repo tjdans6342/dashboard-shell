@@ -976,6 +976,10 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 .pv:not(.shown) img,.pv:not(.shown) svg{opacity:.45}
 .pv.shown::after{content:'';position:absolute;bottom:0;left:50%;width:3px;height:3px;margin-left:-1.5px;border-radius:50%;background:var(--ink-3)}
 .pv.front::after{background:var(--ink)}
+/* 끌어서 순서 바꾸기: 잡은 아이콘은 떠올라 커서를 따라오고, 다른 아이콘은 비켜나며 미끄러진다 */
+.pvg.dragging .pv{transition:transform .15s ease}
+.pvg.dragging .pv.drag{z-index:2;transition:none;background:var(--hover);color:var(--ink);box-shadow:0 2px 8px rgba(0,0,0,.18);cursor:grabbing}
+.pvg.dragging .pv.drop{z-index:2;transition:transform .15s ease}
 .pv-img img{object-fit:cover;border-radius:3px;box-shadow:0 0 0 .5px var(--line)}
 .pv-pdf{color:#d6453d}.pv-page{color:#4d7fe0}
 .pv-pdf:hover{color:#d6453d}.pv-page:hover{color:#4d7fe0}
