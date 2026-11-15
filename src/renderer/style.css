@@ -768,10 +768,9 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 .memop textarea::placeholder{color:var(--ink-3)}
 .memop textarea:disabled{opacity:.5}
 .memop .lp-f{margin-top:10px}
-/* 플랜 사용량(상단 바 링): 계정 전체에 하나. 평소엔 무채색 링만, 70%부터 숫자와 주황, 90%부터 빨강 */
+/* 플랜 사용량(상단 바 링): 계정 전체에 하나. 평소엔 무채색 링만, 70%부터 주황, 90%부터 빨강 */
 .tool.use .trk{fill:none;stroke:color-mix(in srgb,currentColor 24%,transparent);stroke-width:2}
 .tool.use .val{fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
-.tool.use.hi{width:auto;padding:0 8px 0 7px;gap:5px;font-size:12px;font-weight:600;font-variant-numeric:tabular-nums}
 .tool.use.warn{color:#b8790f}
 .app[data-tone=dark] .tool.use.warn{color:#f0b35e}
 .tool.use.full{color:var(--isl-late)}

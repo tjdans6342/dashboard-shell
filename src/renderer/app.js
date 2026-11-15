@@ -3296,7 +3296,7 @@ function planCard(c, o) {
   chatScroll(c);
 }
 /* 플랜 사용량 한도(상단 바, 2026-11-15 사용자 요청: 계정 전체에 하나라 채팅 아래가 아니라 Garden 상단 바에. 화면 모드 오른쪽 = Garden 전체 것).
-   링 = 가장 높은 한도. 평소엔 무채색, 70% 넘으면 숫자도 보이며 주황, 90% 빨강. 누르면 한도별 막대 카드.
+   링 = 가장 높은 한도. 평소엔 무채색, 70% 넘으면 주황, 90% 빨강(숫자는 링 옆에 띄우지 않는다: 신경 쓰인다, 사용자 결정). 누르면 한도별 막대 카드.
    읽기(/usage, 모델 호출 없음, 약 4초): 켤 때, Claude가 일하는 동안(Garden 안팎)·Garden으로 돌아올 때 5분이 지났으면, 카드를 열 때 1분이 지났으면 */
 const usage = { at: 0, rows: [], loading: false };
 const USAGE_RE = /^Current (session|week)(?: \(([^)]+)\))?: (\d+)% used(?: · resets ([^(\n]+))?/gm;
@@ -3327,8 +3327,7 @@ function drawUsageBtn() {
   b.classList.toggle('loading', usage.loading && !usage.rows.length);
   b.classList.toggle('warn', lv === 'warn');
   b.classList.toggle('full', lv === 'full');
-  b.classList.toggle('hi', !!lv);
-  b.innerHTML = `<svg width="16" height="16" viewBox="0 0 16 16"><circle cx="8" cy="8" r="${R}" class="trk"/>${pct > 0 ? `<circle cx="8" cy="8" r="${R}" class="val" stroke-dasharray="${((L * Math.min(100, pct)) / 100).toFixed(2)} ${L.toFixed(2)}" transform="rotate(-90 8 8)"/>` : ''}</svg>${lv ? `<span>${pct}%</span>` : ''}`;
+  b.innerHTML = `<svg width="16" height="16" viewBox="0 0 16 16"><circle cx="8" cy="8" r="${R}" class="trk"/>${pct > 0 ? `<circle cx="8" cy="8" r="${R}" class="val" stroke-dasharray="${((L * Math.min(100, pct)) / 100).toFixed(2)} ${L.toFixed(2)}" transform="rotate(-90 8 8)"/>` : ''}</svg>`;
   b.dataset.tip = usage.rows.length ? `플랜 사용량 · ${usage.rows.map((r) => `${usageName(r, true)} ${r.pct}%`).join(' · ')}`
     : usage.loading ? '플랜 사용량 · 확인하는 중…' : usage.failed ? '플랜 사용량 · 읽지 못했어요' : '플랜 사용량';
 }
