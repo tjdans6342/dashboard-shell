@@ -734,45 +734,63 @@ ipcMain.on('theme:set', (_e, mode) => {
 });
 ipcMain.handle('settings:reveal', () => shell.showItemInFolder(settings.file));
 
-/* ---------- 메모 (상단 바 연필 버튼, Garden 전체에 하나) ----------
-   설정 파일 옆(OneDrive)의 memo.md. 2026-11-08 설정 사고처럼 OneDrive가 잠시 파일을 못 보이면 빈 메모로 덮지 않게:
-   사본(userData/memo.backup.md)이 있는데 파일이 없으면 잠깐 다시 시도하고 사본으로 되살린다. 읽지 못했으면 쓰지 않는다 */
-const memoFile = () => path.join(path.dirname(settings.file), 'memo.md');
-const memoBackup = () => path.join(app.getPath('userData'), 'memo.backup.md');
-let memoOk = false;
-function memoKeep(text) { try { fs.writeFileSync(memoBackup() + '.tmp', text); fs.renameSync(memoBackup() + '.tmp', memoBackup()); } catch {} }
-ipcMain.handle('memo:get', async () => {
-  const file = memoFile(), saved = await fs.promises.readFile(memoBackup(), 'utf8').catch(() => null);
+/* ---------- 메모 (상단 바 연필 버튼, 시스템마다 하나) ----------
+   시스템 폴더는 건드리지 않고 설정 폴더(OneDrive)의 memos/<시스템 id = 폴더 이름>.md에 둔다(공통 규격을 고치지 않으려고, 사용자 결정).
+   2026-11-08 설정 사고처럼 OneDrive가 잠시 파일을 못 보이면 빈 메모로 덮지 않게: 사본(userData/memos/<id>.md)이 있는데
+   파일이 없으면 잠깐 다시 시도하고 사본으로 되살린다. 읽지 못했으면 쓰지 않는다 */
+const memoDir = () => path.join(path.dirname(settings.file), 'memos');
+const memoFile = (id) => path.join(memoDir(), id + '.md');
+const memoBackup = (id) => path.join(app.getPath('userData'), 'memos', id + '.md');
+const memoOk = new Set(); // 이번 실행에서 제대로 읽은 시스템 (그것만 쓴다)
+const memoId = (id) => typeof id === 'string' && !!systemOf(id) && path.basename(id) === id && !id.startsWith('.');
+function memoKeep(id, text) {
+  try { const b = memoBackup(id); fs.mkdirSync(path.dirname(b), { recursive: true }); fs.writeFileSync(b + '.tmp', text); fs.renameSync(b + '.tmp', b); } catch {}
+}
+ipcMain.handle('memo:get', async (_e, id) => {
+  if (!memoId(id)) return { error: 'unknown system' };
+  const file = memoFile(id), saved = await fs.promises.readFile(memoBackup(id), 'utf8').catch(() => null);
   let err;
   for (let i = 0; i < 6; i++) {
     try {
       const text = await fs.promises.readFile(file, 'utf8');
-      memoOk = true;
-      if (text !== saved) memoKeep(text);
-      return { text, file };
+      memoOk.add(id);
+      if (text !== saved) memoKeep(id, text);
+      return { text, file, exists: true };
     } catch (e) {
       err = e;
       if (e.code === 'ENOENT' && saved == null) break; // 사본도 없으면 처음 쓰는 것
       await new Promise((r) => setTimeout(r, 300));
     }
   }
-  if (saved != null) { memoOk = true; return { text: saved, file }; }
-  memoOk = err.code === 'ENOENT';
-  return memoOk ? { text: '', file } : { error: err.message, file };
+  if (saved != null) { memoOk.add(id); return { text: saved, file }; }
+  if (err.code !== 'ENOENT') { memoOk.delete(id); return { error: err.message, file }; }
+  memoOk.add(id);
+  return { text: '', file };
 });
-function memoWrite(text) {
-  if (!memoOk || typeof text !== 'string') return false;
+function memoWrite(id, text) {
+  if (!memoId(id) || !memoOk.has(id) || typeof text !== 'string') return false;
   try {
-    const f = memoFile();
+    const f = memoFile(id);
     fs.mkdirSync(path.dirname(f), { recursive: true });
     fs.writeFileSync(f + '.tmp', text);
     fs.renameSync(f + '.tmp', f);
-    memoKeep(text);
+    memoKeep(id, text);
     return true;
   } catch { return false; }
 }
-ipcMain.handle('memo:set', (_e, text) => memoWrite(text));
-ipcMain.on('memo:saveSync', (e, text) => { e.returnValue = memoWrite(text); }); // 창이 닫힐 때(beforeunload)
+ipcMain.handle('memo:set', (_e, id, text) => memoWrite(id, text));
+ipcMain.on('memo:saveSync', (e, id, text) => { e.returnValue = memoWrite(id, text); }); // 창이 닫힐 때(beforeunload)
+// 메모가 있는 시스템들 (상단 바 연필 버튼의 점). 빈 칸·줄바꿈만 있으면 없는 것으로
+ipcMain.handle('memo:list', async () => {
+  const names = await fs.promises.readdir(memoDir()).catch(() => []);
+  const out = [];
+  for (const n of names) {
+    if (!n.endsWith('.md') || n.startsWith('.')) continue;
+    const t = await fs.promises.readFile(path.join(memoDir(), n), 'utf8').catch(() => '');
+    if (t.trim()) out.push(n.slice(0, -3));
+  }
+  return out;
+});
 ipcMain.handle('shell:reveal', (_e, p) => { if (fs.existsSync(p)) shell.openPath(p); });
 
 /* ---------- 터미널 (zsh -l) ---------- */
