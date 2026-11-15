@@ -173,6 +173,12 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 .tool[data-tip]:hover::after{content:attr(data-tip);position:absolute;top:calc(100% + 6px);right:0;white-space:nowrap;padding:4px 8px;border-radius:6px;
   font-size:11.5px;color:var(--ink);background:var(--panel);box-shadow:0 0 0 1px var(--line),0 4px 14px rgba(0,0,0,.14);z-index:20;pointer-events:none;animation:tipin .12s ease-out}
 #toggleSide[data-tip]:hover::after{left:0;right:auto}
+/* 상단 바 왼쪽(신호등 다음, Garden 공통)은 이름표를 오른쪽으로 펼친다. 오른쪽(.sp 뒤, 지금 시스템)은 그대로 */
+.titlebar>.tool[data-tip]:hover::after{left:0;right:auto}
+.titlebar>.sp~.tool[data-tip]:hover::after{left:auto;right:0}
+/* 메모가 있는 시스템이면 연필 버튼 오른쪽 위에 점 */
+#openMemo.has::before{content:"";position:absolute;top:5px;right:5px;width:6px;height:6px;border-radius:50%;background:var(--ink-2);
+  box-shadow:0 0 0 1.5px color-mix(in srgb,var(--sys-bg) 97%,var(--ink))}
 @keyframes tipin{from{opacity:0;transform:translateY(-2px)}}
 /* 화면 모드: 시스템 · 라이트 · 다크 */
 .seg{display:flex;gap:1px;padding:2px;border-radius:8px;background:var(--hover);-webkit-app-region:no-drag}

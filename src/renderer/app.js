@@ -582,44 +582,72 @@ $('logPop').addEventListener('click', (e) => {
 $('logPop').addEventListener('contextmenu', (e) => { if (logView === 'todo') todoMenu(e); });
 document.addEventListener('mousedown', (e) => { if (logOpen() && !e.target.closest('#logPop, #openLog, .cm-back, .cm')) setLog(false); });
 window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && logOpen() && !document.querySelector('.cm-back')) { setLog(false); e.stopPropagation(); } }, true);
-/* 메모(상단 바 연필 버튼, 2026-11-15 사용자 요청: 시스템을 보다가 생각난 것을 간단히 적어 두기). 시스템마다가 아니라 Garden 전체에 하나.
-   main이 설정 파일 옆 memo.md에 둔다. 적는 대로 0.4초 뒤 저장, 닫을 때·Garden에서 다른 앱으로 갈 때·창이 닫힐 때 바로 저장 */
-const memo = { loaded: false, dirty: false, timer: 0, file: '' };
+/* 메모(상단 바 오른쪽 연필 버튼, 2026-11-15 사용자 요청: 시스템을 보다가 생각난 것을 간단히 적어 두기). 시스템마다 하나.
+   처음엔 Garden 전체에 하나였는데 같은 날 시스템별로 바꿨다. 시스템 폴더·공통 규격(GARDEN.md·TODO.md)은 건드리지 않고
+   main이 설정 폴더의 memos/<시스템 id>.md에 둔다. 적는 대로 0.4초 뒤 저장, 닫을 때·다른 시스템으로 갈 때·다른 앱으로 갈 때·창이 닫힐 때 바로 저장.
+   메모가 있는 시스템이면 연필 버튼에 점 */
+const memo = { id: null, loaded: false, dirty: false, timer: 0, file: '', has: new Set() };
 const memoOpen = () => $('memoPop').classList.contains('on');
-function memoNote(t, err) { $('memoState').textContent = t; $('memoState').classList.toggle('err', !!err); }
+function memoNote(t, err) { const n = $('memoState'); if (!n) return; n.textContent = t; n.classList.toggle('err', !!err); }
+function memoDot() { $('openMemo').classList.toggle('has', memo.has.has(st.active)); }
 function memoSave() {
   clearTimeout(memo.timer);
-  if (!memo.dirty) return;
+  if (!memo.dirty || !memo.id) return;
   memo.dirty = false;
-  window.shell.memoSet($('memoIn').value).then((ok) => memoNote(ok ? '' : '저장하지 못했어요', !ok));
+  const id = memo.id, text = $('memoIn').value;
+  window.shell.memoSet(id, text).then((ok) => {
+    if (ok) { if (text.trim()) memo.has.add(id); else memo.has.delete(id); memoDot(); }
+    if (memo.id === id) { memoNote(ok ? '' : '저장하지 못했어요', !ok); if (ok) memoFile(memo.file, true); }
+  });
+}
+function memoFile(file, exists) {
+  memo.file = file || '';
+  $('memoFileWrap').hidden = !exists;
+  $('memoReveal').textContent = memo.file.split('/').pop();
 }
 async function memoLoad() {
-  const ta = $('memoIn');
+  const id = st.active, s = byId[id], ta = $('memoIn');
+  if (!s) return;
+  if (memo.id !== id) { // 다른 시스템의 메모로 바꾼다
+    memo.id = id; memo.loaded = false; memo.dirty = false;
+    ta.value = '';
+    $('memoHead').innerHTML = `${iconHtml(s)}<b>${esc(s.name)} 메모</b><span class="mm-s" id="memoState"></span>`;
+    memoFile('', false);
+  }
   if (!memo.loaded) { ta.disabled = true; memoNote('불러오는 중…'); }
-  const r = await window.shell.memoGet();
-  memo.file = r.file || memo.file;
-  if (memo.dirty) return; // 읽는 사이에 적기 시작했으면 적은 것을 그대로 둔다
+  const r = await window.shell.memoGet(id);
+  if (memo.id !== id || memo.dirty) return; // 그사이 다른 시스템으로 갔거나 적기 시작했으면 그대로 둔다
   if (r.error) { if (!memo.loaded) memoNote('메모 파일을 읽지 못했어요', true); return; }
+  memoFile(r.file, r.exists);
   if (ta.value !== r.text) { // 다른 곳(편집기·다른 Mac)에서 바뀌었으면 새 내용으로
     const at = memo.loaded ? Math.min(ta.selectionStart, r.text.length) : r.text.length;
     ta.value = r.text;
     ta.setSelectionRange(at, at);
     if (!memo.loaded) ta.scrollTop = ta.scrollHeight;
   }
+  if (r.text.trim()) memo.has.add(id); else memo.has.delete(id);
+  memoDot();
   memo.loaded = true;
   ta.disabled = false;
   memoNote('');
   if (memoOpen()) ta.focus();
 }
 function setMemo(on) {
+  if (on && !byId[st.active]) return toast('시스템을 열면 그 시스템의 메모를 적을 수 있어요');
   $('memoPop').classList.toggle('on', on);
   $('openMemo').classList.toggle('on', on);
   if (!on) { memoSave(); if (document.activeElement === $('memoIn')) $('memoIn').blur(); return; }
   if (logOpen()) setLog(false);
   if (filesOpen()) setFiles(false);
   if ($('usagePop').classList.contains('on')) setUsage(false);
-  if (memo.loaded) $('memoIn').focus();
-  if (!memo.dirty) memoLoad();
+  if (memo.loaded && memo.id === st.active) $('memoIn').focus();
+  if (!memo.dirty || memo.id !== st.active) memoLoad();
+}
+// 다른 시스템으로 가면: 쓰던 메모를 저장하고, 열려 있으면 그 시스템 메모로 바꾼다. 시스템이 없어지면(빈 화면) 닫는다
+function memoFollow() {
+  if (memo.id && memo.id !== st.active) memoSave();
+  if (memoOpen()) { if (byId[st.active]) memoLoad(); else setMemo(false); }
+  memoDot();
 }
 $('openMemo').addEventListener('click', () => setMemo(!memoOpen()));
 $('memoIn').addEventListener('input', () => { memo.dirty = true; clearTimeout(memo.timer); memo.timer = setTimeout(memoSave, 400); });
@@ -627,7 +655,8 @@ $('memoReveal').addEventListener('click', () => { if (memo.file) window.shell.sh
 document.addEventListener('mousedown', (e) => { if (memoOpen() && !e.target.closest('#memoPop, #openMemo, .cm-back, .cm')) setMemo(false); });
 window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && memoOpen() && !e.isComposing && !document.querySelector('.cm-back')) { setMemo(false); e.stopPropagation(); } }, true);
 window.addEventListener('blur', memoSave);
-window.addEventListener('beforeunload', () => { if (memo.dirty) { clearTimeout(memo.timer); memo.dirty = false; window.shell.memoSaveSync($('memoIn').value); } });
+window.addEventListener('beforeunload', () => { if (memo.dirty && memo.id) { clearTimeout(memo.timer); memo.dirty = false; window.shell.memoSaveSync(memo.id, $('memoIn').value); } });
+window.shell.memoList().then((ids) => { ids.forEach((id) => memo.has.add(id)); memoDot(); });
 /* 파일 패널(상단 바 폴더 버튼, 사용자 요청: 프로젝트 폴더를 Finder처럼 보고 열기): 지금 시스템 폴더의 최근 바뀐 파일 · 폴더 나무 · 이름 찾기.
    보고 여는 것만 한다(옮기기·지우기는 Finder·Claude에게). 누르면 열기(미리보기 창 또는 기본 앱), ⌘클릭 = Finder,
    끌어서 채팅 입력창에 놓거나 오른쪽 클릭 '채팅에 붙이기' = @경로. 열어 둔 동안 10초마다 다시 읽는다.
@@ -1480,6 +1509,7 @@ function activate(id) {
   render();
   islSweep();
   if (logOpen()) setLog(true); // 열어 둔 작업 로그는 새 시스템 것으로
+  memoFollow(); // 메모도 새 시스템 것으로
   setTimeout(() => { if (st.active === id) captureThumb(id); }, 2500); // 전체 보기 카드용
 }
 
@@ -1504,6 +1534,7 @@ function closeTab(id) {
     st.active = null;
     if (next) return activate(next); // 그 시스템의 터미널·배치·미리보기 창까지 함께
     st.term = false;
+    memoFollow();
   }
   render();
 }
