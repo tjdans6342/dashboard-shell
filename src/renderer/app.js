@@ -137,8 +137,6 @@ function sessSeen(o) {
 function sessDone(o) {
   const id = o.id;
   if (!byId[id]) return;
-  // 끝남은 Dock을 튀기지 않는다: 메뉴 막대에 '✓N'으로 남는다(2026-11-16 사용자 결정. 전엔 Garden을 앞으로 가져올 때까지 튀었다,
-  // 11-10 사용자 요청: 놓치는 일이 많았다). 기다림은 Claude가 멈춰 있으니 계속 튀긴다
   // 기록·할 일은 보고 있는 시스템이어도 갱신한다(아래 return은 끝남 알림만 건너뛴다)
   delete LOGS[id]; // 방금 끝난 줄이 로그에 들어가게
   organizeSoon(id); // 방금 끝난 요청을 할 일에 붙인다
@@ -148,7 +146,16 @@ function sessDone(o) {
   fresh[id] = Date.now();
   grown[id] = Date.now();
   setTimeout(() => $('dock').querySelector(`.d[data-id="${id}"]`)?.classList.remove('fresh'), 900);
-  if (document.hasFocus()) islOpen(id); else popLater.add(id);
+  if (document.hasFocus()) islOpen(id);
+  else { bubbleSend(id, 'done', o); popLater.add(id); }
+}
+// Garden이 앞에 없을 때: 메뉴 막대 아이콘 아래 말풍선(main이 Garden 창 포커스를 다시 확인한다). Dock을 튀기던 것을 대신한다(2026-11-16 사용자 결정)
+function bubbleSend(id, kind, o) {
+  const s = byId[id];
+  if (!s || !o) return;
+  const took = agoMin(o.since);
+  window.shell.bubble(kind === 'wait' ? { id, kind, name: s.name, text: WAIT_SAY[o.why] || '기다려요', detail: o.detail || '', since: o.since }
+    : { id, kind, name: s.name, text: took === '방금' ? '끝났어요' : `끝났어요 · ${took} 걸림`, detail: o.detail || '' });
 }
 const SIDKIND = {};   // 세션 id → '터미널' | 'Garden 밖' (켜져 있을 때 본 것, 작업 로그의 세션 이름표)
 const agoMin = (t) => { const m = Math.floor((Date.now() - t) / 60000); return m < 1 ? '방금' : m < 60 ? `${m}분` : `${Math.floor(m / 60)}시간 ${m % 60}분`; };
@@ -221,10 +228,10 @@ async function pollClaude() {
     if (!s || was === now) continue;
     if (now === 'wait') {
       // 독에서 그 아이콘이 섬으로 늘어나 풀릴 때까지 남는다. 처음엔 섬이 크게 펼쳐져 무엇을 기다리는지 4초 보여 준다.
-      // Garden이 앞에 없으면 Dock이 튀고, 돌아왔을 때 펼친다
+      // Garden이 앞에 없으면 메뉴 막대 아이콘 아래 말풍선(전엔 Dock이 튀었다), 돌아왔을 때 펼친다
       grown[id] = Date.now();
       if (document.hasFocus()) setTimeout(() => islOpen(id), 650);
-      else { window.shell.bounce(true); popLater.add(id); }
+      else { bubbleSend(id, 'wait', next[id]); popLater.add(id); }
     }
   }
   const sig = (o) => JSON.stringify(Object.entries(o).map(([k, v]) => [k, v.st, v.why, v.detail, agoMin(v.since)]));
