@@ -3396,7 +3396,7 @@ function drawUsage() {
   p.querySelectorAll('.us-row').forEach((r) => { was[r.dataset.k] = r.querySelector('.us-bar i').style.width; });
   const when = ago == null ? '' : ago < 1 ? '방금' : ago + '분 전';
   const foot = usage.loading ? '확인하는 중…' : usage.failed ? `다시 읽지 못했어요${when ? ` · ${when} 값` : ''}` : when ? `${when} 확인` : '';
-  p.innerHTML = `<div class="lp-h"><b>플랜 사용량 한도</b><button type="button" class="us-re${usage.loading ? ' loading' : ''}" data-tip="새로 고침" aria-label="새로 고침">${mi('reload')}</button></div>
+  p.innerHTML = `<div class="lp-h"><b>플랜 사용량 한도</b></div>
     <div class="us-b">${usage.rows.length ? usage.rows.map((r) => {
       const k = r.kind + r.sub;
       return `<div class="us-row ${usageLevel(r.pct)}" data-k="${esc(k)}"><div class="us-top"><span>${esc(usageName(r))}</span><span class="us-v">${r.reset ? esc(r.reset) + ' 초기화 · ' : ''}<b>${r.pct}%</b></span></div><div class="us-bar"><i style="width:${was[k] || Math.min(100, r.pct) + '%'}" data-w="${Math.min(100, r.pct)}"></i></div></div>`;
@@ -3413,10 +3413,10 @@ function setUsage(on) {
   if (filesOpen()) setFiles(false);
   if (memoOpen()) setMemo(false);
   drawUsage();
-  usageSoon(10 * 60000); // 미리 읽어 두므로 열 때는 오래됐을 때만 (읽는 동안에도 값은 흐리게 하지 않는다: 새로 고침 아이콘만 돈다)
+  // 미리 읽어 두므로 열 때는 오래됐을 때만. 값이 없거나 못 읽었으면 1분 지나면 다시(새로 고침 버튼이 없다: 알아서 갱신되고 근사치면 된다, 같은 날 사용자 결정)
+  usageSoon(usage.rows.length && !usage.failed ? 10 * 60000 : 60000);
 }
 $('openUsage').addEventListener('click', () => setUsage(!usageOpen()));
-$('usagePop').addEventListener('click', (e) => { if (e.target.closest('.us-re')) loadUsage(); });
 document.addEventListener('mousedown', (e) => { if (usageOpen() && !e.target.closest('#usagePop, #openUsage')) setUsage(false); });
 window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && usageOpen() && !document.querySelector('.cm-back')) { setUsage(false); e.stopPropagation(); } }, true);
 window.addEventListener('focus', () => usageSoon(5 * 60000));
@@ -3900,7 +3900,6 @@ const MI = {
   chev: '<path d="M6 3.5L10.5 8 6 12.5"/>',
   link: '<path d="M6.75 9.25a2.75 2.75 0 0 0 3.9 0l2-2a2.75 2.75 0 0 0-3.9-3.9l-.6.6M9.25 6.75a2.75 2.75 0 0 0-3.9 0l-2 2a2.75 2.75 0 0 0 3.9 3.9l.6-.6"/>',
   warn: '<path d="M8 2.5l6 10.5H2zM8 6.75v2.75M8 11.25h.01"/>',
-  reload: '<path d="M13 8a5 5 0 1 1-1.46-3.54"/><path d="M13 2.75v2.5h-2.5"/>',
 };
 const mi = (name) => `<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">${MI[name] || ''}</svg>`;
 // 메뉴를 어디에 띄울지: 버튼을 눌렀으면 그 버튼 아래, 오른쪽 클릭이면 커서 자리
