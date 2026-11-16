@@ -137,9 +137,8 @@ function sessSeen(o) {
 function sessDone(o) {
   const id = o.id;
   if (!byId[id]) return;
-  // 다른 앱을 쓰는 중이면 Dock 아이콘이 Garden을 앞으로 가져올 때까지 튄다(기다림과 같다).
-  // 처음엔 한 번만 튀었는데 놓치는 일이 많았다(2026-11-10 사용자 요청)
-  if (!document.hasFocus()) window.shell.bounce(true);
+  // 끝남은 Dock을 튀기지 않는다: 메뉴 막대에 '✓N'으로 남는다(2026-11-16 사용자 결정. 전엔 Garden을 앞으로 가져올 때까지 튀었다,
+  // 11-10 사용자 요청: 놓치는 일이 많았다). 기다림은 Claude가 멈춰 있으니 계속 튀긴다
   // 기록·할 일은 보고 있는 시스템이어도 갱신한다(아래 return은 끝남 알림만 건너뛴다)
   delete LOGS[id]; // 방금 끝난 줄이 로그에 들어가게
   organizeSoon(id); // 방금 끝난 요청을 할 일에 붙인다
@@ -197,7 +196,8 @@ async function pollClaude() {
     if (!id || (x.status !== 'busy' && x.status !== 'waiting')) continue;
     const where = x.termId ? terms[x.termId]?.title || x.name || '터미널' : x.bg ? `세션 · ${x.name || '이름 없음'}` : `Garden 밖 터미널${x.name ? ' · ' + x.name : ''}`;
     put(id, x.status === 'waiting' ? 'wait' : 'busy', WAIT_WHY[x.waitingFor] || '기다림', x.since, where, x.sessionId);
-    cur[x.sessionId || 'pid:' + x.pid] = { id, since: x.since, name: x.name, detail: where, bg: !x.termId && x.bg };
+    cur[x.sessionId || 'pid:' + x.pid] = { id, since: x.since, name: x.name, detail: where, bg: !x.termId && x.bg, term: !!x.termId,
+      st: x.status === 'waiting' ? 'wait' : 'busy', why: WAIT_WHY[x.waitingFor] || '기다림' };
   }
   // 채팅은 대화마다 (뒤에서 도는 대화도)
   for (const c of Object.values(convs)) {
@@ -206,7 +206,8 @@ async function pollClaude() {
     const what = c.lastAsk ? `채팅 · ${c.lastAsk}` : '채팅';
     if (card) put(id, 'wait', card.closest('.cplan') ? '계획 확인 기다림' : '허락 기다림', c.busySince, what, c.sessionId, c.key);
     else put(id, 'busy', '', c.busySince || Date.now(), what, c.sessionId);
-    cur['chat:' + c.key] = { id, since: c.busySince || Date.now(), detail: what, chat: true, key: c.key };
+    cur['chat:' + c.key] = { id, since: c.busySince || Date.now(), detail: what, chat: true, key: c.key,
+      st: card ? 'wait' : 'busy', why: card?.closest('.cplan') ? '계획 확인 기다림' : '허락 기다림' };
   }
   // 세션이 끝남(작업 중·기다림 → 쉼 또는 꺼짐). 걸린 시간은 처음 본 때부터
   for (const [k, o] of Object.entries(SES)) if (!cur[k]) sessDone(o);
@@ -231,7 +232,42 @@ async function pollClaude() {
   CL = next;
   if (changed) renderSide();
   islSweep();
+  traySync();
 }
+/* 메뉴 막대(main의 Tray): 독의 섬과 같은 판단을 시스템별로 보낸다. 바뀔 때만.
+   막대 글 = 작업 중 세션 수 · 기다림(이유가 하나면 '허락 1') · ✓끝남(안 봄). 목록 = 기다림 · 작업 중 · 끝남, 시스템마다 한 줄(세션이 여럿이면 (N)) */
+let traySig = '';
+function traySync() {
+  const ses = Object.values(SES).filter((o) => byId[o.id]);
+  const rows = [];
+  for (const s of SYSTEMS) {
+    const id = s.id, c = CL[id], w = ses.filter((o) => o.id === id && o.st === 'wait');
+    const b = ses.filter((o) => o.id === id && o.st === 'busy').sort((x, y) => x.since - y.since);
+    if (c?.st === 'wait') rows.push({ id, st: 'wait', name: s.name, text: WAIT_SAY[c.why] || '기다려요', detail: c.detail, since: c.since, n: Math.max(1, w.length) });
+    if (b.length) rows.push({ id, st: 'busy', name: s.name, detail: b[0].detail, since: b[0].since, n: b.length });
+    if (unseen[id]?.length) rows.push({ id, st: 'done', name: s.name, detail: unseenTxt(id), n: unseen[id].length });
+  }
+  rows.sort((x, y) => (x.since || 0) - (y.since || 0)); // 오래 기다린 것·오래 일한 것부터 (끝남은 시스템 순서 그대로)
+  const w = ses.filter((o) => o.st === 'wait'), whys = new Set(w.map((o) => o.why));
+  const nb = ses.filter((o) => o.st === 'busy').length, nd = rows.filter((r) => r.st === 'done').reduce((a, r) => a + r.n, 0);
+  const title = [nb ? String(nb) : '', w.length ? `${whys.size === 1 ? WAIT_SHORT[[...whys][0]] || '기다림' : '기다림'} ${w.length}` : '', nd ? `✓${nd}` : ''].filter(Boolean).join(' · ');
+  const d = { title, wait: w.length > 0, rows };
+  const sig = JSON.stringify(d);
+  if (sig === traySig) return;
+  traySig = sig;
+  window.shell.traySet(d);
+}
+// 섬·메뉴 막대에서 그 시스템으로: 기다림이면 그 대화(채팅) 또는 터미널까지, 끝남이면 끝난 대화(claude agents 세션이면 터미널),
+// 작업 중이면 그 대화(채팅) 또는 Garden 터미널
+function goClaude(id, kind) {
+  const ses = Object.values(SES).filter((o) => o.id === id && o.st === 'busy');
+  const ck = kind === 'wait' ? CL[id]?.key : kind === 'busy' ? ses.find((o) => o.chat)?.key : unseen[id]?.findLast((x) => x.key && convs[x.key])?.key;
+  const term = kind === 'wait' || (kind === 'busy' ? ses.some((o) => o.term) : unseen[id]?.some((x) => x.bg));
+  closeOverview(true); activate(id);
+  if (ck && convs[ck]) goConv(ck);
+  else if (term) setTerm(true);
+}
+window.shell.onTrayGo((id, kind) => { if (byId[id]) goClaude(id, kind); });
 // 다이내믹 아일랜드처럼(사용자 결정): 나를 기다리는 시스템은 독 아이콘이 검은 섬(아이콘 · ● 허락 · 0:32)으로 늘어나 풀릴 때까지 남는다.
 // 펼칠 때는 따로 창을 띄우지 않고 그 섬이 옆으로 넓어지면서 아래로도 자라 둥근 사각형이 된다(사용자 피드백: 옆으로만은 너무 길고, 따로 뜨는 창은 섬 같지 않다).
 // 기다림이 시작될 때 4초·섬에 마우스를 올린 동안. 끝난 순간에도 그 아이콘이 잠깐 섬이 되어 3초 펼친다
@@ -998,6 +1034,7 @@ function dockItem(id, temp) {
 }
 // 이름은 renderSide 그대로 (여러 곳에서 부른다)
 function renderSide() {
+  traySync(); // 끝남(안 봄)이 풀리는 것도 메뉴 막대에 바로
   if (dockDrag || ovDrag?.active) { dockDirty = true; return; } // 끄는 동안 다시 그리면 드래그가 끊긴다
   const parts = [];
   let loose = [];
@@ -3841,11 +3878,7 @@ $('dock').addEventListener('click', (e) => {
     if (b.classList.contains('big')) islClose(b.dataset.id);
     // claude agents 세션이 끝난 것이면 터미널도 연다(거기서 그 세션으로 들어간다).
     // 채팅 대화에서 온 기다림·끝남이면 그 대화를 연다(뒤에서 돌던 대화일 수 있다)
-    const id = b.dataset.id, agent = unseen[id]?.some((x) => x.bg);
-    const ck = b.classList.contains('cl-wait') ? CL[id]?.key : unseen[id]?.findLast((x) => x.key && convs[x.key])?.key;
-    closeOverview(true); activate(id);
-    if (ck && convs[ck]) goConv(ck);
-    else if (b.classList.contains('cl-wait') || agent) setTerm(true);
+    goClaude(b.dataset.id, b.classList.contains('cl-wait') ? 'wait' : 'done');
   }
 });
 $('dock').addEventListener('contextmenu', (e) => {

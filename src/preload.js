@@ -37,6 +37,8 @@ contextBridge.exposeInMainWorld('shell', {
   termPaths: (id, list) => ipcRenderer.invoke('term:paths', id, list),
   ptyClaude: (id) => ipcRenderer.invoke('pty:claude', id),
   bounce: (critical) => ipcRenderer.send('app:bounce', critical),
+  traySet: (d) => ipcRenderer.send('tray:set', d),
+  onTrayGo: on('tray-go'),
   claudeStatus: () => ipcRenderer.invoke('claude:status'),
   claudeLog: (cwds, since, limit) => ipcRenderer.invoke('claude:log', cwds, since, limit),
   tasks: (id) => ipcRenderer.invoke('tasks:get', id),

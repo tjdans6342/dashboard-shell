@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, WebContentsView, clipboard, dialog, ipcMain, nativeTheme, screen, session, shell, webContents } = require('electron');
+const { app, BrowserWindow, Menu, Tray, WebContentsView, clipboard, dialog, ipcMain, nativeImage, nativeTheme, screen, session, shell, webContents } = require('electron');
 const { spawn, execFileSync } = require('child_process');
 const fs = require('fs');
 const net = require('net');
@@ -961,8 +961,62 @@ ipcMain.handle('pty:claude', (_e, id) => ptyClaude(id));
 // Claude 현황: 살아 있는 Claude Code 세션 전부(~/.claude/sessions/<pid>.json). status는 busy·idle·waiting(waitingFor: 'permission prompt' 등).
 // 채팅과 보조 실행(/usage·/context)은 화면이 직접 알거나 셀 필요가 없어 뺀다. Garden 터미널 안이면 termId
 const helperPids = new Set();
+/* 메뉴 막대(2026-11-16 사용자 요청: Garden에 시켜 놓고 다른 일을 할 때 어느 시스템에서 어떤 Claude가 일하는지 바로 보고 싶다).
+   Garden 시스템의 Claude만(Garden 밖 폴더는 뺀다, 사용자 결정). 상태는 렌더러가 독의 섬과 같은 판단으로 보내고(tray:set), 여기서는 그리기만.
+   막대에는 아이콘 + 짧은 글(작업 중 수 · 기다림 · ✓끝남), 누르면 시스템별 목록. 줄을 누르면 Garden을 앞으로 가져와 섬을 누를 때처럼 그 시스템으로.
+   글자 색은 쓰지 않는다: Electron의 ANSI 색은 터미널 기본 8색(순수 노랑 #ffff00 등)뿐이라 밝은 메뉴 막대에서 안 읽힌다.
+   기다림은 글('허락 1')과 아이콘(오른쪽 위 타일이 동그라미)으로. 아이콘은 템플릿(검정 + 투명)이라 메뉴 막대 색을 macOS가 맞춘다 */
+let tray = null;
+let trayData = { title: '', wait: false, rows: [] };
+const trayIcon = (wait) => {
+  const i = nativeImage.createFromPath(path.join(__dirname, 'icons', wait ? 'trayWaitTemplate.png' : 'trayTemplate.png'));
+  i.setTemplateImage(true);
+  return i;
+};
+function trayInit() {
+  if (process.platform !== 'darwin' || tray) return;
+  tray = new Tray(trayIcon(false));
+  tray.setToolTip('Garden');
+  tray.on('click', trayMenu);
+  tray.on('right-click', trayMenu);
+}
+ipcMain.on('tray:set', (_e, d) => {
+  if (!tray || !d) return;
+  if (!!d.wait !== !!trayData.wait) tray.setImage(trayIcon(d.wait));
+  if (d.title !== trayData.title) tray.setTitle(d.title ? ' ' + d.title : '', { fontType: 'monospacedDigit' });
+  trayData = d;
+});
+const trayAgo = (t) => { const m = Math.floor((Date.now() - t) / 60000); return m < 1 ? '방금' : m < 60 ? `${m}분` : `${Math.floor(m / 60)}시간 ${m % 60}분`; };
+const trayClock = (t) => { const x = Math.max(0, Math.floor((Date.now() - t) / 1000)); return x < 3600 ? `${Math.floor(x / 60)}:${String(x % 60).padStart(2, '0')}` : `${Math.floor(x / 3600)}시간+`; };
+const trayCut = (s, n) => (s.length > n ? s.slice(0, n - 1) + '…' : s);
+// 시각은 누르는 순간에 잰다(메뉴를 미리 만들어 두면 경과 시간이 멈춰 있다)
+function trayMenu() {
+  const items = [];
+  for (const [st, head] of [['wait', '기다림'], ['busy', '작업 중'], ['done', '끝남']]) {
+    const rows = trayData.rows.filter((r) => r.st === st);
+    if (!rows.length) continue;
+    if (items.length) items.push({ type: 'separator' });
+    items.push({ label: head, enabled: false });
+    for (const r of rows) {
+      const when = st === 'wait' ? trayClock(r.since) : st === 'busy' ? trayAgo(r.since) : '';
+      const label = `${r.name}${r.n > 1 ? ` (${r.n})` : ''}${r.text ? ` · ${r.text}` : ''}${when ? ` · ${when}` : ''}`;
+      items.push({ label, sublabel: r.detail ? trayCut(r.detail, 60) : undefined, click: () => trayGo(r.id, st) });
+    }
+  }
+  if (!items.length) items.push({ label: '일하는 Claude가 없어요', enabled: false });
+  items.push({ type: 'separator' }, { label: 'Garden 열기', click: () => trayGo() });
+  tray.popUpContextMenu(Menu.buildFromTemplate(items));
+}
+function trayGo(id, st) {
+  if (!win || win.isDestroyed()) return;
+  if (win.isMinimized()) win.restore();
+  win.show();
+  app.focus({ steal: true });
+  win.focus();
+  if (id) win.webContents.send('tray-go', id, st);
+}
 // 허락 기다림: Garden이 앞에 없으면 Dock 아이콘을 누를 때까지 튀긴다(알림 센터에 쌓이지 않게, 사용자 결정). 앞으로 오면 macOS가 멈춘다
-// critical = 앞으로 올 때까지 튀김(기다림), 아니면 한 번(끝남)
+// critical = 앞으로 올 때까지 튀김(기다림). 끝남은 튀기지 않는다(2026-11-16: 메뉴 막대에 남는다)
 ipcMain.on('app:bounce', (_e, critical) => { if (process.platform === 'darwin' && !BrowserWindow.getFocusedWindow()) app.dock.bounce(critical ? 'critical' : 'informational'); });
 ipcMain.handle('claude:status', () => {
   const dir = path.join(os.homedir(), '.claude', 'sessions');
@@ -1694,6 +1748,7 @@ app.whenReady().then(() => {
   setupPermissions();
   buildMenu();
   createWindow();
+  trayInit();
   if (app.isPackaged) setInterval(checkUpdate, 5000);
   app.on('activate', () => { if (!win) createWindow(); });
 });

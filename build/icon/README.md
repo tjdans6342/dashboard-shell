@@ -6,6 +6,7 @@
 |---|---|
 | `garden-mark.svg` | 마크 원본 (256 격자) |
 | `garden-mark-small.svg` | 16·32px용. 새싹 줄기·잎을 굵게 |
+| `tray.svg` · `tray-wait.svg` | 메뉴 막대 아이콘(템플릿: 검정 + 투명). 기다림은 오른쪽 위 타일이 동그라미. `src/icons/tray*Template(@2x).png`(18·36px)로 렌더 |
 | `icon.svg` / `icon-small.svg` | macOS 아이콘 원본 **(라이트, 기본 = `.icns`)**: 1024 캔버스, 824 둥근 사각형(가장자리 100, 반지름 185), 마크는 가운데보다 살짝 위 |
 | `icon-dark.svg` / `icon-small-dark.svg` | 다크 버전 |
 | `../../src/icons/dock-light.png` · `dock-dark.png` | 앱이 켜져 있는 동안 화면 모드에 맞춰 `app.dock.setIcon`으로 바꾸는 Dock 아이콘 (1024) |
