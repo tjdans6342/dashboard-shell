@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>Garden 말풍선</title>
+<!-- 메뉴 막대 아이콘 아래 말풍선(2026-11-16 사용자 요청): Garden이 앞에 없을 때 기다림·끝남을 잠깐 알린다. 모양은 독 섬 카드(--isl-*)와 같은 톤 -->
+<style>
+:root{--bg:#ffffff;--ink:#1d1d1b;--ink-2:#55554f;--ink-3:#6e6e67;--btn:#0000000f;--wait:#d4502a;--ok:#23845a;
+  --shadow:0 12px 32px rgba(0,0,0,.16),0 0 0 .5px rgba(0,0,0,.1)}
+@media (prefers-color-scheme:dark){:root{--bg:#2b2b2f;--ink:#ececea;--ink-2:#b4b4ae;--ink-3:#8d8d87;--btn:#ffffff1f;--wait:#ff9d7a;--ok:#6fd39a;
+  --shadow:0 14px 36px rgba(0,0,0,.5),0 0 0 .5px rgba(255,255,255,.12)}}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:transparent;overflow:hidden}
+body{font:13px/1.4 -apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo",sans-serif;color:var(--ink);user-select:none;-webkit-user-select:none}
+/* 창은 그림자 자리까지 투명. 말풍선은 위쪽 꼬리(아이콘을 가리킨다)부터 */
+.bb{position:absolute;left:14px;right:14px;top:12px;padding:11px 12px 12px 14px;border-radius:18px;background:var(--bg);box-shadow:var(--shadow);cursor:pointer;
+  transform-origin:var(--ax,50%) -8px;opacity:0;transform:translateY(-6px) scale(.92);transition:opacity .18s ease-out,transform .22s cubic-bezier(.2,.8,.2,1)}
+.bb.notail::before{display:none}
+.bb::before{content:"";position:absolute;top:-6px;left:calc(var(--ax,50%) - 7px);width:14px;height:14px;border-radius:3px;background:var(--bg);transform:rotate(45deg);
+  box-shadow:-.5px -.5px 0 rgba(0,0,0,.08)}
+body.on .bb{opacity:1;transform:none}
+/* 접힐 때는 꼬리(아이콘) 쪽으로 줄어든다 */
+body.off .bb{opacity:0;transform:scale(.2);transition:opacity .2s ease-in,transform .24s cubic-bezier(.5,0,.8,.4)}
+.h{position:relative;display:flex;align-items:center;gap:7px;min-width:0}
+.h i{flex:none;width:8px;height:8px;border-radius:50%;background:var(--wait)}
+.done .h i{background:var(--ok)}
+.h b{flex:1;min-width:0;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.x{flex:none;width:22px;height:22px;margin:-3px -4px -3px 0;display:flex;align-items:center;justify-content:center;border-radius:6px;color:var(--ink-3)}
+.x:hover{background:var(--btn);color:var(--ink)}
+.s{margin-top:3px;font-weight:600;color:var(--wait);font-variant-numeric:tabular-nums}
+.done .s{color:var(--ok)}
+.d{margin-top:2px;color:var(--ink-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bb:hover{background:color-mix(in srgb,var(--bg) 94%,var(--ink))}
+.bb:hover::before{background:color-mix(in srgb,var(--bg) 94%,var(--ink))}
+@media (prefers-reduced-motion:reduce){.bb,body.off .bb{transition:none}}
+</style>
+</head>
+<body>
+<div class="bb" id="bb"><div class="h"><i></i><b id="name"></b><span class="x" id="x" role="button" aria-label="닫기"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg></span></div>
+<div class="s" id="s"></div><div class="d" id="d"></div></div>
+<script src="bubble.js"></script>
+</body>
+</html>

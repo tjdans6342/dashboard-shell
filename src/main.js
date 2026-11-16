@@ -69,6 +69,7 @@ function createWindow() {
       webviewTag: true,
     },
   });
+  win.on('focus', () => bubbleHide()); // Garden으로 돌아오면 말풍선은 닫고 독의 섬이 이어받는다
   if (st.maximized) win.maximize();
   if (st.fullscreen) win.setFullScreen(true);
   win.loadFile(path.join(__dirname, 'renderer/index.html'));
@@ -982,6 +983,7 @@ function trayInit() {
 }
 ipcMain.on('tray:set', (_e, d) => {
   if (!tray || !d) return;
+  if (bubbleCur?.kind === 'wait' && !d.rows.some((r) => r.st === 'wait' && r.id === bubbleCur.id)) bubbleHide(); // 기다림이 풀림(다른 데서 허락함 등)
   if (!!d.wait !== !!trayData.wait) tray.setImage(trayIcon(d.wait));
   if (d.title !== trayData.title) tray.setTitle(d.title ? ' ' + d.title : '', { fontType: 'monospacedDigit' });
   trayData = d;
@@ -1015,9 +1017,58 @@ function trayGo(id, st) {
   win.focus();
   if (id) win.webContents.send('tray-go', id, st);
 }
-// 허락 기다림: Garden이 앞에 없으면 Dock 아이콘을 누를 때까지 튀긴다(알림 센터에 쌓이지 않게, 사용자 결정). 앞으로 오면 macOS가 멈춘다
-// critical = 앞으로 올 때까지 튀김(기다림). 끝남은 튀기지 않는다(2026-11-16: 메뉴 막대에 남는다)
-ipcMain.on('app:bounce', (_e, critical) => { if (process.platform === 'darwin' && !BrowserWindow.getFocusedWindow()) app.dock.bounce(critical ? 'critical' : 'informational'); });
+/* 말풍선(2026-11-16 사용자 요청: 메뉴 막대 아이콘 아래에 말풍선처럼). Garden이 앞에 없을 때 기다림(8초)·끝남(4초, 무엇이 끝났는지)을 잠깐 보이고
+   아이콘 쪽으로 접힌다. 마우스를 올린 동안은 그대로, 누르면 그 시스템으로(trayGo), ×는 닫기만. Dock 튀기기를 대신한다(쌓이는 macOS 알림은 쓰지 않는다).
+   포커스를 뺏지 않는 패널 창(type panel·focusable false)이라 쓰던 앱의 입력이 끊기지 않고, 전체 화면 앱 위에도 뜬다(메뉴 막대·Dock이 숨은 때).
+   새 알림이 오면 내용만 바꾼다(쌓지 않는다: 나머지는 메뉴 막대 목록에). 창은 처음 띄울 때 만들고 숨겨 둔다 */
+let bubble = null, bubbleCur = null, bubbleT = 0, bubbleHover = false;
+const BW = 320, BH = 132;
+function bubbleWin() {
+  if (bubble && !bubble.isDestroyed()) return bubble;
+  bubble = new BrowserWindow({
+    width: BW, height: BH, show: false, frame: false, transparent: true, hasShadow: false, resizable: false, movable: false,
+    minimizable: false, maximizable: false, fullscreenable: false, skipTaskbar: true, focusable: false, acceptFirstMouse: true, type: 'panel', alwaysOnTop: true,
+    webPreferences: { preload: path.join(__dirname, 'bubble', 'bubble-preload.js'), sandbox: true, contextIsolation: true, nodeIntegration: false },
+  });
+  bubble.setAlwaysOnTop(true, 'pop-up-menu');
+  bubble.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  bubble.loadFile(path.join(__dirname, 'bubble', 'bubble.html'));
+  bubble.on('closed', () => { bubble = null; bubbleCur = null; });
+  return bubble;
+}
+function bubbleShow(d) {
+  if (!tray || !d || BrowserWindow.getFocusedWindow()) return; // Garden(미리보기 창 포함)을 보고 있으면 독의 섬이 알린다
+  // 메뉴 막대가 꽉 차면 macOS가 아이콘을 화면 밖에 숨긴다(bounds가 어느 화면에도 없다, 2026-11-16 이 맥에서 x -3217로 확인).
+  // 그럴 땐 지금 쓰는 화면(마우스가 있는 곳)의 왼쪽 위에 꼬리 없이(오른쪽 위는 macOS 알림 배너 자리라 겹친다, 같은 날 사용자 결정)
+  const b = tray.getBounds(), cx = b.x + b.width / 2, cy = b.y + b.height / 2;
+  const seen = b.width > 0 && b.height > 0 && screen.getAllDisplays().some(({ bounds: r }) => cx >= r.x && cx < r.x + r.width && cy >= r.y && cy < r.y + r.height);
+  const disp = screen.getDisplayNearestPoint(seen ? { x: Math.round(cx), y: Math.round(cy) } : screen.getCursorScreenPoint()), r = disp.bounds;
+  const x = Math.round(seen ? Math.min(Math.max(cx - BW / 2, r.x + 4), r.x + r.width - BW - 4) : r.x + 6);
+  const y = Math.round(seen ? b.y + b.height : disp.workArea.y);
+  const w = bubbleWin();
+  w.setBounds({ x, y, width: BW, height: BH });
+  bubbleCur = d;
+  bubbleHover = false;
+  const send = () => { if (bubbleCur !== d || w.isDestroyed()) return; w.webContents.send('bubble-show', { ...d, ax: seen ? Math.round(cx - x - 14) : null }); w.showInactive(); };
+  if (w.webContents.isLoading()) w.webContents.once('did-finish-load', send); else send();
+  bubbleTimer();
+}
+function bubbleTimer(ms) {
+  clearTimeout(bubbleT);
+  if (!bubbleHover && bubbleCur) bubbleT = setTimeout(bubbleHide, ms ?? (bubbleCur.kind === 'wait' ? 8000 : 4000));
+}
+function bubbleHide() {
+  clearTimeout(bubbleT);
+  if (!bubbleCur || !bubble || bubble.isDestroyed()) return;
+  bubbleCur = null;
+  bubbleHover = false;
+  bubble.webContents.send('bubble-hide'); // 아이콘 쪽으로 접힌 뒤 숨긴다
+  setTimeout(() => { if (!bubbleCur && bubble && !bubble.isDestroyed()) bubble.hide(); }, 260);
+}
+ipcMain.on('bubble:show', (_e, d) => bubbleShow(d));
+ipcMain.on('bubble:go', () => { const d = bubbleCur; bubbleHide(); if (d) trayGo(d.id, d.kind); });
+ipcMain.on('bubble:close', () => bubbleHide());
+ipcMain.on('bubble:hover', (_e, on) => { bubbleHover = on; if (on) clearTimeout(bubbleT); else bubbleTimer(2500); });
 ipcMain.handle('claude:status', () => {
   const dir = path.join(os.homedir(), '.claude', 'sessions');
   const skip = new Set([...helperPids, ...[...chats.values()].map((p) => p.pid)]);
