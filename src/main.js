@@ -626,10 +626,12 @@ ipcMain.handle('chat:openFile', async (_e, p, base, finder) => {
   return true;
 });
 
-// 파일 패널: 시스템 폴더를 비동기로 훑는다(숨김·큰 폴더는 빼고 최대 4000개, 깊이 8). main을 멈추지 않게 동기로 읽지 않는다.
+// 파일 패널: 시스템 폴더를 비동기로 훑는다(큰 폴더는 빼고 최대 4000개, 깊이 8). main을 멈추지 않게 동기로 읽지 않는다.
+// 숨김(.으로 시작)은 hidden일 때만(패널 머리의 숨김 파일 버튼, 2026-11-16 사용자 요청). 그때도 .git·캐시처럼 크고 볼 일 없는 것은 뺀다.
 // cloud = OneDrive '클라우드에만' 파일(자리만 있고 디스크 블록이 없다). 보기만 해서는 내려받지 않고, 열면 내려받는다
 const SCAN_SKIP = new Set(['node_modules', '__pycache__', 'venv']);
-ipcMain.handle('files:scan', async (_e, root) => {
+const SCAN_SKIP_HIDDEN = new Set(['.git', '.DS_Store', '.venv', '.next', '.cache', '.npm', '.Trash', '.pytest_cache', '.mypy_cache', '.ruff_cache', '.turbo', '.parcel-cache']);
+ipcMain.handle('files:scan', async (_e, root, hidden) => {
   const out = [];
   let more = false;
   const queue = [['', 0]];
@@ -637,7 +639,7 @@ ipcMain.handle('files:scan', async (_e, root) => {
     const [rel, depth] = queue.shift();
     const ents = await fs.promises.readdir(path.join(root, rel), { withFileTypes: true }).catch(() => []);
     for (const d of ents) {
-      if (d.name.startsWith('.') || SCAN_SKIP.has(d.name)) continue;
+      if (SCAN_SKIP.has(d.name) || (d.name.startsWith('.') && (!hidden || SCAN_SKIP_HIDDEN.has(d.name)))) continue;
       if (out.length >= 4000) { more = true; break; }
       const r = rel ? rel + '/' + d.name : d.name;
       const st = await fs.promises.lstat(path.join(root, r)).catch(() => null);

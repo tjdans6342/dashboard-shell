@@ -82,7 +82,7 @@ contextBridge.exposeInMainWorld('shell', {
   openLink: (url, ext) => ipcRenderer.send('view:open', url, !!ext), // ext: 웹 주소를 기본 브라우저로(⌘클릭)
   showItem: (p) => ipcRenderer.send('shell:showItem', p),
   openFile: (p, base, finder) => ipcRenderer.invoke('chat:openFile', p, base, finder),
-  filesScan: (root) => ipcRenderer.invoke('files:scan', root),
+  filesScan: (root, hidden) => ipcRenderer.invoke('files:scan', root, hidden),
   filesOpen: (root, rel, finder) => ipcRenderer.invoke('files:open', root, rel, finder),
   copy: (text) => ipcRenderer.send('clip:write', text),
   onPdfSaved: on('pdf:saved'),

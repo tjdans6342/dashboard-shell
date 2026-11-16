@@ -716,6 +716,16 @@ const fileCols = (() => {
   return { chg: true, open: false };
 })();
 const saveFileCols = () => { try { localStorage.setItem('files-cols', JSON.stringify(fileCols)); } catch {} };
+// 숨김 파일(.으로 시작하는 것: .garden·.claude·.server.json 등) 보기(2026-11-16 사용자 요청). Finder처럼 기본은 숨기고, 켜면 흐리게. 켬·끔 기억
+let fileHidden = (() => { try { return localStorage.getItem('files-hidden') === '1'; } catch { return false; } })();
+const isHiddenPath = (p) => p.split('/').some((x) => x.startsWith('.'));
+function setFileHidden(on) {
+  fileHidden = on;
+  try { localStorage.setItem('files-hidden', on ? '1' : '0'); } catch {}
+  for (const k of Object.keys(FILES)) delete FILES[k]; // 다른 시스템도 다음에 열 때 다시 훑는다
+  drawFiles();
+  loadFiles(st.active, true);
+}
 // 최근 연 파일: Garden에서 연 것(파일 패널·대시보드 링크·채팅 경로로 뜬 미리보기 창, 파일 패널로 기본 앱에서 연 것). 시스템마다 40개
 const fileOpened = (() => { try { return JSON.parse(localStorage.getItem('files-opened') || '{}'); } catch { return {}; } })();
 function fileOpenedAdd(id, rel) {
@@ -764,7 +774,9 @@ const filesOpen = () => $('filePop').classList.contains('on');
 async function loadFiles(id, fresh) {
   const s = byId[id];
   if (!s?.cwd || (!fresh && FILES[id] && Date.now() - FILES[id].at < 10000)) return;
-  try { FILES[id] = { at: Date.now(), ...(await window.shell.filesScan(s.cwd)) }; } catch { FILES[id] = { at: Date.now(), list: [], more: false }; }
+  const hidden = fileHidden;
+  try { FILES[id] = { at: Date.now(), ...(await window.shell.filesScan(s.cwd, hidden)) }; } catch { FILES[id] = { at: Date.now(), list: [], more: false }; }
+  if (hidden !== fileHidden) return loadFiles(id, true); // 훑는 동안 숨김 보기를 바꿨다
   if (filesOpen() && id === st.active) drawFileBody();
 }
 const fileName = (p) => p.slice(p.lastIndexOf('/') + 1);
@@ -787,7 +799,7 @@ function fileRow(f, depth, name, roll, at) {
     if (Date.now() - r.m < FILE_HOT) { tier = 'hot'; meta = `<em class="hot">${fileTime(r.m)}</em>`; }
   }
   const tip = f.d ? (fresh ? ` · 새로 바뀐 파일 ${roll.get(f.p).n}개` : '') : ` · ${fileSize(f.s)}${fresh ? ' · 새로' : ''}`;
-  return `<div class="fr ${f.d ? 'dir' : ''} ${open ? 'open' : ''} ${tier} ${fresh ? 'new' : ''}" data-p="${esc(f.p)}" draggable="true" style="--dp:${depth}" title="${esc(f.p)}${tip}">`
+  return `<div class="fr ${f.d ? 'dir' : ''} ${open ? 'open' : ''} ${tier} ${fresh ? 'new' : ''} ${isHiddenPath(f.p) ? 'hid' : ''}" data-p="${esc(f.p)}" draggable="true" style="--dp:${depth}" title="${esc(f.p)}${tip}">`
     + `<i class="fa"></i>${mi(f.d ? (open ? 'folderOpen' : 'folder') : 'file')}<span class="fn"><b>${esc(fileName(f.p))}</b>${sub}</span><i class="fnew"></i>${meta}</div>`;
 }
 function fileTree(list, dir, depth, kids, roll) {
@@ -849,7 +861,7 @@ function drawFiles() {
   const find = fileFinding || fileQ;
   $('filePop').innerHTML = `<div class="lp-h">${iconHtml(s)}${find ? `<label class="fp-q"><input type="text" placeholder="파일 이름 찾기" spellcheck="false" value="${esc(fileQ)}"></label>` : `<b>${esc(s.name)}</b>`}`
     + (find ? '' : tg('chg', '바뀐 파일', '최근 바뀐 파일 칸') + tg('open', '연 파일', '최근 연 파일 칸'))
-    + `<button class="fp-fd fp-s ${find ? 'on' : ''}" type="button" data-tip="${find ? '찾기 닫기' : '파일 이름 찾기'}">${mi('search')}</button><button class="fp-fd" type="button" data-tip="Finder에서 열기">${mi('reveal')}</button></div>`
+    + `<button class="fp-fd fp-s ${find ? 'on' : ''}" type="button" data-tip="${find ? '찾기 닫기' : '파일 이름 찾기'}">${mi('search')}</button><button class="fp-fd fp-h ${fileHidden ? 'on' : ''}" type="button" data-tip="숨김 파일 ${fileHidden ? '숨기기' : '보기'} ⌘⇧.">${mi(fileHidden ? 'eye' : 'eyeOff')}</button><button class="fp-fd" type="button" data-tip="Finder에서 열기">${mi('reveal')}</button></div>`
     + `<div class="lp-log fp-body"></div><div class="lp-f">누르면 열기 · ⌘클릭 Finder · 채팅 입력창으로 끌면 @경로</div>`;
   drawFileBody();
 }
@@ -894,6 +906,7 @@ $('filePop').addEventListener('input', (e) => { if (e.target.matches('.fp-q inpu
 $('filePop').addEventListener('click', (e) => {
   const s = byId[st.active];
   if (e.target.closest('.fp-s')) return fileFind(!(fileFinding || fileQ));
+  if (e.target.closest('.fp-h')) return setFileHidden(!fileHidden);
   const c = e.target.closest('.fp-c');
   if (c) { fileCols[c.dataset.col] = !fileCols[c.dataset.col]; saveFileCols(); return drawFiles(); }
   if (e.target.closest('.fp-fd')) return window.shell.filesOpen(s.cwd, '', true);
@@ -937,6 +950,8 @@ $('filePop').addEventListener('dragstart', (e) => {
 document.addEventListener('mousedown', (e) => { if (filesOpen() && !e.target.closest('#filePop, #openFiles, .cm, .cm-back')) setFiles(false); });
 // esc: 찾는 중이면 찾기만 닫고, 아니면 패널을 닫는다
 window.addEventListener('keydown', (e) => {
+  // ⌘⇧. = 숨김 파일 보기 켜고 끄기 (Finder와 같은 키, 패널이 열려 있을 때)
+  if (filesOpen() && e.metaKey && e.shiftKey && e.code === 'Period') { e.preventDefault(); e.stopPropagation(); return setFileHidden(!fileHidden); }
   if (e.key !== 'Escape' || !filesOpen()) return;
   e.stopPropagation();
   if (fileFinding || fileQ) fileFind(false); else setFiles(false);
@@ -4002,6 +4017,8 @@ const MI = {
   trash: '<path d="M2.75 4.25h10.5M6.25 4.25V2.75h3.5v1.5M4 4.25l.6 8.6a1.25 1.25 0 0 0 1.25 1.15h4.3a1.25 1.25 0 0 0 1.25-1.15l.6-8.6"/>',
   plus: '<path d="M8 3v10M3 8h10"/>',
   search: '<circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5l3 3"/>',
+  eye: '<path d="M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8s-2.4 4.5-6.5 4.5S1.5 8 1.5 8z"/><circle cx="8" cy="8" r="2"/>',
+  eyeOff: '<path d="M6.3 3.7A6.5 6.5 0 0 1 8 3.5c4.1 0 6.5 4.5 6.5 4.5a11 11 0 0 1-1.7 2.2M4.2 4.9A11 11 0 0 0 1.5 8s2.4 4.5 6.5 4.5a6.3 6.3 0 0 0 3-.8M2.5 2.5l11 11"/><path d="M6.6 6.6a2 2 0 0 0 2.8 2.8"/>',
   check: '<path d="M3.5 8.5l3 3 6-7"/>',
   auto: '<path d="M7 2.5l1.2 3.3 3.3 1.2-3.3 1.2L7 11.5 5.8 8.2 2.5 7l3.3-1.2zM12.25 10.5v3.5M10.5 12.25H14"/>',
   chev: '<path d="M6 3.5L10.5 8 6 12.5"/>',
