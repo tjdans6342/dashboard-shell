@@ -211,10 +211,11 @@ async function pollClaude() {
     if (!c.sending) continue;
     const id = c.id, card = c.list.querySelector('.cperm .cbtns');
     const what = c.lastAsk ? `채팅 · ${c.lastAsk}` : '채팅';
-    if (card) put(id, 'wait', card.closest('.cplan') ? '계획 확인 기다림' : '허락 기다림', c.busySince, what, c.sessionId, c.key);
+    const why = card?.closest('.cplan') ? '계획 확인 기다림' : card?.closest('.cask') ? '답 기다림' : '허락 기다림';
+    if (card) put(id, 'wait', why, c.busySince, what, c.sessionId, c.key);
     else put(id, 'busy', '', c.busySince || Date.now(), what, c.sessionId);
     cur['chat:' + c.key] = { id, since: c.busySince || Date.now(), detail: what, chat: true, key: c.key,
-      st: card ? 'wait' : 'busy', why: card?.closest('.cplan') ? '계획 확인 기다림' : '허락 기다림' };
+      st: card ? 'wait' : 'busy', why };
   }
   // 세션이 끝남(작업 중·기다림 → 쉼 또는 꺼짐). 걸린 시간은 처음 본 때부터
   for (const [k, o] of Object.entries(SES)) if (!cur[k]) sessDone(o);
@@ -3231,6 +3232,8 @@ function onChatEvent(key, o) {
     }
   } else if (o.type === 'control_request' && o.request?.subtype === 'can_use_tool' && o.request.tool_name === 'ExitPlanMode') {
     planCard(c, o);
+  } else if (o.type === 'control_request' && o.request?.subtype === 'can_use_tool' && o.request.tool_name === 'AskUserQuestion' && Array.isArray(o.request.input?.questions) && o.request.input.questions.length) {
+    askCard(c, o);
   } else if (o.type === 'control_request' && o.request?.subtype === 'can_use_tool') {
     // 허용 목록에 없는 도구: 화면에서 묻는다
     const r = o.request;
@@ -3352,6 +3355,70 @@ async function modelMenu(c) {
   else if (id?.startsWith('e:')) setChatOpt(c, 'effort', id.slice(2), `다음 메시지부터 노력 <b>${effortName(id.slice(2))}</b>`);
 }
 // 계획 모드: 계획을 보여주고 진행·다듬기를 고른다. 진행하면 이 대화의 모드는 편집 자동 수락으로
+/* 객관식 질문(AskUserQuestion, 2026-11-16 사용자 피드백: 일반 '허용할까요?' 카드에 JSON 그대로 찍혔고, '허용'은 답 없이 갔다).
+   질문마다 선택지(설명 포함)와 직접 입력. 답은 updatedInput = 원래 questions + answers { 질문 글: 고른 이름(여럿이면 ', ') | 직접 쓴 글 }
+   (Agent SDK 문서 'Handle approvals and user input'). 질문이 하나이고 하나만 고르는 것이면 누르는 즉시 보낸다(Claude Code 터미널과 같다).
+   '채팅으로 답하기' = 거부 + 사용자의 다음 메시지를 기다려 달라는 말(계획 카드의 '계속 다듬기'와 같은 방식) */
+function askCard(c, o) {
+  const r = o.request, qs = r.input.questions;
+  c.cur = null;
+  const pick = qs.map(() => new Set()), other = qs.map(() => '');
+  const quick = qs.length === 1 && !qs[0].multiSelect;
+  const el = chatAdd(c, 'cperm cask', `<div class="ctitle">Claude가 묻고 있어요</div>${qs.map((q, i) => `<div class="caq" data-q="${i}">
+      ${q.header ? `<span class="caq-h">${esc(q.header)}</span>` : ''}<div class="caq-t">${esc(q.question || '')}${q.multiSelect ? '<small> · 여러 개 고를 수 있어요</small>' : ''}</div>
+      ${(q.options || []).map((op, j) => `<button type="button" class="caq-o" data-j="${j}"><b>${esc(op.label)}</b>${op.description ? `<span>${esc(op.description)}</span>` : ''}</button>`).join('')}
+      <input class="caq-x" placeholder="직접 입력" spellcheck="false">
+    </div>`).join('')}
+    <div class="cbtns">${quick ? '' : '<button data-allow="1" disabled>보내기</button>'}<button data-allow="0">채팅으로 답하기</button></div>`);
+  const answer = (q, i) => {
+    const v = [...pick[i]].sort((a, b) => a - b).map((j) => q.options[j].label);
+    if (other[i].trim()) v.push(other[i].trim());
+    return v.join(', ');
+  };
+  const ready = () => qs.every((q, i) => answer(q, i));
+  const sync = () => {
+    el.querySelectorAll('.caq').forEach((b, i) => b.querySelectorAll('.caq-o').forEach((x) => x.classList.toggle('on', pick[i].has(+x.dataset.j))));
+    const go = el.querySelector('.cbtns [data-allow="1"]');
+    if (go) go.disabled = !ready();
+  };
+  const done = (allow) => {
+    if (!el.querySelector('.cbtns')) return;
+    if (allow) {
+      const answers = Object.fromEntries(qs.map((q, i) => [q.question, answer(q, i)]));
+      window.shell.chatReply(c.key, o.request_id, true, { ...r.input, answers });
+      el.querySelectorAll('.caq').forEach((b, i) => { b.querySelectorAll('.caq-o, .caq-x').forEach((x) => x.remove()); b.insertAdjacentHTML('beforeend', `<div class="caq-a">→ ${esc(answers[qs[i].question])}</div>`); });
+    } else {
+      window.shell.chatReply(c.key, o.request_id, false, r.input, '사용자가 선택지로 답하지 않고 채팅으로 직접 답하기로 했습니다. 짐작해서 진행하지 말고 사용자의 다음 메시지를 기다려 주세요');
+      setTimeout(() => c.input.focus(), 0);
+    }
+    el.classList.add(allow ? 'allowed' : 'denied');
+    el.querySelector('.cbtns').outerHTML = `<div class="cdesc">${allow ? '답함' : '채팅으로 답해 주세요'}</div>`;
+  };
+  el.addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (!b || !el.querySelector('.cbtns')) return;
+    if (b.dataset.allow) return done(b.dataset.allow === '1');
+    const i = +b.closest('.caq').dataset.q, j = +b.dataset.j;
+    if (qs[i].multiSelect) { if (pick[i].has(j)) pick[i].delete(j); else pick[i].add(j); }
+    else { pick[i] = new Set([j]); other[i] = ''; b.closest('.caq').querySelector('.caq-x').value = ''; }
+    sync();
+    if (quick) done(true);
+  });
+  el.addEventListener('input', (e) => {
+    const x = e.target.closest('.caq-x');
+    if (!x) return;
+    const i = +x.closest('.caq').dataset.q;
+    other[i] = x.value;
+    if (!qs[i].multiSelect && x.value.trim()) pick[i].clear(); // 하나만 고르는 질문: 직접 쓰면 고른 것 대신
+    sync();
+  });
+  el.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.isComposing && e.target.closest('.caq-x') && ready()) { e.preventDefault(); done(true); }
+  });
+  const think = c.list.querySelector('.cthink');
+  if (think) c.list.append(think);
+  chatScroll(c);
+}
 function planCard(c, o) {
   const r = o.request;
   c.cur = null;

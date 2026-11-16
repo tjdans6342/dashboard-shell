@@ -585,6 +585,22 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 .cuempty{padding:8px 0;color:var(--term-dim)}
 .cufoot{margin-top:4px;font-size:11px;color:var(--term-dim);text-align:right}
 /* 계획 확인 카드 */
+/* 객관식 질문 카드(AskUserQuestion) */
+.cask .caq{display:flex;flex-direction:column;gap:5px;margin-top:4px}
+.cask .caq+.caq{padding-top:9px;border-top:1px solid var(--card-line)}
+.caq-h{align-self:flex-start;padding:1px 7px;border-radius:5px;font-size:.78em;font-weight:600;color:var(--term-dim);box-shadow:0 0 0 1px var(--card-line)}
+.caq-t{line-height:1.5}
+.caq-t small{color:var(--term-dim)}
+.caq-o{display:flex;flex-direction:column;align-items:flex-start;gap:1px;padding:7px 10px;border-radius:8px;text-align:left;background:var(--card);box-shadow:0 0 0 1px var(--card-line);color:var(--term-ink)}
+.caq-o:hover{background:var(--card-hover)}
+.caq-o b{font-weight:600}
+.caq-o span{font-size:.86em;line-height:1.45;color:var(--term-dim)}
+.caq-o.on{box-shadow:0 0 0 1.5px var(--term-ink)}
+.caq-x{height:30px;padding:0 10px;border:0;outline:0;border-radius:8px;background:var(--card);box-shadow:0 0 0 1px var(--card-line);color:var(--term-ink);font:inherit;user-select:text}
+.caq-x::placeholder{color:var(--term-dim)}
+.caq-x:focus{box-shadow:0 0 0 1.5px var(--term-ink)}
+.caq-a{font-weight:600}
+.cbtns button:disabled{opacity:.4;cursor:default}
 .cplanbody{max-height:340px;overflow:auto;padding:8px 10px;border-radius:8px;background:var(--card);box-shadow:0 0 0 1px var(--card-line);white-space:pre-wrap;line-height:1.55}
 /* 작은 메뉴: 두 줄 항목 (제목 + 설명) */
 .cm-t.two{display:flex;flex-direction:column;gap:1px;padding:2px 0}
