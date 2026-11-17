@@ -3287,7 +3287,6 @@ function onChatEvent(key, o) {
     if (denied.length) chatAdd(c, 'cnote warn', `실행하지 않은 작업: ${denied.map((d) => esc(d.tool_name)).join(', ')}`);
     else if (o.is_error) chatAdd(c, 'cnote warn', esc(o.result || o.subtype || '오류'));
     chatScroll(c);
-    usage.dirty = true; // 답이 끝났다: 사용량이 바뀌었다
   }
 }
 
@@ -3454,54 +3453,34 @@ function planCard(c, o) {
 }
 /* 플랜 사용량 한도(상단 바, 2026-11-15 사용자 요청: 계정 전체에 하나라 채팅 아래가 아니라 Garden 상단 바에. 화면 모드 오른쪽 = Garden 전체 것).
    링 = 가장 높은 한도. 평소엔 무채색, 70% 넘으면 주황, 90% 빨강(숫자는 링 옆에 띄우지 않는다: 신경 쓰인다, 사용자 결정). 누르면 한도별 막대 카드.
-   읽기(/usage, 모델 호출 없음, 약 4초)는 카드를 열 때가 아니라 미리 해 둔다(같은 날 사용자 피드백: 열 때마다 값이 흐려졌다 바뀌었다).
-   사용량은 Claude가 일할 때만 오르므로: 어디서든(시스템 밖 폴더·Garden 밖 포함) 세션이 하나 끝나면 3분 안에, 계속 일하는 동안 5분마다,
-   Garden으로 돌아올 때(claude.ai 등 다른 데서 썼을 수 있다) 5분이 지났으면, 초기화 시각이 지나면. 카드를 열 때는 10분 넘었을 때만.
+   읽기(/usage, 모델 호출 없음, 약 4초)는 딱 세 때만(2026-11-17 사용자 결정: 규칙을 단순하게): Garden을 켤 때, Claude가 일하는 동안 5분마다
+   (어디서든: 시스템 밖 폴더·Garden 밖·채팅 포함. 사용량은 이때만 오른다), 카드를 열 때(갖고 있던 값을 바로 보이고 뒤에서 다시 읽어 바뀌면 막대가 자란다).
    시계로 계속 돌리지 않는다: 읽을 때마다 zsh -l과 claude를 띄운다 */
-const usage = { at: 0, tried: 0, rows: [], loading: false, dirty: false, timer: 0 };
+const usage = { at: 0, tried: 0, rows: [], loading: false };
 const USAGE_RE = /^Current (session|week)(?: \(([^)]+)\))?: (\d+)% used(?: · resets ([^(\n]+)(?:\(([^)\n]+)\))?)?/gm;
-let USAGE_WORK = new Set(); // 지난번에 일하던 세션들 (끝난 것을 알아보려고)
 const usageOpen = () => $('usagePop').classList.contains('on');
 const usageName = (r, short) => (r.kind === 'session' ? (short ? '세션' : '세션 한도') : r.sub === 'all models' ? (short ? '주간' : '주간 · 모든 모델') : short ? `주간(${r.sub})` : `주간 · ${r.sub || ''}`);
 async function loadUsage() {
   if (usage.loading) return;
   usage.loading = true;
   usage.tried = Date.now(); // 못 읽어도 다음 시도는 기준 시간 뒤에 (전엔 실패하면 3초마다 다시 띄웠다)
-  usage.dirty = false;
   drawUsageAll();
   const text = await window.shell.chatUsage();
   usage.loading = false;
   const rows = text ? [...text.matchAll(USAGE_RE)] : [];
   usage.failed = !rows.length;
   if (rows.length) {
-    usage.rows = rows.map((r) => ({ kind: r[1], sub: r[2] || '', pct: +r[3], reset: r[4] ? koReset(r[4].trim()) : '', resetAt: r[4] ? resetAt(r[4], r[5]) : 0 }));
+    usage.rows = rows.map((r) => ({ kind: r[1], sub: r[2] || '', pct: +r[3], reset: r[4] ? koReset(r[4].trim()) : '' }));
     usage.at = Date.now();
-    // 가장 가까운 초기화 시각 1분 뒤에 다시 읽는다 (그때 값이 내려간다)
-    clearTimeout(usage.timer);
-    const next = Math.min(...usage.rows.map((r) => r.resetAt).filter((t) => t > Date.now()));
-    if (isFinite(next)) usage.timer = setTimeout(loadUsage, Math.min(next - Date.now() + 60000, 2 ** 31 - 1));
   }
   drawUsageAll();
 }
 function usageSoon(ms) { if (!usage.loading && Date.now() - usage.tried > ms) loadUsage(); }
-// 'Nov 16 at 2:40am' → 시각. 시간대가 이 맥과 다르면 모른다(0)
-function resetAt(s, tz) {
-  const m = s.match(/(\w{3}) (\d+) at (\d+)(?::(\d+))?\s*(am|pm)/i);
-  if (!m || !MONTHS[m[1]] || (tz && tz !== Intl.DateTimeFormat().resolvedOptions().timeZone)) return 0;
-  const now = new Date(), d = new Date(now.getFullYear(), MONTHS[m[1]] - 1, +m[2], (+m[3] % 12) + (m[5].toLowerCase() === 'pm' ? 12 : 0), +(m[4] || 0));
-  if (d < now - 180 * 864e5) d.setFullYear(d.getFullYear() + 1); // 12월에 본 1월 초기화
-  return +d;
-}
-// pollClaude(3초마다)에서: Garden이 시스템으로 묶지 않는 세션(이 저장소 같은 폴더)도 같은 계정 한도를 쓴다
+// pollClaude(3초마다)에서: Claude가 일하는 동안 5분마다. Garden이 시스템으로 묶지 않는 세션(이 저장소 같은 폴더)도 같은 계정 한도를 쓴다
 function usageWatch(list) {
-  const work = new Set(list.filter((x) => x.status === 'busy' || x.status === 'waiting').map((x) => x.sessionId || 'pid:' + x.pid));
-  for (const c of Object.values(convs)) if (c.sending) work.add('chat:' + c.key);
-  for (const k of USAGE_WORK) if (!work.has(k)) usage.dirty = true; // 하나 끝남(작업 중 → 쉼·꺼짐)
-  USAGE_WORK = work;
-  if (usage.dirty) usageSoon(3 * 60000);
-  else if (work.size) usageSoon(5 * 60000);
+  if (list.some((x) => x.status === 'busy' || x.status === 'waiting') || Object.values(convs).some((c) => c.sending)) usageSoon(5 * 60000);
 }
-// 읽는 동안(약 4초)도 열린 카드에 보인다: 버튼이 돌고 값은 흐리게. 전엔 끝날 때만 다시 그려 멈춰 있다 갑자기 바뀌었다(사용자 피드백)
+// 읽는 동안(약 4초)도 열린 카드에 보인다: 아래 줄이 '확인하는 중…'(값은 그대로). 전엔 끝날 때만 다시 그려 멈춰 있다 갑자기 바뀌었다(사용자 피드백)
 function drawUsageAll() { drawUsageBtn(); if (usageOpen()) drawUsage(); }
 const usageLevel = (pct) => (pct >= 90 ? 'full' : pct >= 70 ? 'warn' : '');
 function drawUsageBtn() {
@@ -3539,13 +3518,12 @@ function setUsage(on) {
   if (filesOpen()) setFiles(false);
   if (memoOpen()) setMemo(false);
   drawUsage();
-  // 미리 읽어 두므로 열 때는 오래됐을 때만. 값이 없거나 못 읽었으면 1분 지나면 다시(새로 고침 버튼이 없다: 알아서 갱신되고 근사치면 된다, 같은 날 사용자 결정)
-  usageSoon(usage.rows.length && !usage.failed ? 10 * 60000 : 60000);
+  // 열 때마다 다시 읽는다: 갖고 있던 값을 바로 보이고, 다 읽으면 바뀐 막대가 자란다. 방금(30초 안) 읽었으면 그대로
+  usageSoon(30000);
 }
 $('openUsage').addEventListener('click', () => setUsage(!usageOpen()));
 document.addEventListener('mousedown', (e) => { if (usageOpen() && !e.target.closest('#usagePop, #openUsage')) setUsage(false); });
 window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && usageOpen() && !document.querySelector('.cm-back')) { setUsage(false); e.stopPropagation(); } }, true);
-window.addEventListener('focus', () => usageSoon(5 * 60000));
 drawUsageBtn();
 setTimeout(loadUsage, 4000);
 
