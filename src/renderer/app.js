@@ -594,20 +594,12 @@ function drawLog() {
   $('logPop').querySelector('.lp-log').scrollTop = keep;
   $('logPop').querySelectorAll('.tcol').forEach((c, i) => { c.scrollTop = keepCols[i] || 0; });
 }
-// 상단 바 패널(메모·할 일·파일·사용량)의 꼬리가 연 버튼을 가리킨다 (2026-11-20 사용자 요청: 패널이 어느 버튼에서 나왔는지 안 보였다).
-// 패널과 버튼이 모두 오른쪽에 붙어 있어 패널 오른쪽 끝에서 버튼 가운데까지의 거리는 패널이 넓어져도(끝난 일·바뀐 파일 칸) 그대로다
-function popTail(pop, btn) {
-  const r = pop.offsetLeft + pop.offsetWidth - (btn.offsetLeft + btn.offsetWidth / 2);
-  pop.style.setProperty('--tail-r', `${r}px`);
-  pop.classList.toggle('tail-edge', r < 30); // 맨 끝 버튼(사용량)이면 꼬리가 둥근 모서리에 걸쳐 그 모서리만 덜 둥글게
-}
 let logTimer = 0;
 function setLog(on) {
   $('logPop').classList.toggle('on', on);
   $('openLog').classList.toggle('on', on);
   clearInterval(logTimer);
   if (!on) return;
-  popTail($('logPop'), $('openLog'));
   if (filesOpen()) setFiles(false);
   if ($('usagePop').classList.contains('on')) setUsage(false);
   drawLog();
@@ -689,7 +681,6 @@ function setMemo(on) {
   $('memoPop').classList.toggle('on', on);
   $('openMemo').classList.toggle('on', on);
   if (!on) { memoSave(); if (document.activeElement === $('memoIn')) $('memoIn').blur(); return; }
-  popTail($('memoPop'), $('openMemo'));
   if (logOpen()) setLog(false);
   if (filesOpen()) setFiles(false);
   if ($('usagePop').classList.contains('on')) setUsage(false);
@@ -885,7 +876,6 @@ function setFiles(on) {
   $('openFiles').classList.toggle('on', on);
   clearInterval(fileTimer);
   if (!on) return fileSeenNow(fileFor);
-  popTail($('filePop'), $('openFiles'));
   if (logOpen()) setLog(false);
   if ($('usagePop').classList.contains('on')) setUsage(false);
   fileQ = ''; fileFinding = false;
@@ -3527,7 +3517,6 @@ function setUsage(on) {
   $('usagePop').classList.toggle('on', on);
   $('openUsage').classList.toggle('on', on);
   if (!on) return;
-  popTail($('usagePop'), $('openUsage'));
   if (logOpen()) setLog(false);
   if (filesOpen()) setFiles(false);
   if (memoOpen()) setMemo(false);
