@@ -1034,6 +1034,8 @@ function ovJump(cls) {
 setInterval(pollClaude, 3000);
 const GARDEN_MARK = '<svg width="15" height="15" viewBox="0 0 256 256"><g fill="currentColor"><rect x="40" y="40" width="78" height="78" rx="20"/><rect x="138" y="40" width="78" height="78" rx="20"/><rect x="40" y="138" width="78" height="78" rx="20"/></g><g fill="#3f8a52"><path d="M170 166H184V209A7 7 0 0 1 170 209Z"/><path d="M180 180C180 156 164 142 140 140C140 164 154 180 180 180Z"/><path d="M174 168C174 146 190 134 214 132C214 154 200 168 174 168Z"/></g></svg>';
 const PLUS = '<svg width="13" height="13" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M6 2v8M2 6h8"/></svg>';
+// 설정은 내 정원 머리에 (2026-11-20 사용자 결정: 상단 바 왼쪽을 비우려고 화면 모드·설정 버튼을 뺐다. ⌘,는 그대로)
+const GEAR = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>';
 function dockItem(id, temp) {
   const s = byId[id], on = id === st.active, stt = statusOf(id);
   // 아래 점 = 켜짐 (macOS Dock처럼). 오른쪽 위 점 = 오래됨.
@@ -1173,7 +1175,7 @@ function renderOverview() {
   html += `<section class="ov-shelf"><div class="gh">보관함<span>독에 놓지 않은 시스템</span>${hid.length ? `<button class="ov-hid" id="ovHid">숨김 ${hid.length} ${ovShowHidden ? '닫기' : '보기'}</button>` : ''}</div>
     <div class="ov-chips">${shelf.map(chipOf).join('')}${ovShowHidden ? hid.map((s) => chipOf(s).replace('ov-chip', 'ov-chip hidden')).join('') : ''}<span class="ov-empty drop-only">여기에 놓으면 독에서 빼기</span></div></section>`;
   const on = SYSTEMS.filter((s) => isOn(s.id)).length;
-  $('ovIn').innerHTML = `<div class="ov-head"><b>내 정원</b><span>시스템 ${SYSTEMS.length}개</span><span class="lg"><i class="rd"></i>켜짐 ${on} · 꺼짐 ${SYSTEMS.length - on}</span><span class="ov-sum">${ovSum()}</span><button class="ov-add" id="ovAdd">${PLUS} 추가</button></div>${html}`;
+  $('ovIn').innerHTML = `<div class="ov-head"><b>내 정원</b><span>시스템 ${SYSTEMS.length}개</span><span class="lg"><i class="rd"></i>켜짐 ${on} · 꺼짐 ${SYSTEMS.length - on}</span><span class="ov-sum">${ovSum()}</span><button class="ov-add" id="ovAdd">${PLUS} 추가</button><button class="ov-add ov-set" id="ovSet" aria-label="설정" title="설정 ⌘,">${GEAR}</button></div>${html}`;
 }
 async function openOverview() {
   if (ovOpen()) return;
@@ -1203,6 +1205,7 @@ function closeOverview(immediate) {
 const toggleOverview = () => (ovOpen() ? closeOverview() : openOverview());
 $('ov').addEventListener('click', (e) => {
   if (e.target.closest('#ovAdd')) return addMenu();
+  if (e.target.closest('#ovSet')) return openSettings();
   if (e.target.closest('#ovHid')) { ovShowHidden = !ovShowHidden; return renderOverview(); }
   if (e.target.closest('#ovMore')) { ovAllWork = !ovAllWork; return renderOverview(); }
   const sm = e.target.closest('[data-sum]');
@@ -3561,7 +3564,6 @@ function setTheme(mode, notify) {
   st.theme = mode;
   window.shell.setTheme(mode);
   refreshTintSoon();
-  document.querySelectorAll('#themeSeg button').forEach((b) => b.classList.toggle('on', b.dataset.theme === mode));
   if (setOpen()) renderSettings();
   save();
   if (notify) toast(`화면 모드 <b>${THEME_LABEL[mode]}</b>`);
@@ -4166,6 +4168,7 @@ function openSettings() {
 function closeSettings() {
   if (rec) stopRec();
   $('setScrim').classList.remove('on');
+  if (ovOpen()) $('ovIn').focus({ preventScroll: true });
 }
 const AUTO_TIP = '마지막으로 쓴 위치·형식을 따라가요';
 function seg(name, opts, cur) {
@@ -4250,7 +4253,6 @@ window.shell.onKeyRecorded(({ mods, key, esc: isEsc }) => {
   applyKeys();
   stopRec();
 });
-$('openSettings').onclick = openSettings;
 // 새 버전: 상단 바에 '다시 시작' (main이 5초마다 확인)
 window.shell.onUpdateReady(() => {
   if (!$('updateBtn').hidden) return;
@@ -4272,7 +4274,6 @@ $('empty').addEventListener('click', (e) => {
   if (e.target.closest('[data-act="recheck"]') && byId[st.active]) checkServer(byId[st.active]);
   if (e.target.closest('[data-act="restart"]') && byId[st.active]) { delete serverStart[st.active]; checkServer(byId[st.active]); }
 });
-$('themeSeg').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) setTheme(b.dataset.theme); });
 $('toggleTerm').onclick = () => setTerm(!st.term);
 $('hideTerm').onclick = () => setTerm(false);
 $('chatNew').onclick = () => chatReset(st.active);
