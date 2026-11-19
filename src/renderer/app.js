@@ -3772,7 +3772,7 @@ function openPalette() {
   // 루트 폴더 아래 아직 등록 안 한 폴더는 열 때마다 다시 찾는다
   window.shell.candidates().then((c) => { pal.candidates = c; if (pal.mode === 'main') filter(); });
 }
-function closePalette() { $('scrim').classList.remove('on'); if (ovOpen()) $('ovIn').focus(); }
+function closePalette() { $('scrim').classList.remove('on'); if (ovOpen()) $('ovIn').focus({ preventScroll: true }); } // 그냥 focus()면 화면보다 긴 내 정원이 위쪽 여백만큼 스크롤된다
 
 function setPalette(mode, placeholder, value = '') {
   $('scrim').classList.add('on'); // 오른쪽 클릭 메뉴에서 바로 부를 때는 팔레트가 닫혀 있다
