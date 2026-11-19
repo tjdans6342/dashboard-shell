@@ -626,6 +626,8 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 .ov-head b{font-size:22px;font-weight:700;letter-spacing:-.01em}
 .ov-head span{color:var(--ov-t3);font-size:13px}
 .ov-add{margin-left:auto;display:flex;align-items:center;gap:5px;padding:6px 12px;border-radius:999px;background:var(--ov-pill);box-shadow:0 0 0 .5px var(--ov-line),0 2px 5px rgba(0,0,0,.1);font-size:12.5px;font-weight:600;color:var(--ov-t1)}
+.ov-add.ov-set{margin-left:0;align-self:center;width:30px;height:30px;padding:0;justify-content:center;color:var(--ov-t3)}
+.ov-add.ov-set:hover{color:var(--ov-t1)}
 .ov-grp{margin:0 0 18px;padding:14px 20px 22px;border-radius:22px;background:var(--ov-group);box-shadow:0 0 0 .5px var(--ov-line)}
 .ov-grp.folder{background:rgba(var(--tint),.13)}
 .ov-grp.loose{background:none;box-shadow:none;padding-top:4px}
