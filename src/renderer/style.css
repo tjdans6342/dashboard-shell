@@ -783,6 +783,10 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 .logp{position:absolute;top:calc(100% + 6px);right:8px;width:360px;max-height:min(560px,calc(100vh - 80px));display:none;flex-direction:column;z-index:30;-webkit-app-region:no-drag;
   border-radius:16px;background:var(--isl-bg);color:var(--ink);box-shadow:var(--isl-shadow);font-size:12px;animation:tipin .14s ease-out}
 .logp.on{display:flex}
+/* 꼬리: 연 버튼을 가리킨다(--tail-r = 패널 오른쪽 끝에서 버튼 가운데까지, popTail). 패널 바탕 바로 위·내용 아래(z-index:-1, 패널이 쌓임 맥락) */
+.logp::before{content:"";position:absolute;top:-5px;right:calc(var(--tail-r,24px) - 6px);width:12px;height:12px;border-radius:2.5px;z-index:-1;
+  background:var(--isl-bg);transform:rotate(45deg);box-shadow:-.5px -.5px 0 var(--line)}
+.logp.tail-edge{border-top-right-radius:8px}
 /* 메모(상단 바 연필): Garden 전체에 하나, 적는 대로 저장 */
 .memop{width:340px}
 .mm-s{font-size:11px;color:var(--ink-3)}
