@@ -167,6 +167,8 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 .tool{height:28px;padding:0 8px;border-radius:7px;color:var(--ink-2);display:flex;align-items:center;gap:6px;white-space:nowrap}
 .tool:hover{background:var(--hover);color:var(--ink)}
 .tool.on{color:var(--ink)}
+/* 패널을 연 버튼은 눌린 채로 (2026-11-20 사용자 결정: 어느 버튼에서 나왔는지 보이게. 패널 꼬리는 해 봤다가 이쪽이 깔끔하다고 바꿨다). 터미널 버튼은 켜 둔 동안 내내 눌려 보이므로 뺀다 */
+:is(#openMemo,#openLog,#openFiles,#openUsage).on{background:color-mix(in srgb,var(--ink) 11%,transparent)}
 .tool:has(svg){width:30px;padding:0;justify-content:center}
 /* 마우스를 올리면 바로 이름과 단축키 (title은 늦게 뜬다) */
 .tool[data-tip]{position:relative}
