@@ -73,10 +73,13 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 .dock .d .ring{position:absolute;inset:0;border-radius:10px;padding:2px;opacity:0;pointer-events:none;
   -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude}
 @property --ra{syntax:"<angle>";inherits:false;initial-value:0deg}
-.dock .d.cl-busy .ring{opacity:1;background:conic-gradient(from var(--ra),transparent 0 35%,#2f86ff 80%,#7ab4ff);animation:ringSpin 1.6s steps(48) infinite}
-/* 초당 30번만 다시 그린다(1.6초에 48번, 한 번에 7.5°). 매 프레임 움직이면 반투명 창 전체를 다시 합성해 링 하나에 CPU 20% 안팎(코어 하나 기준)을 썼다(그라데이션 각도든 transform 회전이든 비슷).
-   초당 30번 약 10.5%, 17번 약 7.5%. 처음 1.4초에 24번(15°)은 뚝뚝 끊겨 보였다(사용자 피드백). 사용자와 30번으로 정했다 */
-@keyframes ringSpin{to{--ra:360deg}}
+.dock .d.cl-busy .ring{opacity:1}
+.dock .d.cl-busy .ring::before{content:'';position:absolute;inset:-40%;background:conic-gradient(transparent 0 35%,#2f86ff 80%,#7ab4ff);animation:ringSpin 1.6s steps(48) infinite;will-change:transform}
+/* 초당 30번만 다시 그린다(1.6초에 48번, 한 번에 7.5°). 매 프레임 움직이면 반투명 창 전체를 다시 합성해 링 하나에 CPU 20% 안팎(코어 하나 기준)을 썼다.
+   초당 30번 약 10.5%, 17번 약 7.5%. 처음 1.4초에 24번(15°)은 뚝뚝 끊겨 보였다(사용자 피드백). 사용자와 30번으로 정했다.
+   2026-11-22: 그라데이션 각도(--ra)를 돌리면 단계마다 고리를 다시 칠해서, 그린 그라데이션을 고리 테두리(.ring의 mask) 안에서 transform으로 돌린다.
+   모양은 같고 Garden CPU 11.2% → 7.7%(같은 초당 30번, 시험용 Garden에서 15초씩) */
+@keyframes ringSpin{to{transform:rotate(360deg)}}
 /* 기다림 = 섬: 아이콘이 검은 알약으로 늘어나 '● 허락 · 0:32'. 처음 한 번만 늘어나는 움직임 */
 .dock .d.isl,.dock .d.isl.on,.dock .d.isl:hover{overflow:hidden;max-width:118px;background:transparent;box-shadow:none;color:var(--ink);justify-content:flex-start;gap:6px;padding:0 10px 0 4px;border-radius:14px}
 .dock .d>.ico,.dock .d.isl .iw{position:relative;z-index:1}
@@ -136,7 +139,7 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 .dock .d .ib-d{padding:1px 6px 0 6px;font-size:11px;color:var(--ink-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .dock .d .ib-st{padding:4px 6px 0 6px}
 .dock .d .ib-go{padding:6px 6px 0;font-size:11px;font-weight:600;color:var(--isl-wait)}
-@media (prefers-reduced-motion:reduce){.dock .d .ring,.dock .d .ico,.dock .d .cb{animation:none!important}.dock .d.isl,.dock .d .ibox{transition:none}}
+@media (prefers-reduced-motion:reduce){.dock .d .ring,.dock .d .ring::before,.dock .d .ico,.dock .d .cb{animation:none!important}.dock .d.isl,.dock .d .ibox{transition:none}}
 /* 켜짐 = 아이콘 아래 작은 점 (macOS Dock처럼). 꺼진 것은 아이콘을 살짝 흐리게 */
 .dock .d .rd{position:absolute;bottom:0;left:14px;transform:translateX(-50%);width:3px;height:3px;border-radius:50%;background:var(--ink-2);opacity:0}
 .dock .d.run .rd{opacity:.8}

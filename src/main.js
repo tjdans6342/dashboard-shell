@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, Tray, WebContentsView, clipboard, dialog, ipcMain, nativeImage, nativeTheme, screen, session, shell, webContents } = require('electron');
+const { app, BrowserWindow, Menu, Tray, WebContentsView, clipboard, dialog, ipcMain, nativeImage, nativeTheme, powerMonitor, screen, session, shell, webContents } = require('electron');
 const { spawn, execFileSync } = require('child_process');
 const fs = require('fs');
 const net = require('net');
@@ -92,7 +92,93 @@ function createWindow() {
     saveWindowState();
   });
   win.on('closed', () => { win = null; previews.forEach((w) => w.isDestroyed() || w.close()); if (pvOv && !pvOv.isDestroyed()) pvOv.destroy(); }); // 미리보기 창만 남아 앱이 계속 켜져 있지 않게
+  ['minimize', 'restore', 'hide', 'show'].forEach((ev) => win.on(ev, syncAwaySoon));
 }
+
+/* 안 볼 때는 애니메이션을 멈춘다(2026-11-22 사용자 요청: 발열). Garden은 다른 앱으로 넘어가거나 창이 가려져도 화면을 계속 그려서,
+   끝없는 애니메이션 하나(Job Manager 홈 '준비 중' 막대의 반짝임)만으로 Garden CPU 25~33%·WindowServer +28%p를 썼다.
+   시스템 화면은 고치지 않고 Garden이 멈춘다(사용자 결정). 움직이는 것은 포커스가 있는 창뿐이다:
+   - 대시보드: Garden 창에 포커스가 있을 때만(미리보기 창을 앞에 띄우면 뒤의 대시보드는 멈춘다)
+   - 미리보기 창: 그 창에 포커스가 있을 때만
+   - Garden 화면(독 고리 등): Garden 창 중 하나에 포커스가 있을 때
+   - 키·마우스를 30초 넘게 안 쓰면 대시보드·미리보기 창은 멈추고, 다시 쓰면 이어서 돈다(보고만 있는 동안).
+     Garden 화면은 30초 규칙을 따르지 않는다: Garden이 계속 도는 것은 독 고리·채팅 점처럼 'Claude가 일하는 중' 표시뿐이라
+     지켜보는 동안 멈추면 멈춘(먹통) 것처럼 보인다(2026-11-22 사용자 피드백)
+   멈추는 것은 끝없이 도는 애니메이션(CSS·스크립트로 만든 Web Animations)뿐. 등장처럼 금방 끝나는 것은 그대로 둔다:
+   처음엔 모든 CSS 애니메이션을 멈췄는데, 그사이 새로 붙은 채팅 말풍선·도구 줄이 등장 첫 장면(투명)에 서 있어 채팅이 텅 비어 보였다.
+   페이지 파일은 건드리지 않는다. requestAnimationFrame으로 직접 그리는 것은 멈추지 못한다(시스템 쪽 규칙: style-guide.md '움직임').
+   Aside의 syncAwayAnimations와 같은 방식 */
+const IDLE_SEC = 30;
+// 멈출 애니메이션이 붙은 요소에 표시(data-garden-hold: 요소 자체 el, ::before, ::after)를 달고 떼서 멈춘다.
+// CSS는 페이지를 읽을 때마다 한 번 넣어 두고 빼지 않는다. 처음엔 멈출 때 CSS를 넣고 돌아올 때 뺐는데,
+// 새로고침과 겹치면 옛 페이지에 보낸 CSS가 새 페이지에 남아 돌아와도 멈춘 채였다
+const AWAY_CSS = '[data-garden-hold~=el],[data-garden-hold~=before]::before,[data-garden-hold~=after]::after{animation-play-state:paused!important}';
+// 지금 도는 끝없는 애니메이션에 표시를 달고, 멈춘 동안 새로 시작하는 것도 animationstart로 잡는다.
+// CSS 애니메이션에 pause()를 부르면 그 뒤로 페이지의 animation-play-state가 듣지 않게 되므로 표시(CSS)로, 스크립트로 만든 것만 pause()
+const AWAY_PAUSE = `(() => {
+  if (window.__gardenHold) return 0;
+  const hold = (el, pseudo) => {
+    const k = !pseudo ? 'el' : pseudo === '::before' ? 'before' : pseudo === '::after' ? 'after' : '';
+    if (!k || !el?.setAttribute) return;
+    const v = (el.getAttribute('data-garden-hold') || '').split(' ').filter(Boolean);
+    if (!v.includes(k)) el.setAttribute('data-garden-hold', v.concat(k).join(' '));
+  };
+  const scripted = [];
+  for (const a of document.getAnimations()) {
+    if (a.playState !== 'running' || a.effect?.getTiming().iterations !== Infinity) continue;
+    if (a instanceof CSSAnimation) hold(a.effect.target, a.effect.pseudoElement);
+    else if (!(a instanceof CSSTransition)) { a.pause(); scripted.push(a); }
+  }
+  const onStart = (e) => {
+    const cs = getComputedStyle(e.target, e.pseudoElement || null);
+    const names = cs.animationName.split(', '), counts = cs.animationIterationCount.split(', ');
+    const i = names.indexOf(e.animationName);
+    if (i >= 0 && counts[i % counts.length] === 'infinite') hold(e.target, e.pseudoElement);
+  };
+  document.addEventListener('animationstart', onStart, true);
+  window.__gardenHold = { scripted, onStart };
+  return 0;
+})()`;
+const AWAY_RESUME = `(() => {
+  const h = window.__gardenHold; window.__gardenHold = null;
+  if (h) { document.removeEventListener('animationstart', h.onStart, true); for (const a of h.scripted) if (a.playState === 'paused') a.play(); }
+  for (const el of document.querySelectorAll('[data-garden-hold]')) el.removeAttribute('data-garden-hold');
+  return 0;
+})()`;
+const awayOn = new Map(); // 화면(webContents) → 멈춤 표시를 보냈는지
+function setAway(wc, on) {
+  if ((awayOn.get(wc) || false) === on) return;
+  awayOn.set(wc, on);
+  wc.executeJavaScript(on ? AWAY_PAUSE : AWAY_RESUME).catch(() => {});
+}
+let idleTimer = null, termAway = null;
+function syncAway() {
+  clearTimeout(idleTimer);
+  if (!win || win.isDestroyed()) return;
+  const focused = BrowserWindow.getFocusedWindow(); // 다른 앱으로 가면 비어 있다
+  const idleSec = focused ? powerMonitor.getSystemIdleTime() : 0;
+  const idle = idleSec >= IDLE_SEC;
+  const shown = !win.isMinimized() && win.isVisible();
+  for (const wc of webContents.getAllWebContents()) {
+    if (wc.isDestroyed()) continue;
+    if (wc === win.webContents) setAway(wc, !focused || !shown); // 30초 입력 없음은 빼고(위 설명)
+    else if (wc.getType() === 'webview' && wc.hostWebContents === win.webContents) setAway(wc, focused !== win || !shown || idle);
+    else {
+      const pw = [...previews].find((w) => !w.isDestroyed() && w._wc === wc);
+      if (pw) setAway(wc, focused !== pw || idle);
+    }
+  }
+  // 터미널은 Garden이 앞에 없을 때만 모아서 그린다(렌더러 onAway). 보고만 있는 동안(30초)은 Claude가 일하는 것을 지켜보는 중일 수 있어 그대로
+  const away = !focused || !shown;
+  if (away !== termAway) { termAway = away; send('ui:away', away); }
+  // 30초가 차는 때에 다시 보고, 멈춘 뒤에는 키·마우스를 다시 쓰는지 1초마다 본다. Garden이 앞에 없으면 focus 이벤트를 기다린다
+  if (focused) idleTimer = setTimeout(syncAway, idle ? 1000 : (IDLE_SEC - idleSec) * 1000 + 500);
+}
+// 창 사이로 포커스가 옮겨 갈 때는 blur 다음에 focus가 오므로 잠깐 뒤에 본다
+let awayTimer = null;
+function syncAwaySoon() { clearTimeout(awayTimer); awayTimer = setTimeout(syncAway, 50); }
+app.on('browser-window-focus', syncAwaySoon);
+app.on('browser-window-blur', syncAwaySoon);
 
 /* 대시보드(webview)에는 브라우저의 기본 기능(링크·새 창·다운로드·인쇄·PDF 보기·오른쪽 클릭)을 다 준다.
    바깥 웹사이트도 미리보기 창에서 연다(2026-11-11 사용자 결정. 처음(10-27)엔 기본 브라우저면 된다고 봤는데, job-manager처럼
@@ -675,7 +761,13 @@ app.on('web-contents-created', (_e, contents) => {
   // 트랙패드 핀치 확대(Chrome처럼 화면 배치는 그대로 두고 키워 본다). Electron은 기본으로 꺼 둔다. 대시보드·미리보기 창만, Garden 화면은 그대로
   contents.on('dom-ready', () => {
     if (isPreview(contents)) contents.setVisualZoomLevelLimits(1, 3).catch(() => {});
+    // 새로 읽은 페이지(새로고침·이동, 안 볼 때 새로 연 화면)에 멈춤 CSS를 넣고 멈춤 상태를 다시 맞춘다
+    contents.insertCSS(AWAY_CSS).catch(() => {});
+    awayOn.delete(contents);
+    if (contents === win?.webContents) termAway = null; // Garden 화면을 다시 읽었으면 터미널 상태도 다시 알린다
+    syncAwaySoon();
   });
+  contents.once('destroyed', () => awayOn.delete(contents));
   // ⌘클릭(background-tab)은 기본 브라우저로
   contents.setWindowOpenHandler(({ url, disposition }) => {
     if (contents.getType() === 'webview' || isPreview(contents)) openLink(url, contents, disposition === 'background-tab');

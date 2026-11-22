@@ -47,6 +47,7 @@ contextBridge.exposeInMainWorld('shell', {
   gardenLink: (id) => ipcRenderer.invoke('garden:link', id),
   ptyExitClaude: (id, pid) => ipcRenderer.invoke('pty:exitClaude', id, pid),
   onPtyData: on('pty:data'),
+  onAway: on('ui:away'), // Garden이 앞에 없음(다른 앱·최소화·숨김)
   onPtyExit: on('pty:exit'),
 
   chatSend: (id, content, sessionId, opts) => ipcRenderer.send('chat:send', id, content, sessionId, opts),
