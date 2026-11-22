@@ -101,17 +101,50 @@ function createWindow() {
    - 대시보드: Garden 창에 포커스가 있을 때만(미리보기 창을 앞에 띄우면 뒤의 대시보드는 멈춘다)
    - 미리보기 창: 그 창에 포커스가 있을 때만
    - Garden 화면(독 고리 등): Garden 창 중 하나에 포커스가 있을 때
-   - 키·마우스를 30초 넘게 안 쓰면 모두 멈추고, 다시 쓰면 이어서 돈다(보고만 있는 동안)
-   멈추는 것은 CSS 애니메이션과 스크립트로 만든 끝없는 애니메이션(Web Animations). 페이지 파일은 건드리지 않는다.
-   requestAnimationFrame으로 직접 그리는 것은 멈추지 못한다(시스템 쪽 규칙: style-guide.md '움직임'). Aside의 syncAwayAnimations와 같은 방식 */
+   - 키·마우스를 30초 넘게 안 쓰면 대시보드·미리보기 창은 멈추고, 다시 쓰면 이어서 돈다(보고만 있는 동안).
+     Garden 화면은 30초 규칙을 따르지 않는다: Garden이 계속 도는 것은 독 고리·채팅 점처럼 'Claude가 일하는 중' 표시뿐이라
+     지켜보는 동안 멈추면 멈춘(먹통) 것처럼 보인다(2026-11-22 사용자 피드백)
+   멈추는 것은 끝없이 도는 애니메이션(CSS·스크립트로 만든 Web Animations)뿐. 등장처럼 금방 끝나는 것은 그대로 둔다:
+   처음엔 모든 CSS 애니메이션을 멈췄는데, 그사이 새로 붙은 채팅 말풍선·도구 줄이 등장 첫 장면(투명)에 서 있어 채팅이 텅 비어 보였다.
+   페이지 파일은 건드리지 않는다. requestAnimationFrame으로 직접 그리는 것은 멈추지 못한다(시스템 쪽 규칙: style-guide.md '움직임').
+   Aside의 syncAwayAnimations와 같은 방식 */
 const IDLE_SEC = 30;
-// 멈춤은 페이지의 <html>에 표시(data-garden-away)를 달고 떼서 한다. CSS는 페이지를 읽을 때마다 한 번 넣어 두고 빼지 않는다.
-// 처음엔 멈출 때 CSS를 넣고 돌아올 때 뺐는데, 새로고침과 겹치면 옛 페이지에 보낸 CSS가 새 페이지에 남아 돌아와도 멈춘 채였다
-const AWAY_CSS = '[data-garden-away],[data-garden-away] *,[data-garden-away] *::before,[data-garden-away] *::after{animation-play-state:paused!important}';
-// CSS 애니메이션은 위 CSS가 멈춘다. pause()를 부르면 그 뒤로 페이지의 animation-play-state가 듣지 않게 되므로 스크립트로 만든 것만.
-// 두 번 와도(새로고침과 겹침) 처음 멈춘 것을 잃지 않게 모은다
-const AWAY_PAUSE = `document.documentElement.dataset.gardenAway = ''; window.__gardenAway = (window.__gardenAway || []).concat(document.getAnimations().filter((a) => a.playState === 'running' && !(a instanceof CSSAnimation) && !(a instanceof CSSTransition) && a.effect?.getTiming().iterations === Infinity)); window.__gardenAway.forEach((a) => a.pause()); 0`;
-const AWAY_RESUME = `delete document.documentElement.dataset.gardenAway; for (const a of window.__gardenAway || []) if (a.playState === 'paused') a.play(); window.__gardenAway = null; 0`;
+// 멈출 애니메이션이 붙은 요소에 표시(data-garden-hold: 요소 자체 el, ::before, ::after)를 달고 떼서 멈춘다.
+// CSS는 페이지를 읽을 때마다 한 번 넣어 두고 빼지 않는다. 처음엔 멈출 때 CSS를 넣고 돌아올 때 뺐는데,
+// 새로고침과 겹치면 옛 페이지에 보낸 CSS가 새 페이지에 남아 돌아와도 멈춘 채였다
+const AWAY_CSS = '[data-garden-hold~=el],[data-garden-hold~=before]::before,[data-garden-hold~=after]::after{animation-play-state:paused!important}';
+// 지금 도는 끝없는 애니메이션에 표시를 달고, 멈춘 동안 새로 시작하는 것도 animationstart로 잡는다.
+// CSS 애니메이션에 pause()를 부르면 그 뒤로 페이지의 animation-play-state가 듣지 않게 되므로 표시(CSS)로, 스크립트로 만든 것만 pause()
+const AWAY_PAUSE = `(() => {
+  if (window.__gardenHold) return 0;
+  const hold = (el, pseudo) => {
+    const k = !pseudo ? 'el' : pseudo === '::before' ? 'before' : pseudo === '::after' ? 'after' : '';
+    if (!k || !el?.setAttribute) return;
+    const v = (el.getAttribute('data-garden-hold') || '').split(' ').filter(Boolean);
+    if (!v.includes(k)) el.setAttribute('data-garden-hold', v.concat(k).join(' '));
+  };
+  const scripted = [];
+  for (const a of document.getAnimations()) {
+    if (a.playState !== 'running' || a.effect?.getTiming().iterations !== Infinity) continue;
+    if (a instanceof CSSAnimation) hold(a.effect.target, a.effect.pseudoElement);
+    else if (!(a instanceof CSSTransition)) { a.pause(); scripted.push(a); }
+  }
+  const onStart = (e) => {
+    const cs = getComputedStyle(e.target, e.pseudoElement || null);
+    const names = cs.animationName.split(', '), counts = cs.animationIterationCount.split(', ');
+    const i = names.indexOf(e.animationName);
+    if (i >= 0 && counts[i % counts.length] === 'infinite') hold(e.target, e.pseudoElement);
+  };
+  document.addEventListener('animationstart', onStart, true);
+  window.__gardenHold = { scripted, onStart };
+  return 0;
+})()`;
+const AWAY_RESUME = `(() => {
+  const h = window.__gardenHold; window.__gardenHold = null;
+  if (h) { document.removeEventListener('animationstart', h.onStart, true); for (const a of h.scripted) if (a.playState === 'paused') a.play(); }
+  for (const el of document.querySelectorAll('[data-garden-hold]')) el.removeAttribute('data-garden-hold');
+  return 0;
+})()`;
 const awayOn = new Map(); // 화면(webContents) → 멈춤 표시를 보냈는지
 function setAway(wc, on) {
   if ((awayOn.get(wc) || false) === on) return;
@@ -128,7 +161,7 @@ function syncAway() {
   const shown = !win.isMinimized() && win.isVisible();
   for (const wc of webContents.getAllWebContents()) {
     if (wc.isDestroyed()) continue;
-    if (wc === win.webContents) setAway(wc, !focused || !shown || idle);
+    if (wc === win.webContents) setAway(wc, !focused || !shown); // 30초 입력 없음은 빼고(위 설명)
     else if (wc.getType() === 'webview' && wc.hostWebContents === win.webContents) setAway(wc, focused !== win || !shown || idle);
     else {
       const pw = [...previews].find((w) => !w.isDestroyed() && w._wc === wc);
