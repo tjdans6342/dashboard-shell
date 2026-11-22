@@ -4327,6 +4327,7 @@ $('q').addEventListener('keydown', (e) => {
 
 // 단축키는 메인 프로세스의 메뉴 accelerator가 보내준다
 window.shell.onMenu((action, arg) => {
+  if (action === 'quitHint') return toast('<b>⌘Q</b>를 한 번 더 누르면 Garden이 꺼져요'); // main quitKey
   if (setOpen() && action !== 'settings') return; // 설정 창이 열려 있으면 단축키는 쉰다
   if (action === 'palette') openPalette();
   else if (action === 'settings') setOpen() ? closeSettings() : openSettings();

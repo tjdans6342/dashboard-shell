@@ -1826,7 +1826,15 @@ function buildMenu() {
     label: `시스템 ${i + 1}`, accelerator: recordingKeys ? undefined : `CmdOrCtrl+${i + 1}`, click: act('tab', i), // 독 순서
   }));
   Menu.setApplicationMenu(Menu.buildFromTemplate([
-    { role: 'appMenu' },
+    {
+      label: app.name,
+      submenu: [
+        { role: 'about' }, { type: 'separator' }, { role: 'services' }, { type: 'separator' },
+        { role: 'hide' }, { role: 'hideOthers' }, { role: 'unhide' }, { type: 'separator' },
+        // ⌘Q는 두 번(또는 누르고 있기) 눌러야 끈다(quitKey). 메뉴를 눌러 고른 것은 바로
+        { label: `Quit ${app.name}`, accelerator: 'Cmd+Q', click: (_i, _w, e) => (e?.triggeredByAccelerator ? quitKey() : app.quit()) },
+      ],
+    },
     { role: 'editMenu' },
     {
       label: '보기',
@@ -2006,6 +2014,17 @@ function confirmQuit() {
     detail: `${busy.join(', ')}\n\n끄면 하던 작업이 중간에 멈춥니다. 여러 파일을 고치던 중이면 일부만 바뀐 채로 남을 수 있어요. 대화 기록은 남습니다.`,
   });
   return r === 0;
+}
+// ⌘Q 한 번은 안내만, 2초 안에 한 번 더 누르면 끈다(2026-11-22 사용자 요청: ⌘W·⌘A 옆이라 잘못 눌러 꺼졌다. Chrome의 '⌘Q 길게 누르기'와 같은 목적).
+// 누르고 있으면 키 반복이 두 번째 누름이 되어 그대로 꺼진다. 묻는 창은 띄우지 않는다(↩ 습관으로 넘어가고 매번 한 단계가 는다).
+// Claude가 작업 중이면 두 번째 누름 뒤 before-quit에서 전처럼 묻는다. Dock 메뉴·로그아웃 등 키가 아닌 종료는 그대로
+const QUIT_KEY_MS = 2000;
+let quitKeyAt = 0;
+function quitKey() {
+  const shown = win && !win.isDestroyed() && win.isVisible() && !win.isMinimized();
+  if (!shown || Date.now() - quitKeyAt < QUIT_KEY_MS) { quitKeyAt = 0; app.quit(); return; } // 안내를 보일 곳이 없으면 바로
+  quitKeyAt = Date.now();
+  send('menu', 'quitHint');
 }
 ipcMain.on('update:apply', () => {
   if (!quitConfirmed && !confirmQuit()) return;
