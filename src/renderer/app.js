@@ -2171,7 +2171,12 @@ function termFor(s) {
   const t = { term, fit, host, dead: false };
   terms[s.id] = t;
   // Claude Code는 터미널 제목을 지금 작업 요약으로 바꾼다("✳ example.com 연결 확인"). 현황의 '하는 일'로 쓴다
-  term.onTitleChange((x) => { t.title = x.replace(/^[^\p{L}\p{N}]+/u, '').trim(); if (st.active === s.id) drawTermSess(); });
+  term.onTitleChange((x) => {
+    const title = x.replace(/^[^\p{L}\p{N}]+/u, '').trim();
+    if (title === t.title) return; // 앞의 진행 기호만 바뀐 것은 다시 그리지 않는다
+    t.title = title;
+    if (st.active === s.id) drawTermSess();
+  });
   term.onData((d) => {
     if (t.dead) { if (d === '\r') restartPty(s.id); return; }
     if (d === '\r') termEnter[s.id] = Date.now(); // 이 뒤에 열린 '선택' 화면은 사용자가 연 것(/usage 등, pollClaude)
@@ -4509,8 +4514,24 @@ window.addEventListener('pointercancel', (e) => pvDragEnd(e, true));
 // 끌고 놓은 직후의 click은 창 열기·접기로 보지 않는다
 $('dock').addEventListener('click', (e) => { if (Date.now() - pvDropAt < 400 && e.target.closest('.pv')) { e.stopImmediatePropagation(); e.preventDefault(); } }, true);
 
+// Garden이 앞에 없을 때(다른 앱·최소화·숨김)는 터미널 출력을 모아 1초에 한 번 그린다(2026-11-22 사용자 요청: 발열).
+// Claude Code의 진행 표시는 0.05초마다 한 줄을 다시 써서, 아무도 안 보는 동안에도 Garden CPU 약 7.5%를 썼다(1초에 한 번이면 약 1.9%).
+// 내용·순서는 그대로고 늦어도 1초다. 돌아오면 바로 다 그린다
+let ptyAway = false, ptyFlush = null;
+const ptyHeld = new Map();
+function flushPty() {
+  for (const [id, chunks] of ptyHeld) terms[id]?.term.write(chunks.join(''));
+  ptyHeld.clear();
+}
+window.shell.onAway((away) => {
+  ptyAway = away;
+  clearInterval(ptyFlush);
+  if (away) ptyFlush = setInterval(flushPty, 1000);
+  else flushPty();
+});
 window.shell.onPtyData((id, data) => {
-  terms[id]?.term.write(data);
+  if (ptyAway) (ptyHeld.get(id) || ptyHeld.set(id, []).get(id)).push(data);
+  else terms[id]?.term.write(data);
   markBusy(id);
 });
 window.shell.onChatEvent(onChatEvent);
@@ -4519,6 +4540,7 @@ window.shell.onPtyExit((id, code) => {
   const t = terms[id];
   if (!t) return;
   t.dead = true;
+  if (ptyHeld.has(id)) { t.term.write(ptyHeld.get(id).join('')); ptyHeld.delete(id); } // 모아 둔 출력이 종료 안내보다 먼저
   t.term.write(`\r\n\x1b[2m[셸 종료: ${code}] Enter 를 누르면 다시 시작합니다\x1b[0m\r\n`);
   if (id === st.active) $('termProj').classList.add('dead');
 });

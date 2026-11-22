@@ -141,8 +141,9 @@
 | 처음 불러오는 동안 | 자리 모양(`.skel`) | 다 받으면 바로 지움 |
 | 다시 불러오는 동안 | 이전 화면을 흐리게(`.loading`) | — |
 
-- 곡선은 하나(`--ease`). `transform`·`opacity`만 움직인다. 너비·높이·위치를 바꾸면 배치를 다시 계산해 끊긴다(막대는 `scaleX`·`scaleY`로 자라게 한다).
-- **계속 도는 효과는 두지 않는다.** Garden에서는 화면이 하루 종일 열려 있어서, 반복 애니메이션 하나가 그동안 CPU를 계속 쓴다. 스켈레톤·스피너도 불러오는 동안만.
+- 곡선은 하나(`--ease`). `transform`·`opacity`만 움직인다. 너비·높이·위치를 바꾸면 배치를 다시 계산해 끊긴다(막대는 `scaleX`·`scaleY`로 자라게 한다). `left`·`top`·`background-position`·`box-shadow`를 움직여도 프레임마다 다시 칠한다.
+- **계속 도는 효과는 두지 않는다.** Garden에서는 화면이 하루 종일 열려 있어서, 반복 애니메이션 하나가 그동안 CPU를 계속 쓴다. 실제로 진행 중일 때만(받는 중·녹음 중·불러오는 중) 쓰고, 아직 없는 기능의 자리나 빈 칸에는 두지 않는다.
+- Garden은 안 볼 때(다른 앱으로 감·키와 마우스를 30초 안 씀·미리보기 창을 봄) CSS 애니메이션과 Web Animations(`element.animate`)를 멈췄다가 돌아오면 이어서 돌린다. 화면이 따로 멈출 필요는 없다. `requestAnimationFrame`·canvas·`setInterval`로 계속 그리는 것은 Garden이 멈추지 못하므로 `window`의 `blur`와 `document.hidden`일 때 직접 멈춘다.
 - 등장 효과는 화면을 처음 열 때 한 번. 데이터를 다시 받아 그릴 때는 값만 바꾸고(바뀐 곳만 `.flash`) 등장 효과를 다시 틀지 않는다.
 - 숫자를 굴리는 카운트업, 튀는(bounce) 곡선은 쓰지 않는다.
 - `prefers-reduced-motion`이면 모두 끈다(`style-guide.html`의 해당 블록을 그대로 옮긴다).
