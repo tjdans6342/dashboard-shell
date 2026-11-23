@@ -153,6 +153,8 @@ src/
   renderer/      탭·대시보드(<webview>)·터미널(xterm.js)·⌘K 팔레트
 design/
   mockup.html    확정된 레이아웃 목업
+docs/
+  remote-access.md  아이폰에서 Garden 쓰기: 설계·보안 (계획)
 scripts/
   package.js     .app 빌드·서명·설치
   measure-energy.py  Garden·WindowServer CPU·GPU 측정
@@ -166,6 +168,7 @@ scripts/
 - [x] 터미널 토글·크기·위치 전환, 창 크기·위치 복원
 - [x] 루트 폴더 자동 탐색, 설정 저장·복원
 - [x] 서버형 대시보드(`.server.json`·고정 URL) 연결
+- [ ] 아이폰에서 접속 (설계: [`docs/remote-access.md`](docs/remote-access.md))
 
 ## 기술
 
