@@ -260,6 +260,7 @@ const TERM_ASSETS = (() => {
     'xterm.js': [r('@xterm/xterm/lib/xterm.js'), 'text/javascript'],
     'xterm.css': [r('@xterm/xterm/css/xterm.css'), 'text/css'],
     'addon-fit.js': [r('@xterm/addon-fit/lib/addon-fit.js'), 'text/javascript'],
+    'addon-unicode11.js': [r('@xterm/addon-unicode11/lib/addon-unicode11.js'), 'text/javascript'],
     'D2Coding.ttf': [path.join(__dirname, '..', 'renderer', 'fonts', 'D2Coding.ttf'), 'font/ttf'],
   };
 })();
