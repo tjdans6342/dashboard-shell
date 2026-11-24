@@ -96,6 +96,7 @@
     - 사용자가 써 보고 괜찮다고 하거나 다른 주제로 넘어가면 올린다. 두 줄의 코드(tree)는 늘 같으므로 rebase가 충돌하지 않는다
       1. `git branch -f history/detail HEAD && git rebase -q --onto origin/history/detail origin/main history/detail && git push origin history/detail` (자잘한 commit을 상세 줄 끝에 이어 붙인다)
       2. `git checkout -q main && git reset --soft origin/main && git commit` (메시지: 기능 요약 + 본문에 상세 줄의 commit 번호·제목 목록) `&& git push`
+         - 올리지 않은 기능이 여럿 쌓였으면 하나로 뭉치지 않고 `git checkout -q main && GIT_SEQUENCE_EDITOR=: git rebase -q -i --autosquash origin/main && git push`로 `fixup!`만 원래 기능 커밋에 합쳐 기능마다 하나씩 올린다(2026-11-24 사용자 결정: 10-31 뒤로 기능 75개·fixup 72개가 쌓여 한 커밋이면 기록으로 못 썼다). 먼저 모든 fixup의 짝이 범위 안에 있는지 보고, 다시 쓰기 전 상태를 로컬 태그로 남긴다
       3. 두 브랜치의 tree가 같은지 확인: `git diff --quiet main history/detail`
     - 이미 push한 main을 고쳐 쓰는 것(force push)은 먼저 확인받는다. 2026-10-28 정리 전 상태는 로컬 태그 `backup-before-merge-history`(일직선 70개)·`backup-ladder`(merge commit 사다리)
     - 검증 안 된 중간 상태는 commit하지 않는다
