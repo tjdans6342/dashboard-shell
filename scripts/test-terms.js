@@ -19,6 +19,7 @@ const until = async (f, ms = 4000) => { for (let t = 0; t < ms; t += 50) { if (a
   const dir = fs.mkdtempSync(path.join(os.homedir(), '.gtt-')); // 유닉스 소켓 경로는 104자까지
   const sockPath = path.join(dir, 'term.sock');
   process.env.GARDEN_TERMHOST_IDLE_MS = '800';
+  process.env.GARDEN_TERMHOST_PROC_IDLE_MS = '600';
   let hostPid = null;
   process.on('exit', () => { try { if (hostPid) process.kill(hostPid, 'SIGKILL'); } catch {} fs.rmSync(dir, { recursive: true, force: true }); });
   const out = { A: '', B: '' }, exits = [];
@@ -27,7 +28,7 @@ const until = async (f, ms = 4000) => { for (let t = 0; t < ms; t += 50) { if (a
 
   check('붙으면 호스트를 띄움', await A.connect());
   hostPid = A.info()?.pid;
-  check('호스트 버전', A.info()?.version === 2, A.info());
+  check('호스트 버전', A.info()?.version === 3, A.info());
   const env = { ...process.env, PS1: '$ ', LANG: 'ko_KR.UTF-8' };
   const o1 = await A.call('open', 'a', { cwd: dir, env, file: '/bin/sh', args: [], cols: 80, rows: 24 });
   check('처음 열면 띄움', o1.existed === false && o1.pid > 0, o1);
@@ -75,12 +76,34 @@ const until = async (f, ms = 4000) => { for (let t = 0; t < ms; t += 50) { if (a
   const C = mk('A');
   check('새로 붙어도 두 터미널 그대로', (await C.call('list')).map((x) => x.tid).sort().join() === 'a,b');
 
+  // 파이프 프로세스(VERSION 3, 채팅의 claude -p)
+  const pouts = [];
+  const P = createTermClient({ sockPath, execPath: electron, onPout: (key, d, end) => pouts.push([key, d, end]), onPexit: (key, code) => exits.push(['P', key, code]) });
+  const po = await P.call('popen', 'c1', { file: '/bin/cat', args: [], cwd: dir, env: process.env, meta: { sys: 'x', busy: true } });
+  check('파이프 프로세스 띄움', po.existed === false && po.pid > 0, po);
+  await P.call('pwrite', 'c1', 'line-one\n');
+  check('쓰면 출력이 위치(end)와 함께 옴', await until(() => pouts.some(([k, d, end]) => k === 'c1' && d.includes('line-one') && end === 9)), pouts);
+  await P.call('pmark', 'c1');
+  await P.call('pwrite', 'c1', 'line-two\n');
+  await until(() => pouts.some(([, d]) => d.includes('line-two')));
+  const rp = await P.call('preplay', 'c1');
+  check('다시 붙을 때 줄 출력 = 표시(pmark) 뒤만', rp.data === 'line-two\n' && rp.end === 18, rp);
+  await P.call('pmeta', 'c1', { busy: false, sessionId: 's1' });
+  const pl = await P.call('plist');
+  check('목록에 표시(meta)', pl.length === 1 && pl[0].meta.sessionId === 's1' && pl[0].meta.sys === 'x', pl);
+  check('이미 있으면 띄우지 않음', (await P.call('popen', 'c1', { file: '/bin/cat' })).existed === true);
+  await P.call('pkill', 'c1');
+  check('끄면 끝남 알림', await until(() => exits.some(([w, k]) => w === 'P' && k === 'c1')), exits);
+  check('끄면 목록에서 빠짐', (await P.call('plist')).length === 0);
+
   // 끄기
   await C.call('kill', 'a');
   await C.call('kill', 'b');
   check('끄면 끝남 알림', await until(() => exits.some(([, tid]) => tid === 'a')), exits);
   check('끄면 목록에서 빠짐', (await C.call('list')).length === 0);
 
+  // 붙은 곳이 없고 오래 조용한 파이프 프로세스는 끈다(시험에서는 0.6초) → 그 뒤 호스트도 끝난다
+  await P.call('popen', 'c2', { file: '/bin/cat', args: [], cwd: dir, env: process.env });
   // 터미널도 붙은 곳도 없으면 스스로 끝난다(시험에서는 0.8초)
   for (const s of [A, B, C]) s.call('hello').catch(() => {});
   await sleep(100);
@@ -90,7 +113,7 @@ const until = async (f, ms = 4000) => { for (let t = 0; t < ms; t += 50) { if (a
   for (const s of [A, B, C]) conns.push(s);
   // termclient는 끊는 메서드가 없으니, 호스트 쪽에서 붙은 곳이 사라진 것과 같게 하려면 이 프로세스의 소켓을 닫아야 한다
   for (const h of process._getActiveHandles()) if (h instanceof net.Socket && h.remotePort === undefined && !h.destroyed) h.destroy();
-  check('할 일이 없으면 호스트가 스스로 끝남', await until(() => !alive(hostPid), 5000), hostPid);
+  check('붙은 곳 없이 조용한 프로세스를 끈 뒤 호스트도 스스로 끝남', await until(() => !alive(hostPid), 8000), hostPid);
   check('끝나면 소켓 파일도 지움', !fs.existsSync(sockPath));
 
   console.log(`\n통과 ${passed} · 실패 ${fails.length}`);
