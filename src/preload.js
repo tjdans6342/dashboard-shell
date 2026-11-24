@@ -40,6 +40,7 @@ contextBridge.exposeInMainWorld('shell', {
   remoteHide: (id, on) => ipcRenderer.invoke('remote:hide', id, on),
   remoteCopy: () => ipcRenderer.invoke('remote:copy'),
   remoteLog: () => ipcRenderer.invoke('remote:log'),
+  remoteRestart: () => ipcRenderer.invoke('remote:restartDoor'),
   onRemoteChanged: on('remote:changed'),
   onRemotePair: on('remote:pair'),
 

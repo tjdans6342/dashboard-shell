@@ -1,0 +1,147 @@
+// Garden 문(늘 켜짐, src/remote/agent.js) 통합 시험: node scripts/test-agent.js
+// 임시 userData로 문을 띄워 제어 소켓(앱 쪽)과 문(폰 쪽)을 함께 두드린다. Tailscale Serve는 건드리지 않는다(GARDEN_DOOR_NO_SERVE).
+// 실제 설정(OneDrive settings.json)은 읽기만 하는지도 본다. 지금 꺼져 있는 실제 서버형 시스템 하나를 켰다 끈다.
+'use strict';
+const { spawn } = require('child_process');
+const fs = require('fs');
+const http = require('http');
+const net = require('net');
+const os = require('os');
+const path = require('path');
+
+const ROOT = path.join(__dirname, '..');
+const REAL = path.join(os.homedir(), 'Library', 'Application Support', 'dashboard-shell');
+const SETTINGS = path.join(os.homedir(), 'Library/CloudStorage/OneDrive-개인/# JSM/My System/.dashboard-shell/settings.json');
+const fails = [];
+let passed = 0;
+const check = (name, ok, info) => { if (ok) passed++; else { fails.push(name); console.log(`✗ ${name}${info !== undefined ? '  ← ' + JSON.stringify(info).slice(0, 300) : ''}`); } };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const listening = (port) => new Promise((res) => { const s = net.connect(port, '127.0.0.1'); s.once('connect', () => { s.destroy(); res(true); }); s.once('error', () => res(false)); });
+
+function client(sock) {
+  return new Promise((resolve, reject) => {
+    const c = net.connect(sock);
+    let buf = '', seq = 0;
+    const wait = new Map(), events = [];
+    c.setEncoding('utf8');
+    c.on('data', (d) => {
+      buf += d;
+      for (let i; (i = buf.indexOf('\n')) >= 0;) {
+        const m = JSON.parse(buf.slice(0, i)); buf = buf.slice(i + 1);
+        if (m.id && wait.has(m.id)) { const w = wait.get(m.id); wait.delete(m.id); m.e ? w.rej(new Error(m.e)) : w.res(m.r); } else if (m.ev) events.push(m.ev);
+      }
+    });
+    c.once('connect', () => resolve({ call: (m, ...a) => new Promise((res, rej) => { const id = ++seq; wait.set(id, { res, rej }); c.write(JSON.stringify({ id, m, a }) + '\n'); }), close: () => c.destroy(), events }));
+    c.once('error', reject);
+  });
+}
+function req(port, { host, method = 'GET', path: p = '/', headers = {} }) {
+  return new Promise((resolve, reject) => {
+    const r = http.request({ host: '127.0.0.1', port, method, path: p, headers: { host, ...headers } }, (res) => {
+      let data = '';
+      res.on('data', (d) => { data += d; });
+      res.on('end', () => { let j = null; try { j = JSON.parse(data); } catch {} resolve({ status: res.statusCode, headers: res.headers, json: j }); });
+    });
+    r.on('error', reject);
+    r.end();
+  });
+}
+
+(async () => {
+  // 유닉스 소켓 경로는 104자까지라 짧은 곳에(맥의 임시 폴더 경로는 120자를 넘는다)
+  const ud = fs.mkdtempSync(path.join(os.homedir(), '.gdt-'));
+  fs.copyFileSync(path.join(REAL, 'system-ports.json'), path.join(ud, 'system-ports.json'));
+  fs.mkdirSync(path.join(ud, 'remote'), { mode: 0o700 });
+  fs.writeFileSync(path.join(ud, 'remote', 'config.json'), JSON.stringify({ enabled: true, doorPort: 0 }));
+  const settingsBefore = fs.statSync(SETTINGS).mtimeMs;
+
+  const agent = spawn(process.execPath, [path.join(ROOT, 'src/remote/agent.js'), ud], { env: { ...process.env, GARDEN_DOOR_NO_SERVE: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
+  process.on('exit', () => { try { agent.kill('SIGKILL'); } catch {} fs.rmSync(ud, { recursive: true, force: true }); }); // 시험이 중간에 실패해도 문을 남기지 않는다(2026-11-24: 남은 시험용 문이 몇 시간 돌았다)
+  let out = '';
+  agent.stdout.on('data', (d) => { out += d; });
+  agent.stderr.on('data', (d) => { out += d; });
+  const sock = path.join(ud, 'remote', 'agent.sock');
+  for (let i = 0; i < 50 && !fs.existsSync(sock); i++) await sleep(100);
+  check('문이 켜지고 제어 소켓이 생김', fs.existsSync(sock), out.slice(-300));
+  check('제어 소켓은 나만(600)', (fs.statSync(sock).mode & 0o777) === 0o600);
+
+  const app = await client(sock);
+  const hi = await app.call('hello');
+  check('hello', hi && hi.pid === agent.pid, hi);
+  const st = await app.call('sync');
+  check('문이 열림', st.up === true && st.doorPort > 0, st);
+  // 앱은 'state' 알림을 받으면 state를 묻는다: 문이 state 요청마다 알림을 보내면 끝없이 주고받는다
+  const ev0 = app.events.length;
+  for (let i = 0; i < 3; i++) await app.call('state');
+  await sleep(800);
+  check('state를 물어도 알림이 쏟아지지 않음', app.events.length - ev0 <= 1, app.events.length - ev0);
+  const cfg = JSON.parse(fs.readFileSync(path.join(ud, 'remote', 'config.json'), 'utf8'));
+  // 지금 꺼져 있는 서버형 시스템 하나
+  let sys = null;
+  for (const id of st.systems) { const p = cfg.phonePorts[id]; if (p && !(await listening(p))) { sys = { id, port: p }; break; } }
+  check('꺼져 있는 시스템을 찾음', !!sys, cfg.phonePorts);
+  if (!sys) throw new Error('시험할 시스템이 없어요');
+  console.log('시험 시스템:', sys.id, sys.port);
+
+  // 맥 쪽: 볼게 → 켜짐, 이제 안 봐 → 꺼짐
+  const r1 = await app.call('start', sys.id);
+  check('맥이 볼게 → 서버 켜짐', r1.ok && (await listening(sys.port)), r1);
+  check('상태에 주소', (await app.call('status', sys.id)) === `http://localhost:${sys.port}/`);
+  await app.call('release', sys.id);
+  for (let i = 0; i < 40 && (await listening(sys.port)); i++) await sleep(150);
+  check('맥이 이제 안 봐 + 폰도 안 씀 → 서버 꺼짐', !(await listening(sys.port)));
+
+  // 폰 쪽: 등록 → 열기
+  const host = st.ts?.host;
+  check('Tailscale 이름을 읽음', !!host, st.ts);
+  const id = { 'tailscale-user-login': 'me@example.com', 'x-forwarded-for': '100.70.0.1' };
+  await app.call('pairOpen');
+  const ps = await req(st.doorPort, { host, method: 'POST', path: '/garden/pair', headers: { ...id, origin: `https://${host}` } });
+  check('폰 등록 요청', ps.status === 200 && ps.json?.id, ps);
+  await sleep(100);
+  check('앱에 등록 요청 알림', app.events.includes('pairs'), app.events);
+  check('맥에서 허락', !!(await app.call('approve', ps.json.id)));
+  const ok = await req(st.doorPort, { host, path: `/garden/pair/${ps.json.id}`, headers: id });
+  const key = String([].concat(ok.headers['set-cookie'] || [])[0] || '').split(';')[0];
+  check('열쇠 받음', key.startsWith('garden_key='), ok.headers);
+  check('허락하면 연결 받기 닫힘', (await app.call('state')).pairUntil === 0);
+  const g = await req(st.doorPort, { host: `${host}:${sys.port}`, path: '/', headers: { ...id, cookie: key, 'sec-fetch-dest': 'document' } });
+  check('폰이 열면 문이 서버를 켜서 넘김', g.status === 200 && (await listening(sys.port)), g.status);
+
+  // 앱이 보다가 꺼져도(소켓 끊김) 폰이 10분 안에 썼으면 둔다
+  const app2 = await client(sock);
+  await app2.call('start', sys.id);
+  app2.close();
+  await sleep(1500);
+  check('앱이 끊겨도 폰이 쓰는 서버는 그대로', await listening(sys.port));
+
+  // '아이폰 연결' 끄기 = 폰 입구만 닫힘. 문은 그대로 서버를 맡는다
+  const off = await app.call('phoneOff');
+  check('폰 입구 닫기 → phone=false', off.phone === false && off.up === false, off);
+  check('폰 입구 닫으면 문 HTTP가 닫힘', !(await listening(st.doorPort)));
+  check('폰 입구를 닫아도 설정에 enabled=false', JSON.parse(fs.readFileSync(path.join(ud, 'remote', 'config.json'), 'utf8')).enabled === false);
+  check('폰 입구를 닫아도 문(제어 소켓)은 그대로', (await app.call('hello')).pid === agent.pid);
+  await app.call('release', sys.id);
+  const r2 = await app.call('start', sys.id);
+  check('폰 입구가 닫혀도 맥 화면용 서버는 문이 켬', r2.ok && (await listening(sys.port)), r2);
+  const on = await app.call('phoneOn');
+  check('폰 입구 다시 열기 → 같은 포트로 문 HTTP', on.phone === true && on.up === true && (await listening(on.doorPort)), on);
+  check('다시 열어도 등록한 기기는 그대로', on.devices.length === 1, on.devices);
+
+  // 문 끝내기(로그아웃·다시 켜기 때의 SIGTERM): 문이 켠 서버를 끄고 소켓을 지운다. 폰 입구 설정은 남긴다(다시 켜지면 이어서)
+  const exited = new Promise((r) => agent.once('exit', (code) => r(code)));
+  agent.kill('SIGTERM');
+  const code = await Promise.race([exited, sleep(8000).then(() => 'timeout')]);
+  check('문 끝내기 → 0으로 끝남', code === 0, code);
+  check('제어 소켓 지움', !fs.existsSync(sock));
+  await sleep(300);
+  check('문이 켠 서버도 꺼짐', !(await listening(sys.port)));
+  check('끝내도 폰 입구 설정은 남김(enabled=true)', JSON.parse(fs.readFileSync(path.join(ud, 'remote', 'config.json'), 'utf8')).enabled === true);
+  check('실제 settings.json은 건드리지 않음', fs.statSync(SETTINGS).mtimeMs === settingsBefore);
+
+  app.close();
+  fs.rmSync(ud, { recursive: true, force: true });
+  console.log(`\n통과 ${passed} · 실패 ${fails.length}`);
+  if (fails.length) console.log('문 로그:\n' + out.slice(-800));
+  process.exit(fails.length ? 1 : 0);
+})().catch((e) => { console.error(e); process.exit(1); });

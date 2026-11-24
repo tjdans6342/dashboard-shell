@@ -82,6 +82,30 @@ function init(fallbackDir) {
   return file;
 }
 
+// Garden 문(remote/agent.js)용: 읽기만 한다. 문은 맥에 로그인하자마자 켜져서 OneDrive가 아직 폴더를 훑는 중일 수 있다
+// (2026-11-08 사고: 그때 파일이 안 보여 초기값으로 덮였다). 그래서 어떤 경우에도 쓰지 않고, 못 읽으면 앱 내부 사본, 그것도 없으면 빈 목록.
+// 파일이 바뀌면(앱에서 시스템을 더하고 빼면) systems()를 부를 때 다시 읽는다
+let roMtime = 0, roMode = false; // roMode: 문에서만 (앱의 readOnly는 '못 읽어서 쓰지 않기' 안전장치라 따로 둔다)
+function initReadOnly(fallbackDir) {
+  const dir = fs.existsSync(JSM) ? path.join(JSM, 'My System/.dashboard-shell') : fallbackDir;
+  file = path.join(dir, 'settings.json');
+  backup = path.join(fallbackDir, 'settings.backup.json');
+  readOnly = true;
+  roMode = true;
+  roReload(true);
+  return file;
+}
+function roReload(force) {
+  let m = 0;
+  try { m = fs.statSync(file).mtimeMs; } catch {}
+  if (!force && (!m || m === roMtime)) return;
+  try { data = readSettings(); roMtime = m; } catch {
+    if (force || !data) { try { data = JSON.parse(fs.readFileSync(backup, 'utf8')); } catch { data = { roots: [], systems: [], sidebar: [] }; } }
+  }
+  data.roots = Array.isArray(data.roots) ? data.roots : [];
+  data.systems = Array.isArray(data.systems) ? data.systems : [];
+}
+
 // 사이드바 구성(사용자가 가져다 놓은 것만): [{ path } | { folder, open, items: [{ path }] }]
 // 예전 고정·그룹·숨김에서 한 번 옮긴다: 고정 → 맨 위, 그룹 → 폴더, 나머지 → 그 아래, 숨김 → 빼 둔다
 function migrateSidebar() {
@@ -127,6 +151,7 @@ function keepBackup() {
 
 // 폴더 이름을 id로 쓴다 (탭·pty·감시의 키). 겹치면 뒤에 번호
 function systems() {
+  if (roMode) roReload(false);
   const roots = data.roots.map(fromTilde);
   const used = new Set();
   return data.systems.map((s) => {
@@ -330,4 +355,4 @@ function create(raw, templateDir) {
   return { path: cwd, name, systems: systems() };
 }
 
-module.exports = { init, systems, roots, addRoot, removeRoot, candidates, entries, upsert, remove, create, meta, patch, sidebar, setSidebar, nameOf, readHead, faceHtml, get file() { return file; } };
+module.exports = { init, initReadOnly, systems, roots, addRoot, removeRoot, candidates, entries, upsert, remove, create, meta, patch, sidebar, setSidebar, nameOf, readHead, faceHtml, get file() { return file; } };

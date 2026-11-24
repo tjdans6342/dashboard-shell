@@ -8,9 +8,11 @@ const path = require('path');
 // Tailscale 명령은 PATH에 없다(Standalone판). 앱 안의 실행 파일을 직접 부른다
 const TS = '/Applications/Tailscale.app/Contents/MacOS/Tailscale';
 
+// Tailscale 실행 파일은 터미널 흔적(TERM 등)이 없으면 명령이 아니라 화면 앱으로 켜지려다 실패한다
+// ("The Tailscale GUI failed to start", 2026-11-24 로그인 항목으로 도는 Garden 문에서). 스크립트용 TAILSCALE_BE_CLI=1을 늘 붙인다
 function run(file, args, timeout = 20000) {
   return new Promise((resolve) => {
-    execFile(file, args, { timeout, maxBuffer: 4 << 20 }, (err, stdout, stderr) => {
+    execFile(file, args, { timeout, maxBuffer: 4 << 20, env: { ...process.env, TAILSCALE_BE_CLI: '1' } }, (err, stdout, stderr) => {
       resolve({ ok: !err, code: err?.code ?? 0, out: String(stdout || '').trim(), err: String(stderr || err?.message || '').trim() });
     });
   });
