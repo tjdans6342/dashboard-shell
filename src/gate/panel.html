@@ -33,8 +33,11 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;paddin
 .mk{width:22px;height:22px;flex:none}
 .gp{width:356px;border-radius:14px;background:var(--bg);box-shadow:var(--shadow);overflow:hidden;font-size:12px}
 .hd{display:flex;align-items:center;gap:9px;padding:12px 14px 10px}
-.hd b{font-size:13.5px;flex:1;min-width:0}
-.hd b small{display:block;font-size:11px;font-weight:400;color:var(--ink-3);margin-top:1px}
+.hd b{font-size:13.5px}
+.hd .sp{flex:1}
+.srv{display:inline-flex;align-items:center;gap:3px;height:18px;padding:0 6px;border-radius:999px;background:var(--btn);color:var(--ink-3);font-size:11px;font-weight:600;font-variant-numeric:tabular-nums}
+.ib{width:28px;height:28px;border-radius:8px;display:inline-flex;align-items:center;justify-content:center;color:var(--ink-2);flex:none}
+.ib:hover{background:var(--btn);color:var(--ink)}
 .btn{height:28px;padding:0 11px;border-radius:8px;background:var(--btn);font-weight:600;font-size:12px;display:inline-flex;align-items:center;gap:6px;white-space:nowrap;flex:none}
 .btn:hover{background:var(--hover)}
 .btn.pri{background:var(--ink);color:var(--bg)}
@@ -64,7 +67,21 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;paddin
 .off span{flex:1}
 .ph{display:flex;align-items:center;gap:9px;padding:0 4px}
 .ph svg{flex:none;color:var(--ink-2)}
-.ph b{flex:1;font-size:12.5px}
+.ph b{font-size:12.5px}
+.exp{flex:1;display:flex;align-items:center;gap:9px;min-width:0;padding:4px 0;text-align:left}
+.exp small{font-size:11px;color:var(--ink-3);font-variant-numeric:tabular-nums}
+.exp i{font-style:normal;color:var(--ink-3);font-size:13px;transition:transform .15s}
+.exp.open i{transform:rotate(90deg)}
+.dev{display:flex;align-items:center;gap:9px;width:100%;text-align:left;padding:5px 6px 5px 33px;border-radius:9px}
+.dev:hover{background:var(--bg-hover)}
+.dev svg{flex:none;color:var(--ink-2)}
+.dev .t{flex:1;min-width:0}
+.dev .t b{display:block;font-size:12px;font-weight:500}
+.dev .t small{display:block;font-size:11px;color:var(--ink-3)}
+.dev .t small.warn{color:var(--wait)}
+.lnk.add{display:block;margin:4px 0 0 33px;text-decoration:none;color:var(--ink-2)}
+.lnk.add:hover{color:var(--ink);text-decoration:underline}
+.sec .state .lnk{margin-left:auto}
 .sw{width:34px;height:20px;border-radius:10px;background:var(--track);position:relative;flex:none;transition:background .15s}
 .sw::after{content:"";position:absolute;left:2px;top:2px;width:16px;height:16px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.25);transition:transform .15s}
 .sw.on{background:var(--ok)}.sw.on::after{transform:translateX(14px)}
@@ -73,14 +90,6 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;paddin
 .state i{flex:none;width:6px;height:6px;margin-top:4px;border-radius:50%;background:var(--ink-3)}
 .state.ok{color:var(--ok)}.state.ok i{background:var(--ok)}
 .state.bad{color:var(--wait)}.state.bad i{background:var(--wait)}
-.dsum{display:flex;align-items:center;gap:9px;width:100%;text-align:left;padding:6px;border-radius:10px}
-.dsum:hover{background:var(--bg-hover)}
-.dsum svg{flex:none;color:var(--ink-2)}
-.dsum span{flex:1;min-width:0}
-.dsum b{display:block;font-size:12px;font-weight:500}
-.dsum small{display:block;font-size:11px;color:var(--ink-3)}
-.dsum em{font-style:normal;color:var(--wait)}
-.dsum i{font-style:normal;color:var(--ink-3);font-size:14px}
 .acts{display:flex;align-items:center;gap:8px;padding:6px 4px 0}
 .disc{margin-left:auto;font-size:11px;color:var(--ink-2)}
 .disc:hover{color:var(--ink)}
@@ -105,9 +114,6 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;paddin
 .req .code{font:700 30px/1 ui-monospace,Menlo,monospace;letter-spacing:.18em;margin:8px 0 4px}
 .req .h{font-size:11px;color:var(--ink-3)}
 .req .a{display:flex;justify-content:flex-end;gap:6px;margin-top:8px}
-.ft{display:flex;gap:12px;align-items:center;padding:9px 14px 11px;border-top:1px solid var(--line);font-size:11px;color:var(--ink-2)}
-.ft .sp{flex:1}
-.ft button:hover{color:var(--ink);text-decoration:underline}
 
 /* ---------- 설정 창 ---------- */
 .settings,.settings body{background:var(--win)}
@@ -245,28 +251,29 @@ function claudeHtml() {
   }).join('');
   return `<div class="sec"><div class="sh"><h4>CLAUDE</h4><span class="sum">${sum}</span></div>${list || '<div class="off"><span>일하는 Claude가 없어요.</span></div>'}</div>`;
 }
-// 연결한 기기는 한 줄 요약만. 누르면 설정 창의 기기 목록
-function devSummary() {
-  const ds = S.devices || [];
-  if (!ds.length) return `<button class="dsum" data-act="settings" data-tab="devices">${DEVICES(15)}<span><small>아직 연결한 기기가 없어요</small></span><i>›</i></button>`;
-  const last = Math.max(...ds.map((d) => d.lastSeen || 0)), soon = ds.filter((d) => daysLeft(d) <= 7).length;
-  return `<button class="dsum" data-act="settings" data-tab="devices">${ds.length === 1 ? devIcon(ds[0].name, 15) : DEVICES(15)}<span><b>${esc(ds.length === 1 ? ds[0].name : `기기 ${ds.length}대`)}</b><small>마지막 접속 ${esc(ago(last))}${soon ? ` · <em>${soon}대 곧 만료</em>` : ''}</small></span><i>›</i></button>`;
-}
+// 외부 기기 연결은 토글 한 줄. 펼치면 연결한 기기 목록(2026-11-24 사용자 결정: 패널은 핵심만, 더 보려면 설정 창).
+// 펼치지 않아도 보이는 것은 꼭 알아야 하는 것뿐: 켜는 중·문제·안전장치·새 기기 연결(허락 카드)
+let devOpen = false;
+try { devOpen = localStorage.getItem('gate-dev-open') === '1'; } catch {}
 function extHtml() {
-  if (!S) return `<div class="sec"><div class="ph">${DEVICES(18)}<b>외부 기기 연결</b></div><div class="state bad"><i></i><span>Garden Gate에 닿지 못했어요. 아래 'Garden Gate 다시 켜기'를 눌러 주세요.</span></div></div>`;
-  const [cls, text] = stateLine();
-  let body = '';
-  if (pairing()) body = pairHtml();
-  else if (isOk()) body = `${devSummary()}<div class="acts"><button class="btn" data-act="pairOpen">＋ 새 기기 연결</button>${S.ts?.host ? '<button class="disc" data-act="copy">주소 복사</button>' : ''}</div>`;
-  else if (!isOn()) body = '<div class="hint">켜면 지문·워치·맥 암호로 확인해요.</div>';
-  return `<div class="sec"><div class="ph">${DEVICES(18)}<b>외부 기기 연결</b>${switchBtn()}</div><div class="state ${cls}"><i></i><span>${esc(text)}</span></div>${isOn() ? guardHtml() : ''}${body}${msgHtml()}</div>`;
+  if (!S) return `<div class="sec"><div class="state bad"><i></i><span>Garden Gate에 닿지 못했어요</span><button class="lnk" data-act="restart">다시 켜기</button></div></div>`;
+  const ds = S.devices || [];
+  const rows = !devOpen ? '' : (ds.map((d) => {
+    const l = daysLeft(d);
+    return `<button class="dev" data-act="settings" data-tab="devices">${devIcon(d.name, 15)}<span class="t"><b>${esc(d.name)}</b><small class="${l <= 7 ? 'warn' : ''}">마지막 접속 ${esc(ago(d.lastSeen))}${l <= 7 ? ` · ${Math.max(0, l)}일 뒤 만료` : ''}</small></span></button>`;
+  }).join('') || '<div class="hint">아직 연결한 기기가 없어요.</div>') + (isOk() && !pairing() ? '<button class="lnk add" data-act="pairOpen">＋ 새 기기 연결</button>' : '');
+  const note = busy ? `<div class="state"><i></i><span>${esc(stateLine()[1])}</span></div>`
+    : isOn() && !isOk() ? `<div class="state bad"><i></i><span>${esc(S.err || '확인이 필요해요')}</span></div>` : '';
+  return `<div class="sec"><div class="ph"><button class="exp ${devOpen ? 'open' : ''}" data-act="devToggle" aria-expanded="${devOpen}">${DEVICES(18)}<b>외부 기기 연결</b>${ds.length ? `<small>${ds.length}대</small>` : ''}<i>›</i></button>${switchBtn()}</div>
+    ${note}${isOn() ? guardHtml() : ''}${pairing() ? pairHtml() : ''}${rows}${msgHtml()}</div>`;
 }
+const SERVER = '<svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><rect x="2" y="2.5" width="12" height="4.5" rx="1.2"/><rect x="2" y="9" width="12" height="4.5" rx="1.2"/><path d="M5 4.75h.01M5 11.25h.01"/></svg>';
+const GEAR = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>'; // Garden 앱 '내 정원'의 설정 버튼과 같은 톱니
 function renderPanel() {
-  const sub = !S ? 'Garden Gate에 닿지 못했어요' : `Garden Gate 켜짐 · ${S.app ? '' : '앱 꺼짐 · '}시스템 서버 ${S.servers || 0}개 켜짐`;
+  const n = S?.servers || 0;
   $('gp').className = 'gp';
-  $('gp').innerHTML = `<div class="hd">${MARK}<b>Garden<small>${esc(sub)}</small></b><button class="btn" data-act="openGarden">Garden 열기</button></div>
-    ${claudeHtml()}${extHtml()}
-    <div class="ft"><button data-act="settings">설정…</button><span class="sp"></span>${S ? '' : '<button data-act="restart">Garden Gate 다시 켜기</button>'}</div>`;
+  $('gp').innerHTML = `<div class="hd">${MARK}<b>Garden Gate</b>${S ? `<span class="srv" title="켜진 시스템 서버 ${n}개">${SERVER}${n}</span>` : ''}<span class="sp"></span><button class="btn" data-act="openGarden">Garden 열기</button><button class="ib" data-act="settings" title="설정 (아이콘 오른쪽 클릭)" aria-label="설정">${GEAR}</button></div>
+    ${claudeHtml()}${extHtml()}`;
   // 내용 높이(창 높이가 아니라: 창이 커져 있어도 줄어들 수 있게)를 바로 잰다. requestAnimationFrame은 쓰지 않는다:
   // Gate는 높이를 받은 뒤에 창을 보이는데, 창이 안 보이면 macOS가 프레임을 부르지 않아 서로 기다리기만 했다
   B('size', Math.ceil(document.body.getBoundingClientRect().height));
@@ -372,6 +379,7 @@ document.addEventListener('click', async (e) => {
   if (!t || t.disabled) return;
   const act = t.dataset.act;
   if (act === 'settings') { B('openSettings', t.dataset.tab || 'devices'); return; }
+  if (act === 'devToggle') { devOpen = !devOpen; try { localStorage.setItem('gate-dev-open', devOpen ? '1' : '0'); } catch {} render(); return; }
   if (act === 'openGarden') { B(act); return; }
   if (act === 'restart') { B(act); S = null; say('Garden Gate를 다시 켜는 중…'); return; }
   if (act === 'copy') { await B('copy', `https://${S.ts.host}`); say('주소를 복사했어요'); return; }
