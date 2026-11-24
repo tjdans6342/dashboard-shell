@@ -56,7 +56,9 @@ function req(port, { host, method = 'GET', path: p = '/', headers = {}, body }) 
   fs.writeFileSync(path.join(ud, 'remote', 'config.json'), JSON.stringify({ enabled: true, doorPort: 0 }));
   const settingsBefore = fs.statSync(SETTINGS).mtimeMs;
 
-  const agent = spawn(process.execPath, [path.join(ROOT, 'src/remote/agent.js'), ud], { env: { ...process.env, GARDEN_DOOR_NO_SERVE: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const sesDir = path.join(ud, 'sessions');
+  fs.mkdirSync(sesDir);
+  const agent = spawn(process.execPath, [path.join(ROOT, 'src/remote/agent.js'), ud], { env: { ...process.env, GARDEN_DOOR_NO_SERVE: '1', GARDEN_CLAUDE_SESSIONS: sesDir, GARDEN_OFF_TICK_MS: '200' }, stdio: ['ignore', 'pipe', 'pipe'] });
   process.on('exit', () => { try { agent.kill('SIGKILL'); } catch {} fs.rmSync(ud, { recursive: true, force: true }); }); // 시험이 중간에 실패해도 문을 남기지 않는다(2026-11-24: 남은 시험용 문이 몇 시간 돌았다)
   let out = '';
   agent.stdout.on('data', (d) => { out += d; });
@@ -258,6 +260,47 @@ function req(port, { host, method = 'GET', path: p = '/', headers = {}, body }) 
   const on = await app.call('phoneOn');
   check('폰 입구 다시 열기 → 같은 포트로 문 HTTP', on.phone === true && on.up === true && (await listening(on.doorPort)), on);
   check('다시 열어도 등록한 기기는 그대로', on.devices.length === 1, on.devices);
+
+  // 앱이 꺼져 있을 때 Claude 현황: 문이 세션 파일(~/.claude/sessions, 시험은 GARDEN_CLAUDE_SESSIONS)로 만든다
+  const sysCwd = JSON.parse(fs.readFileSync(SETTINGS, 'utf8')).systems.map((x) => x.path.replace(/^~/, os.homedir())).find((x) => path.basename(x) === sys.id);
+  const sf = path.join(sesDir, '424242.json');
+  const put = (o) => fs.writeFileSync(sf, JSON.stringify({ pid: process.pid, sessionId: 'test-ses', cwd: sysCwd, kind: 'interactive', entrypoint: 'cli', statusUpdatedAt: Date.now() - 60000, ...o }));
+  put({ status: 'busy' });
+  const gate2 = await client(sock);
+  await gate2.call('hello', 'gate', 'test');
+  app.close();
+  await sleep(700);
+  let t = await gate2.call('trayGet');
+  check('앱이 꺼지면 Gate에 바로 알림(state)', gate2.events.includes('state'), gate2.events);
+  check('앱이 꺼지면 문이 세션 파일로 현황을 만듦(작업 중)', t?.off && t.title === '1' && t.rows.some((r) => r.id === sys.id && r.st === 'busy' && r.detail === '터미널'), t);
+  put({ status: 'waiting', waitingFor: 'permission prompt' });
+  await sleep(700);
+  t = await gate2.call('trayGet');
+  check('허락 기다림 → 기다림 줄·메뉴 막대 글', t?.wait && t.title === '허락 1' && t.rows.some((r) => r.st === 'wait' && r.text === '허락을 기다려요'), t);
+  put({ status: 'idle' });
+  await sleep(700);
+  t = await gate2.call('trayGet');
+  check('앱이 꺼진 동안 끝난 일 → 끝남 줄', t?.rows.some((r) => r.id === sys.id && r.st === 'done') && t.title === '✓1', t);
+  put({ status: 'waiting', waitingFor: 'dialog open' });
+  await sleep(700);
+  t = await gate2.call('trayGet');
+  check('쉬던 중에 연 대화 상자(/usage 등)는 기다림이 아님', t && !t.wait, t);
+  put({ status: 'busy', entrypoint: 'sdk-cli' });
+  await sleep(700);
+  check('채팅(claude -p)은 "채팅"으로', (await gate2.call('trayGet'))?.rows.some((r) => r.st === 'busy' && r.detail === '채팅'));
+  fs.rmSync(sf);
+  await sleep(700);
+  check('세션이 끝나면 줄이 빠짐(끝남은 남음)', !(await gate2.call('trayGet'))?.rows.some((r) => r.st === 'busy'));
+  check('앱이 꺼져 있으면 Gate 줄 누름 = 기억(false)', (await gate2.call('go', sys.id, 'done')) === false);
+  const appB = await client(sock);
+  const nState = gate2.events.filter((e) => e === 'state').length;
+  await appB.call('hello');
+  await sleep(100);
+  check('앱이 켜져도 Gate에 바로 알림(state)', gate2.events.filter((e) => e === 'state').length > nState);
+  check('켜진 앱이 누른 줄을 가져감', (await appB.call('takeGo'))?.id === sys.id);
+  check('가져가면 비워짐', (await appB.call('takeGo')) === null);
+  appB.close();
+  gate2.close();
 
   // 문 끝내기(로그아웃·다시 켜기 때의 SIGTERM): 문이 켠 서버를 끄고 소켓을 지운다. 폰 입구 설정은 남긴다(다시 켜지면 이어서)
   const exited = new Promise((r) => agent.once('exit', (code) => r(code)));

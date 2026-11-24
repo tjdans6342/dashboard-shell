@@ -435,8 +435,9 @@ final class Gate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
       NSPasteboard.general.setString(a.first as? String ?? "", forType: .string)
       reply(true)
     case "restart": door.restart(); reply(true)
-    case "go": // Claude 줄: 앱이 켜져 있으면 그 시스템으로, 아니면 앱만 연다
-      if (state["app"] as? Bool) == true { link.call("go", a) { _ in } } else { openGarden() }
+    case "go": // Claude 줄: 그 시스템으로. 앱이 꺼져 있으면 문이 기억해 두고(켜진 앱이 takeGo로 가져간다) 앱을 연다
+      // 앱이 켜져 있는지는 문의 답으로 본다(Gate의 state는 앱이 꺼진 뒤에도 잠시 '켜짐'으로 남아 있어 Garden이 안 열렸다, 2026-11-24 사용자 피드백)
+      link.call("go", a) { [weak self] r in if (r as? Bool) != true { self?.openGarden() } }
       close(); reply(true)
     case "phoneOn": // 접근을 넓히는 일: 맥 주인 확인(지문 → 워치 → 맥 암호, docs/remote-access.md)
       auth("외부 기기 연결 켜기") { ok, why in

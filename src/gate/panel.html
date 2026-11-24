@@ -244,7 +244,8 @@ const gateDown = () => `<div class="grp"><div class="gr">${MARK}<div class="t"><
 
 /* ---------- 패널(메뉴 막대) ---------- */
 function claudeHtml() {
-  if (!S || !S.app || !T) {
+  // 앱이 꺼져 있어도 터미널·채팅은 호스트에서 계속 돈다 → 문이 세션 파일로 만든 현황(T.off)을 같은 모양으로 보인다
+  if (!S || !T) {
     return `<div class="sec"><div class="sh"><h4>CLAUDE</h4></div><div class="off"><span>Garden 앱이 꺼져 있어요. 켜면 여기에 Claude 현황이 보여요.</span><button class="btn" data-act="openGarden">열기</button></div></div>`;
   }
   const rows = T.rows || [];
@@ -256,7 +257,9 @@ function claudeHtml() {
       : r.st === 'busy' ? `<span class="st busy" data-busy="${r.since || now()}">${agoM(r.since || now())}</span>` : '<span class="st done">끝남</span>';
     return `<div class="row" data-go="${esc(r.id)}" data-st="${r.st}">${icon(r.id, r.name)}<div class="t"><b>${esc(r.name)}${r.n > 1 ? ` <span>(${r.n})</span>` : ''}</b>${r.detail ? `<small>${esc(r.detail)}</small>` : ''}</div>${chip}</div>`;
   }).join('');
-  return `<div class="sec"><div class="sh"><h4>CLAUDE</h4><span class="sum">${sum}</span></div>${list || '<div class="off"><span>일하는 Claude가 없어요.</span></div>'}</div>`;
+  const empty = S.app ? '<div class="off"><span>일하는 Claude가 없어요.</span></div>'
+    : '<div class="off"><span>일하는 Claude가 없어요 · Garden 앱은 꺼져 있어요</span><button class="btn" data-act="openGarden">열기</button></div>';
+  return `<div class="sec"><div class="sh"><h4>CLAUDE</h4><span class="sum">${sum}</span></div>${list || empty}</div>`;
 }
 // 외부 기기 연결은 토글 한 줄. 펼치면 연결한 기기 목록(2026-11-24 사용자 결정: 패널은 핵심만, 더 보려면 설정 창).
 // 펼치지 않아도 보이는 것은 꼭 알아야 하는 것뿐: 켜는 중·문제·안전장치·새 기기 연결(허락 카드)
