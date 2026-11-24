@@ -1279,7 +1279,7 @@ function ovTurnOff(t) {
   ovSel = tiles[tiles.indexOf(t) + 1]?.dataset.id || tiles[tiles.indexOf(t) - 1]?.dataset.id || null;
   t.classList.add('folding');
   setTimeout(() => {
-    if (st.open.includes(id)) closeTab(id); else { dropView(id); stopServer(id); renderSide(); }
+    if (st.open.includes(id)) closeTab(id); else { dropView(id); stopServer(id, true); renderSide(); }
     toast(`<b>${esc(byId[id].name)}</b> 를 껐어요`);
   }, reduceMotion.matches ? 0 : OV_FOLD_MS);
 }
@@ -1577,16 +1577,18 @@ function activate(id) {
 }
 
 // 서버형은 화면을 끄면 서버도 끈다 (켜 두면 '켜짐'으로 남아 헷갈린다, 사용자 결정). 다시 열면 showView가 켠다
-function stopServer(id) {
+// now = 맥에서 직접 끔(끄기·⌘W·⌘⌫): 외부 기기가 10분 안에 썼어도 바로 끈다(2026-11-24 사용자 피드백: 폰을 닫았는데 맥에서 끈 시스템이 다시 켜졌다).
+// 30분 안 봐서 내릴 때는 now 없이: 외부 기기가 쓰는 중이면 Garden Gate가 켜 둔다
+function stopServer(id, now = false) {
   if (byId[id]?.kind !== 'server' || !byId[id].stop) return;
-  window.shell.serverStop(id).then(() => { serverUp[id] = false; delete serverStart[id]; renderSide(); });
+  window.shell.serverStop(id, now).then(() => { serverUp[id] = false; delete serverStart[id]; renderSide(); });
 }
 function closeTab(id) {
   const i = st.open.indexOf(id);
   if (i < 0) return;
   st.open.splice(i, 1);
   dropView(id);
-  stopServer(id);
+  stopServer(id, true);
   if (terms[id]) { window.shell.ptyKill(id); terms[id].term.dispose(); terms[id].host.remove(); delete terms[id]; }
   Object.values(convs).filter((c) => c.id === id).forEach(dropConv); // 대화 기록(st.chats)은 남겨 다시 열면 이어진다
   clearBusy(id);
