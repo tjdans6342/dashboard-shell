@@ -150,14 +150,14 @@ Garden 문 (Garden Gate) — 늘 켜짐 (Garden을 설치하면 로그인 항목
   · 시스템 서버의 주인(맥 앱이 볼 때도, 폰이 쓸 때도)
   · 폰 입구 ← '아이폰 연결'은 이것만 연다(문 HTTP + Tailscale Serve)
   · (5-1b) 메뉴 막대 아이콘: 앱을 켜든 끄든 늘. 앱이 켜져 있으면 Claude 현황, 꺼져 있으면 문 상태
-  · 쉬는 동안 메모리 약 67MB(+ 메뉴 막대 앱 20MB 안팎), CPU 거의 0. 앱은 약 560MB(2026-11-24 잼)
+  · 쉬는 동안 메모리 Garden Gate 약 40MB + 문 약 51MB, CPU 거의 0. 앱은 약 560MB(2026-11-24 잼)
 Garden 앱 — 켤 때만: 맥 화면·독·터미널·채팅. 서버는 문에게 "볼게 / 이제 안 봐"만 알림
 ```
 
 | | 하는 일 | 누가 |
 |---|---|---|
 | 5-1a ✓ | 구조: 문은 늘, '아이폰 연결'은 폰 입구만. 앱은 늘 문에게 서버를 부탁 | Claude |
-| 5-1b | 메뉴 막대 앱 **Garden Gate**(Garden.app 안쪽, Dock에 안 보임)가 문을 띄우고 지킴. macOS 공식 로그인 항목(`SMAppService`, Electron `setLoginItemSettings` type `loginItemService`)으로 등록. 지금 메뉴 막대 아이콘을 Garden Gate로 옮김. 메뉴: Garden 열기 · 아이폰 연결 끄기 · Garden 문 다시 켜기 | Claude |
+| 5-1b ✓ | 메뉴 막대 앱 **Garden Gate**(Garden.app 안쪽, Dock에 안 보임)가 문을 띄우고 지킴. macOS 공식 로그인 항목(`SMAppService`, Electron `setLoginItemSettings` type `loginItemService`)으로 등록. 지금 메뉴 막대 아이콘을 Garden Gate로 옮김. 메뉴: Garden 열기 · 아이폰 연결 끄기 · Garden 문 다시 켜기 | Claude |
 | 5-2 | 덮개·배터리·열 보기, 열 안전장치, 폰이 켠 서버는 저전력 코어(E코어), 폰에 맥 상태 표시 | Claude |
 | 5-3 | Amphetamine '닫힌 디스플레이 모드' 설정, 덮개 닫은 맥이 아이폰 핫스팟에 저절로 붙는지 | 나 |
 | 5-4 | 앱을 끄고 덮개를 닫은 채 1시간 재기(폰 사용 포함) | 함께 |
@@ -177,6 +177,10 @@ Garden 앱 — 켤 때만: 맥 화면·독·터미널·채팅. 서버는 문에�
 - **앱 없이 되는 것**: 폰에서 보기·기록 넣기. **안 되는 것**: 새 기기 연결, 아이폰 연결 켜기(맥 화면에서 지문으로 확인하는 일이라 맥 앞에서만).
 - **시험**: `node scripts/test-agent.js`(임시 폴더로 문을 띄워 맥 쪽 부탁·폰 등록·열기·앱 끊김·폰 입구 닫기/열기·문 끝내기, 실제 settings.json을 건드리지 않는지까지 29가지).
 - **실제로 확인** (2026-11-24): 문이 로그인 항목으로 돌며 맥 화면의 서버를 켜고 끔(Vocal Log 화면을 닫자 문이 끔). 새 버전을 설치하고 앱을 다시 켜자 문도 새 코드로 다시 켜지고 Tailscale 포트 10개를 다시 넣음. **Garden 앱을 끈 채 폰에서 Cashflow·Vocal Log를 열자 문이 서버를 켜서 넘김**(사용자 확인). 앱이 꺼질 때 앱이 보던 서버는 문이 끔. 처음엔 로그인 항목 안에서 Tailscale 명령이 화면 앱으로 켜지려다 실패해 폰 입구를 못 열었다 → `TAILSCALE_BE_CLI=1`.
+
+**5-1b 만든 것** (2026-11-24): `src/gate/main.swift`(Swift, AppKit). `scripts/build-gate.js`가 swiftc로 `Garden Gate.app`(LSUIElement, 번들 `local.ally.dashboard-shell.gate`, 빌드 번호 = Garden의 build.json)을 만들고 `scripts/package.js`가 `Garden.app/Contents/Library/LoginItems/`에 넣어 같이 서명해요. Gate가 문을 띄우고 지켜요(죽으면 다시, 1분에 5번 넘게 죽으면 1분 쉬고, Gate가 끝나면 문도 끔). 문의 제어 소켓에 'gate'로 붙어 메뉴 막대를 그려요: 앱이 켜져 있으면 앱이 보낸 Claude 현황(예전 앱 Tray와 같은 제목·기다림 아이콘·줄, 줄을 누르면 문을 거쳐 앱이 그 시스템으로), 메뉴에 아이폰 연결 상태·Garden 열기·연결 끄기/켜기(지문→워치→암호)·Garden 문 다시 켜기. 아이콘 위치를 앱에 알려 말풍선이 그 아래 떠요. 앱은 켜질 때 Gate를 공식 로그인 항목으로 등록하고(5-1a LaunchAgent는 지움), Gate가 없거나 8초 안에 안 붙으면 예전처럼 앱이 메뉴 막대를 그려요. 새 빌드면 옛 Gate를 끝내고 새 Gate를 띄워요.
+- **실제로 확인**: macOS가 공식 로그인 항목으로 받아들임(`sfltool dumpbtm`: enabled·allowed, 자체 서명이어도 됨). Gate(활동 모니터 이름 `local.ally.dashboard-shell.gate`)가 문을 띄우고, 메뉴 막대 메뉴가 뜸(사용자 확인: '일하는 Claude가 없어요 · 아이폰 연결 켜짐 · 기기 1대'). 5-1a 임시 등록은 지워짐.
+- 메뉴 막대가 꽉 차면 macOS가 새 아이콘을 화면 밖에 숨겨요(시험 때 x = -4077). Gate가 앱의 Tray 자리를 대신해 아이콘 수는 그대로예요.
 
 **덮개를 닫아도 깨어 있기**는 Amphetamine '닫힌 디스플레이 모드'로 해요(사용자 결정, '정한 것과 이유'의 맥 설정 줄).
 
