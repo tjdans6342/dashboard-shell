@@ -2172,7 +2172,11 @@ function termFor(s) {
     macOptionIsMeta: false,
     minimumContrastRatio: 4.5, // 프로그램이 정한 색이 배경과 겹쳐도 읽히게
     theme: termTheme(),
+    allowProposedApi: true, // term.unicode(아래)
   });
+  // 글자 폭은 유니코드 11로(2026-11-25): 기본(6)은 🤖📊 같은 새 이모지를 1칸으로 세는데 Claude Code는 2칸으로 그려 뒤 글자가 이모지를 덮었다
+  term.loadAddon(new Unicode11Addon.Unicode11Addon());
+  term.unicode.activeVersion = '11';
   term.attachCustomKeyEventHandler((e) => {
     if (e.type !== 'keydown' || e.isComposing) return true;
     if (e.key === 'Escape' && !e.metaKey && !e.altKey && !e.ctrlKey && !e.shiftKey) {
