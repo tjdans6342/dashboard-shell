@@ -6,9 +6,12 @@
 // 주고받는 말은 예전 것과 맞게 둔다: 터미널이 살아 있는 동안 예전 버전이 계속 돈다).
 // 붙은 쪽(맥 앱·문)이 다시 붙으면 지난 화면을 다시 그릴 수 있게 출력 끝부분(512KB)과 화면 모드(대체 화면·마우스 등)를 기억한다.
 // 터미널도 붙은 곳도 없이 10분이 지나면 스스로 끝난다(쓰는 쪽이 다시 띄운다)
+// VERSION 3부터 파이프로 주고받는 프로세스도 든다(채팅의 claude -p, 6-1c): 띄우기·쓰기·끄기·출력 기억만 하고 채팅 내용은 모른다.
+// 붙은 쪽이 다시 붙을 때 겹치지 않게 출력마다 지금까지의 글자 수(end)를 붙인다. 붙은 곳 없이 30분 동안 출력도 없으면 끈다
 'use strict';
-const VERSION = 2; // 2: 말이 안 되게 작은 크기 바꿈은 무시
+const VERSION = 3; // 2: 말이 안 되게 작은 크기 바꿈은 무시 · 3: 파이프 프로세스(popen 등)
 const fs = require('fs');
+const { spawn } = require('child_process');
 const net = require('net');
 const pty = require('node-pty');
 
@@ -21,6 +24,9 @@ const MIN_COLS = 20, MIN_ROWS = 5;
 const MODES = [1049, 1047, 47, 25, 1000, 1002, 1003, 1005, 1006, 1015, 1004, 2004, 2031];
 
 const terms = new Map(); // 터미널 id → { p, chunks, size, modes, cols, rows }
+const procs = new Map(); // 프로세스 키 → { p, chunks, size, total, meta, err, lastOut }
+const PROC_MAX = 8 * 1024 * 1024; // 다시 붙을 때 줄 출력(마지막 pmark 뒤)
+const PROC_IDLE_MS = Number(process.env.GARDEN_TERMHOST_PROC_IDLE_MS) || 30 * 60e3;
 const clients = new Set();
 const line = (o) => JSON.stringify(o) + '\n';
 const broadcast = (o) => { const l = line(o); for (const c of clients) if (!c.destroyed) c.write(l); };
@@ -49,7 +55,7 @@ function nudge(t, cols, rows) {
 const list = () => [...terms].map(([tid, t]) => ({ tid, pid: t.p.pid, cols: t.cols, rows: t.rows }));
 
 const methods = {
-  hello: () => ({ version: VERSION, pid: process.pid, terms: list() }),
+  hello: () => ({ version: VERSION, pid: process.pid, terms: list(), procs: procs.size }),
   list,
   // 있으면 붙고(지난 화면 replay), 없으면 띄운다. env·cwd는 부르는 쪽(맥 앱)이 정한다
   open(tid, o = {}) {
@@ -87,16 +93,59 @@ const methods = {
   },
   // 지금 맨 앞에서 도는 프로그램 이름(셸이면 zsh)
   fg(tid) { try { return terms.get(tid)?.p.process || null; } catch { return null; } },
-  // 새 버전으로 바꿀 때: 터미널이 없을 때만 끝난다
-  quit() { if (terms.size) return false; setTimeout(() => process.exit(0), 20); return true; },
+  // ---- 파이프 프로세스(VERSION 3) ----
+  popen(key, o = {}) {
+    const old = procs.get(key);
+    if (old) return { existed: true, pid: old.p.pid };
+    const p = spawn(o.file, o.args || [], { cwd: o.cwd, env: o.env || process.env, stdio: ['pipe', 'pipe', 'pipe'] });
+    const pr = { p, chunks: [], size: 0, total: 0, meta: o.meta || {}, err: '', lastOut: Date.now() };
+    procs.set(key, pr);
+    p.stdout.setEncoding('utf8');
+    p.stdout.on('data', (d) => {
+      pr.total += d.length;
+      pr.chunks.push(d);
+      pr.size += d.length;
+      while (pr.size > PROC_MAX && pr.chunks.length > 1) pr.size -= pr.chunks.shift().length;
+      pr.lastOut = Date.now();
+      broadcast({ ev: 'pout', key, data: d, end: pr.total });
+    });
+    p.stderr.setEncoding('utf8');
+    p.stderr.on('data', (d) => { pr.err = (pr.err + d).slice(-2000); });
+    p.stdin.on('error', () => {}); // 끝난 프로세스에 쓰면 EPIPE
+    const done = (code) => {
+      if (pr.done) return;
+      pr.done = true;
+      if (procs.get(key) === pr) procs.delete(key);
+      broadcast({ ev: 'pexit', key, code, err: pr.err.trim() });
+      idle();
+    };
+    p.on('exit', (code) => done(code));
+    p.on('error', (e) => { pr.err += e.message; done(-1); });
+    return { existed: false, pid: p.pid };
+  },
+  pwrite(key, data) { const pr = procs.get(key); if (!pr) return false; pr.p.stdin.write(String(data)); return true; },
+  pkill(key) { const pr = procs.get(key); if (!pr) return false; try { pr.p.kill(); } catch {} return true; },
+  // 여기부터 다시 붙을 때 줄 출력으로(쓰는 쪽이 새 요청을 시작할 때 부른다)
+  pmark(key) { const pr = procs.get(key); if (pr) { pr.chunks = []; pr.size = 0; } return !!pr; },
+  preplay(key) { const pr = procs.get(key); return pr ? { data: pr.chunks.join(''), end: pr.total, meta: pr.meta } : null; },
+  pmeta(key, patch) { const pr = procs.get(key); if (pr && patch && typeof patch === 'object') Object.assign(pr.meta, patch); return !!pr; },
+  plist() { const now = Date.now(); return [...procs].map(([key, pr]) => ({ key, pid: pr.p.pid, meta: pr.meta, idleMs: now - pr.lastOut })); },
+  // 새 버전으로 바꿀 때: 터미널도 프로세스도 없을 때만 끝난다
+  quit() { if (terms.size || procs.size) return false; setTimeout(() => process.exit(0), 20); return true; },
 };
 
 let idleTimer = null;
 function idle() {
   clearTimeout(idleTimer);
-  if (terms.size || clients.size) return;
-  idleTimer = setTimeout(() => { if (!terms.size && !clients.size) { try { fs.unlinkSync(sock); } catch {} process.exit(0); } }, IDLE_MS);
+  if (terms.size || procs.size || clients.size) return;
+  idleTimer = setTimeout(() => { if (!terms.size && !procs.size && !clients.size) { try { fs.unlinkSync(sock); } catch {} process.exit(0); } }, IDLE_MS);
 }
+// 붙은 곳이 없는 동안 오래(30분) 출력도 없는 파이프 프로세스는 끈다(다 끝나고 다음 요청을 기다리는 채팅 claude 등).
+// 일하는 중(meta.busy, 쓰는 쪽이 적는다)이면 6시간까지 둔다: 앱이 꺼진 동안 긴 빌드처럼 오래 조용한 도구를 돌릴 수 있다
+setInterval(() => {
+  if (clients.size) return;
+  for (const pr of procs.values()) if (Date.now() - pr.lastOut > (pr.meta.busy ? 12 : 1) * PROC_IDLE_MS) { try { pr.p.kill(); } catch {} }
+}, Math.min(60e3, PROC_IDLE_MS)).unref();
 
 const server = net.createServer((c) => {
   clients.add(c);

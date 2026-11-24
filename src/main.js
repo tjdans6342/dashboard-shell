@@ -16,7 +16,7 @@ if (app.getName() === 'Garden') app.setPath('userData', path.join(app.getPath('a
 
 const systemOf = (id) => settings.systems().find((s) => s.id === id);
 const termPids = new Map(); // 탭 id → 터미널 셸 pid(터미널은 터미널 호스트가 든다, 아래 '터미널')
-const chats = new Map();    // 탭 id → claude headless 프로세스 (채팅 모드)
+const chats = new Map();    // 대화 키 → 채팅 claude 핸들 { key, hk(호스트 이름), pid, write, call, kill } (프로세스는 채팅 호스트가 든다, 아래 '채팅 모드')
 const watchers = new Map(); // 탭 id → { watcher, timer, mtime }
 let win = null;
 
@@ -1085,6 +1085,8 @@ function trayInit() {
   tray.on('click', trayMenu);
   tray.on('right-click', trayMenu);
 }
+// 앱이 꺼져 있을 때 Garden Gate 패널에서 누른 Claude 줄: 켜진 화면이 가져가 그 시스템으로 간다
+ipcMain.handle('tray:pending', () => (gateRunning() ? agentCall('takeGo').catch(() => null) : null));
 ipcMain.on('tray:set', (_e, d) => {
   if (!d) return;
   if (bubbleCur?.kind === 'wait' && !d.rows.some((r) => r.st === 'wait' && r.id === bubbleCur.id)) bubbleHide(); // 기다림이 풀림(다른 데서 허락함 등)
@@ -1188,7 +1190,7 @@ ipcMain.handle('claude:status', async () => {
   if (!termc.ready() && fs.existsSync(TERM_SOCK)) await termc.connect().catch(() => {});
   if (termc.ready()) for (const t of (await termCall('list')) || []) termPids.set(t.tid, t.pid);
   const dir = path.join(os.homedir(), '.claude', 'sessions');
-  const skip = new Set([...helperPids, ...[...chats.values()].map((p) => p.pid)]);
+  const skip = new Set([...helperPids, ...[...chats.values()].map((w) => w.pid).filter(Boolean)]);
   let list = [];
   try {
     for (const f of fs.readdirSync(dir)) {
@@ -1295,6 +1297,27 @@ ipcMain.on('pty:kill', (_e, id) => { termPids.delete(id); termCall('kill', id); 
 const CHAT_PERMS = ['auto', 'manual', 'acceptEdits', 'plan', 'bypassPermissions'];
 const CHAT_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 const sysOfKey = (key) => String(key).replace(/~c\d+$/, '');
+/* 채팅 claude도 호스트가 든다(6-1c, 2026-11-24 사용자 결정): userData/remote/chat.sock의 호스트(터미널과 같은 termhost.js, 따로 띄운다).
+   앱을 끄거나 다시 켜도 답하는 중인 대화는 호스트에서 계속 돈다. 다시 켜면 화면이 chat:live로 그 대화를 찾아 붙고,
+   기록을 그 요청까지만 되살린 뒤 chat:replay로 그 답의 놓친 부분(허락 카드 포함)을 다시 그린다.
+   호스트 이름(hk)은 프로세스마다 따로: 옵션을 바꾸거나 '바로 보내기'로 같은 대화의 프로세스를 끄고 바로 새로 띄우면 옛 것과 겹친다 */
+const CHAT_SOCK = path.join(app.getPath('userData'), 'remote', 'chat.sock');
+const chatByHost = new Map(); // 호스트 이름 → 대화 키
+const chatLine = new Map();   // 호스트 이름 → { buf, hold: 다시 붙을 때 replay 전까지 모은 출력, skip: 이미 답한 허락 요청 id }
+let chatN = 0;
+const chatc = createTermClient({
+  sockPath: CHAT_SOCK,
+  onPout: (hk, data, end) => chatOut(hk, data, end),
+  onPexit: (hk, code, err) => chatGone(hk, code, err),
+  log: (...a) => console.log('[채팅 호스트]', ...a),
+});
+function chatHandle(key, hk, ready) {
+  const w = { key, hk, pid: null, q: Promise.resolve(ready).then((r) => { if (r?.pid) w.pid = r.pid; }).catch(() => {}) };
+  w.call = (m, ...a) => { w.q = w.q.then(() => chatc.call(m, hk, ...a)).catch(() => {}); return w.q; };
+  w.write = (str) => w.call('pwrite', str);
+  w.kill = () => { chatc.call('pkill', hk).catch(() => {}); };
+  return w;
+}
 function chatProc(key, sessionId, opts = {}) {
   if (chats.has(key)) return chats.get(key);
   const id = sysOfKey(key);
@@ -1304,45 +1327,112 @@ function chatProc(key, sessionId, opts = {}) {
   if (/^[\w.-]{1,40}$/.test(opts.model || '')) args += ` --model ${opts.model}`;
   if (CHAT_EFFORTS.includes(opts.effort)) args += ` --effort ${opts.effort}`;
   const resume = /^[0-9a-f-]{36}$/.test(sessionId || '') ? ` --resume ${sessionId}` : '';
-  const p = spawn('/bin/zsh', ['-l', '-c', 'exec ' + args + resume], { cwd: cwdOf(id), env: gardenEnv(shellEnv(), id) });
-  let buf = '', err = '';
-  p.stdout.on('data', (d) => {
-    buf += d;
-    let i;
-    while ((i = buf.indexOf('\n')) >= 0) {
-      const line = buf.slice(0, i);
-      buf = buf.slice(i + 1);
-      let o;
-      try { o = JSON.parse(line); } catch { continue; }
-      if (o.type === 'stream_event') {
-        // 글자 단위 조각만 넘긴다 (나머지는 완성된 assistant 메시지로 다시 온다)
-        const d = o.event?.delta;
-        if (o.event?.type === 'content_block_delta' && d?.type === 'text_delta') send('chat:event', key, { type: 'delta', text: d.text });
-        continue;
-      }
-      send('chat:event', key, o);
-      // 이 앱이 본 기록 파일 시각 (기록은 결과 뒤에 조금 늦게 써질 수 있어 잠시 뒤에 잰다)
-      if (o.type === 'result' && o.session_id) setTimeout(() => markSeen(key, o.session_id), 1000);
-      if (o.type === 'result') chatBusy.delete(key);
+  const hk = `${key}#${Date.now().toString(36)}${(++chatN).toString(36)}`;
+  chatByHost.set(hk, key);
+  chatLine.set(hk, { buf: '', hold: null });
+  const ready = chatc.call('popen', hk, {
+    file: '/bin/zsh', args: ['-l', '-c', 'exec ' + args + resume], cwd: cwdOf(id), env: gardenEnv(shellEnv(), id),
+    meta: { key, sys: id, sessionId: sessionId || null, busy: false },
+  }).catch((e) => { chatGone(hk, -1, e.message); return null; });
+  const w = chatHandle(key, hk, ready);
+  chats.set(key, w);
+  return w;
+}
+// 호스트가 보낸 출력 → 줄마다 JSON. 다시 붙은 대화는 replay 전까지 모은다(hold)
+function chatOut(hk, data, end) {
+  const L = chatLine.get(hk);
+  if (!L) return; // 이 앱이 띄우거나 이어받은 대화가 아님
+  if (L.hold) { L.hold.push([data, end]); return; }
+  chatFeed(hk, data);
+}
+function chatFeed(hk, data) {
+  const L = chatLine.get(hk), key = chatByHost.get(hk);
+  if (!L || !key) return;
+  L.buf += data;
+  let i;
+  while ((i = L.buf.indexOf('\n')) >= 0) {
+    const line = L.buf.slice(0, i);
+    L.buf = L.buf.slice(i + 1);
+    let o;
+    try { o = JSON.parse(line); } catch { continue; }
+    if (o.type === 'stream_event') {
+      // 글자 단위 조각만 넘긴다 (나머지는 완성된 assistant 메시지로 다시 온다)
+      const d = o.event?.delta;
+      if (o.event?.type === 'content_block_delta' && d?.type === 'text_delta') send('chat:event', key, { type: 'delta', text: d.text });
+      continue;
     }
-  });
-  p.stderr.on('data', (d) => { err = (err + d).slice(-2000); });
-  p.stdin.on('error', () => {}); // 이미 끝난 프로세스에 쓰면 EPIPE
-  p.on('exit', (code) => {
-    const current = chats.get(key) === p; // 화면에서 끈 것(중지·바로 보내기)은 이미 새 프로세스로 넘어갔을 수 있다
-    if (current) { chats.delete(key); chatBusy.delete(key); }
-    send('chat:exit', key, code, err.trim(), current);
-  });
-  p.on('error', (e) => send('chat:exit', key, -1, e.message));
-  chats.set(key, p);
-  return p;
+    if (o.type === 'control_request' && L.skip?.has(o.request_id)) continue; // 다시 그릴 때: 앱이 꺼지기 전에 이미 답한 허락
+    send('chat:event', key, o);
+    const w = chats.get(key);
+    if (o.type === 'system' && o.subtype === 'init' && o.session_id && w?.hk === hk) w.call('pmeta', { sessionId: o.session_id });
+    // 이 앱이 본 기록 파일 시각 (기록은 결과 뒤에 조금 늦게 써질 수 있어 잠시 뒤에 잰다)
+    if (o.type === 'result' && o.session_id) setTimeout(() => markSeen(key, o.session_id), 1000);
+    if (o.type === 'result') {
+      chatBusy.delete(key);
+      if (w?.hk === hk) w.call('pmeta', { busy: false, sessionId: o.session_id || null });
+    }
+  }
+}
+function chatGone(hk, code, err) {
+  const key = chatByHost.get(hk);
+  chatByHost.delete(hk);
+  chatLine.delete(hk);
+  if (!key) return;
+  const current = chats.get(key)?.hk === hk; // 화면에서 끈 것(중지·바로 보내기)은 이미 새 프로세스로 넘어갔을 수 있다
+  if (current) { chats.delete(key); chatBusy.delete(key); }
+  send('chat:exit', key, code, (err || '').trim(), current);
 }
 // content: 글자만이면 문자열, 이미지가 있으면 [{type:'image',…}, {type:'text',…}]
 const chatBusy = new Set(); // 답하는 중인 채팅 키 (보낸 뒤 result 전까지)
 ipcMain.on('chat:send', (_e, key, content, sessionId, opts) => {
+  const fresh = !chatBusy.has(key); // 새 요청의 시작: 여기부터 다시 붙을 때 줄 출력(호스트의 pmark)
   chatBusy.add(key);
-  chatProc(key, sessionId, opts || {}).stdin.write(JSON.stringify({ type: 'user', message: { role: 'user', content } }) + '\n');
+  const w = chatProc(key, sessionId, opts || {});
+  if (fresh) { w.call('pmark'); w.call('pmeta', { busy: true, at: Date.now() }); }
+  w.write(JSON.stringify({ type: 'user', message: { role: 'user', content } }) + '\n');
 });
+// 앱을 다시 켰을 때: 호스트에서 답하는 중이던 대화를 이어받는다(쉬던 대화의 claude는 끈다: 다음 메시지 때 --resume으로 다시 띄운다)
+ipcMain.handle('chat:live', async () => {
+  if (!fs.existsSync(CHAT_SOCK) || !(await chatc.connect().catch(() => false))) return [];
+  const out = [];
+  for (const x of (await chatc.call('plist').catch(() => null)) || []) {
+    if (chatByHost.has(x.key)) continue;
+    const m = x.meta || {};
+    if (!m.busy || !m.key || !m.sys || chats.has(m.key)) { chatc.call('pkill', x.key).catch(() => {}); continue; }
+    chatByHost.set(x.key, m.key);
+    chatLine.set(x.key, { buf: '', hold: [], skip: new Set(m.answered || []) });
+    const w = chatHandle(m.key, x.key, { pid: x.pid });
+    w.answered = [...(m.answered || [])];
+    chats.set(m.key, w);
+    chatBusy.add(m.key);
+    // 그 요청에서 보낸 메시지 수(--replay-user-messages가 다시 알려 준 것): 화면은 기록을 그 앞까지만 되살리고 나머지는 replay로 그린다
+    const r = await chatc.call('preplay', x.key).catch(() => null);
+    let users = 0;
+    for (const l of (r?.data || '').split('\n')) {
+      if (!l.includes('"isReplay":true') || !l.startsWith('{"type":"user"')) continue;
+      try { const o = JSON.parse(l); if (o.isReplay && !(o.message?.content || []).some?.((b) => b.type === 'tool_result')) users++; } catch {}
+    }
+    out.push({ key: m.key, sys: m.sys, sessionId: m.sessionId || null, users });
+    setTimeout(() => chatRelease(m.key), 30000); // 화면이 끝내 replay를 부르지 않으면(시스템이 없어짐 등) 모은 것을 풀어 준다
+  }
+  return out;
+});
+// 이어받은 대화의 그 답(마지막 요청 뒤)을 다시 그린다. 그사이 모은 출력은 replay에 든 만큼 빼고 잇는다
+async function chatRelease(key) {
+  const w = chats.get(key), L = w && chatLine.get(w.hk);
+  if (!L?.hold) return false;
+  const r = await chatc.call('preplay', w.hk).catch(() => null);
+  const held = L.hold || [];
+  L.hold = null;
+  if (r) chatFeed(w.hk, r.data);
+  for (const [d, end] of held) {
+    if (r && end <= r.end) continue;
+    const start = end - d.length;
+    chatFeed(w.hk, r && start < r.end ? d.slice(r.end - start) : d);
+  }
+  return true;
+}
+ipcMain.handle('chat:replay', (_e, key) => chatRelease(key));
 
 // 저장된 대화 다시 보기: claude가 남긴 ~/.claude/projects/<폴더>/<세션id>.jsonl을 말풍선용으로 줄인다
 const stripTags = (s) => s.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, '').trim();
@@ -1485,7 +1575,10 @@ ipcMain.handle('chat:commands', (_e, id) => {
 });
 ipcMain.on('chat:reply', (_e, key, requestId, allow, input, message) => {
   const response = allow ? { behavior: 'allow', updatedInput: input } : { behavior: 'deny', message: message || '사용자가 거부했습니다' };
-  chats.get(key)?.stdin.write(JSON.stringify({ type: 'control_response', response: { subtype: 'success', request_id: requestId, response } }) + '\n');
+  const w = chats.get(key);
+  // 답한 허락은 호스트에 적어 둔다: 앱을 다시 켜 그 답을 다시 그릴 때 이미 답한 카드를 띄우지 않게
+  if (w) { (w.answered ||= []).push(requestId); w.call('pmeta', { answered: w.answered.slice(-50) }); }
+  w?.write(JSON.stringify({ type: 'control_response', response: { subtype: 'success', request_id: requestId, response } }) + '\n');
 });
 // 대화 완전히 지우기: 기록 파일(과 같은 이름의 하위 폴더)을 휴지통으로. 되살릴 수 있게 바로 지우지 않는다
 ipcMain.handle('chat:trash', async (_e, sid) => {
@@ -2054,22 +2147,10 @@ function setupDownloads() {
     item.once('done', (_ev, state) => send('download', { state, name: path.basename(p), path: p }));
   });
 }
-// 끄기 전에: 작업 중인 claude(채팅)가 있으면 묻는다. 끄면 하던 작업이 중간에 멈춘다 (대화 기록은 남는다).
-// 터미널은 터미널 호스트가 들어 앱을 꺼도 그대로라 묻지 않는다(2026-11-24)
+// 끄기 전에 묻지 않는다: 터미널은 터미널 호스트가, 답하는 중인 채팅은 채팅 호스트가 들어 앱을 꺼도 계속 돈다(2026-11-24, 6-1).
+// 다시 켜면 그대로 이어 붙는다. (전엔 작업 중인 claude가 있으면 '그래도 끄기'를 물었다)
 let quitConfirmed = false;
-function confirmQuit() {
-  const nameOf = (id) => systemOf(id)?.name || id;
-  const busy = [
-    ...new Set([...chatBusy].filter((key) => chats.has(key)).map((key) => `${nameOf(sysOfKey(key))} (채팅)`)),
-  ];
-  if (!busy.length) return true;
-  const r = dialog.showMessageBoxSync(win, {
-    type: 'warning', buttons: ['그래도 끄기', '취소'], defaultId: 1, cancelId: 1,
-    message: 'Claude가 작업 중이에요',
-    detail: `${busy.join(', ')}\n\n끄면 하던 작업이 중간에 멈춥니다. 여러 파일을 고치던 중이면 일부만 바뀐 채로 남을 수 있어요. 대화 기록은 남습니다.`,
-  });
-  return r === 0;
-}
+const confirmQuit = () => true;
 // ⌘Q 한 번은 안내만, 2초 안에 한 번 더 누르면 끈다(2026-11-22 사용자 요청: ⌘W·⌘A 옆이라 잘못 눌러 꺼졌다. Chrome의 '⌘Q 길게 누르기'와 같은 목적).
 // 누르고 있으면 키 반복이 두 번째 누름이 되어 그대로 꺼진다. 묻는 창은 띄우지 않는다(↩ 습관으로 넘어가고 매번 한 단계가 는다).
 // Claude가 작업 중이면 두 번째 누름 뒤 before-quit에서 전처럼 묻는다. Dock 메뉴·로그아웃 등 키가 아닌 종료는 그대로
@@ -2101,7 +2182,7 @@ app.on('before-quit', (e) => {
     Promise.race([stopServers(), new Promise((r) => setTimeout(r, 6000))]).finally(() => app.quit());
     return;
   }
-  for (const p of chats.values()) p.kill();
+  for (const [key, w] of chats) if (!chatBusy.has(key)) w.kill(); // 쉬던 대화의 claude만 끈다(답하는 중인 것은 호스트에서 계속)
   chats.clear();
   for (const id of [...watchers.keys()]) stopWatch(id);
 });

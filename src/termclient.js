@@ -7,7 +7,7 @@ const fs = require('fs');
 const net = require('net');
 const path = require('path');
 
-const HOST_VERSION = 2; // termhost.js의 VERSION과 같게. 이보다 옛 호스트는 터미널이 없을 때만 새로 띄운다
+const HOST_VERSION = 3; // 3: 파이프 프로세스(채팅) // termhost.js의 VERSION과 같게. 이보다 옛 호스트는 터미널이 없을 때만 새로 띄운다
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /**
@@ -17,8 +17,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
  * @param {string} [o.execPath]  호스트를 띄울 실행 파일(Garden/Electron, ELECTRON_RUN_AS_NODE로 돈다)
  * @param {(tid: string, data: string) => void} o.onData
  * @param {(tid: string, code: number) => void} o.onExit
+ * @param {(key: string, data: string, end: number) => void} [o.onPout]  파이프 프로세스 출력(end = 지금까지 글자 수)
+ * @param {(key: string, code: number, err: string) => void} [o.onPexit]
  */
-function createTermClient({ sockPath, hostPath = path.join(__dirname, 'remote', 'termhost.js'), execPath = process.execPath, onData = () => {}, onExit = () => {}, log = () => {} }) {
+function createTermClient({ sockPath, hostPath = path.join(__dirname, 'remote', 'termhost.js'), execPath = process.execPath, onData = () => {}, onExit = () => {}, onPout = () => {}, onPexit = () => {}, log = () => {} }) {
   let sock = null, buf = '', seq = 0, dialing = null, info = null;
   const wait = new Map();
 
@@ -36,6 +38,8 @@ function createTermClient({ sockPath, hostPath = path.join(__dirname, 'remote', 
         if (m.id && wait.has(m.id)) { const w = wait.get(m.id); wait.delete(m.id); m.e ? w.rej(new Error(m.e)) : w.res(m.r); }
         else if (m.ev === 'data') onData(m.tid, m.data);
         else if (m.ev === 'exit') onExit(m.tid, m.code);
+        else if (m.ev === 'pout') onPout(m.key, m.data, m.end);
+        else if (m.ev === 'pexit') onPexit(m.key, m.code, m.err);
       }
     });
     const drop = () => {
@@ -78,7 +82,7 @@ function createTermClient({ sockPath, hostPath = path.join(__dirname, 'remote', 
       attach(s);
       info = await raw('hello').catch(() => null);
       // 옛 호스트: 터미널이 없으면 새로 띄우고, 있으면 그대로 쓴다(주고받는 말은 예전 것과 맞게 둔다)
-      if (info && info.version < HOST_VERSION && !info.terms.length) {
+      if (info && info.version < HOST_VERSION && !info.terms.length && !(info.procs || 0)) {
         await raw('quit').catch(() => {});
         s.destroy();
         sock = null;

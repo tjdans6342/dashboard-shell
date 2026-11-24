@@ -2366,7 +2366,7 @@ function chatFor(s) {
   if (chats[s.id]) return chats[s.id];
   return (chats[s.id] = newConv(s, st.chats[s.id] || null));
 }
-function newConv(s, sid) {
+function newConv(s, sid, o = {}) {
   const host = document.createElement('div');
   host.className = 'chost';
   host.innerHTML = `<div class="clist"><div class="cempty">이 폴더(<b>${esc(s.dir)}</b>)에서 Claude Code에게 말로 요청하세요.<br>
@@ -2376,12 +2376,14 @@ function newConv(s, sid) {
       <div class="cfoot"><button type="button" class="cfb" data-cf="perm"></button><span class="sp"></span><button type="button" class="cfb" data-cf="model"></button><button type="button" class="cctx" data-cf="ctx" hidden></button><div class="cupop" data-pop="ctx"></div></div></div>`;
   $('termBody').appendChild(host);
   const c = {
-    id: s.id, key: `${s.id}~c${++convSeq}`, host, list: host.querySelector('.clist'), input: host.querySelector('textarea'), btn: host.querySelector('.cform > button'),
+    id: s.id, key: o.key || `${s.id}~c${++convSeq}`, host, list: host.querySelector('.clist'), input: host.querySelector('textarea'), btn: host.querySelector('.cform > button'),
     pop: host.querySelector('.cpop'), strip: host.querySelector('.cattach'), hl: host.querySelector('.chl'), attach: [], popItems: [], popSel: 0,
     sessionId: sid || null, sending: false, cur: null, queue: [], qbox: host.querySelector('.cqueue'), ctx: null,
   };
   convs[c.key] = c;
-  if (c.sessionId) loadHistory(c);
+  c.cut = o.cut || 0;
+  c.reattach = o.cut || 0;
+  if (c.sessionId) c.loaded = loadHistory(c);
   c.input.addEventListener('keydown', (e) => {
     if (e.isComposing) return;
     if (c.popItems.length) {
@@ -2539,6 +2541,13 @@ async function loadHistory(c) {
   const cx = evs.at(-1)?.role === 'ctx' && evs.pop();
   if (cx) c.ctx = cx.tokens;
   drawFoot(c);
+  // 다시 붙은 대화(앱을 끈 동안 답하던 것): 이번 요청부터는 호스트가 다시 그려 주므로 기록은 그 앞까지만
+  if (c.cut) {
+    let k = c.cut, i = evs.length;
+    while (k > 0 && --i >= 0) if (evs[i].role === 'user') k--;
+    if (!k) evs.splice(i);
+    c.cut = 0;
+  }
   if (!evs.length) return;
   const e0 = sessionsOf(c.id).find((x) => x.id === sid);
   const first = evs.find((e) => e.role === 'user' && e.text && !e.text.startsWith('/'));
@@ -3271,6 +3280,18 @@ function onChatEvent(key, o) {
     // 답하는 중에 보낸 메시지가 전달됐다 (그 밖의 다시 보내기는 /compact 뒤 지난 메시지 등이라 무시)
     const i = o.type === 'user' ? c.queue.findIndex((q) => q.key === contentText(o.message?.content)) : -1;
     if (i >= 0) placeQueued(c, c.queue.splice(i, 1)[0]);
+    // 다시 붙은 대화: 앱을 끄기 전에 보낸 이번 요청의 메시지를 말풍선으로 (기록은 그 앞까지만 되살렸다)
+    else if (o.type === 'user' && c.reattach > 0 && !(o.message?.content || []).some?.((b) => b.type === 'tool_result')) {
+      c.reattach--;
+      const ct = o.message?.content, text = contentText(ct);
+      const imgs = Array.isArray(ct) ? ct.filter((b) => b.type === 'image' && b.source?.data).map((b) => `data:${b.source.media_type};base64,${b.source.data}`) : [];
+      let k = 0;
+      const um = chatAdd(c, 'cmsg user', userBubble(text, () => imgs[k++]));
+      um.raw = text;
+      actRow(um);
+      const think = c.list.querySelector('.cthink');
+      if (think) c.list.append(think);
+    }
     return;
   }
   if (o.type === 'system' && o.subtype === 'init') {
@@ -4742,6 +4763,9 @@ new ResizeObserver(() => {
   st.term = false; // 앱을 켤 때 터미널은 닫힌 채로
   $('termBody').style.setProperty('--chat-font', st.termFont + 'px');
   setSystems(await window.shell.systems());
+  // 앱을 끈 동안에도 답하던 채팅: 먼저 받아 대화 번호를 그 뒤로 올려 둔다(새로 만드는 대화가 같은 키를 쓰지 않게)
+  const liveChats = await window.shell.chatLive().catch(() => []);
+  for (const x of liveChats) convSeq = Math.max(convSeq, Number(String(x.key).match(/~c(\d+)$/)?.[1]) || 0);
   TREE = await window.shell.sidebar();
   THUMBS = await window.shell.thumbAll().catch(() => ({}));
   st.open = st.open.filter((id) => byId[id]);
@@ -4752,4 +4776,23 @@ new ResizeObserver(() => {
   render();
   loadMeta();
   setInterval(loadMeta, 60000); // 할 일 수·갱신 시각
+  await reattachChats(liveChats).catch(() => {});
+  const go = await window.shell.trayPending().catch(() => null); // 앱이 꺼져 있을 때 Gate 패널에서 누른 Claude 줄
+  if (go && byId[go.id]) goClaude(go.id, go.st);
 })();
+/* 앱을 끈 동안에도 답하던 채팅(채팅 호스트가 든다, 6-1c)에 다시 붙는다: 기록을 그 요청 앞까지 되살린 뒤 이번 답을 다시 그린다.
+   다시 켤 때 이어 볼 대화(st.chats)면 그 시스템의 지금 대화로, 아니면 뒤에서 도는 대화로(끝나면 '끝남') */
+async function reattachChats(live) {
+  for (const x of live) {
+    const s = byId[x.sys];
+    if (!s || convs[x.key]) continue;
+    const c = newConv(s, x.sessionId, { key: x.key, cut: Math.max(1, x.users || 0) });
+    if (!chats[s.id] && (!st.chats[s.id] || st.chats[s.id] === x.sessionId)) chats[s.id] = c;
+    await c.loaded;
+    setSending(c, true);
+    if (chats[s.id] === c && st.active === s.id && st.mode === 'chat') showTerm();
+    await window.shell.chatReplay(x.key).catch(() => {});
+    c.reattach = 0;
+  }
+  if (live.length) renderSide();
+}

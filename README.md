@@ -156,7 +156,7 @@ src/
   gate/panel.html  Garden Gate 화면: 메뉴 막대 패널(Claude 현황·외부 기기 연결) + 설정 창(#settings: 기기·보일 시스템·접속 기록)
   remote/door.js  문: 아이폰(Tailscale)에서 온 요청을 확인하고 시스템으로 넘김
   remote/phone.html  외부 기기(폰)의 Garden 화면: 첫 화면(맥 상태·Claude 현황·시스템 목록) + 시스템 틀
-  remote/termhost.js  터미널 호스트: 터미널(pty)을 드는 작은 프로세스. 앱을 다시 켜도 터미널이 끊기지 않게(tmux처럼)
+  remote/termhost.js  터미널 호스트: 터미널(pty)과 채팅 claude를 드는 작은 프로세스. 앱을 다시 켜도 끊기지 않게(tmux처럼)
   termclient.js  터미널 호스트에 붙는 쪽(맥 앱·Garden Gate 공용)
   remote/connect.js  Tailscale 상태·Serve 설정
   renderer/      탭·대시보드(<webview>)·터미널(xterm.js)·⌘K 팔레트

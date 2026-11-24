@@ -74,6 +74,9 @@ contextBridge.exposeInMainWorld('shell', {
   chatCommands: (id) => ipcRenderer.invoke('chat:commands', id),
   pathForFile: (file) => webUtils.getPathForFile(file),
   chatStop: (id) => ipcRenderer.send('chat:stop', id),
+  trayPending: () => ipcRenderer.invoke('tray:pending'), // 앱이 꺼져 있을 때 Gate 패널에서 누른 줄
+  chatLive: () => ipcRenderer.invoke('chat:live'),        // 앱을 다시 켰을 때 채팅 호스트에서 답하는 중이던 대화
+  chatReplay: (key) => ipcRenderer.invoke('chat:replay', key), // 그 대화의 이번 답을 다시 그린다
   chatReply: (id, requestId, allow, input, message) => ipcRenderer.send('chat:reply', id, requestId, allow, input, message),
   onChatEvent: on('chat:event'),
   onChatExit: on('chat:exit'),
