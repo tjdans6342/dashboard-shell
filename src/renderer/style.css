@@ -563,6 +563,13 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 
 /* 채팅 하단: 모드 · 모델·노력 · 사용량 링 */
 .cfoot{position:relative;display:flex;align-items:center;gap:2px;margin:5px 2px -4px;font-size:12px}
+/* 맨 아래로: 위로 올려 읽는 동안만 입력창 위 가운데에 */
+.cdown{position:absolute;left:50%;top:-44px;z-index:2;width:32px;height:32px;border-radius:50%;display:grid;place-items:center;padding:0;
+  background:var(--seg-on);color:var(--term-dim);box-shadow:0 0 0 1px var(--card-line),0 2px 8px rgba(0,0,0,.08);
+  opacity:0;pointer-events:none;transform:translate(-50%,6px);transition:opacity .15s,transform .15s,color .12s}
+.cdown.on{opacity:1;pointer-events:auto;transform:translate(-50%,0)}
+.cdown:hover{color:var(--term-ink)}
+@media (prefers-reduced-motion:reduce){.cdown{transition:none}}
 .cfb{height:24px;padding:0 8px;border-radius:6px;color:var(--term-dim);white-space:nowrap}
 .cfb:hover{background:var(--card-hover);color:var(--term-ink)}
 .cfb span{margin-left:3px;opacity:.75}
