@@ -1,0 +1,407 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="color-scheme" content="light dark">
+<title>Garden Gate</title>
+<!-- Garden Gate 화면 두 가지(2026-11-24 사용자와 정함). Gate(src/gate/main.swift)의 WKWebView 안에서 돈다.
+     1. 패널: 메뉴 막대 Garden 아이콘을 누르면 아이콘 아래에 뜬다(시안 design/gate-panel.html). 자주 쓰는 것만:
+        Claude 현황 · 외부 기기 연결 켜고 끄기 · 새 기기 연결 · 주소 복사 · Garden 열기
+     2. 설정 창(#settings:<칸>): 앱들의 설정 창처럼 따로 뜬다. 외부 기기(기기 목록·끊기) · 보일 시스템 · 접속 기록 · Garden Gate
+        (사용자 결정: 접속 기록 같은 것을 패널 안에서 펼치니 복잡했다)
+     '외부 기기 연결'(사용자가 정한 이름): 아이폰만이 아니라 내 Tailscale 계정의 기기라면 아이패드·안드로이드·노트북도 된다.
+     Gate와는 window.webkit.messageHandlers.gate(답을 돌려받는 postMessage)로만 이야기한다:
+     Gate가 직접 하는 것(size·close·openSettings·info·openGarden·copy·restart·go·phoneOn·approve: 맥 주인 확인)과 문으로 넘기는 것(state·sync·trayGet·systemsInfo·qr·logRows·…).
+     Gate가 부르는 것: gateOpened()(패널을 열 때), gateTab(칸)(설정 창), gateEvent(ev, d)(문의 알림), gateDisconnected() -->
+<script>if (location.hash.startsWith('#settings')) document.documentElement.classList.add('settings');</script>
+<style>
+:root{
+  --ink:#1d1d1b;--ink-2:#55554f;--ink-3:#6e6e67;--line:#e3e3df;--hover:#e0e0dc;--danger:#c4483b;
+  --bg:#ffffff;--bg-hover:#f6f6f3;--win:#f2f2ef;--wait:#d4502a;--ok:#23845a;--busy:#1f6fe0;--btn:#0000000f;--track:#00000021;
+  --shadow:0 12px 32px rgba(0,0,0,.18),0 0 0 .5px rgba(0,0,0,.14);
+}
+@media (prefers-color-scheme:dark){:root{
+  --ink:#ececea;--ink-2:#b4b4ae;--ink-3:#8d8d87;--line:#36363a;--hover:#3a3a3f;--danger:#e57a6d;
+  --bg:#2b2b2f;--bg-hover:#333338;--win:#1f1f22;--wait:#ff9d7a;--ok:#6fd39a;--busy:#7ab4ff;--btn:#ffffff1f;--track:#ffffff2e;
+  --shadow:0 12px 32px rgba(0,0,0,.5),0 0 0 .5px rgba(255,255,255,.14);
+}}
+*{box-sizing:border-box}
+html,body{margin:0;background:transparent}
+/* 패널 창은 투명하고, 그림자가 보이게 둘레를 비운다(Gate가 이 여백까지 창 크기로 잡는다) */
+body{padding:6px 14px 20px;color:var(--ink);font:13px/1.4 -apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo",sans-serif;-webkit-user-select:none;user-select:none;word-break:keep-all;overflow:hidden}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;padding:0}
+.mk{width:22px;height:22px;flex:none}
+.gp{width:356px;border-radius:14px;background:var(--bg);box-shadow:var(--shadow);overflow:hidden;font-size:12px}
+.hd{display:flex;align-items:center;gap:9px;padding:12px 14px 10px}
+.hd b{font-size:13.5px;flex:1;min-width:0}
+.hd b small{display:block;font-size:11px;font-weight:400;color:var(--ink-3);margin-top:1px}
+.btn{height:28px;padding:0 11px;border-radius:8px;background:var(--btn);font-weight:600;font-size:12px;display:inline-flex;align-items:center;gap:6px;white-space:nowrap;flex:none}
+.btn:hover{background:var(--hover)}
+.btn.pri{background:var(--ink);color:var(--bg)}
+.btn.danger{color:var(--danger)}
+.btn:disabled{opacity:.45;cursor:default}
+.sec{border-top:1px solid var(--line);padding:10px}
+.sh{display:flex;align-items:center;gap:8px;padding:0 4px 6px}
+.sh h4{margin:0;font-size:11px;font-weight:600;color:var(--ink-3);flex:1;letter-spacing:.02em}
+.sum{font-size:11px;color:var(--ink-3);font-variant-numeric:tabular-nums}
+.sum i{font-style:normal;font-weight:600}
+.sum .w{color:var(--wait)}.sum .b{color:var(--busy)}.sum .d{color:var(--ok)}
+.row{display:flex;align-items:flex-start;gap:9px;padding:7px 6px;border-radius:10px;cursor:pointer}
+.row:hover{background:var(--bg-hover)}
+.ico{width:20px;height:20px;border-radius:6px;flex:none;display:flex;align-items:center;justify-content:center;overflow:hidden;font-size:11px;font-weight:700;color:#fff}
+.row .ico{margin-top:1px}
+.ico img{width:100%;height:100%}
+.ico.emoji{font-size:15px;color:inherit;background:none}
+.row .t{flex:1;min-width:0}
+.row .t b{display:block;font-size:12.5px;font-weight:600}
+.row .t b span{font-weight:400;color:var(--ink-3)}
+.row .t small{display:block;font-size:11px;color:var(--ink-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:1px}
+.st{flex:none;font-size:11px;font-weight:600;font-variant-numeric:tabular-nums;padding:2px 7px;border-radius:999px;margin-top:1px}
+.st.wait{color:var(--wait);background:color-mix(in srgb,var(--wait) 12%,transparent)}
+.st.busy{color:var(--busy);background:color-mix(in srgb,var(--busy) 12%,transparent)}
+.st.done{color:var(--ok);background:color-mix(in srgb,var(--ok) 12%,transparent)}
+.off{display:flex;align-items:center;gap:10px;padding:4px 6px;color:var(--ink-3);font-size:11.5px;line-height:1.5}
+.off span{flex:1}
+.ph{display:flex;align-items:center;gap:9px;padding:0 4px}
+.ph svg{flex:none;color:var(--ink-2)}
+.ph b{flex:1;font-size:12.5px}
+.sw{width:34px;height:20px;border-radius:10px;background:var(--track);position:relative;flex:none;transition:background .15s}
+.sw::after{content:"";position:absolute;left:2px;top:2px;width:16px;height:16px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.25);transition:transform .15s}
+.sw.on{background:var(--ok)}.sw.on::after{transform:translateX(14px)}
+.sw:disabled{opacity:.5;cursor:default}
+.state{padding:3px 4px 6px 33px;font-size:11px;color:var(--ink-3);display:flex;gap:6px;align-items:flex-start;line-height:1.45}
+.state i{flex:none;width:6px;height:6px;margin-top:4px;border-radius:50%;background:var(--ink-3)}
+.state.ok{color:var(--ok)}.state.ok i{background:var(--ok)}
+.state.bad{color:var(--wait)}.state.bad i{background:var(--wait)}
+.dsum{display:flex;align-items:center;gap:9px;width:100%;text-align:left;padding:6px;border-radius:10px}
+.dsum:hover{background:var(--bg-hover)}
+.dsum svg{flex:none;color:var(--ink-2)}
+.dsum span{flex:1;min-width:0}
+.dsum b{display:block;font-size:12px;font-weight:500}
+.dsum small{display:block;font-size:11px;color:var(--ink-3)}
+.dsum em{font-style:normal;color:var(--wait)}
+.dsum i{font-style:normal;color:var(--ink-3);font-size:14px}
+.acts{display:flex;align-items:center;gap:8px;padding:6px 4px 0}
+.disc{margin-left:auto;font-size:11px;color:var(--ink-2)}
+.disc:hover{color:var(--ink)}
+.hint{font-size:11px;color:var(--ink-3);line-height:1.5;padding:2px 4px 0 33px}
+.msg{font-size:11.5px;color:var(--ink-2);padding:8px 4px 0}
+.msg.bad{color:var(--wait)}
+.pair{margin:6px 4px 2px;padding:12px;border-radius:12px;background:color-mix(in srgb,var(--ink) 4%,transparent)}
+.pair .top{display:flex;align-items:center;font-size:11.5px;color:var(--ink-2);margin-bottom:10px}
+.pair .top time{font-weight:600;color:var(--ink);font-variant-numeric:tabular-nums;margin-left:4px}
+.pair .top span{flex:1}
+.lnk{font-size:11px;text-decoration:underline;text-underline-offset:2px;color:var(--ink-2)}
+.lnk:hover{color:var(--ink)}
+.pair .in{display:flex;gap:12px;align-items:center}
+.qr{width:112px;height:112px;border-radius:8px;background:#fff;padding:4px;flex:none;box-shadow:inset 0 0 0 1px var(--line)}
+.qr svg{display:block;width:100%;height:100%}
+.pair ol{margin:0;padding-left:16px;font-size:11.5px;color:var(--ink-2);line-height:1.7}
+.pair ol b{color:var(--ink)}
+.req{margin:6px 4px 2px;padding:12px;border-radius:12px;background:color-mix(in srgb,var(--wait) 7%,var(--bg));box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--wait) 45%,transparent)}
+.pair .req{margin:0}
+.pair .req+.req{margin-top:8px}
+.req .who{font-size:12px;font-weight:600}.req .who small{font-weight:400;color:var(--ink-3)}
+.req .code{font:700 30px/1 ui-monospace,Menlo,monospace;letter-spacing:.18em;margin:8px 0 4px}
+.req .h{font-size:11px;color:var(--ink-3)}
+.req .a{display:flex;justify-content:flex-end;gap:6px;margin-top:8px}
+.ft{display:flex;gap:12px;align-items:center;padding:9px 14px 11px;border-top:1px solid var(--line);font-size:11px;color:var(--ink-2)}
+.ft .sp{flex:1}
+.ft button:hover{color:var(--ink);text-decoration:underline}
+
+/* ---------- 설정 창 ---------- */
+.settings,.settings body{background:var(--win)}
+.settings body{padding:0;overflow-y:auto;min-height:100vh;font-size:13px}
+.tabs{position:sticky;top:0;z-index:2;display:flex;justify-content:center;gap:2px;padding:8px 12px;background:var(--win);border-bottom:1px solid var(--line)}
+.tab{display:flex;flex-direction:column;align-items:center;gap:3px;min-width:96px;padding:6px 10px 5px;border-radius:8px;color:var(--ink-2);font-size:11.5px}
+.tab:hover{background:var(--btn)}
+.tab.on{background:var(--btn);color:var(--ink);font-weight:600}
+.tab svg{width:22px;height:22px}
+.pane{max-width:600px;margin:0 auto;padding:20px 24px 32px}
+.pane h3{display:flex;align-items:center;gap:8px;margin:24px 4px 8px;font-size:12px;font-weight:600;color:var(--ink-2);min-height:28px}
+.pane h3:first-child{margin-top:0}
+.pane h3 span{flex:1}
+.pane h3 small{font-weight:400;color:var(--ink-3);font-variant-numeric:tabular-nums}
+.grp{background:var(--bg);border-radius:12px;box-shadow:0 0 0 .5px var(--line);overflow:hidden}
+.gr{display:flex;align-items:center;gap:12px;padding:10px 14px;min-height:50px}
+.gr+.gr{border-top:1px solid var(--line)}
+label.gr{cursor:pointer}
+.gr>svg{flex:none;color:var(--ink-2)}
+.gr .t{flex:1;min-width:0}
+.gr .t b{display:block;font-size:13px;font-weight:500}
+.gr .t small{display:block;font-size:11.5px;color:var(--ink-3);margin-top:2px;line-height:1.45}
+.gr .t small.ok{color:var(--ok)}.gr .t small.bad,.gr .t small.warn{color:var(--wait)}
+.addr{display:block;margin-top:2px;font:12px ui-monospace,Menlo,monospace;color:var(--ink-2);-webkit-user-select:text;user-select:text;word-break:break-all}
+.note{font-size:11.5px;color:var(--ink-3);line-height:1.6;margin:8px 4px 0}
+.empty{padding:16px 14px;color:var(--ink-3);font-size:12px}
+.settings .msg{padding:10px 4px 0}
+.settings .pair{margin:0 0 10px;background:var(--bg);box-shadow:0 0 0 .5px var(--line)}
+input.swc{-webkit-appearance:none;appearance:none;margin:0;width:30px;height:18px;border-radius:9px;background:var(--track);position:relative;cursor:pointer;flex:none;transition:background .15s}
+input.swc::after{content:"";position:absolute;left:2px;top:2px;width:14px;height:14px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.25);transition:transform .15s}
+input.swc:checked{background:var(--ok)}input.swc:checked::after{transform:translateX(12px)}
+.seg{display:inline-flex;background:var(--btn);border-radius:8px;padding:2px}
+.seg button{padding:3px 10px;border-radius:6px;font-size:11.5px;font-weight:500;color:var(--ink-2)}
+.seg button.on{background:var(--bg);color:var(--ink);box-shadow:0 1px 2px rgba(0,0,0,.12)}
+.lt{width:100%;border-collapse:collapse;font-size:12px;-webkit-user-select:text;user-select:text}
+.lt td{padding:7px 12px;border-top:1px solid var(--line);vertical-align:top;line-height:1.45}
+.lt tr:first-child td{border-top:0}
+.lt td.tm{width:92px;color:var(--ink-3);white-space:nowrap;font-variant-numeric:tabular-nums}
+.lt td.ev{width:112px;white-space:nowrap}
+.lt tr.deny td.ev{color:var(--wait)}
+.lt td.d{color:var(--ink-2)}
+.lt td.d small{display:block;color:var(--ink-3);font-size:11px}
+</style>
+</head>
+<body>
+<div id="gp"></div>
+<script>
+'use strict';
+const MODE = document.documentElement.classList.contains('settings') ? 'settings' : 'panel';
+const TABS = ['devices', 'systems', 'log', 'gate'];
+let TAB = TABS.includes(location.hash.split(':')[1]) ? location.hash.split(':')[1] : 'devices';
+const B = (m, ...a) => (window.webkit?.messageHandlers?.gate ? window.webkit.messageHandlers.gate.postMessage({ m, a }) : Promise.resolve(null));
+// 화면 안의 오류는 Gate 기록으로(WKWebView라 개발자 도구가 없다)
+addEventListener('error', (e) => B('jslog', String(e.message)));
+addEventListener('unhandledrejection', (e) => B('jslog', String(e.reason?.message || e.reason)));
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+let S = null, T = null, SYS = {}, BUILD = null, msg = '', bad = false, approving = null, busy = false, qr = { url: null, svg: null }, logRows = [], logFilter = 'all';
+
+const SVG = (w, d) => `<svg width="${w}" height="${w}" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+const PHONE = (w = 16) => SVG(w, '<rect x="4" y="1.75" width="8" height="12.5" rx="2"/><path d="M7 11.75h2"/>');
+const LAPTOP = (w = 16) => SVG(w, '<rect x="2.5" y="3" width="11" height="7.5" rx="1.2"/><path d="M1 12.75h14"/>');
+const DEVICES = (w = 16) => SVG(w, '<rect x="1.5" y="3.25" width="8.5" height="6.25" rx="1"/><path d="M.75 11.75h8.5"/><rect x="11.25" y="5.75" width="4" height="7.5" rx="1"/>');
+const GRID = (w = 16) => SVG(w, '<rect x="2" y="2" width="5" height="5" rx="1.2"/><rect x="9" y="2" width="5" height="5" rx="1.2"/><rect x="2" y="9" width="5" height="5" rx="1.2"/><rect x="9" y="9" width="5" height="5" rx="1.2"/>');
+const LIST = (w = 16) => SVG(w, '<circle cx="8" cy="8" r="6"/><path d="M8 4.75V8l2.25 1.5"/>');
+const MARK = '<svg class="mk" viewBox="0 0 16 16"><rect width="16" height="16" rx="4" fill="#ecebe6"/><rect x="3" y="3" width="4.2" height="4.2" rx="1.1" fill="#2b2b28"/><rect x="8.8" y="3" width="4.2" height="4.2" rx="1.1" fill="#2b2b28"/><rect x="3" y="8.8" width="4.2" height="4.2" rx="1.1" fill="#2b2b28"/><path d="M10.9 13.3v-2.6M10.9 10.9c0-1.2.8-1.8 1.8-1.8 0 1.2-.8 1.8-1.8 1.8zm0 .5c0-1-.6-1.4-1.4-1.4 0 1 .6 1.4 1.4 1.4z" stroke="#3f8a52" stroke-width=".8" fill="#3f8a52"/></svg>';
+const devIcon = (name, w = 16) => (/^(iPhone|iPad|Android)/.test(name || '') ? PHONE(w) : LAPTOP(w));
+// 시스템 아이콘: Garden 앱과 같은 규칙(직접 정한 글자 → 파비콘 → 이름 색 글자)
+function letterBg(name) { let h = 0; for (const c of name) h = (h * 31 + c.charCodeAt(0)) % 360; return `linear-gradient(135deg,hsl(${h} 52% 58%),hsl(${(h + 28) % 360} 52% 46%))`; }
+function icon(id, fallbackName) {
+  const s = SYS[id], name = (s?.name || fallbackName || id || '?').trim();
+  if (s?.icon?.url) return `<span class="ico"><img src="${esc(s.icon.url)}" alt=""></span>`;
+  if (s?.icon?.emoji) return `<span class="ico emoji">${esc(s.icon.emoji)}</span>`;
+  return `<span class="ico" style="background:${letterBg(name)}">${esc(name.charAt(0).toUpperCase())}</span>`;
+}
+const now = () => Date.now();
+const clock = (t) => { const x = Math.max(0, Math.floor((now() - t) / 1000)); return x < 3600 ? `${Math.floor(x / 60)}:${String(x % 60).padStart(2, '0')}` : `${Math.floor(x / 3600)}시간+`; };
+const agoM = (t) => { const m = Math.max(0, Math.floor((now() - t) / 60000)); return m < 1 ? '방금' : m < 60 ? `${m}분` : `${Math.floor(m / 60)}시간 ${m % 60}분`; };
+const ago = (t) => { const m = Math.max(0, Math.round((now() - t) / 60000)); return m < 1 ? '방금' : m < 60 ? `${m}분 전` : m < 1440 ? `${Math.round(m / 60)}시간 전` : `${Math.round(m / 1440)}일 전`; };
+const left = (t) => { const x = Math.max(0, Math.round((t - now()) / 1000)); return `${Math.floor(x / 60)}:${String(x % 60).padStart(2, '0')}`; };
+const daysLeft = (d) => 30 - Math.floor((now() - d.lastSeen) / 86400000); // 30일 안 쓰면 열쇠가 끝난다(door.js)
+
+async function load(sync) {
+  const [st, tray, info] = await Promise.all([B(sync ? 'sync' : 'state'), MODE === 'panel' ? B('trayGet') : null, B('systemsInfo')]);
+  S = st || null;
+  if (MODE === 'panel') T = tray || null;
+  if (Array.isArray(info)) SYS = Object.fromEntries(info.map((x) => [x.id, x]));
+  const url = S?.ts?.host ? `https://${S.ts.host}` : null;
+  if (url && qr.url !== url) qr = { url, svg: await B('qr', url) };
+  if (MODE === 'settings' && TAB === 'log') logRows = (await B('logRows')) || [];
+  render();
+}
+
+/* ---------- 둘이 같이 쓰는 것 ---------- */
+const isOn = () => !!S?.phone;
+const isOk = () => isOn() && S.up && !S.err;
+const pairing = () => isOk() && S.pairUntil > now();
+function stateLine() {
+  if (busy) return ['', isOn() ? '바꾸는 중…' : '켜는 중… 확인 창이 뜨면 지문·워치·맥 암호로 확인해 주세요'];
+  if (!isOn()) return ['', '꺼짐 · 외부 기기에서 Garden이 열리지 않아요'];
+  return isOk() ? ['ok', '켜짐 · 내 Tailscale 기기에서만 열려요'] : ['bad', S.err || '확인이 필요해요'];
+}
+const switchBtn = () => `<button class="sw ${isOn() ? 'on' : ''}" data-act="${isOn() ? 'phoneOff' : 'phoneOn'}" ${busy ? 'disabled' : ''} aria-label="외부 기기 연결 ${isOn() ? '끄기' : '켜기'}"></button>`;
+const msgHtml = () => (msg ? `<div class="msg ${bad ? 'bad' : ''}">${esc(msg)}</div>` : '');
+function pairHtml() {
+  const reqs = (S.pairs || []).map((r) => `<div class="req" data-id="${esc(r.id)}" data-label="${esc(r.name + ' · ' + r.code)}"><div class="who">${esc(r.name)} <small>· ${esc(ago(r.created))} 요청</small></div><div class="code">${esc(r.code)}</div><div class="h">그 기기 화면의 숫자와 같을 때만 허락하세요.</div><div class="a"><button class="btn" data-rej>거절</button><button class="btn pri" data-ok ${approving === r.id ? 'disabled' : ''}>${approving === r.id ? '확인하는 중…' : '허락'}</button></div></div>`).join('');
+  return `<div class="pair"><div class="top"><span>새 기기 연결 ·<time data-until="${S.pairUntil}">${left(S.pairUntil)}</time> 남음</span><button class="lnk" data-act="pairStop">그만</button></div>
+    ${reqs || `<div class="in"><div class="qr">${qr.svg || ''}</div><ol><li>그 기기 카메라로 QR을 찍거나, 주소를 열기</li><li>그 기기에 뜬 숫자가 여기에도 뜨면 <b>허락</b></li></ol></div>`}</div>`;
+}
+const gateDown = () => `<div class="grp"><div class="gr">${MARK}<div class="t"><b>Garden Gate에 닿지 못했어요</b><small class="bad">잠시 뒤 저절로 다시 붙어요. 계속 안 되면 다시 켜 주세요.</small></div><button class="btn" data-act="restart">다시 켜기</button></div></div>`;
+
+/* ---------- 패널(메뉴 막대) ---------- */
+function claudeHtml() {
+  if (!S || !S.app || !T) {
+    return `<div class="sec"><div class="sh"><h4>CLAUDE</h4></div><div class="off"><span>Garden 앱이 꺼져 있어요. 켜면 여기에 Claude 현황이 보여요.</span><button class="btn" data-act="openGarden">열기</button></div></div>`;
+  }
+  const rows = T.rows || [];
+  const n = (st) => rows.filter((r) => r.st === st).length;
+  const sum = [n('wait') && `<i class="w">기다림 ${n('wait')}</i>`, n('busy') && `<i class="b">작업 중 ${n('busy')}</i>`, n('done') && `<i class="d">끝남 ${n('done')}</i>`].filter(Boolean).join(' · ');
+  const order = { wait: 0, busy: 1, done: 2 };
+  const list = [...rows].sort((a, b) => order[a.st] - order[b.st]).map((r) => {
+    const chip = r.st === 'wait' ? `<span class="st wait" data-since="${r.since || now()}" data-pre="${esc(r.text || '기다림')} ">${esc(r.text || '기다림')} ${clock(r.since || now())}</span>`
+      : r.st === 'busy' ? `<span class="st busy" data-busy="${r.since || now()}">${agoM(r.since || now())}</span>` : '<span class="st done">끝남</span>';
+    return `<div class="row" data-go="${esc(r.id)}" data-st="${r.st}">${icon(r.id, r.name)}<div class="t"><b>${esc(r.name)}${r.n > 1 ? ` <span>(${r.n})</span>` : ''}</b>${r.detail ? `<small>${esc(r.detail)}</small>` : ''}</div>${chip}</div>`;
+  }).join('');
+  return `<div class="sec"><div class="sh"><h4>CLAUDE</h4><span class="sum">${sum}</span></div>${list || '<div class="off"><span>일하는 Claude가 없어요.</span></div>'}</div>`;
+}
+// 연결한 기기는 한 줄 요약만. 누르면 설정 창의 기기 목록
+function devSummary() {
+  const ds = S.devices || [];
+  if (!ds.length) return `<button class="dsum" data-act="settings" data-tab="devices">${DEVICES(15)}<span><small>아직 연결한 기기가 없어요</small></span><i>›</i></button>`;
+  const last = Math.max(...ds.map((d) => d.lastSeen || 0)), soon = ds.filter((d) => daysLeft(d) <= 7).length;
+  return `<button class="dsum" data-act="settings" data-tab="devices">${ds.length === 1 ? devIcon(ds[0].name, 15) : DEVICES(15)}<span><b>${esc(ds.length === 1 ? ds[0].name : `기기 ${ds.length}대`)}</b><small>마지막 접속 ${esc(ago(last))}${soon ? ` · <em>${soon}대 곧 만료</em>` : ''}</small></span><i>›</i></button>`;
+}
+function extHtml() {
+  if (!S) return `<div class="sec"><div class="ph">${DEVICES(18)}<b>외부 기기 연결</b></div><div class="state bad"><i></i><span>Garden Gate에 닿지 못했어요. 아래 'Garden Gate 다시 켜기'를 눌러 주세요.</span></div></div>`;
+  const [cls, text] = stateLine();
+  let body = '';
+  if (pairing()) body = pairHtml();
+  else if (isOk()) body = `${devSummary()}<div class="acts"><button class="btn" data-act="pairOpen">＋ 새 기기 연결</button>${S.ts?.host ? '<button class="disc" data-act="copy">주소 복사</button>' : ''}</div>`;
+  else if (!isOn()) body = '<div class="hint">켜면 지문·워치·맥 암호로 확인해요.</div>';
+  return `<div class="sec"><div class="ph">${DEVICES(18)}<b>외부 기기 연결</b>${switchBtn()}</div><div class="state ${cls}"><i></i><span>${esc(text)}</span></div>${body}${msgHtml()}</div>`;
+}
+function renderPanel() {
+  const sub = !S ? 'Garden Gate에 닿지 못했어요' : `Garden Gate 켜짐 · ${S.app ? '' : '앱 꺼짐 · '}시스템 서버 ${S.servers || 0}개 켜짐`;
+  $('gp').className = 'gp';
+  $('gp').innerHTML = `<div class="hd">${MARK}<b>Garden<small>${esc(sub)}</small></b><button class="btn" data-act="openGarden">Garden 열기</button></div>
+    ${claudeHtml()}${extHtml()}
+    <div class="ft"><button data-act="settings">설정…</button><span class="sp"></span>${S ? '' : '<button data-act="restart">Garden Gate 다시 켜기</button>'}</div>`;
+  // 내용 높이(창 높이가 아니라: 창이 커져 있어도 줄어들 수 있게)를 바로 잰다. requestAnimationFrame은 쓰지 않는다:
+  // Gate는 높이를 받은 뒤에 창을 보이는데, 창이 안 보이면 macOS가 프레임을 부르지 않아 서로 기다리기만 했다
+  B('size', Math.ceil(document.body.getBoundingClientRect().height));
+}
+
+/* ---------- 설정 창 ---------- */
+function paneDevices() {
+  if (!S) return gateDown();
+  const [cls, text] = stateLine(), host = S.ts?.host;
+  const rows = (S.devices || []).map((d) => {
+    const l = daysLeft(d);
+    const sub = l <= 7 ? `<small class="warn">마지막 접속 ${esc(ago(d.lastSeen))} · ${Math.max(0, l)}일 뒤 만료</small>` : `<small>마지막 접속 ${esc(ago(d.lastSeen))} · ${new Date(d.created).toLocaleDateString('ko-KR', { month: 'long', day: 'numeric' })} 등록</small>`;
+    return `<div class="gr">${devIcon(d.name, 18)}<div class="t"><b>${esc(d.name)}</b>${sub}</div><button class="btn danger" data-revoke="${esc(d.id)}">끊기</button></div>`;
+  }).join('');
+  return `<div class="grp">
+      <div class="gr">${DEVICES(20)}<div class="t"><b>외부 기기 연결</b><small class="${cls}">${esc(text)}</small></div>${switchBtn()}</div>
+      ${isOn() && host ? `<div class="gr"><div class="t"><b>주소</b><span class="addr">https://${esc(host)}</span></div><button class="btn" data-act="copy">복사</button></div>` : ''}
+    </div>
+    <p class="note">내 Tailscale 계정에 로그인된 기기(아이폰·아이패드·안드로이드·노트북) 중, 이 맥에서 허락한 브라우저에서만 열려요. 켜기와 새 기기 허락은 지문·워치·맥 암호로 확인해요.</p>
+    ${msgHtml()}
+    <h3><span>연결한 기기</span>${isOk() && !pairing() ? '<button class="btn" data-act="pairOpen">＋ 새 기기 연결</button>' : ''}</h3>
+    ${pairing() ? pairHtml() : ''}
+    <div class="grp">${rows || '<div class="empty">아직 연결한 기기가 없어요.</div>'}</div>
+    <p class="note">30일 동안 쓰지 않은 기기는 저절로 끊겨요. 끊은 기기는 다시 연결해야 열려요.</p>`;
+}
+function paneSystems() {
+  if (!S) return gateDown();
+  const all = S.systems || [], hidden = new Set(S.hidden || []);
+  const rows = all.map((id) => `<label class="gr">${icon(id)}<div class="t"><b>${esc(SYS[id]?.name || id)}</b></div><input type="checkbox" class="swc" data-sys="${esc(id)}" ${hidden.has(id) ? '' : 'checked'}></label>`).join('');
+  return `<h3><span>외부 기기에서 보일 시스템</span><small>${all.length - hidden.size}/${all.length}</small></h3>
+    <div class="grp">${rows || '<div class="empty">시스템이 없어요.</div>'}</div>
+    <p class="note">끄면 외부 기기에서는 그 시스템이 목록에서 빠지고 주소로 열어도 막혀요. 맥에서는 그대로 써요.</p>`;
+}
+const EV = { open: '열기', save: '저장', deny: '막음', enable: '연결 켬', disable: '연결 끔', revoke: '끊기', expire: '열쇠 만료', 'pair-open': '연결 받기 시작', 'pair-start': '연결 요청', 'pair-approve': '허락', 'pair-reject': '거절함', 'pair-expire': '연결 요청 만료' };
+const WHY = { host: '주소가 다름', 'no-identity': 'Tailscale 표시 없음', account: '다른 계정', port: '없는 포트', origin: '다른 화면에서 보냄', preflight: '사전 요청', device: '등록 안 된 기기', hidden: '외부 기기에서 숨긴 시스템', server: '서버를 못 켬', upstream: '서버에 못 닿음', 'not-found': '없는 주소' };
+function paneLog() {
+  const dev = new Map((S?.devices || []).map((d) => [d.id, d.name]));
+  for (const r of logRows) if (r.device && r.name) dev.set(r.device, r.name);
+  const list = logFilter === 'deny' ? logRows.filter((r) => r.ev === 'deny') : logRows;
+  const trs = list.map((r) => {
+    const t = new Date(r.t), when = `${t.getMonth() + 1}/${t.getDate()} ${String(t.getHours()).padStart(2, '0')}:${String(t.getMinutes()).padStart(2, '0')}`;
+    const what = [dev.get(r.device) || r.name || '', r.sys ? SYS[r.sys]?.name || r.sys : r.ev === 'open' ? '첫 화면' : '', r.method && r.method !== 'GET' ? `${r.method} ${r.path || ''}` : ''].filter(Boolean).join(' · ');
+    const why = r.reason ? `${WHY[r.reason] || r.reason}${r.ip ? ' · ' + r.ip : ''}` : '';
+    return `<tr class="${r.ev === 'deny' ? 'deny' : ''}"><td class="tm">${when}</td><td class="ev">${esc(EV[r.ev] || r.ev)}</td><td class="d">${esc(what)}${why ? `<small>${esc(why)}</small>` : ''}</td></tr>`;
+  }).join('');
+  return `<h3><span>접속 기록</span><div class="seg"><button data-filter="all" class="${logFilter === 'all' ? 'on' : ''}">전체</button><button data-filter="deny" class="${logFilter === 'deny' ? 'on' : ''}">막은 것</button></div></h3>
+    <div class="grp">${trs ? `<table class="lt">${trs}</table>` : `<div class="empty">${logFilter === 'deny' ? '막은 기록이 없어요.' : '아직 기록이 없어요.'}</div>`}</div>
+    <p class="note">외부 기기에서 연 것·막은 것, 연결을 켜고 끈 것, 기기를 허락하고 끊은 것을 남겨요. 이 맥에만 1년 동안 두고, 여기에는 최근 300줄을 보여 줘요.</p>`;
+}
+function paneGate() {
+  const [cls, st] = !S ? ['bad', '닿지 못했어요'] : ['ok', `켜짐 · 시스템 서버 ${S.servers || 0}개 켜짐 · Garden 앱 ${S.app ? '켜짐' : '꺼짐'}`];
+  const built = BUILD && /^\d{12,}$/.test(BUILD) ? new Date(+BUILD).toLocaleString('ko-KR', { year: 'numeric', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : BUILD || '-';
+  return `<div class="grp">
+      <div class="gr">${MARK}<div class="t"><b>Garden Gate</b><small class="${cls}">${esc(st)}</small></div></div>
+      <div class="gr"><div class="t"><b>버전</b><small>${esc(built)} 빌드</small></div></div>
+      <div class="gr"><div class="t"><b>다시 켜기</b><small>Garden Gate를 새로 켜요. 외부 기기 연결과 시스템 서버가 잠깐 끊겨요.</small></div><button class="btn" data-act="restart">다시 켜기</button></div>
+    </div>
+    ${msgHtml()}
+    <p class="note">Garden Gate는 맥에 로그인하면 저절로 켜져 메뉴 막대에 있어요. Garden 앱을 꺼도 외부 기기에서 시스템을 열 수 있게 시스템 서버를 맡아요.</p>`;
+}
+const TAB_UI = { devices: ['외부 기기', DEVICES], systems: ['보일 시스템', GRID], log: ['접속 기록', LIST], gate: ['Garden Gate', () => MARK] };
+function renderSettings() {
+  const pane = { devices: paneDevices, systems: paneSystems, log: paneLog, gate: paneGate }[TAB]();
+  $('gp').className = '';
+  $('gp').innerHTML = `<nav class="tabs">${TABS.map((k) => `<button class="tab ${TAB === k ? 'on' : ''}" data-tab-go="${k}">${TAB_UI[k][1](22)}<span>${TAB_UI[k][0]}</span></button>`).join('')}</nav><div class="pane">${pane}</div>`;
+}
+
+const render = () => (MODE === 'panel' ? renderPanel() : renderSettings());
+const say = (m, isBad) => { msg = m || ''; bad = !!isBad; render(); };
+async function showTab(t) {
+  if (!TABS.includes(t)) return;
+  if (t !== TAB) msg = '';
+  TAB = t;
+  if (t === 'log') logRows = (await B('logRows')) || [];
+  render();
+  scrollTo(0, 0);
+}
+
+// 시간 글자만 1초마다(전체를 다시 그리지 않는다)
+setInterval(() => {
+  document.querySelectorAll('[data-since]').forEach((e) => { e.textContent = e.dataset.pre + clock(+e.dataset.since); });
+  document.querySelectorAll('[data-busy]').forEach((e) => { e.textContent = agoM(+e.dataset.busy); });
+  document.querySelectorAll('[data-until]').forEach((e) => { if (+e.dataset.until <= now()) load(false); else e.textContent = left(+e.dataset.until); });
+}, 1000);
+// 설정 창에서 접속 기록을 보는 동안은 10초마다 새로(글을 고르는 중이면 두고)
+setInterval(async () => {
+  if (MODE !== 'settings' || TAB !== 'log' || document.hidden || getSelection().toString()) return;
+  logRows = (await B('logRows')) || logRows;
+  render();
+}, 10000);
+
+document.addEventListener('click', async (e) => {
+  const go = e.target.closest('[data-go]');
+  if (go) { B('go', go.dataset.go, go.dataset.st); return; }
+  const tab = e.target.closest('[data-tab-go]');
+  if (tab) { showTab(tab.dataset.tabGo); return; }
+  const f = e.target.closest('[data-filter]');
+  if (f) { logFilter = f.dataset.filter; render(); return; }
+  const t = e.target.closest('button');
+  if (!t || t.disabled) return;
+  const act = t.dataset.act;
+  if (act === 'settings') { B('openSettings', t.dataset.tab || 'devices'); return; }
+  if (act === 'openGarden') { B(act); return; }
+  if (act === 'restart') { B(act); S = null; say('Garden Gate를 다시 켜는 중…'); return; }
+  if (act === 'copy') { await B('copy', `https://${S.ts.host}`); say('주소를 복사했어요'); return; }
+  if (act === 'pairOpen' || act === 'pairStop') { msg = ''; S = (await B(act)) || S; render(); return; }
+  if (act === 'phoneOff' || act === 'phoneOn') {
+    busy = true; msg = ''; render();
+    const r = await B(act);
+    busy = false;
+    if (r && r.ok === false) say(r.why, !!r.why);
+    await load(false);
+    return;
+  }
+  if (t.dataset.revoke) { S = (await B('revoke', t.dataset.revoke)) || S; say('끊었어요. 그 기기는 다시 연결해야 열려요'); return; }
+  const req = t.closest('.req');
+  if (req && t.hasAttribute('data-rej')) { S = (await B('reject', req.dataset.id)) || S; say("거절하고 연결 받기를 닫았어요. 다시 하려면 '새 기기 연결'을 눌러 주세요"); return; }
+  if (req && t.hasAttribute('data-ok')) {
+    approving = req.dataset.id; msg = ''; render();
+    const r = await B('approve', req.dataset.id, req.dataset.label);
+    approving = null;
+    await load(false);
+    if (r?.ok) say('허락했어요. 그 기기 화면이 곧 Garden으로 바뀌어요'); else say(r?.why || '', !!r?.why);
+  }
+});
+document.addEventListener('change', async (e) => {
+  const id = e.target.dataset?.sys;
+  if (!id) return;
+  S = (await B('hide', id, !e.target.checked)) || S;
+  render();
+});
+document.addEventListener('keydown', (e) => {
+  if (MODE === 'panel' && e.key === 'Escape') B('close');
+  if (MODE === 'panel' && e.metaKey && e.key === ',') { e.preventDefault(); B('openSettings', 'devices'); }
+});
+
+window.gateOpened = () => { msg = ''; load(true); };
+window.gateTab = (t) => { showTab(t); };
+window.gateEvent = (ev, d) => {
+  if (ev === 'tray') { if (MODE === 'panel') { T = d || null; render(); } return; }
+  load(false);
+};
+window.gateDisconnected = () => { S = null; T = null; render(); };
+if (MODE === 'settings') B('info').then((r) => { BUILD = r?.build || null; if (TAB === 'gate') render(); });
+load(true);
+</script>
+</body>
+</html>

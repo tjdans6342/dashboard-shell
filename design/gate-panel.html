@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Garden Gate 패널 시안</title>
+<!-- 원격 접속 5-1c 시안(2026-11-24): 메뉴 막대 Garden 아이콘을 누르면 macOS 기본 메뉴 대신 Garden 모양 패널.
+     Claude 현황 + 아이폰 연결(앱 상단 바 왼쪽 패널을 옮김) + Garden 열기. 색·카드는 src/renderer/style.css 토큰(--isl-*) -->
+<style>
+:root{
+  --ink:#1d1d1b;--ink-2:#55554f;--ink-3:#6e6e67;--line:#e3e3df;--hover:#e0e0dc;--danger:#c4483b;
+  --isl-bg:#ffffff;--isl-hover:#f6f6f3;--isl-wait:#d4502a;--isl-ok:#23845a;--isl-busy:#1f6fe0;--isl-btn:#0000000f;
+  --shadow:0 16px 40px rgba(0,0,0,.18),0 0 0 .5px rgba(0,0,0,.12);--desk:#7d8fa8;--bar:rgba(246,246,246,.78);
+}
+@media (prefers-color-scheme:dark){:root{
+  --ink:#ececea;--ink-2:#b4b4ae;--ink-3:#8d8d87;--line:#36363a;--hover:#2b2b2f;--danger:#e57a6d;
+  --isl-bg:#2b2b2f;--isl-hover:#333338;--isl-wait:#ff9d7a;--isl-ok:#6fd39a;--isl-busy:#7ab4ff;--isl-btn:#ffffff1f;
+  --shadow:0 16px 40px rgba(0,0,0,.5),0 0 0 .5px rgba(255,255,255,.12);--desk:#2c3442;--bar:rgba(30,30,32,.78);
+}}
+*{box-sizing:border-box}
+body{margin:0;background:#eef0f2;color:var(--ink);font:13px/1.4 -apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo",sans-serif}
+@media (prefers-color-scheme:dark){body{background:#151618}}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+.guide{max-width:900px;margin:0 auto;padding:22px 20px 6px;color:var(--ink-2);font-size:12.5px;line-height:1.6}
+.guide h1{font-size:17px;color:var(--ink);margin:0 0 6px}
+.states{display:flex;gap:6px;flex-wrap:wrap;margin:12px 0 4px}
+.states button{height:28px;padding:0 12px;border-radius:14px;background:var(--isl-btn);color:var(--ink-2);font-weight:600;font-size:12px}
+.states button.on{background:var(--ink);color:var(--isl-bg)}
+
+/* 바탕화면 + 메뉴 막대 */
+.desk{max-width:900px;margin:12px auto 40px;height:760px;border-radius:12px;overflow:hidden;background:var(--desk);position:relative;box-shadow:0 20px 60px rgba(0,0,0,.18)}
+.mbar{height:28px;background:var(--bar);backdrop-filter:blur(20px);display:flex;align-items:center;justify-content:flex-end;gap:14px;padding:0 14px;font-size:13px;font-weight:500}
+.mbar .ic{width:22px;height:22px;display:grid;place-items:center;border-radius:5px;color:var(--ink)}
+.mbar .ic.on{background:rgba(0,0,0,.14)}
+@media (prefers-color-scheme:dark){.mbar .ic.on{background:rgba(255,255,255,.18)}}
+.mbar .t{font-variant-numeric:tabular-nums}
+
+/* Gate 패널 */
+.gp{position:absolute;top:34px;right:110px;width:356px;border-radius:14px;background:var(--isl-bg);box-shadow:var(--shadow);overflow:hidden;font-size:12px;word-break:keep-all}
+.hd{display:flex;align-items:center;gap:9px;padding:12px 14px 10px}
+.hd .mk{width:22px;height:22px;flex:none}
+.hd b{font-size:13.5px;flex:1}
+.hd b small{display:block;font-size:11px;font-weight:400;color:var(--ink-3);margin-top:1px}
+.btn{height:28px;padding:0 11px;border-radius:8px;background:var(--isl-btn);font-weight:600;font-size:12px;display:inline-flex;align-items:center;gap:6px}
+.btn:hover{background:var(--hover)}
+.btn.pri{background:var(--ink);color:var(--isl-bg)}
+.sec{border-top:1px solid var(--line);padding:10px 10px 10px}
+.sh{display:flex;align-items:center;gap:8px;padding:0 4px 6px}
+.sh h4{margin:0;font-size:11px;font-weight:600;color:var(--ink-3);flex:1}
+.sum{font-size:11px;color:var(--ink-3);font-variant-numeric:tabular-nums}
+.sum i{font-style:normal;font-weight:600}
+.sum .w{color:var(--isl-wait)}.sum .b{color:var(--isl-busy)}.sum .d{color:var(--isl-ok)}
+.row{display:flex;align-items:flex-start;gap:9px;padding:7px 6px;border-radius:10px;cursor:pointer}
+.row:hover{background:var(--isl-hover)}
+.si{width:20px;height:20px;border-radius:6px;flex:none;margin-top:1px}
+.row .t{flex:1;min-width:0}
+.row .t b{display:block;font-size:12.5px;font-weight:600}
+.row .t small{display:block;font-size:11px;color:var(--ink-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:1px}
+.st{flex:none;font-size:11px;font-weight:600;font-variant-numeric:tabular-nums;padding:2px 7px;border-radius:999px;margin-top:1px}
+.st.w{color:var(--isl-wait);background:color-mix(in srgb,var(--isl-wait) 12%,transparent)}
+.st.b{color:var(--isl-busy);background:color-mix(in srgb,var(--isl-busy) 12%,transparent)}
+.st.d{color:var(--isl-ok);background:color-mix(in srgb,var(--isl-ok) 12%,transparent)}
+.off{display:flex;align-items:center;gap:10px;padding:6px 6px 4px;color:var(--ink-3);font-size:11.5px;line-height:1.5}
+.off span{flex:1}
+.ph{display:flex;align-items:center;gap:9px;padding:0 4px}
+.ph b{flex:1;font-size:12.5px}
+.sw{width:34px;height:20px;border-radius:10px;background:var(--isl-btn);position:relative;flex:none}
+.sw::after{content:"";position:absolute;left:2px;top:2px;width:16px;height:16px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.25);transition:transform .15s}
+.sw.on{background:var(--isl-ok)}.sw.on::after{transform:translateX(14px)}
+.state{padding:3px 4px 6px 33px;font-size:11px;color:var(--ink-3);display:flex;gap:6px;align-items:center}
+.state i{width:6px;height:6px;border-radius:50%;background:var(--ink-3)}
+.state.ok{color:var(--isl-ok)}.state.ok i{background:var(--isl-ok)}
+.dev{display:flex;align-items:center;gap:9px;padding:6px 6px;border-radius:10px}
+.dev:hover{background:var(--isl-hover)}
+.dev .t{flex:1}.dev .t b{display:block;font-size:12px;font-weight:500}.dev .t small{font-size:11px;color:var(--ink-3)}
+.dev .x{font-size:11px;color:var(--ink-3);padding:3px 7px;border-radius:6px;opacity:0}
+.dev:hover .x{opacity:1}
+.acts{display:flex;align-items:center;gap:8px;padding:6px 4px 0}
+.disc{margin-left:auto;font-size:11px;color:var(--ink-2)}
+.disc:hover{color:var(--ink)}
+.pair{margin:8px 4px 2px;padding:12px;border-radius:12px;background:color-mix(in srgb,var(--ink) 4%,transparent)}
+.pair .top{display:flex;font-size:11.5px;color:var(--ink-2);margin-bottom:10px}
+.pair .top time{font-weight:600;color:var(--ink);font-variant-numeric:tabular-nums;margin-left:4px}
+.pair .top span{flex:1}
+.pair .in{display:flex;gap:12px;align-items:center}
+.qr{width:104px;height:104px;border-radius:8px;background:#fff;padding:5px;flex:none;box-shadow:inset 0 0 0 1px var(--line)}
+.pair ol{margin:0;padding-left:16px;font-size:11.5px;color:var(--ink-2);line-height:1.7}
+.req{margin:8px 4px 2px;padding:12px;border-radius:12px;background:color-mix(in srgb,var(--isl-wait) 7%,var(--isl-bg));box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--isl-wait) 45%,transparent)}
+.req .code{font:700 30px/1 ui-monospace,Menlo,monospace;letter-spacing:.18em;margin:8px 0 4px}
+.req .who{font-size:12px;font-weight:600}.req .who small{font-weight:400;color:var(--ink-3)}
+.req .hint{font-size:11px;color:var(--ink-3)}
+.req .a{display:flex;justify-content:flex-end;gap:6px;margin-top:8px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:2px 8px;padding:6px 4px 0}
+.grid label{display:flex;align-items:center;gap:7px;padding:4px;border-radius:7px;font-size:12px}
+.grid .si{width:16px;height:16px;border-radius:5px;margin:0}
+.grid input{margin-left:auto;accent-color:var(--isl-ok)}
+.ft{display:flex;gap:12px;align-items:center;padding:9px 14px 11px;border-top:1px solid var(--line);font-size:11px;color:var(--ink-2)}
+.ft .sp{flex:1}
+.ft button{color:var(--ink-2)}.ft button:hover{color:var(--ink);text-decoration:underline}
+[hidden]{display:none!important}
+.note{max-width:900px;margin:-26px auto 40px;padding:0 20px;color:var(--ink-3);font-size:12px;line-height:1.8}
+</style>
+</head>
+<body>
+<div class="guide">
+  <h1>Garden Gate 패널 시안</h1>
+  메뉴 막대의 Garden 아이콘을 누르면 macOS 기본 메뉴 대신 뜨는 패널이에요. 앱 상단 바 왼쪽의 '아이폰 연결' 패널은 여기로 옮기고 앱에서는 빼요. 아래 버튼으로 상태를 바꿔 보세요.
+  <div class="states" id="states">
+    <button data-s="app" class="on">앱 켜짐 · Claude 일하는 중</button>
+    <button data-s="appoff">앱 꺼짐</button>
+    <button data-s="pair">새 기기 연결 중</button>
+    <button data-s="req">허락 기다림</button>
+    <button data-s="phoneoff">아이폰 연결 끔</button>
+  </div>
+</div>
+
+<div class="desk">
+  <div class="mbar">
+    <span class="ic"><svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor"><path d="M8 3.5c2 0 3.8.8 5.1 2.1l1-1A8.5 8.5 0 0 0 8 2C5.6 2 3.5 3 1.9 4.6l1 1A7 7 0 0 1 8 3.5zm0 3c1.2 0 2.3.5 3 1.2l1.1-1A5.5 5.5 0 0 0 8 5a5.5 5.5 0 0 0-4.1 1.7l1 1A4 4 0 0 1 8 6.5zM8 9.5l1.5 1.5L8 12.5 6.5 11z"/></svg></span>
+    <span class="ic on" id="gateIc"><svg width="17" height="17" viewBox="0 0 16 16" fill="currentColor"><rect x="1.5" y="1.5" width="5.5" height="5.5" rx="1.5"/><rect x="9" y="1.5" width="5.5" height="5.5" rx="1.5"/><rect x="1.5" y="9" width="5.5" height="5.5" rx="1.5"/><path d="M11.4 15.2v-3.3M11.4 12.1c0-1.5 1-2.3 2.3-2.3 0 1.5-1 2.3-2.3 2.3zm0 .6c0-1.2-.8-1.8-1.8-1.8 0 1.2.8 1.8 1.8 1.8z" stroke="currentColor" stroke-width=".9" stroke-linecap="round"/></svg></span>
+    <span class="t" id="mbT">2 · 허락 1</span>
+    <span>11월 24일 (월) 오후 5:12</span>
+  </div>
+
+  <div class="gp">
+    <div class="hd">
+      <svg class="mk" viewBox="0 0 16 16"><rect width="16" height="16" rx="4" fill="#ecebe6"/><rect x="3" y="3" width="4.2" height="4.2" rx="1.1" fill="#2b2b28"/><rect x="8.8" y="3" width="4.2" height="4.2" rx="1.1" fill="#2b2b28"/><rect x="3" y="8.8" width="4.2" height="4.2" rx="1.1" fill="#2b2b28"/><path d="M10.9 13.3v-2.6M10.9 10.9c0-1.2.8-1.8 1.8-1.8 0 1.2-.8 1.8-1.8 1.8zm0 .5c0-1-.6-1.4-1.4-1.4 0 1 .6 1.4 1.4 1.4z" stroke="#3f8a52" stroke-width=".8" fill="#3f8a52"/></svg>
+      <b>Garden<small id="hdS">Garden Gate 켜짐 · 시스템 서버 3개 켜짐</small></b>
+      <button class="btn">Garden 열기</button>
+    </div>
+
+    <!-- Claude 현황 -->
+    <div class="sec" data-show="app pair req phoneoff">
+      <div class="sh"><h4>CLAUDE</h4><span class="sum"><i class="w">기다림 1</i> · <i class="b">작업 중 2</i> · <i class="d">끝남 1</i></span></div>
+      <div class="row"><i class="si" style="background:#e0596a"></i><div class="t"><b>Job Manager</b><small>공고 수집 스크립트에서 robots.txt 확인 추가</small></div><span class="st w">허락 0:32</span></div>
+      <div class="row"><i class="si" style="background:#4a6fa5"></i><div class="t"><b>Health Manager</b><small>자세 단계 표를 폰에서 옆으로 밀리게</small></div><span class="st b">12분</span></div>
+      <div class="row"><i class="si" style="background:#6b6f78"></i><div class="t"><b>Life Compass <span style="font-weight:400;color:var(--ink-3)">(2)</span></b><small>습관 이름 잘림 고치기</small></div><span class="st b">3분</span></div>
+      <div class="row"><i class="si" style="background:#18a37b"></i><div class="t"><b>Vocal Log</b><small>작은 글자 12px로</small></div><span class="st d">끝남</span></div>
+    </div>
+    <div class="sec" data-show="appoff">
+      <div class="sh"><h4>CLAUDE</h4></div>
+      <div class="off"><span>Garden 앱이 꺼져 있어요. 켜면 여기에 Claude 현황이 보여요.</span><button class="btn">열기</button></div>
+    </div>
+
+    <!-- 아이폰 연결 -->
+    <div class="sec">
+      <div class="ph">
+        <svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" style="color:var(--ink-2)"><rect x="4" y="1.75" width="8" height="12.5" rx="2"/><path d="M7 11.75h2"/></svg>
+        <b>아이폰 연결</b><button class="sw on" id="sw"></button>
+      </div>
+      <div class="state ok" id="phS"><i></i><span>켜짐 · 내 Tailscale 기기에서만 열려요</span></div>
+      <div data-show="app appoff">
+        <div class="dev"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" style="color:var(--ink-2)"><rect x="4" y="1.75" width="8" height="12.5" rx="2"/></svg><div class="t"><b>iPhone · Safari</b><small>마지막 접속 3분 전 · 11월 24일 등록</small></div><button class="x">끊기</button></div>
+        <div class="acts"><button class="btn">＋ 새 기기 연결</button><button class="disc" id="discBtn">폰에서 보일 시스템 9/9 ›</button></div>
+        <div class="grid" id="grid" hidden></div>
+      </div>
+      <div data-show="pair">
+        <div class="pair"><div class="top"><span>새 기기 연결 ·<time>9:41</time> 남음</span><button style="font-size:11px;text-decoration:underline;color:var(--ink-2)">그만</button></div>
+          <div class="in"><svg class="qr" id="qr" viewBox="0 0 29 29" shape-rendering="crispEdges"></svg><ol><li>폰 카메라로 QR을 찍어 열기</li><li>폰에 뜬 숫자가 여기에도 뜨면 <b>허락</b></li></ol></div></div>
+      </div>
+      <div data-show="req">
+        <div class="req"><div class="who">iPhone · Safari <small>· 방금 요청</small></div><div class="code">4827</div><div class="hint">폰 화면의 숫자와 같을 때만 허락하세요.</div><div class="a"><button class="btn">거절</button><button class="btn pri">허락</button></div></div>
+      </div>
+      <div data-show="phoneoff"><div class="off" style="padding-left:33px"><span>켜면 지문·워치·맥 암호로 확인해요. 연결된 기기 1대는 그대로 남아 있어요.</span></div></div>
+    </div>
+
+    <div class="ft"><button>접속 기록</button><button data-show="app appoff pair req">폰 주소 복사</button><span class="sp"></span><button>Garden Gate 다시 켜기</button></div>
+  </div>
+</div>
+<div class="note">
+  · 패널은 메뉴 막대 아이콘 바로 아래에 떠요. 바깥을 누르거나 esc면 닫혀요. 열 때만 그려서 평소 메모리는 늘지 않아요.<br>
+  · Claude 줄을 누르면 Garden이 그 시스템(대화·터미널)으로 열려요. 앱이 꺼져 있으면 Claude 칸은 한 줄 안내만.<br>
+  · 새 기기 등록 요청이 오면 이 패널이 저절로 열려요(앱이 꺼져 있어도). 허락·연결 켜기는 Gate가 직접 지문·워치·맥 암호로 확인해요.<br>
+  · '폰에서 보일 시스템'은 접어 두고 눌러서 펼쳐요(자주 안 바꿔서). 메뉴 막대 아이콘 옆 글('2 · 허락 1')은 지금처럼.
+</div>
+<script>
+const SYS = [['Life Compass', '#6b6f78'], ['Cashflow', '#7a7a72'], ['Self Care', '#4a6fa5'], ['Business OS', '#8a5a2b'], ['Study Materials', '#8a5a2b'], ['Job Manager', '#e0596a'], ['Health Manager', '#4a6fa5'], ['Vocal Log', '#18a37b'], ['Asset Manager', '#3b4250']];
+document.getElementById('grid').innerHTML = SYS.map(([n, c]) => `<label><i class="si" style="background:${c}"></i>${n}<input type="checkbox" checked></label>`).join('');
+document.getElementById('discBtn').onclick = (e) => { const g = document.getElementById('grid'); g.hidden = !g.hidden; e.target.textContent = `폰에서 보일 시스템 9/9 ${g.hidden ? '›' : '⌄'}`; };
+let q = '';
+for (let y = 0; y < 29; y++) for (let x = 0; x < 29; x++) { const f = (a, b) => x >= a && x < a + 7 && y >= b && y < b + 7; if (f(0, 0) || f(22, 0) || f(0, 22) ? !((x % 22 === 1 || x % 22 === 5) && y % 22 >= 1 && y % 22 <= 5 || (y % 22 === 1 || y % 22 === 5) && x % 22 >= 1 && x % 22 <= 5) : (x * 7 + y * 13 + x * y) % 5 < 2) q += `<rect x="${x}" y="${y}" width="1" height="1"/>`; }
+document.getElementById('qr').innerHTML = q;
+function show(s) {
+  document.querySelectorAll('#states button').forEach((b) => b.classList.toggle('on', b.dataset.s === s));
+  document.querySelectorAll('[data-show]').forEach((el) => { el.hidden = !el.dataset.show.split(' ').includes(s); });
+  const off = s === 'phoneoff';
+  document.getElementById('sw').classList.toggle('on', !off);
+  const st = document.getElementById('phS'); st.className = 'state' + (off ? '' : ' ok'); st.lastChild.textContent = off ? '꺼짐 · 폰에서 Garden이 열리지 않아요' : '켜짐 · 내 Tailscale 기기에서만 열려요';
+  document.getElementById('mbT').textContent = s === 'appoff' ? '' : s === 'req' ? '2 · 연결 1' : '2 · 허락 1';
+  document.getElementById('hdS').textContent = s === 'appoff' ? 'Garden Gate 켜짐 · 앱 꺼짐 · 서버 1개 켜짐(폰)' : 'Garden Gate 켜짐 · 시스템 서버 3개 켜짐';
+}
+document.getElementById('states').addEventListener('click', (e) => { if (e.target.dataset.s) show(e.target.dataset.s); });
+show('app');
+</script>
+</body>
+</html>

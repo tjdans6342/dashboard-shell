@@ -1,4 +1,4 @@
-// Garden 문(늘 켜짐): 시스템 서버를 켜고 끄고, 아이폰 입구를 맡는다. Garden 앱과 따로 macOS 로그인 항목으로 돈다.
+// Garden Gate의 문(늘 켜짐, 메뉴 막대 앱 Garden Gate가 띄운다): 시스템 서버를 켜고 끄고, 아이폰 입구를 맡는다. Garden 앱과 따로 macOS 로그인 항목으로 돈다.
 // 2026-11-24 사용자 결정: 문이 맨 위에서 맥 앱과 폰을 둘 다 받는다(아파트 관리실). 문은 늘 작게 돌고(앱을 끄면 저전력), 앱을 켜면 맥 위주로.
 // '아이폰 연결'은 문을 만들고 없애는 스위치가 아니라 폰 입구(문의 HTTP와 Tailscale Serve)만 열고 닫는 스위치다(cfg.enabled).
 // 실행: ELECTRON_RUN_AS_NODE=1 <Garden 실행 파일> src/remote/agent.js <userData>  (Electron 기능은 쓰지 않는 순수 Node)
@@ -15,6 +15,7 @@ const settings = require('../settings');
 const { createServers, probe } = require('../servers');
 const { createDoor } = require('./door');
 const remote = require('./connect');
+const qrcode = (() => { try { return require('qrcode-generator'); } catch { return null; } })();
 
 const userData = process.argv[2];
 if (!userData) { console.error('userData 경로가 필요해요'); process.exit(2); }
@@ -161,8 +162,46 @@ const conns = new Set();
 function broadcast(msg, role) { const line = JSON.stringify(msg) + '\n'; for (const c of conns) if (!role || (c.role || 'app') === role) c.write(line); }
 let trayData = null, gateBuild = null, gateFrame = null;
 const hasRole = (role) => [...conns].some((c) => (c.role || 'app') === role);
+// Garden Gate 패널용: 시스템 이름·아이콘(파일 아이콘은 data: 주소로 바꿔 준다. 패널은 자기 폴더 밖 파일을 못 읽는다). 1분 기억
+let infoCache = { at: 0, list: [] };
+function systemsInfo() {
+  if (Date.now() - infoCache.at < 60e3) return infoCache.list;
+  const list = settings.systems().map((s) => {
+    let icon = s.icon ? { emoji: s.icon } : null;
+    if (!icon) {
+      let fav = null;
+      try { fav = settings.meta(s).favicon; } catch {}
+      if (fav?.startsWith('data:')) icon = { url: fav };
+      else if (fav?.startsWith('file:')) {
+        try {
+          const f = require('url').fileURLToPath(fav), buf = fs.readFileSync(f);
+          const type = { '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp' }[path.extname(f).toLowerCase()];
+          if (type && buf.length < 200e3) icon = { url: `data:${type};base64,${buf.toString('base64')}` };
+        } catch {}
+      }
+    }
+    return { id: s.id, name: s.name, server: s.kind === 'server', icon };
+  });
+  infoCache = { at: Date.now(), list };
+  return list;
+}
+// 접속 기록: 최근 두 달 파일에서 300줄(새것부터)
+function logRows() {
+  const dir = path.join(rDir, 'log');
+  let rows = [];
+  try {
+    for (const f of fs.readdirSync(dir).filter((x) => /^\d{4}-\d{2}\.jsonl$/.test(x)).sort().slice(-2)) {
+      for (const l of fs.readFileSync(path.join(dir, f), 'utf8').split('\n')) { try { if (l) rows.push(JSON.parse(l)); } catch {} }
+    }
+  } catch {}
+  return rows.slice(-300).reverse();
+}
+function qrSvg(url) {
+  if (!qrcode || !url) return null;
+  try { const q = qrcode(0, 'M'); q.addData(url); q.make(); return q.createSvgTag({ cellSize: 2, margin: 2, scalable: true }); } catch { return null; }
+}
 function stateOf() {
-  return { phone: cfg.enabled, app: hasRole('app'), gate: { running: hasRole('gate'), build: gateBuild, frame: gateFrame }, up: doorUp, err, ts, doorPort: cfg.doorPort, pairUntil: door.pairing.until(), pairs: door.pairing.list(), devices: door.devices.list(), hidden: door.hidden.list(), systems: serverSystems().map((s) => s.id) };
+  return { phone: cfg.enabled, app: hasRole('app'), servers: servers.owned.size, gate: { running: hasRole('gate'), build: gateBuild, frame: gateFrame }, up: doorUp, err, ts, doorPort: cfg.doorPort, pairUntil: door.pairing.until(), pairs: door.pairing.list(), devices: door.devices.list(), hidden: door.hidden.list(), systems: serverSystems().map((s) => s.id) };
 }
 const methods = {
   hello(c, role, build) {
@@ -178,6 +217,11 @@ const methods = {
   gateFrame(_c, f) { gateFrame = f || null; broadcast({ ev: 'gate', d: gateFrame }, 'app'); return true; },
   // 앱이 새 버전의 Gate를 띄우기 전에 옛 Gate를 끝낸다
   gateQuit() { broadcast({ ev: 'gate-quit' }, 'gate'); return true; },
+  // Garden Gate 패널용
+  systemsInfo: () => systemsInfo(),
+  logRows: () => logRows(),
+  qr: (_c, url) => qrSvg(url),
+  gateOpen() { broadcast({ ev: 'gate-open' }, 'gate'); return hasRole('gate'); }, // 앱의 ⌘K '외부 기기 연결'
   // 문 다시 켜기: 끝내면 Gate(또는 로그인 항목)가 다시 띄운다
   exit() { setTimeout(() => shutdown(), 50); return true; },
   state: () => stateOf(),
@@ -209,7 +253,7 @@ const methods = {
   async phoneOn() { cfg.enabled = true; saveCfg(); door.log({ ev: 'enable' }); await upOnce(); return stateOf(); },
   async phoneOff() { cfg.enabled = false; saveCfg(); door.pairing.close(); door.log({ ev: 'disable' }); await upOnce(); return stateOf(); },
 };
-for (const k of ['state', 'sync', 'pairOpen', 'pairStop', 'phoneOn', 'phoneOff', 'trayGet', 'gateQuit', 'exit']) { const f = methods[k]; methods[k] = (_c, ...a) => f(...a); }
+for (const k of ['state', 'sync', 'pairOpen', 'pairStop', 'phoneOn', 'phoneOff', 'trayGet', 'gateQuit', 'exit', 'systemsInfo', 'logRows', 'gateOpen']) { const f = methods[k]; methods[k] = (_c, ...a) => f(...a); }
 
 const ctl = net.createServer((c) => {
   c.setEncoding('utf8');
@@ -262,4 +306,4 @@ process.on('uncaughtException', (e) => log('처리 안 된 오류', e.stack || e
 process.on('unhandledRejection', (e) => log('처리 안 된 거부', e?.stack || e));
 
 upOnce();
-log('Garden 문 시작', process.pid);
+log('Garden Gate 문 시작', process.pid);
