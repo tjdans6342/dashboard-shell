@@ -2550,6 +2550,7 @@ async function loadHistory(c) {
   if (m && !c.model) c.model = m.model;
   const cx = evs.at(-1)?.role === 'ctx' && evs.pop();
   if (cx) c.ctx = cx.tokens;
+  const tt = evs.at(-1)?.role === 'title' && evs.pop(); // 기록의 마지막 이름(터미널 /rename·Garden 이름 바꾸기)
   drawFoot(c);
   // 다시 붙은 대화(앱을 끈 동안 답하던 것): 이번 요청부터는 호스트가 다시 그려 주므로 기록은 그 앞까지만
   if (c.cut) {
@@ -2558,13 +2559,16 @@ async function loadHistory(c) {
     if (!k) evs.splice(i);
     c.cut = 0;
   }
-  if (!evs.length) return;
   const e0 = sessionsOf(c.id).find((x) => x.id === sid);
+  // 제목: 기록에 이름이 있으면 그것(어디서 바꾸든 터미널·채팅·작업 로그가 같은 이름, 2026-11-25 사용자 결정), 없으면 첫 요청
   const first = evs.find((e) => e.role === 'user' && e.text && !e.text.startsWith('/'));
-  if (first && (!e0 || !e0.title)) {
-    if (e0) e0.title = first.text.slice(0, 60); else sessionsOf(c.id).push({ id: sid, title: first.text.slice(0, 60), at: Date.now() });
+  const want = tt ? tt.text.slice(0, 100) : first && (!e0 || !e0.title) ? first.text.slice(0, 60) : null;
+  if (want && want !== e0?.title) {
+    if (e0) e0.title = want; else sessionsOf(c.id).push({ id: sid, title: want, at: Date.now() });
     save();
+    setTimeout(drawTermSess);
   }
+  if (!evs.length) return;
   const frag = document.createDocumentFragment();
   const add = (cls, html) => { const el = document.createElement('div'); el.className = cls + ' old'; el.innerHTML = html; frag.appendChild(el); return el; };
   const tools = {};
@@ -2732,8 +2736,10 @@ async function openChatMenu() {
   // 기록 파일이 지워진 대화는 목록에서 뺀다 (지금 대화는 첫 답 전이라 파일이 아직 없을 수 있어 남긴다)
   const all = sessionsOf(st.active);
   const info = new Map((await window.shell.chatExists(all.map((x) => x.id))).map((x) => [x.id, x]));
-  const kept = all.filter((x) => info.has(x.id) || x.id === c.sessionId);
-  if (kept.length !== all.length) { st.chatSessions[st.active] = kept; save(); }
+  let kept = all.filter((x) => info.has(x.id) || x.id === c.sessionId), changed = kept.length !== all.length;
+  // 기록에 이름이 있으면 그것으로(터미널에서 /rename한 이름도 목록에)
+  for (const x of kept) { const t = info.get(x.id)?.title?.slice(0, 100); if (t && t !== x.title) { x.title = t; changed = true; } }
+  if (changed) { st.chatSessions[st.active] = kept; save(); drawTermSess(); }
   const list = sessionsOf(st.active).filter((x) => x.title || x.id === c.sessionId);
   menu.innerHTML = `<div class="cmi new" data-act="new">＋ 새 대화</div>` + (list.length
     ? list.map((x) => `<div class="cmi ${x.id === c.sessionId ? 'on' : ''}" data-sid="${x.id}">
