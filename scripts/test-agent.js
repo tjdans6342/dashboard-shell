@@ -193,6 +193,9 @@ function req(port, { host, method = 'GET', path: p = '/', headers = {}, body }) 
   check('폰이 잡고 보는 중 → 맥은 물음', mc.ok === false && /에서 보고 있어요/.test(mc.ask), mc);
   const mf = await app.call('claim', sys.id, true);
   check('맥에서 여기서 열기 → 넘겨받고 새로 읽기', mf.ok === true && mf.changed === true, mf);
+  await app.call('start', sys.id);
+  const pc0 = (await claimP(false)).json;
+  check('맥이 넘겨받은 순간부터 보는 중 → 폰은 물음(바로 되가져가지 않음)', pc0?.ok === false && pc0?.ask === '맥에서 보고 있어요', pc0);
   check('맥이 넘겨받으면 폰의 남은 화면 요청은 막힘(409)', (await ping()).status === 409);
   check('독 배지용: 외부 기기가 잡은 것 없음', Object.keys(await app.call('holders')).length === 0);
   await app.call('start', sys.id); await app.call('seen', sys.id);

@@ -323,7 +323,10 @@ ul{list-style:none;padding:0;margin:16px 0}li a{display:flex;min-height:48px;ali
       if (!dev) return deny(req, res, ctx, 'device', 403, '등록하지 않은 기기예요');
       const q = new URL(req.url, 'http://x').searchParams, id = q.get('sys');
       if (!id || !systems().some((s) => s.id === id) || state.hidden.includes(id)) return json(res, 404, { ok: false });
-      return json(res, 200, claim(id, dev.id, dev.name, q.get('force') === '1'));
+      const r = claim(id, dev.id, dev.name, q.get('force') === '1');
+      // 잡은 순간부터 '보는 중'(5분): 안 그러면 넘겨받자마자 맥이 묻지도 않고 되가져갔다(2026-11-25 사용자 피드백: 오래 '넘어갔어요' 화면에 있다가 '여기서 다시 열기'를 눌러도 안 넘어옴)
+      if (r?.ok) lastUse.set(id, now());
+      return json(res, 200, r);
     }
     // 폰에서 끄기(시스템 화면 위 바의 버튼). 출처(443)는 위에서 확인했다. 다시 열면 문이 다시 켠다
     if (req.method === 'POST' && p === '/garden/stop') {
