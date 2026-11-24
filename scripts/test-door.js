@@ -185,6 +185,7 @@ function send(doorPort, { host = HOST, port = null, method = 'GET', path: p = '/
   const rj = (await send(dp, { method: 'POST', path: '/garden/pair', headers: { ...id, origin: self() } })).json;
   door.pairing.reject(rj.id);
   check('맥에서 거절 → rejected, 열쇠 없음', (await send(dp, { path: `/garden/pair/${rj.id}`, headers: id })).json?.status === 'rejected');
+  check('거절하면 연결 받기를 닫음(폰이 다시 요청해도 403)', (await send(dp, { path: '/garden/pair/open', headers: id })).json?.open === false && (await send(dp, { method: 'POST', path: '/garden/pair', headers: { ...id, origin: self() } })).status === 403);
 
   // 30일 만료·끊기
   clock += 29 * 86400e3;

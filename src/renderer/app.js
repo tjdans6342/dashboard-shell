@@ -3574,8 +3574,8 @@ function drawPhone() {
       <div class="ph-sec"><h4>기기</h4>
         ${!ok ? '<div class="ph-hint" style="margin:0">연결을 켜야 새 기기를 연결할 수 있어요.</div>'
           : pairing ? `<div class="ph-pairing">새 기기 연결 · <time id="phLeft"></time> 남음<span class="sp"></span><button class="ph-lnk" id="phPairStop">그만</button></div>
-            ${reqs || `<div class="ph-open">${s.qr ? `<div class="ph-qr">${s.qr}</div>` : ''}<ol class="ph-steps"><li>폰 카메라로 QR을 찍어 열기</li><li>홈 화면에 추가하고 그 <b>Garden</b> 아이콘으로 열기</li><li>폰에 뜬 숫자가 여기에도 뜨면 <b>허락</b></li></ol></div>`}`
-          : `${reqs}<button class="ph-btn" id="phPair">＋ 새 기기 연결</button><div class="ph-hint">누르면 QR이 뜨고 10분 동안 연결을 받아요. 폰은 QR로 열고 홈 화면 아이콘으로 열면 저절로 이어져요.</div>`}
+            ${reqs || `<div class="ph-open">${s.qr ? `<div class="ph-qr">${s.qr}</div>` : ''}<ol class="ph-steps"><li>폰 카메라로 QR을 찍어 열기</li><li>폰에 뜬 숫자가 여기에도 뜨면 <b>허락</b></li></ol></div>`}`
+          : `${reqs}<button class="ph-btn" id="phPair">＋ 새 기기 연결</button><div class="ph-hint">누르면 QR이 뜨고 10분 동안 연결을 받아요.</div>`}
         ${ph.msg ? `<div class="ph-msg ${ph.bad ? 'bad' : ''}">${esc(ph.msg)}</div>` : ''}
         <div class="ph-devs">${devs}</div>
       </div>
@@ -3622,7 +3622,7 @@ $('phonePop').addEventListener('click', async (e) => {
   else if (t.id === 'phCopy') { if (await sh.remoteCopy()) toast('폰 주소를 복사했어요'); }
   else if (t.id === 'phLog') sh.remoteLog();
   else if (t.dataset.revoke) { ph.s = await sh.remoteRevoke(t.dataset.revoke); phSay('끊었어요. 그 기기는 다시 등록해야 열려요'); }
-  else if (t.hasAttribute('data-rej')) { ph.s = await sh.remoteReject(t.closest('.ph-req').dataset.id); phSay('거절했어요'); }
+  else if (t.hasAttribute('data-rej')) { ph.s = await sh.remoteReject(t.closest('.ph-req').dataset.id); phSay("거절하고 연결 받기를 닫았어요. 다시 하려면 '새 기기 연결'을 눌러 주세요"); }
   else if (t.hasAttribute('data-ok')) {
     const id = t.closest('.ph-req').dataset.id;
     ph.approving = id;

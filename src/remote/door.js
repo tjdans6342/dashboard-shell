@@ -172,10 +172,14 @@ function createDoor(o) {
       onChange('devices', listDevices());
       return { id: dev.id, name: dev.name };
     },
+    // 거절 = '내 기기가 아니다'일 수 있어 연결 받기를 닫는다(다시 하려면 맥에서 '새 기기 연결'을 다시 누른다).
+    // 2026-11-24 사용자 피드백: 거절해도 폰이 저절로 다시 요청해 새 숫자가 떴다
     reject(id) {
       const p = pairs.get(id);
       if (!p || p.status !== 'pending') return false;
       p.status = 'rejected';
+      pairUntil = 0;
+      for (const q of pairs.values()) if (q.status === 'pending') q.status = 'expired';
       log({ ev: 'pair-reject', pair: p.id });
       onChange('pairs', livePairs());
       return true;
@@ -380,7 +384,7 @@ const PAIR_PAGE = `<h1>Garden 연결</h1>
 <script>
 const $ = (id) => document.getElementById(id);
 const app = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
-let here = app, busy = false, last = '';
+let here = app, busy = false, stopped = false, last = '';
 const show = (html) => { if (html !== last) { $('step').innerHTML = html; last = html; } };
 const WAIT = "<p>맥의 Garden에서 상단 바 왼쪽 <b>폰 아이콘 → '새 기기 연결'</b>을 눌러 주세요. 누르면 여기서 저절로 이어져요.</p>";
 const ADD = "<p><b>홈 화면에 추가해서 쓰세요.</b></p><p>1. 브라우저의 공유 버튼 → '홈 화면에 추가'<br>2. 홈 화면에 생긴 <b>Garden</b> 아이콘으로 열기<br>3. 숫자가 뜨면 맥에서 같은 숫자를 보고 허락</p><p style='margin-top:16px'><a href='#' id='here'>홈 화면에 추가하지 않고 이 브라우저에서 쓰기</a></p>";
@@ -396,15 +400,22 @@ async function ask() {
     await new Promise((ok) => setTimeout(ok, 1500));
     const s = await fetch('/garden/pair/' + j.id).then((x) => x.json()).catch(() => ({ status: 'pending' }));
     if (s.status === 'approved') { location.replace('/'); return; }
+    if (s.status === 'rejected') { // 거절되면 멈춘다. 다시 요청은 버튼을 눌렀을 때만
+      $('code').textContent = '';
+      $('msg').textContent = '';
+      stopped = true;
+      show("<p><b>맥에서 거절했어요.</b></p><p>다시 연결하려면 맥에서 '새 기기 연결'을 다시 누른 뒤 아래 버튼을 눌러 주세요.</p><button id='again'>다시 연결</button>");
+      busy = false; return;
+    }
     if (s.status !== 'pending') {
       $('code').textContent = '';
-      $('msg').textContent = s.status === 'rejected' ? '맥에서 거절했어요.' : '시간이 지났어요.';
+      $('msg').textContent = '시간이 지났어요.';
       busy = false; last = ''; return;
     }
   }
 }
 async function tick() {
-  if (!busy) {
+  if (!busy && !stopped) {
     const o = await fetch('/garden/pair/open').then((x) => x.json()).catch(() => null);
     if (o?.registered) { location.replace('/'); return; }
     if (!here) show(ADD);
@@ -413,7 +424,10 @@ async function tick() {
   }
   setTimeout(tick, 2000);
 }
-document.addEventListener('click', (e) => { if (e.target.id === 'here') { e.preventDefault(); here = true; last = ''; } });
+document.addEventListener('click', (e) => {
+  if (e.target.id === 'here') { e.preventDefault(); here = true; last = ''; }
+  if (e.target.id === 'again') { stopped = false; last = ''; }
+});
 tick();
 </script>`;
 
