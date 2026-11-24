@@ -15,6 +15,7 @@ const path = require('path');
 const settings = require('../settings');
 const { createServers, probe } = require('../servers');
 const { createDoor, guardText } = require('./door');
+const { createTermClient } = require('../termclient');
 const { execFile } = require('child_process');
 const remote = require('./connect');
 const qrcode = (() => { try { return require('qrcode-generator'); } catch { return null; } })();
@@ -141,8 +142,127 @@ const applyAllBg = () => { for (const id of servers.owned.keys()) applyBg(id); }
 
 // ---------- 문 ----------
 let ts = { installed: false, running: false, host: null }, err = '', doorUp = false, reconciled = '';
+/* ---------- 폰 터미널(원격 접속 6-2a) ----------
+   폰이 맥의 Garden 터미널을 본다: 문이 터미널 호스트(term.sock)에 붙어 지난 화면(replay)과 이어지는 출력을 폰에 흘려 준다(door의 SSE).
+   이어 쓰는 곳은 한 번에 한 곳(2026-11-24 사용자 결정): 폰에서 '여기서 이어 하기' → 터미널 크기를 폰에 맞추고 맥 터미널엔 '폰에서 쓰는 중'.
+   맥에서 '맥에서 이어 하기'(termBack) → 맥 크기로 돌아간다. 폰이 보는 동안만 붙어 있고, 다 떠나면 1분 뒤 끊는다(호스트가 쉴 수 있게).
+   소켓이 없으면(터미널이 하나도 없음) 붙지 않는다: 문이 호스트를 새로 띄우지 않게 */
+const TERM_SOCK = path.join(rDir, 'term.sock');
+const tSubs = new Map(); // 터미널(시스템 id) → Set(fn(ev, d, n))
+const tHold = new Map(); // 터미널 → { dev, name } 외부 기기가 이어 쓰는 중(없으면 맥)
+const tSize = new Map(); // 터미널 → 'cols×rows' 마지막으로 알린 크기
+let termc = null, tPoll = null, tClose = null;
+function tEmit(tid, ev, d, n) { for (const f of tSubs.get(tid) || []) { try { f(ev, d, n); } catch {} } }
+function termClient() {
+  clearTimeout(tClose);
+  if (!termc) termc = createTermClient({ sockPath: TERM_SOCK, onData: (tid, d, n) => tEmit(tid, 'data', d, n), onExit: (tid) => { tEmit(tid, 'exit'); if (tHold.delete(tid)) holdChanged(tid); }, log });
+  return termc;
+}
+async function termCall(m, ...a) {
+  if (!fs.existsSync(TERM_SOCK)) throw new Error('터미널이 없어요');
+  return termClient().call(m, ...a);
+}
+function holdChanged(tid) {
+  const h = tHold.get(tid) || null;
+  tEmit(tid, 'held', h);
+  broadcast({ ev: 'term', d: { tid, by: h?.name || null } }, 'app'); // 맥 터미널에 '폰에서 쓰는 중'을 덮거나 걷는다
+}
+// 그 시스템의 Claude(터미널 쪽, 채팅·claude agents 세션 제외) 상태: 세션 파일로
+function termClaude() {
+  const sys = settings.systems().filter((s) => s.exists), out = {};
+  let files = [];
+  try { files = fs.readdirSync(SESS_DIR).filter((f) => /^\d+\.json$/.test(f)); } catch {}
+  for (const f of files) {
+    let j;
+    try { j = JSON.parse(fs.readFileSync(path.join(SESS_DIR, f), 'utf8')); } catch { continue; }
+    if (!j?.pid || !j.cwd || j.entrypoint === 'sdk-cli' || j.kind === 'bg' || !pidAlive(j.pid)) continue;
+    const s = sys.filter((x) => j.cwd === x.cwd || j.cwd.startsWith(x.cwd + '/')).sort((a, b) => b.cwd.length - a.cwd.length)[0];
+    if (!s) continue;
+    const st = j.status === 'busy' ? 'busy' : j.status === 'waiting' ? 'wait' : 'idle', rank = { wait: 3, busy: 2, idle: 1 };
+    if (!out[s.id] || rank[st] > rank[out[s.id].st]) out[s.id] = { st, why: WAIT_WHY[j.waitingFor] || null, since: j.statusUpdatedAt || null };
+  }
+  return out;
+}
+const terms = {
+  async list() {
+    if (!fs.existsSync(TERM_SOCK)) return [];
+    const list = (await termCall('list').catch(() => null)) || [];
+    const sys = new Map(settings.systems().map((x) => [x.id, x])), icons = Object.fromEntries(systemsInfo().map((x) => [x.id, x.icon])), cl = termClaude();
+    termIdle();
+    return list.filter((t) => sys.has(t.tid)).map((t) => ({ sys: t.tid, name: sys.get(t.tid).name, icon: icons[t.tid] || null, cols: t.cols, rows: t.rows, claude: cl[t.tid] || null, hold: tHold.get(t.tid) || null }));
+  },
+  // 지난 화면 + 이어지는 출력. 출력은 붙자마자 모으다가, 지난 화면을 받은 답보다 뒤에 온 것만 넘긴다(callAt의 ev)
+  async open(tid, fn) {
+    if (!fs.existsSync(TERM_SOCK)) return null;
+    const early = [], tmp = (ev, d, n) => early.push([ev, d, n]);
+    const set = tSubs.get(tid) || tSubs.set(tid, new Set()).get(tid);
+    set.add(tmp);
+    const off = () => { set.delete(tmp); set.delete(fn); if (!set.size) tSubs.delete(tid); termIdle(); };
+    try {
+      const t = ((await termCall('list')) || []).find((x) => x.tid === tid);
+      if (!t) { off(); return null; }
+      const { r, ev } = await termClient().callAt('open', tid, {}); // 크기를 주지 않으면 맥 화면을 건드리지 않는다(어느 버전의 호스트든)
+      if (!r?.existed) { termCall('kill', tid).catch(() => {}); off(); return null; } // 그 사이 터미널이 끝났는데 새로 띄워졌다
+      set.delete(tmp);
+      set.add(fn);
+      for (const [e, d, n] of early) if (e !== 'data' || n > ev) fn(e, d, n);
+      tSize.set(tid, `${t.cols}×${t.rows}`);
+      termPoll();
+      return { cols: t.cols, rows: t.rows, replay: r.replay || '', hold: tHold.get(tid) || null, off };
+    } catch (e) { off(); log('폰 터미널을 열지 못함', tid, e.message); return null; }
+  },
+  async write(tid, devId, data) {
+    if (tHold.get(tid)?.dev !== devId) return { ok: false, why: '맥에서 쓰는 중이에요 · 여기서 이어 하기를 눌러 주세요' };
+    await termCall('write', tid, String(data).slice(0, 64 * 1024));
+    return { ok: true };
+  },
+  // 여기서 이어 하기(폰 크기로). 이미 이 기기가 잡고 있으면 크기만 맞춘다(키보드가 뜨고 질 때)
+  async take(tid, devId, name, cols, rows) {
+    cols = Math.round(Number(cols)); rows = Math.round(Number(rows));
+    if (!(cols >= 20 && cols <= 400 && rows >= 5 && rows <= 200)) return { ok: false, why: '화면 크기를 읽지 못했어요' };
+    const t = ((await termCall('list').catch(() => null)) || []).find((x) => x.tid === tid);
+    if (!t) return { ok: false, why: '터미널이 없어요' };
+    const was = tHold.get(tid);
+    tHold.set(tid, { dev: devId, name });
+    await termCall('resize', tid, cols, rows);
+    if (was?.dev !== devId) { log('폰에서 터미널을 이어 씀', tid, name); holdChanged(tid); }
+    return { ok: true };
+  },
+};
+// 폰이 보는 동안: 맥에서 창 크기를 바꾸면 폰 화면도 그 크기로(1.5초마다 호스트의 목록을 본다)
+function termPoll() {
+  if (tPoll) return;
+  tPoll = setInterval(async () => {
+    if (!tSubs.size) { clearInterval(tPoll); tPoll = null; return; }
+    const list = (await termCall('list').catch(() => null)) || [];
+    for (const t of list) {
+      if (!tSubs.has(t.tid)) continue;
+      const k = `${t.cols}×${t.rows}`;
+      if (tSize.get(t.tid) !== k) { tSize.set(t.tid, k); tEmit(t.tid, 'size', { cols: t.cols, rows: t.rows }); }
+    }
+  }, 1500);
+  tPoll.unref?.();
+}
+function termIdle() {
+  if (tSubs.size) return;
+  clearTimeout(tClose);
+  tClose = setTimeout(() => { if (!tSubs.size && termc) { termc.close(); termc = null; } }, 60e3);
+}
+// 폰에 줄 xterm(맥 터미널과 같은 판)·글꼴(D2Coding: 한글이 정확히 두 칸)
+const TERM_ASSETS = (() => {
+  const r = (m) => { try { return require.resolve(m); } catch { return null; } };
+  return {
+    'xterm.js': [r('@xterm/xterm/lib/xterm.js'), 'text/javascript'],
+    'xterm.css': [r('@xterm/xterm/css/xterm.css'), 'text/css'],
+    'addon-fit.js': [r('@xterm/addon-fit/lib/addon-fit.js'), 'text/javascript'],
+    'D2Coding.ttf': [path.join(__dirname, '..', 'renderer', 'fonts', 'D2Coding.ttf'), 'font/ttf'],
+  };
+})();
+
 const door = createDoor({
   dataDir: rDir,
+  terms,
+  termAssets: TERM_ASSETS,
   host: () => ts.host,
   systems: phoneSystems,
   ensure,
@@ -411,6 +531,9 @@ const methods = {
     return true;
   },
   trayGet: () => trayData,
+  // 폰 터미널: 맥 앱이 켜질 때 누가 잡고 있는지, '맥에서 이어 하기'
+  termHolders: () => Object.fromEntries([...tHold].map(([tid, h]) => [tid, h.name])),
+  termBack(_c, tid) { if (!tHold.delete(tid)) return false; log('맥에서 터미널을 이어 씀', tid); holdChanged(tid); return true; },
   // Gate → 앱: 메뉴의 줄을 누름(그 시스템으로), Gate 아이콘 위치(말풍선)
   go(_c, id, st) {
     if (hasRole('app')) { broadcast({ ev: 'go', d: { id, st } }, 'app'); return true; }
@@ -466,7 +589,7 @@ const methods = {
   async phoneOn() { cfg.enabled = true; saveCfg(); door.log({ ev: 'enable' }); await upOnce(); return stateOf(); },
   async phoneOff() { cfg.enabled = false; saveCfg(); door.pairing.close(); door.log({ ev: 'disable' }); await upOnce(); return stateOf(); },
 };
-for (const k of ['state', 'sync', 'pairOpen', 'pairStop', 'phoneOn', 'phoneOff', 'trayGet', 'gateQuit', 'exit', 'systemsInfo', 'logRows', 'gateOpen', 'holders', 'takeGo']) { const f = methods[k]; methods[k] = (_c, ...a) => f(...a); }
+for (const k of ['state', 'sync', 'pairOpen', 'pairStop', 'phoneOn', 'phoneOff', 'trayGet', 'gateQuit', 'exit', 'systemsInfo', 'logRows', 'gateOpen', 'holders', 'takeGo', 'termHolders']) { const f = methods[k]; methods[k] = (_c, ...a) => f(...a); }
 
 const ctl = net.createServer((c) => {
   c.setEncoding('utf8');

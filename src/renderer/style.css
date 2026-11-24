@@ -317,6 +317,14 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 .term-body{flex:1;min-height:0;position:relative}
 .term-body .xhost{position:absolute;inset:2px 6px 8px 14px;display:none}
 .term-body .xhost.on{display:block}
+/* 폰이 이어 쓰는 터미널(원격 접속 6-2a): 맥 터미널을 덮는다 */
+.term-body .theld{position:absolute;inset:-2px -6px -8px -14px;z-index:5;display:flex;align-items:center;justify-content:center;padding:16px;
+  background:color-mix(in srgb,var(--dash-bg) 86%,transparent);-webkit-backdrop-filter:blur(3px);backdrop-filter:blur(3px)}
+.theld>div{display:flex;flex-direction:column;align-items:center;gap:5px;text-align:center;max-width:320px}
+.theld b{font-size:14px;color:var(--term-ink)}
+.theld small{font-size:12px;line-height:1.5;color:var(--term-dim)}
+.theld button{margin-top:10px;height:30px;padding:0 14px;border-radius:8px;background:var(--seg-on);box-shadow:0 0 0 1px var(--card-line);color:var(--term-ink);font-weight:600}
+.theld button:hover{background:var(--card-hover)}
 .term-body .xterm-viewport{background:transparent !important}
 /* Chromium 기본 스크롤바가 흰 막대로 보인다. xterm 자체 슬라이더만 쓴다 */
 .term-body .xterm-viewport{scrollbar-width:none}

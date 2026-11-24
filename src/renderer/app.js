@@ -2254,6 +2254,7 @@ function termFor(s) {
   termLinks(term, s);
   const t = { term, fit, host, dead: false, attaching: [] };
   terms[s.id] = t;
+  if (termHeldBy[s.id]) drawTermHeld(s.id);
   // Claude Code는 터미널 제목을 지금 작업 요약으로 바꾼다("✳ example.com 연결 확인"). 현황의 '하는 일'로 쓴다
   term.onTitleChange((x) => {
     const title = x.replace(/^[^\p{L}\p{N}]+/u, '').trim();
@@ -2301,6 +2302,29 @@ function safeFit(t) {
   if (!t || !t.host.offsetWidth || !t.host.offsetHeight) return;
   try { t.fit.fit(); } catch {}
 }
+/* 폰이 이어 쓰는 터미널(원격 접속 6-2a): 그동안 맥 터미널 위에 '○○에서 쓰는 중 · 맥에서 이어 하기'.
+   터미널 크기가 폰에 맞춰져 있어 맥에서는 흐트러져 보이고, 맥의 크기 바꾸기·입력은 main이 보내지 않는다.
+   '맥에서 이어 하기' → 문이 폰에서 놓게 하고, 덮개를 걷으며 맥 크기를 다시 보내 프로그램이 맥 화면에 맞춰 다시 그린다 */
+const termHeldBy = {}; // 터미널 id → 기기 이름
+function drawTermHeld(id) {
+  const t = terms[id], by = termHeldBy[id];
+  if (!t) return;
+  let el = t.host.querySelector('.theld');
+  if (!by) {
+    if (!el) return;
+    el.remove();
+    safeFit(t);
+    window.shell.ptyResize(id, t.term.cols, t.term.rows);
+    return;
+  }
+  if (!el) { el = document.createElement('div'); el.className = 'theld'; t.host.append(el); }
+  el.innerHTML = `<div><b>${esc(by)}에서 쓰는 중이에요</b><small>터미널이 그 화면 크기에 맞춰져 있어요. 여기서 쓰려면 가져오세요</small><button type="button">맥에서 이어 하기</button></div>`;
+  el.querySelector('button').onclick = async () => { if (!(await window.shell.termBack(id))) toast('가져오지 못했어요 · Garden Gate가 꺼져 있을 수 있어요'); };
+}
+window.shell.onTermHeld((id, by) => {
+  if (by) termHeldBy[id] = by; else delete termHeldBy[id];
+  drawTermHeld(id);
+});
 
 /* 터미널 머리의 지금 세션(사용자 요청: 'claude agents'에서 세션을 오갈 때 지금 어느 세션인지 바로 보이게).
    Claude Code가 바꾸는 터미널 제목을 쓴다: 세션에 들어가면 그 세션 이름('improve deck-strcuture'), 목록이면
@@ -4790,6 +4814,7 @@ new ResizeObserver(() => {
   st.term = false; // 앱을 켤 때 터미널은 닫힌 채로
   $('termBody').style.setProperty('--chat-font', st.termFont + 'px');
   setSystems(await window.shell.systems());
+  Object.assign(termHeldBy, await window.shell.termHolders().catch(() => ({}))); // 앱이 꺼진 동안 폰이 잡은 터미널
   // 앱을 끈 동안에도 답하던 채팅: 먼저 받아 대화 번호를 그 뒤로 올려 둔다(새로 만드는 대화가 같은 키를 쓰지 않게)
   const liveChats = await window.shell.chatLive().catch(() => []);
   for (const x of liveChats) convSeq = Math.max(convSeq, Number(String(x.key).match(/~c(\d+)$/)?.[1]) || 0);

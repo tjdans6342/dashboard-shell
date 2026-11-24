@@ -57,6 +57,9 @@ contextBridge.exposeInMainWorld('shell', {
   ptyExitClaude: (id, pid) => ipcRenderer.invoke('pty:exitClaude', id, pid),
   onPtyData: on('pty:data'),
   onPtyReplay: on('pty:replay'), // 다시 붙은 터미널의 지난 화면
+  onTermHeld: on('term:held'),    // 폰이 이어 쓰는 터미널(원격 접속 6-2a)
+  termHolders: () => ipcRenderer.invoke('term:holders'),
+  termBack: (id) => ipcRenderer.invoke('term:back', id), // 맥에서 이어 하기
   onAway: on('ui:away'), // Garden이 앞에 없음(다른 앱·최소화·숨김)
   onPtyExit: on('pty:exit'),
 
