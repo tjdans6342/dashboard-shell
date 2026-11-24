@@ -378,10 +378,15 @@ ul{list-style:none;padding:0;margin:16px 0}li a{display:flex;min-height:48px;ali
         res.on('close', end);
         return;
       }
-      if (req.method === 'POST' && (p === '/garden/term/take' || p === '/garden/term/input')) {
+      if (req.method === 'POST' && (p === '/garden/term/take' || p === '/garden/term/input' || p === '/garden/term/start')) {
         let body = null;
         try { body = JSON.parse((await readBody(req, 80 * 1024)).toString('utf8') || '{}'); } catch { return json(res, 400, { ok: false, why: '읽지 못했어요' }); }
         if (p === '/garden/term/input') return json(res, 200, await terms.write(tid, dev.id, typeof body.data === 'string' ? body.data : '').catch(() => ({ ok: false, why: '맥에 닿지 못했어요' })));
+        if (p === '/garden/term/start') { // 꺼져 있으면 여기서 켠다(폰 크기로, 이 기기가 잡는다)
+          const r = await (terms.start ? terms.start(tid, dev.id, dev.name, body.cols, body.rows, !!body.dark) : { ok: false, why: '이 Garden은 아직 터미널을 켤 수 없어요' }).catch(() => ({ ok: false, why: '맥에 닿지 못했어요' }));
+          if (r.ok) log({ ev: 'term-start', sys: tid, device: dev.id });
+          return json(res, 200, r);
+        }
         const r = await terms.take(tid, dev.id, dev.name, body.cols, body.rows).catch(() => ({ ok: false, why: '맥에 닿지 못했어요' }));
         if (r.ok && !body.resize) log({ ev: 'term-take', sys: tid, device: dev.id });
         return json(res, 200, r);

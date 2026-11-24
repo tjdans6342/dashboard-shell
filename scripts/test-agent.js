@@ -318,6 +318,18 @@ function req(port, { host, method = 'GET', path: p = '/', headers = {}, body }) 
     await sleep(300);
     check('등록하지 않은 기기는 터미널을 못 봄', nk.status() === 403, nk.status());
     nk.close();
+    // 꺼져 있는 시스템의 터미널을 폰에서 켠다: 폰 크기로, 폰이 잡고, 맥 앱에 알림. 이미 있으면 켜지 않고 이어 쓰기만
+    const other = st.systems.find((x) => x !== sys.id);
+    const ev0t = app.events.filter((e) => e === 'term').length;
+    const ts = (await req(st.doorPort, { host, method: 'POST', path: '/garden/term/start?sys=' + other, headers: P, body: JSON.stringify({ cols: 50, rows: 18, dark: true }) })).json;
+    await sleep(300);
+    const lt = (await tc.call('list')).find((t) => t.tid === other);
+    check('폰에서 터미널 켜기 → 폰 크기로 켜지고 폰이 잡음', ts?.ok && ts.started && lt?.cols === 50 && lt?.rows === 18 && !!(await app.call('termHolders'))[other] && app.events.filter((e) => e === 'term').length > ev0t, [ts, lt]);
+    const ts2 = (await req(st.doorPort, { host, method: 'POST', path: '/garden/term/start?sys=' + sys.id, headers: P, body: JSON.stringify({ cols: 52, rows: 18 }) })).json;
+    check('이미 켜진 터미널이면 켜지 않고 이어 쓰기만', ts2?.ok && !ts2.started && (await tc.call('list')).filter((t) => t.tid === sys.id).length === 1, ts2);
+    const ts3 = (await req(st.doorPort, { host, method: 'POST', path: '/garden/term/start?sys=nope', headers: P, body: JSON.stringify({ cols: 50, rows: 18 }) })).json;
+    check('없는 시스템은 켜지 않음', ts3?.ok === false, ts3);
+    await tc.call('kill', other);
     es.close();
     await tc.call('kill', sys.id);
     await sleep(200);

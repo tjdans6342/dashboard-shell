@@ -567,23 +567,38 @@ function tconnect() {
     if (tes !== es || es.readyState !== EventSource.CLOSED) return; // 끊기면 EventSource가 스스로 다시 잇는다(다시 이으면 init부터)
     const l = $('tload');
     l.innerHTML = got ? '<span>맥과 연결이 끊겼어요</span><button id="treconnect">다시 잇기</button>'
-      : '<span>맥에서 이 시스템의 터미널이 꺼져 있어요</span><small>맥 Garden에서 이 시스템의 터미널을 켜 두면 여기서 보고 이어 쓸 수 있어요</small>';
+      : '<span>터미널이 꺼져 있어요</span><small>여기서 켜면 맥에서도 같은 터미널이 보여요</small><button id="tstart">터미널 켜기</button>';
     l.hidden = false;
     $('tfoot').innerHTML = '';
   };
 }
+// 터미널 켜기(꺼져 있을 때): 폰 화면에 맞는 크기로 맥에서 켜고 이 폰이 잡는다. 크기를 재려고 xterm을 먼저 만든다
+async function tstart() {
+  const id = tcur, l = $('tload');
+  if (!id) return;
+  l.innerHTML = '<span>터미널 켜는 중…</span>';
+  ensureT(80, 24);
+  const d = await takeDims();
+  let r = null;
+  try { r = await (await fetch('/garden/term/start?sys=' + encodeURIComponent(id), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cols: d?.cols, rows: d?.rows, dark: dark() }) })).json(); } catch {}
+  if (tcur !== id) return;
+  if (!r?.ok) { l.innerHTML = `<span>터미널을 켜지 못했어요</span><small>${esc(r?.why || '맥에 닿지 못했어요')}</small><button id="tstart">다시 시도</button>`; return; }
+  tconnect();
+}
+function ensureT(cols, rows) {
+  if (T) return;
+  T = new Terminal({ fontFamily: 'D2Coding, ui-monospace, Menlo, "Apple SD Gothic Neo", monospace', fontSize: TAKE_FONT, lineHeight: 1.15, cols, rows, scrollback: 3000, disableStdin: true, cursorBlink: false, minimumContrastRatio: 4.5, theme: tTheme(), allowProposedApi: true });
+  TF = new FitAddon.FitAddon();
+  T.loadAddon(TF);
+  T.loadAddon(new Unicode11Addon.Unicode11Addon()); // 글자 폭은 맥 터미널과 같게 유니코드 11(🤖 같은 이모지 = 2칸)
+  T.unicode.activeVersion = '11';
+  T.open($('tx'));
+  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { if (T) T.options.theme = tTheme(); });
+}
 function tinit(o) {
   $('tload').hidden = true;
   theld = o.held; tended = false;
-  if (!T) {
-    T = new Terminal({ fontFamily: 'D2Coding, ui-monospace, Menlo, "Apple SD Gothic Neo", monospace', fontSize: TAKE_FONT, lineHeight: 1.15, cols: o.cols, rows: o.rows, scrollback: 3000, disableStdin: true, cursorBlink: false, minimumContrastRatio: 4.5, theme: tTheme(), allowProposedApi: true });
-    TF = new FitAddon.FitAddon();
-    T.loadAddon(TF);
-    T.loadAddon(new Unicode11Addon.Unicode11Addon()); // 글자 폭은 맥 터미널과 같게 유니코드 11(🤖 같은 이모지 = 2칸)
-    T.unicode.activeVersion = '11';
-    T.open($('tx'));
-    matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { if (T) T.options.theme = tTheme(); });
-  }
+  ensureT(o.cols, o.rows);
   T.reset();
   if (theld === 'me') { $('tview').classList.add('fill'); T.options.fontSize = TAKE_FONT; T.resize(o.cols, o.rows); }
   else { $('tview').classList.remove('fill'); tsizeTo(o.cols, o.rows); }
@@ -697,7 +712,7 @@ $('tfoot').addEventListener('input', (e) => { if (e.target.id === 'tinput') grow
 $('tfoot').addEventListener('keydown', (e) => { if (e.target.id === 'tinput' && e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendInput(); } });
 $('tfoot').addEventListener('focusin', (e) => { if (e.target.id === 'tinput' && $('tdown')) $('tdown').hidden = false; });
 $('tfoot').addEventListener('focusout', (e) => { if (e.target.id === 'tinput' && $('tdown')) $('tdown').hidden = true; });
-$('tview').addEventListener('click', (e) => { if (e.target.id === 'treconnect') tconnect(); });
+$('tview').addEventListener('click', (e) => { if (e.target.id === 'treconnect') tconnect(); if (e.target.id === 'tstart') tstart(); });
 
 // 시간 글자만 1초마다, 첫 화면이 보일 때만
 setInterval(() => {
