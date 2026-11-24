@@ -1,0 +1,237 @@
+// Garden 문(늘 켜짐): 아이폰 요청을 받고, 시스템 서버를 켜고 끈다. Garden 앱과 따로 macOS 로그인 항목(LaunchAgent)으로 돈다.
+// 2026-11-24 사용자 결정: 문은 늘 작게 돌고(앱을 끄면 저전력), 앱을 켜면 맥 위주로. '아이폰 연결'을 끄면 문도 꺼지고 로그인 항목에서 빠진다.
+// 실행: ELECTRON_RUN_AS_NODE=1 <Garden 실행 파일> src/remote/agent.js <userData>  (Electron 기능은 쓰지 않는 순수 Node)
+//
+// 서버의 주인은 문 하나다(앱과 문이 따로 켜면 같은 서버가 둘 뜨거나, 한쪽이 끄면 다른 쪽 화면이 깨진다).
+// 앱은 제어 소켓(userData/remote/agent.sock)으로 "이 시스템 볼게(start) / 이제 안 봐(release)"만 알린다.
+// 서버는 맥이 보거나(앱이 start하고 release 전) 폰이 10분 안에 썼으면 켜 두고, 둘 다 아니면 끈다.
+// 앱이 꺼지거나 죽어 소켓이 끊기면 그 앱이 보던 것은 모두 release로 친다.
+'use strict';
+const net = require('net');
+const fs = require('fs');
+const path = require('path');
+const settings = require('../settings');
+const { createServers, probe } = require('../servers');
+const { createDoor } = require('./door');
+const remote = require('./connect');
+
+const userData = process.argv[2];
+if (!userData) { console.error('userData 경로가 필요해요'); process.exit(2); }
+const rDir = path.join(userData, 'remote');
+fs.mkdirSync(rDir, { recursive: true, mode: 0o700 });
+const cfgFile = path.join(rDir, 'config.json');
+const sockFile = path.join(rDir, 'agent.sock');
+const NO_SERVE = process.env.GARDEN_DOOR_NO_SERVE === '1'; // 시험할 때: Tailscale 설정을 건드리지 않는다
+const PHONE_IDLE = 10 * 60e3;
+const log = (...a) => console.log(new Date().toISOString(), ...a);
+
+// 빌드 시각: 앱이 자기 것과 비교해 다르면 문을 새 코드로 다시 켠다
+let BUILD = 0;
+try { BUILD = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', 'build.json'), 'utf8')).builtAt || 0; } catch {}
+
+let cfg = { enabled: true, doorPort: 47099, phonePorts: {}, served: [] };
+try { cfg = { ...cfg, ...JSON.parse(fs.readFileSync(cfgFile, 'utf8')) }; } catch {}
+const saveCfg = () => {
+  const tmp = cfgFile + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(cfg, null, 2) + '\n', { mode: 0o600 });
+  fs.renameSync(tmp, cfgFile);
+};
+
+settings.initReadOnly(userData); // 읽기만 한다(로그인 직후 OneDrive가 준비 전일 수 있다)
+const env = () => {
+  const e = { ...process.env, LANG: 'ko_KR.UTF-8', TERM: 'xterm-256color' };
+  for (const k of Object.keys(e)) if (k.startsWith('ELECTRON_') || k.startsWith('GARDEN_DOOR_')) delete e[k];
+  return e;
+};
+const servers = createServers({ portsFile: path.join(userData, 'system-ports.json'), env });
+const systemOf = (id) => settings.systems().find((s) => s.id === id);
+const serverSystems = () => settings.systems().filter((s) => s.kind === 'server' && s.exists);
+const phoneSystems = () => serverSystems().filter((s) => cfg.phonePorts[s.id]).map((s) => ({ id: s.id, name: s.name, port: cfg.phonePorts[s.id] }));
+
+// 켜져 있으면 맥 쪽 포트를. 문이 켠 것·.server.json·그 시스템의 고정 포트에 누가 듣고 있으면 그것을 쓴다
+// (앱이 '아이폰 연결'을 켜기 전에 켠 서버가 아직 돌 수 있다: 같은 시스템을 두 번 띄우지 않게)
+async function running(s) {
+  const o = servers.owned.get(s.id);
+  if (o && o.proc.exitCode === null && !o.proc.killed) return o.port;
+  const url = servers.serverUrl(s);
+  if (url) { try { return Number(new URL(url).port) || null; } catch {} }
+  const known = servers.portMap()[s.id];
+  if (known && (await probe(`http://localhost:${known}/`))) return known;
+  return null;
+}
+async function ensure(id) {
+  const s = systemOf(id);
+  if (!s || s.kind !== 'server' || !s.exists) return null;
+  const p = await running(s);
+  if (p) return p;
+  const r = await servers.start(s);
+  if (!r.ok) { log('서버를 켜지 못함', id, r.out); return null; }
+  return running(s);
+}
+
+// ---------- 문 ----------
+let ts = { installed: false, running: false, host: null }, err = '', doorUp = false, reconciled = '';
+const door = createDoor({
+  dataDir: rDir,
+  host: () => ts.host,
+  systems: phoneSystems,
+  ensure,
+  onChange: (what, data) => broadcast({ ev: what, d: data }),
+  touchIcon: path.join(__dirname, 'touch-icon.png'),
+});
+
+async function assignPorts() {
+  const used = new Set([443, cfg.doorPort, ...Object.values(cfg.phonePorts)]);
+  let changed = false;
+  for (const s of serverSystems()) {
+    if (cfg.phonePorts[s.id]) continue;
+    let p = servers.portMapFresh()[s.id] || null;
+    if (!p && s.fixedUrl) try { p = Number(new URL(s.fixedUrl).port) || null; } catch {}
+    if (!p && s.managed) p = await servers.portFor(s.id);
+    if (!p || used.has(p)) continue;
+    cfg.phonePorts[s.id] = p;
+    used.add(p);
+    changed = true;
+  }
+  if (changed) saveCfg();
+}
+
+// 문을 열고(늘), Tailscale이 켜져 있으면 Serve를 맞춘다
+async function up() {
+  if (!doorUp) {
+    try { cfg.doorPort = await door.listen(cfg.doorPort); } catch { cfg.doorPort = await door.listen(0); }
+    doorUp = true;
+    saveCfg();
+    log('문 열림', cfg.doorPort);
+  }
+  ts = await remote.status();
+  if (!ts.installed) err = 'Tailscale이 설치돼 있지 않아요';
+  else if (!ts.running || !ts.host) err = 'Tailscale이 꺼져 있어요. 메뉴 막대의 Tailscale에서 연결을 켜 주세요';
+  else {
+    await assignPorts();
+    const want = [443, ...phoneSystems().map((s) => s.port)];
+    const key = ts.host + '|' + want.join(',') + '|' + cfg.doorPort;
+    if (!NO_SERVE && key !== reconciled) {
+      const errs = await remote.reconcile(ts.host, want, `http://127.0.0.1:${cfg.doorPort}`, cfg.served);
+      cfg.served = want;
+      saveCfg();
+      err = errs.length ? `Tailscale에 넣지 못한 포트가 있어요: ${errs.join(' · ')}` : '';
+      if (!errs.length) reconciled = key;
+    } else if (NO_SERVE || key === reconciled) err = '';
+  }
+  const sig = JSON.stringify([doorUp, err, ts.host, ts.running]);
+  if (sig !== lastSig) { lastSig = sig; broadcast({ ev: 'state' }); } // 바뀌었을 때만 알린다(앱은 알림을 받으면 state를 묻는다)
+}
+let lastSig = '';
+let upP = null;
+const upOnce = () => (upP ||= up().catch((e) => { err = e.message; }).finally(() => { upP = null; }));
+
+// ---------- 서버: 맥이 보거나 폰이 쓰는 동안만 ----------
+const macUse = new Map(); // 시스템 id → Set<제어 연결>
+const usedByMac = (id) => (macUse.get(id)?.size || 0) > 0;
+async function maybeStop(id) {
+  if (usedByMac(id) || door.inUse(id, PHONE_IDLE) || !servers.owned.has(id)) return;
+  const s = systemOf(id);
+  if (s) { log('서버 끔', id); await servers.stop(s); }
+}
+setInterval(() => {
+  for (const id of [...servers.owned.keys()]) maybeStop(id);
+  upOnce(); // Tailscale이 켜지거나 시스템이 바뀌면 맞춘다(1분마다)
+}, 60e3).unref();
+
+// ---------- 제어 소켓(앱 ↔ 문). userData/remote(나만 읽기) 안, 줄마다 JSON ----------
+const conns = new Set();
+function broadcast(msg) { const line = JSON.stringify(msg) + '\n'; for (const c of conns) c.write(line); }
+function stateOf() {
+  return { up: doorUp, err, ts, doorPort: cfg.doorPort, pairUntil: door.pairing.until(), pairs: door.pairing.list(), devices: door.devices.list(), hidden: door.hidden.list(), systems: serverSystems().map((s) => s.id) };
+}
+const methods = {
+  hello: () => ({ build: BUILD, pid: process.pid }),
+  state: () => stateOf(),
+  sync: async () => { await upOnce(); return stateOf(); }, // Tailscale 상태를 새로 읽고 Serve를 맞춘 뒤
+  async start(c, id) {
+    if (!macUse.has(id)) macUse.set(id, new Set());
+    macUse.get(id).add(c);
+    const s = systemOf(id);
+    if (!s) return { ok: false, out: '없는 시스템이에요' };
+    if (await running(s)) return { ok: true };
+    return servers.start(s);
+  },
+  async release(c, id) { macUse.get(id)?.delete(c); await maybeStop(id); return { ok: true, held: door.inUse(id, PHONE_IDLE) }; },
+  async status(_c, id, light) {
+    const s = systemOf(id);
+    if (!s || s.kind !== 'server') return null;
+    const url = await servers.status(s, light);
+    if (url) return url;
+    const p = await running(s);
+    return p ? `http://localhost:${p}/` : null;
+  },
+  pairOpen: () => { if (doorUp) door.pairing.open(); return stateOf(); },
+  pairStop: () => { door.pairing.close(); return stateOf(); },
+  approve: (_c, id) => door.pairing.approve(id), // 맥 주인 확인은 앱이 먼저 받는다
+  reject: (_c, id) => { door.pairing.reject(id); return stateOf(); },
+  revoke: (_c, id) => { door.devices.revoke(id); return stateOf(); },
+  hide: (_c, id, on) => { door.hidden.set(id, !!on); broadcast({ ev: 'state' }); return stateOf(); },
+  async disable() { setTimeout(() => shutdown(true), 50); return { ok: true }; },
+  note: (_c, ev) => { if (['enable'].includes(ev)) door.log({ ev }); return true; },
+};
+for (const k of ['hello', 'state', 'sync', 'pairOpen', 'pairStop']) { const f = methods[k]; methods[k] = (_c, ...a) => f(...a); }
+
+const ctl = net.createServer((c) => {
+  c.setEncoding('utf8');
+  conns.add(c);
+  let buf = '';
+  c.on('data', (d) => {
+    buf += d;
+    for (let i; (i = buf.indexOf('\n')) >= 0;) {
+      const line = buf.slice(0, i);
+      buf = buf.slice(i + 1);
+      let q;
+      try { q = JSON.parse(line); } catch { continue; }
+      const f = methods[q.m];
+      Promise.resolve(f ? f(c, ...(q.a || [])) : Promise.reject(new Error('모르는 요청: ' + q.m)))
+        .then((r) => { if (!c.destroyed) c.write(JSON.stringify({ id: q.id, r: r ?? null }) + '\n'); })
+        .catch((e) => { if (!c.destroyed) c.write(JSON.stringify({ id: q.id, e: e.message }) + '\n'); });
+    }
+  });
+  const gone = () => {
+    if (!conns.delete(c)) return;
+    for (const [id, set] of macUse) if (set.delete(c)) maybeStop(id); // 앱이 꺼지면 앱이 보던 것은 다 release
+  };
+  c.on('close', gone);
+  c.on('error', gone);
+});
+ctl.on('error', (e) => log('제어 소켓을 열지 못함(앱과 이야기할 수 없어요, 폰 쪽 문은 그대로)', e.message));
+try { fs.unlinkSync(sockFile); } catch {}
+ctl.listen(sockFile, () => { try { fs.chmodSync(sockFile, 0o600); } catch {} log('제어 소켓', sockFile, 'build', BUILD); });
+
+// ---------- 끄기 ----------
+let closing = false;
+async function shutdown(disable) {
+  if (closing) return;
+  closing = true;
+  log(disable ? '아이폰 연결 끔: 문을 닫고 끝냄' : '끝냄');
+  try {
+    if (disable) {
+      if (!NO_SERVE) {
+        if (!ts.host) ts = await remote.status();
+        if (ts.host) await remote.removeAll(ts.host, cfg.served);
+        cfg.served = [];
+      }
+      cfg.enabled = false;
+      saveCfg();
+    }
+    door.pairing.close();
+    await Promise.race([servers.stopAll(serverSystems().filter((s) => servers.owned.has(s.id)), 3000), new Promise((r) => setTimeout(r, 4000))]);
+    await door.close();
+  } catch (e) { log('끝내는 중 오류', e.message); }
+  try { ctl.close(); fs.unlinkSync(sockFile); } catch {}
+  process.exit(0);
+}
+process.on('SIGTERM', () => shutdown(false));
+process.on('SIGINT', () => shutdown(false));
+process.on('uncaughtException', (e) => log('처리 안 된 오류', e.stack || e.message));
+process.on('unhandledRejection', (e) => log('처리 안 된 거부', e?.stack || e));
+
+upOnce();
+log('Garden 문 시작', process.pid);

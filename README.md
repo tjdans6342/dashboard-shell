@@ -150,6 +150,8 @@ src/
   preload.js     렌더러에 노출하는 최소 API
   settings.js    설정 파일 읽기·쓰기, 루트 폴더 탐색
   system-template/  새 시스템의 시작 틀 (server.js·api.js·public/·CLAUDE.md)
+  servers.js     서버형 시스템 서버 켜고 끄기 (앱과 Garden 문이 함께 씀)
+  remote/agent.js  Garden 문(늘 켜짐, macOS 로그인 항목): 문 + 서버 주인 + 앱과 이야기하는 제어 소켓
   remote/door.js  Garden 문: 아이폰(Tailscale)에서 온 요청을 확인하고 시스템으로 넘김
   remote/connect.js  Tailscale 상태·Serve 설정, 맥 주인 확인 (auth.swift = 지문·워치·암호 도우미)
   renderer/      탭·대시보드(<webview>)·터미널(xterm.js)·⌘K 팔레트
@@ -161,6 +163,7 @@ scripts/
   package.js     .app 빌드·서명·설치
   measure-energy.py  Garden·WindowServer CPU·GPU 측정
   test-door.js   Garden 문 자동 시험 (`node scripts/test-door.js`)
+  test-agent.js  늘 켜진 Garden 문 통합 시험 (`node scripts/test-agent.js`)
 ```
 
 ## 진행 상황

@@ -1608,277 +1608,193 @@ function startWatch(id) {
   watchers.set(id, entry);
 }
 
-/* ---------- 서버형: Garden이 직접 띄우는 서버 · .server.json · 고정 URL ---------- */
+/* ---------- 서버형: Garden이 직접 띄우는 서버 · .server.json · 고정 URL ----------
+   켜고 끄는 코드는 servers.js(Garden 문과 함께 쓴다). '아이폰 연결'을 켜 두면 서버의 주인은 늘 켜진 Garden 문(remote/agent.js)이라
+   앱은 "이 시스템 볼게(start) / 이제 안 봐(release)"만 알린다. 끄면 예전처럼 앱이 직접 켜고 끈다 */
+const { createServers } = require('./servers');
+let localServers = null;
+const local = () => (localServers ||= createServers({ portsFile: path.join(app.getPath('userData'), 'system-ports.json'), env: shellEnv }));
 
-/* Garden이 직접 띄우는 서버(managed, 2026-11-04 사용자 결정: 시스템 쪽 규칙을 'server.js는 PORT에서 듣는다' 하나로).
-   고정 URL이 없고 폴더에 server.js가 있으면 Garden 안의 Node(ELECTRON_RUN_AS_NODE)로 PORT=시스템마다 고정한 포트, IDLE_MINUTES=0을 주고
-   자식 프로세스로 띄운다. 사는 사람 맥에 Node가 없어도 되고, start·stop 스크립트·.server.json·ping이 필요 없다.
-   Garden이 비정상 종료돼도 남지 않게 stdin을 물려 두고, 끊기면(EOF) 서버 스스로 SIGTERM으로 정리하며 꺼지게 한다.
-   이미 켜져 있는 서버(예전 방식·SwiftBar·터미널에서 직접)는 .server.json이 살아 있으면 그대로 쓰고, 끌 때는 그 pid를 끈다 */
-const owned = new Map(); // 시스템 id → { proc, port, out }
-
-// .server.json({pid, port}): 서버가 켜질 때 쓰고 꺼질 때 지운다. 비정상 종료로 남은 파일은 pid로 거른다
-function serverJson(s) {
-  try {
-    const { pid, port } = JSON.parse(fs.readFileSync(path.join(s.cwd, '.server.json'), 'utf8'));
-    if (!port || (pid && !alive(pid))) return null;
-    return { pid, port };
-  } catch {
-    return null;
+// 아이폰 연결이 켜져 있으면 문에게 맡긴다(앱을 막 켰을 때는 문 연결을 3초까지 기다린다). 앱이 이미 직접 켠 서버는 앱이 마저 다룬다
+let agentGrace = 0; // 문을 기다렸는데 안 됐으면 30초 동안은 기다리지 않는다(화면이 서버 상태를 자주 묻는다)
+async function useAgent(id) {
+  if (local().owned.has(id)) return false;
+  if (agentReady()) return true;
+  if (!rEnabled() || Date.now() < agentGrace) return false;
+  const ok = await agentReadyWait(3000);
+  if (!ok) agentGrace = Date.now() + 30000;
+  return ok;
+}
+ipcMain.handle('server:start', async (_e, id) => {
+  if (await useAgent(id)) {
+    const r = await agentCall('start', id).catch((e) => ({ ok: false, out: e.message }));
+    if (r?.ok) return r;
+    console.error('Garden 문이 서버를 켜지 못해 앱이 직접 켬:', id, r?.out); // 문에 문제가 있어도 맥 화면은 열리게
   }
-}
-
-// 켜져 있으면 URL을, 아니면 null
-function serverUrl(s) {
-  if (s.fixedUrl) return s.fixedUrl;
-  const o = owned.get(s.id);
-  if (o && o.proc.exitCode === null && !o.proc.killed) return `http://localhost:${o.port}/`;
-  const j = serverJson(s);
-  return j ? `http://localhost:${j.port}/` : null;
-}
-
-// 포트에 TCP 연결만 해 본다 (페이지를 받아오지 않음)
-function probe(url) {
-  const { hostname, port, protocol } = new URL(url);
-  return new Promise((resolve) => {
-    const sock = net.connect({ host: hostname, port: Number(port) || (protocol === 'https:' ? 443 : 80) });
-    const done = (ok) => { sock.destroy(); resolve(ok); };
-    sock.setTimeout(1500, () => done(false));
-    sock.once('connect', () => done(true));
-    sock.once('error', () => done(false));
-  });
-}
-
-function freePort() {
-  return new Promise((resolve, reject) => {
-    const srv = net.createServer();
-    srv.once('error', reject);
-    srv.listen(0, '127.0.0.1', () => { const { port } = srv.address(); srv.close(() => resolve(port)); });
-  });
-}
-
-// 시스템마다 포트를 고정한다(2026-11-10): 켤 때마다 빈 포트를 잡으면 주소(origin)가 바뀌어 그 화면의 localStorage가 사실상 초기화됐다.
-// 다른 시스템이 쓰던 포트를 받아 그 값을 읽는 일도 없게, 임시 포트 범위(49152~) 밖에서 시스템마다 하나씩 나눠 주고 기기별로 기억한다
-const PORT_FIRST = 47100, PORT_LAST = 48999;
-const portsFile = () => path.join(app.getPath('userData'), 'system-ports.json');
-let systemPorts = null;
-function portMap() {
-  if (!systemPorts) {
-    try { systemPorts = JSON.parse(fs.readFileSync(portsFile(), 'utf8')); } catch { systemPorts = {}; }
-  }
-  return systemPorts;
-}
-function isFree(port) {
-  return new Promise((resolve) => {
-    const srv = net.createServer();
-    srv.once('error', () => resolve(false));
-    srv.listen(port, '127.0.0.1', () => srv.close(() => resolve(true)));
-  });
-}
-async function portFor(id) {
-  const map = portMap();
-  if (map[id]) {
-    for (let i = 0; i < 5; i++) { // 방금 끈 서버가 아직 놓지 않았을 수 있다
-      if (await isFree(map[id])) return map[id];
-      await new Promise((r) => setTimeout(r, 200));
-    }
-  }
-  const taken = new Set(Object.entries(map).filter(([k]) => k !== id).map(([, v]) => v));
-  for (let p = PORT_FIRST; p <= PORT_LAST; p++) {
-    if (taken.has(p)) continue;
-    map[id] = p; // 기다리기 전에 잡아 둔다: 동시에 켜지는 다른 시스템이 같은 포트를 고르지 않게
-    taken.add(p);
-    if (!(await isFree(p))) continue;
-    try { fs.writeFileSync(portsFile(), JSON.stringify(map, null, 2) + '\n'); } catch {}
-    return p;
-  }
-  delete map[id];
-  return freePort();
-}
-
-async function startManaged(s) {
-  if (serverUrl(s)) return { ok: true };
-  const file = path.join(s.cwd, 'server.js');
-  const port = await portFor(s.id);
-  // argv[1]을 server.js로: '직접 실행했을 때만 listen' 같은 검사가 통하게. import()는 ESM·CommonJS 모두 된다
-  const boot = `process.argv[1] = ${JSON.stringify(file)};
-process.stdin.on('end', () => process.kill(process.pid, 'SIGTERM'));
-process.stdin.on('error', () => {});
-process.stdin.resume();
-import(${JSON.stringify(pathToFileURL(file).href)}).catch((e) => { console.error(e); process.exit(1); });`;
-  const env = { ...shellEnv(), ELECTRON_RUN_AS_NODE: '1', PORT: String(port), IDLE_MINUTES: '0' };
-  const proc = spawn(process.execPath, ['-e', boot], { cwd: s.cwd, env, stdio: ['pipe', 'pipe', 'pipe'] });
-  const o = { proc, port, out: '' };
-  owned.set(s.id, o);
-  const keep = (d) => { o.out = (o.out + d).slice(-1500); };
-  proc.stdout.on('data', keep);
-  proc.stderr.on('data', keep);
-  proc.on('error', (e) => keep(e.message));
-  proc.on('exit', () => { if (owned.get(s.id) === o) owned.delete(s.id); });
-  const url = `http://localhost:${port}/`;
-  for (let i = 0; i < 75; i++) { // 15초
-    if (proc.exitCode !== null || proc.signalCode) return { ok: false, out: o.out.trim() || '서버가 바로 꺼졌어요' };
-    if (await probe(url)) return { ok: true };
-    await new Promise((r) => setTimeout(r, 200));
-  }
-  proc.kill('SIGTERM');
-  return { ok: false, out: o.out.trim() || '15초 안에 열리지 않았어요' };
-}
-
-// SIGTERM → 기다렸다가 안 꺼지면 SIGKILL
-function killWait(pid, proc, ms) {
-  return new Promise((resolve) => {
-    if (proc ? proc.exitCode !== null || proc.signalCode : !alive(pid)) return resolve();
-    try { process.kill(pid, 'SIGTERM'); } catch { return resolve(); }
-    const t0 = Date.now();
-    const tick = setInterval(() => {
-      const gone = proc ? proc.exitCode !== null || proc.signalCode : !alive(pid);
-      if (gone || Date.now() - t0 > ms) {
-        clearInterval(tick);
-        if (!gone) try { process.kill(pid, 'SIGKILL'); } catch {}
-        resolve();
-      }
-    }, 100);
-  });
-}
-
-async function stopManaged(s, ms) {
-  const o = owned.get(s.id);
-  if (o) { owned.delete(s.id); await killWait(o.proc.pid, o.proc, ms); }
-  const j = serverJson(s); // 예전 방식·직접 켠 서버
-  if (j?.pid) await killWait(j.pid, null, ms);
-  return { ok: true };
-}
-
-// 그 밖의 서버형: settings.json의 start/stop 명령(각 프로젝트의 bin/*.sh 등)을 그 폴더에서 zsh -l로 실행한다
-function runIn(cwd, cmd, timeout) {
-  return new Promise((resolve) => {
-    const p = spawn('/bin/zsh', ['-l', '-c', cmd], { cwd, env: shellEnv(), stdio: ['ignore', 'pipe', 'pipe'] });
-    let out = '';
-    p.stdout.on('data', (d) => { out = (out + d).slice(-1500); });
-    p.stderr.on('data', (d) => { out = (out + d).slice(-1500); });
-    const timer = setTimeout(() => p.kill(), timeout);
-    p.on('exit', (code) => { clearTimeout(timer); resolve({ ok: code === 0, out: out.trim() }); });
-    p.on('error', (e) => { clearTimeout(timer); resolve({ ok: false, out: e.message }); });
-  });
-}
-
-const starting = new Map(); // 탭 id → 진행 중인 start (여러 번 불려도 한 번만)
-function startServer(id) {
-  const s = systemOf(id);
-  if (!s?.managed && !s?.start) return Promise.resolve({ ok: false, out: 'settings.json에 start 명령이 없습니다' });
-  if (!starting.has(id)) starting.set(id, (s.managed ? startManaged(s) : runIn(s.cwd, s.start, 60000)).finally(() => starting.delete(id)));
-  return starting.get(id);
-}
-ipcMain.handle('server:start', (_e, id) => { phoneHold.delete(id); return startServer(id); });
-
-function stopServer(s) {
-  if (s.managed) return stopManaged(s, 5000);
-  if (!s.stop) return { ok: false };
-  return runIn(s.cwd, s.stop, 8000);
-}
-// 전체 보기에서 끄기(⌘⌫): 그 서버만 끈다. 아이폰에서 보는 중이면 폰이 10분 쉴 때까지 둔다(아래 '아이폰 연결')
+  return local().start(systemOf(id));
+});
+// 전체 보기에서 끄기(⌘⌫): 그 서버만 끈다. 문이 주인이면 '이제 안 봐'만 알리고, 폰이 10분 안에 썼으면 문이 더 둔다
 ipcMain.handle('server:stop', async (_e, id) => {
   const s = systemOf(id);
   if (!s?.exists) return { ok: false };
-  if (rDoorUp && door?.inUse(id, PHONE_IDLE)) { phoneHold.add(id); return { ok: true, held: true }; }
-  return stopServer(s);
+  return (await useAgent(id)) ? agentCall('release', id) : local().stop(s);
 });
-// 앱을 끌 때 켜져 있는 서버를 모두 끈다 (SwiftBar 대신 앱이 관리, 사용자 결정)
+// 앱을 끌 때: 앱이 직접 켠 서버만 끈다. 문이 켠 서버는 문이 정한다(소켓이 끊기면 앱이 보던 것은 다 놓은 것으로 친다)
 function stopServers() {
-  const list = settings.systems().filter((s) => s.kind === 'server' && s.exists && (s.managed || s.stop));
-  return Promise.all(list.map(async (s) => {
-    if (s.managed) return stopManaged(s, 4000);
-    if (!s.fixedUrl && !serverUrl(s)) return; // .server.json 없음 = 꺼져 있음
-    await runIn(s.cwd, s.stop, 5000);
-  }));
+  if (agentOn()) return Promise.all([...local().owned.keys()].map((id) => systemOf(id)).filter(Boolean).map((s) => local().stopManaged(s, 4000)));
+  return local().stopAll(settings.systems());
 }
-
 // light: 이미 화면이 떠 있으면 HTTP 요청 없이 pid만 본다 (고정 URL은 pid가 없어 항상 요청)
 ipcMain.handle('server:status', async (_e, id, light) => {
-  const s = systemOf(id);
-  if (!s || s.kind !== 'server') return null;
-  const url = serverUrl(s);
-  if (url && light && !s.fixedUrl) return url;
-  return url && (await probe(url)) ? url : null;
+  if (await useAgent(id)) return agentCall('status', id, light).catch(() => null);
+  return local().status(systemOf(id), light);
 });
 
-/* ---------- 아이폰 연결 (원격 접속 2단계, docs/remote-access.md) ----------
-   상단 바 왼쪽 폰 아이콘의 패널에서 켜고 끈다. 켜면 맥 주인 확인(지문·워치·암호) 뒤 문(remote/door.js)을 127.0.0.1에 열고,
-   Tailscale Serve가 첫 화면(443)과 시스템마다의 폰 포트를 문으로 넘기게 한다. 끄면 Serve에서 뺀다.
-   폰 포트 = 맥에서 그 시스템이 쓰는 포트 번호(한 번 정하면 그대로: 폰의 localStorage도 주소마다라).
-   폰이 보는 동안은 맥에서 화면을 꺼도 서버를 두고(phoneHold), 폰이 10분 쉬고 맥에서도 안 보면 끈다 */
-const PHONE_IDLE = 10 * 60e3;
-const phoneHold = new Set();
+/* ---------- 아이폰 연결 (원격 접속, docs/remote-access.md) ----------
+   상단 바 왼쪽 폰 아이콘의 패널에서 켜고 끈다. 켜면 맥 주인 확인(지문·워치·암호) 뒤 Garden 문(remote/agent.js)을 macOS 로그인 항목
+   (LaunchAgent)으로 등록해 늘 켜 둔다(2026-11-24 사용자 결정: 문은 늘 작게, 앱은 켤 때만. 앱을 끄면 저전력). 문이 Tailscale Serve와
+   시스템 서버를 맡고, 앱은 제어 소켓(userData/remote/agent.sock)으로 패널·서버 부탁만 한다. 끄면 문이 Serve를 빼고 끝나며 로그인 항목에서도 지운다 */
 const rDir = () => path.join(app.getPath('userData'), 'remote');
 const rCfgFile = () => path.join(rDir(), 'config.json');
-let rCfg = { enabled: false, doorPort: 47099, phonePorts: {}, served: [] };
-let door = null, rDoorUp = false, rBusy = false, rErr = '', rTs = { installed: false, running: false, host: null };
+const AGENT_LABEL = 'local.ally.dashboard-shell.door';
+const agentPlist = () => path.join(os.homedir(), 'Library', 'LaunchAgents', AGENT_LABEL + '.plist');
+const gui = () => `gui/${process.getuid()}`;
+let rBusy = false, rErr = '', rTs = { installed: false, running: false, host: null };
+let agentState = null; // 문이 알려 준 마지막 상태
 const rPairSeen = new Set();
-
-function rSave() {
-  fs.mkdirSync(rDir(), { recursive: true, mode: 0o700 });
-  fs.writeFileSync(rCfgFile(), JSON.stringify(rCfg, null, 2) + '\n', { mode: 0o600 });
-}
-const serverSystems = () => settings.systems().filter((s) => s.kind === 'server' && s.exists);
-const phoneSystems = () => serverSystems().filter((s) => rCfg.phonePorts[s.id]).map((s) => ({ id: s.id, name: s.name, port: rCfg.phonePorts[s.id] }));
 const ownerCheck = (reason) => remote.ownerCheck(reason, { helperDirs: [path.join(__dirname, 'remote', 'bin')], systemPreferences });
+const rEnabled = () => { try { return !!JSON.parse(fs.readFileSync(rCfgFile(), 'utf8')).enabled; } catch { return false; } };
+function rSetEnabled(on) {
+  let c = {};
+  try { c = JSON.parse(fs.readFileSync(rCfgFile(), 'utf8')); } catch {}
+  c.enabled = on;
+  fs.mkdirSync(rDir(), { recursive: true, mode: 0o700 });
+  fs.writeFileSync(rCfgFile(), JSON.stringify(c, null, 2) + '\n', { mode: 0o600 });
+}
+const launchctl = (...a) => new Promise((res) => require('child_process').execFile('/bin/launchctl', a, { timeout: 10000 }, (e, out, er) => res({ ok: !e, out: String(out || '') + String(er || '') })));
 
-async function rPorts() {
-  const used = new Set([443, rCfg.doorPort, ...Object.values(rCfg.phonePorts)]);
-  let changed = false;
-  for (const s of serverSystems()) {
-    if (rCfg.phonePorts[s.id]) continue;
-    let p = portMap()[s.id] || null;
-    if (!p && s.fixedUrl) try { p = Number(new URL(s.fixedUrl).port) || null; } catch {}
-    if (!p && s.managed) p = await portFor(s.id);
-    if (!p || used.has(p)) continue;
-    rCfg.phonePorts[s.id] = p;
-    used.add(p);
-    changed = true;
+// 로그인 항목 등록: 이 Garden의 실행 파일로 문을 띄운다(앱을 새 버전으로 바꾸면 경로는 같고 코드만 바뀐다 → 버전이 다르면 다시 켠다)
+async function agentInstall() {
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>${AGENT_LABEL}</string>
+  <key>ProgramArguments</key><array>
+    <string>${process.execPath}</string>
+    <string>${path.join(__dirname, 'remote', 'agent.js')}</string>
+    <string>${app.getPath('userData')}</string>
+  </array>
+  <key>EnvironmentVariables</key><dict><key>ELECTRON_RUN_AS_NODE</key><string>1</string></dict>
+  <key>WorkingDirectory</key><string>${rDir()}</string>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
+  <key>StandardOutPath</key><string>${path.join(rDir(), 'agent.log')}</string>
+  <key>StandardErrorPath</key><string>${path.join(rDir(), 'agent.log')}</string>
+</dict></plist>
+`.replace(/&/g, '&amp;');
+  fs.mkdirSync(path.dirname(agentPlist()), { recursive: true });
+  fs.mkdirSync(rDir(), { recursive: true, mode: 0o700 });
+  try { if (fs.statSync(path.join(rDir(), 'agent.log')).size > 1 << 20) fs.truncateSync(path.join(rDir(), 'agent.log'), 0); } catch {}
+  let old = '';
+  try { old = fs.readFileSync(agentPlist(), 'utf8'); } catch {}
+  if (old !== xml) {
+    if (old) await launchctl('bootout', `${gui()}/${AGENT_LABEL}`);
+    fs.writeFileSync(agentPlist(), xml);
   }
-  if (changed) rSave();
+  const r = await launchctl('bootstrap', gui(), agentPlist());
+  if (!r.ok) await launchctl('kickstart', `${gui()}/${AGENT_LABEL}`); // 이미 등록돼 있으면 켜기만
+}
+async function agentUninstall() {
+  await launchctl('bootout', `${gui()}/${AGENT_LABEL}`);
+  try { fs.unlinkSync(agentPlist()); } catch {}
 }
 
-// 맥 안에서 그 서버를 보고 있나(대시보드·미리보기 창): 폰 때문에 켠 서버를 끄기 전에 본다
-function macShows(port) {
-  return webContents.getAllWebContents().some((wc) => { try { return new URL(wc.getURL()).port === String(port); } catch { return false; } });
-}
-// 문이 요청마다 부른다: 켜져 있으면 맥 포트를, 꺼져 있으면 켜고(폰 몫으로 표시) 맥 포트를
-async function phoneEnsure(id) {
-  const o = owned.get(id);
-  if (o && o.proc.exitCode === null && !o.proc.killed) return o.port;
-  const s = systemOf(id);
-  if (!s || s.kind !== 'server' || !s.exists) return null;
-  let url = serverUrl(s);
-  if (!url) {
-    const r = await startServer(id);
-    if (!r.ok) return null;
-    url = serverUrl(s);
-    if (url) phoneHold.add(id);
-  }
-  try { return Number(new URL(url).port) || null; } catch { return null; }
-}
-
-function rDoor() {
-  door ||= createDoor({
-    dataDir: rDir(),
-    host: () => rTs.host,
-    systems: phoneSystems,
-    ensure: phoneEnsure,
-    onChange: (what, data) => { if (what === 'pairs') rPairs(data); rPush(); },
-    touchIcon: path.join(__dirname, 'remote', 'touch-icon.png'),
+// 제어 소켓 연결: 줄마다 JSON. 요청 {id, m, a} → 답 {id, r | e}, 알림 {ev, d}
+let agentSock = null, agentBuf = '', agentSeq = 0, agentTimer = 0, agentDialing = null, agentRestarted = false;
+const agentWait = new Map();
+const agentOn = () => !!agentSock && !agentSock.destroyed;
+const agentReady = () => agentOn() && agentState !== null;
+function agentCall(m, ...a) {
+  return new Promise((resolve, reject) => {
+    if (!agentOn()) return reject(new Error('Garden 문에 닿지 못했어요'));
+    const id = ++agentSeq;
+    const t = setTimeout(() => { agentWait.delete(id); reject(new Error('Garden 문이 답하지 않아요')); }, 30000);
+    agentWait.set(id, { resolve: (v) => { clearTimeout(t); resolve(v); }, reject: (e) => { clearTimeout(t); reject(e); } });
+    agentSock.write(JSON.stringify({ id, m, a }) + '\n');
   });
-  return door;
 }
-// 새 등록 요청: 패널을 연다(사용자 결정: 맥 앞에서 '새 기기 등록'을 누른 5분 동안만 온다). Garden이 앞에 없으면 말풍선
+function agentConnect() {
+  clearTimeout(agentTimer);
+  if (agentOn() || agentDialing || !rEnabled()) return; // 이어지는 중이면 또 만들지 않는다
+  const sock = net.connect(path.join(rDir(), 'agent.sock'));
+  agentDialing = sock;
+  sock.setEncoding('utf8');
+  sock.on('connect', async () => {
+    agentDialing = null;
+    agentSock = sock;
+    agentBuf = '';
+    try {
+      const hi = await agentCall('hello');
+      const mine = (() => { try { return JSON.parse(fs.readFileSync(path.join(app.getAppPath(), 'build.json'), 'utf8')).builtAt || 0; } catch { return 0; } })();
+      if (app.isPackaged && hi.build !== mine && !agentRestarted) { // 새 버전을 설치했다: 문도 새 코드로(앱이 켜진 동안 한 번만)
+        agentRestarted = true;
+        sock.destroy();
+        await launchctl('kickstart', '-k', `${gui()}/${AGENT_LABEL}`);
+        return;
+      }
+      agentState = await agentCall('state');
+      rPush();
+    } catch {}
+  });
+  sock.on('data', (d) => {
+    agentBuf += d;
+    for (let i; (i = agentBuf.indexOf('\n')) >= 0;) {
+      const line = agentBuf.slice(0, i);
+      agentBuf = agentBuf.slice(i + 1);
+      let msg;
+      try { msg = JSON.parse(line); } catch { continue; }
+      if (msg.id && agentWait.has(msg.id)) {
+        const w = agentWait.get(msg.id);
+        agentWait.delete(msg.id);
+        if (msg.e) w.reject(new Error(msg.e)); else w.resolve(msg.r);
+      } else if (msg.ev) {
+        if (msg.ev === 'pairs') rPairs(msg.d);
+        agentCall('state').then((s) => { agentState = s; rPush(); }).catch(() => {});
+      }
+    }
+  });
+  const drop = () => {
+    if (agentDialing === sock) agentDialing = null;
+    if (agentSock === sock) { agentSock = null; agentState = null; rPush(); }
+    for (const w of agentWait.values()) w.reject(new Error('Garden 문과 연결이 끊겼어요'));
+    agentWait.clear();
+    if (rEnabled()) agentTimer = setTimeout(agentConnect, 2000); // 문이 다시 켜지는 중일 수 있다
+  };
+  sock.on('close', drop);
+  sock.on('error', () => {});
+}
+async function agentReadyWait(ms = 8000) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < ms) {
+    if (agentReady()) return true;
+    agentConnect();
+    await new Promise((r) => setTimeout(r, 300));
+  }
+  return agentReady();
+}
+
+// 새 등록 요청: 패널을 연다(사용자 결정: 맥에서 '새 기기 연결'을 누른 10분 동안만 온다). Garden이 앞에 없으면 말풍선
 function rPairs(list) {
-  const fresh = list.filter((p) => !rPairSeen.has(p.id));
-  for (const p of list) rPairSeen.add(p.id);
+  const fresh = (list || []).filter((p) => !rPairSeen.has(p.id));
+  for (const p of list || []) rPairSeen.add(p.id);
   if (!fresh.length) return;
   send('remote:pair');
   bubbleShow({ kind: 'wait', phone: true, name: '아이폰 연결', text: '새 기기 허락 기다림', since: Date.now(), detail: `${fresh[0].name} · ${fresh[0].code}` });
 }
+
+// 꺼져 있을 때도 연결된 기기 목록을 보고 끊을 수 있게: 문이 없을 때만 앱이 직접 읽고 쓴다(켜져 있으면 문이 주인)
+let offDoor = null;
+const offDoorOf = () => (offDoor ||= createDoor({ dataDir: rDir(), host: () => null, systems: () => [], ensure: async () => null }));
 
 // 폰 주소 QR(SVG). 우리 주소로만 만든다(흰 바탕·검은 칸이라 다크에서도 읽힌다)
 let rQr = { url: null, svg: null };
@@ -1889,79 +1805,40 @@ function qrSvg(url) {
   }
   return rQr.svg;
 }
+const serverIds = () => settings.systems().filter((s) => s.kind === 'server' && s.exists).map((s) => s.id);
 function rState() {
-  const d = rDoor();
-  const url = rTs.host ? `https://${rTs.host}` : null;
+  const enabled = rEnabled();
+  if (enabled && agentState) {
+    const a = agentState;
+    if (a.ts) rTs = a.ts;
+    const url = rTs.host ? `https://${rTs.host}` : null;
+    return { enabled, up: a.up, busy: rBusy, err: rErr || a.err, ts: rTs, url, qr: qrSvg(url), pairUntil: a.pairUntil, pairs: a.pairs, devices: a.devices, hidden: a.hidden, systems: a.systems };
+  }
+  const d = offDoorOf();
   return {
-    enabled: rCfg.enabled, up: rDoorUp, busy: rBusy, err: rErr, ts: rTs, url, qr: qrSvg(url),
-    pairUntil: d.pairing.until(), pairs: d.pairing.list(), devices: d.devices.list(), hidden: d.hidden.list(),
-    systems: serverSystems().map((s) => s.id),
+    enabled, up: false, busy: rBusy, err: rErr || (enabled ? 'Garden 문을 켜는 중이에요' : ''), ts: rTs, url: null, qr: null,
+    pairUntil: 0, pairs: [], devices: d.devices.list(), hidden: d.hidden.list(), systems: serverIds(),
   };
 }
 const rPush = () => send('remote:changed', rState());
-
-// 켜져 있어야 할 때: 문을 열고 Serve 설정을 맞춘다(확인은 켤 때 한 번 받았다. Garden을 다시 켤 때는 묻지 않는다)
-// 켜기·맞추기는 한 번에 하나만(켤 때·패널을 열 때·1분마다·시스템이 바뀔 때가 겹칠 수 있다)
-let rUpP = null;
-const rUpOnce = () => (rUpP ||= rUp().finally(() => { rUpP = null; }));
-async function rUp() {
-  rTs = await remote.status();
-  if (!rTs.installed) { rErr = 'Tailscale이 설치돼 있지 않아요'; return false; }
-  if (!rTs.running || !rTs.host) { rErr = 'Tailscale이 꺼져 있어요. 메뉴 막대의 Tailscale에서 연결을 켜 주세요'; return false; }
-  await rPorts();
-  const d = rDoor();
-  if (!rDoorUp) {
-    try { rCfg.doorPort = await d.listen(rCfg.doorPort); } catch { rCfg.doorPort = await d.listen(0); }
-    rDoorUp = true;
-    rSave();
-  }
-  const want = [443, ...phoneSystems().map((s) => s.port)];
-  const errs = await remote.reconcile(rTs.host, want, `http://127.0.0.1:${rCfg.doorPort}`, rCfg.served);
-  rCfg.served = want;
-  rSave();
-  rErr = errs.length ? `Tailscale에 넣지 못한 포트가 있어요: ${errs.join(' · ')}` : '';
-  return !errs.length;
-}
-async function rDown() {
-  if (!rTs.host) rTs = await remote.status();
-  const errs = rTs.host ? await remote.removeAll(rTs.host, rCfg.served) : [];
-  rCfg.served = [];
-  rDoor().pairing.close();
-  if (rDoorUp) { await door.close(); rDoorUp = false; }
-  rErr = errs.length ? `Tailscale에서 빼지 못한 포트가 있어요: ${errs.join(' · ')}` : '';
-}
-let rSyncT = 0;
-function rSyncSoon() { // 시스템을 더하거나 빼면 Serve 포트도 맞춘다
-  clearTimeout(rSyncT);
-  rSyncT = setTimeout(() => { if (rCfg.enabled && rDoorUp && !rBusy) rUpOnce().then(rPush).catch(() => {}); }, 1500);
-}
+// 시스템을 더하거나 빼면: 문이 설정 파일을 다시 읽어 폰 포트·Serve를 맞추게 한다
+function rSyncSoon() { if (agentReady()) setTimeout(() => agentCall('sync').then((st) => { agentState = st; rPush(); }).catch(() => {}), 1500); }
 
 function remoteInit() {
-  try { rCfg = { ...rCfg, ...JSON.parse(fs.readFileSync(rCfgFile(), 'utf8')) }; } catch {}
-  rDoor();
-  if (rCfg.enabled) rUpOnce().then(rPush).catch((e) => { rErr = e.message; });
-  setInterval(() => {
-    for (const id of [...phoneHold]) {
-      const s = systemOf(id), port = owned.get(id)?.port;
-      if (!s?.exists || (port && macShows(port))) { phoneHold.delete(id); continue; } // 맥에서 보고 있으면 맥 몫
-      if (rDoorUp && door.inUse(id, PHONE_IDLE)) continue;
-      phoneHold.delete(id);
-      stopServer(s);
-    }
-    if (rCfg.enabled && !rBusy && (!rDoorUp || rErr)) rUpOnce().then(rPush).catch(() => {});
-  }, 60e3);
+  if (!rEnabled()) return;
+  agentInstall().then(() => agentConnect()).catch((e) => { rErr = e.message; });
 }
 
 ipcMain.handle('remote:state', async () => {
-  if (!rBusy) {
-    if (rCfg.enabled) await rUpOnce().catch((e) => { rErr = e.message; });
-    else rTs = await remote.status();
-  }
+  if (rEnabled()) { if (!agentReady()) await agentReadyWait(3000); }
+  else rTs = await remote.status();
+  if (agentReady()) agentState = await agentCall('sync').catch(() => agentState); // 패널을 열 때: Tailscale을 새로 읽는다
   return rState();
 });
 ipcMain.handle('remote:enable', async () => {
   if (rBusy) return rState();
   rBusy = true;
+  rErr = '';
   rPush();
   try {
     rTs = await remote.status();
@@ -1971,10 +1848,12 @@ ipcMain.handle('remote:enable', async () => {
       const ok = await ownerCheck('아이폰 연결 켜기');
       if (!ok.ok) rErr = ok.cancel ? '' : ok.why;
       else {
-        rCfg.enabled = true;
-        rSave();
-        await rUpOnce();
-        rDoor().log({ ev: 'enable' });
+        offDoor?.close();
+        offDoor = null;
+        rSetEnabled(true);
+        await agentInstall();
+        if (!(await agentReadyWait(10000))) rErr = 'Garden 문이 켜지지 않았어요. 잠시 뒤 다시 열어 보세요';
+        else agentCall('note', 'enable').catch(() => {});
       }
     }
   } catch (e) { rErr = e.message; } finally { rBusy = false; rPush(); }
@@ -1983,30 +1862,45 @@ ipcMain.handle('remote:enable', async () => {
 ipcMain.handle('remote:disable', async () => {
   if (rBusy) return rState();
   rBusy = true;
+  rErr = '';
   rPush();
   try {
-    if (rUpP) await rUpP.catch(() => {}); // 켜는 중이던 게 끝난 뒤에 끈다
-    await rDown();
-    rCfg.enabled = false;
-    rSave();
-    rDoor().log({ ev: 'disable' });
+    if (agentOn()) await agentCall('disable').catch(() => {});
+    rSetEnabled(false);
+    for (let i = 0; i < 30 && agentOn(); i++) await new Promise((r) => setTimeout(r, 200)); // 문이 Serve를 빼고 끝날 때까지
+    await agentUninstall();
+    agentState = null;
+    offDoor = null; // 문이 쓰던 파일을 새로 읽게
+    offDoorOf().log({ ev: 'disable' });
   } catch (e) { rErr = e.message; } finally { rBusy = false; rPush(); }
   return rState();
 });
-ipcMain.handle('remote:pairOpen', () => { if (rDoorUp) rDoor().pairing.open(); return rState(); });
-ipcMain.handle('remote:pairStop', () => { rDoor().pairing.close(); return rState(); });
+const viaAgent = (m) => async (_e, ...a) => { if (agentReady()) agentState = await agentCall(m, ...a).catch(() => agentState); return rState(); };
+ipcMain.handle('remote:pairOpen', viaAgent('pairOpen'));
+ipcMain.handle('remote:pairStop', viaAgent('pairStop'));
+ipcMain.handle('remote:reject', viaAgent('reject'));
+ipcMain.handle('remote:revoke', async (_e, id) => {
+  if (agentReady()) agentState = await agentCall('revoke', id).catch(() => agentState);
+  else if (!rEnabled()) offDoorOf().devices.revoke(id); // 문이 없을 때만 앱이 직접(둘이 같은 파일을 쓰지 않게)
+  return rState();
+});
+ipcMain.handle('remote:hide', async (_e, id, on) => {
+  if (agentReady()) agentState = await agentCall('hide', id, on).catch(() => agentState);
+  else if (!rEnabled()) offDoorOf().hidden.set(id, !!on);
+  rPush();
+  return rState();
+});
 ipcMain.handle('remote:approve', async (_e, id) => {
-  const p = rDoor().pairing.list().find((x) => x.id === id);
-  if (!p) return { ok: false, why: '시간이 지났어요. 폰에서 다시 눌러 주세요' };
+  const p = (agentState?.pairs || []).find((x) => x.id === id);
+  if (!p || !agentReady()) return { ok: false, why: '시간이 지났어요. 폰에서 다시 눌러 주세요' };
   const ok = await ownerCheck(`새 기기 허락 (${p.name} · ${p.code})`);
   if (!ok.ok) return { ok: false, why: ok.cancel ? '' : ok.why };
-  return door.pairing.approve(id) ? { ok: true } : { ok: false, why: '시간이 지났어요. 폰에서 다시 눌러 주세요' };
+  const dev = await agentCall('approve', id).catch(() => null);
+  agentState = await agentCall('state').catch(() => agentState);
+  return dev ? { ok: true } : { ok: false, why: '시간이 지났어요. 폰에서 다시 눌러 주세요' };
 });
-ipcMain.handle('remote:reject', (_e, id) => { rDoor().pairing.reject(id); return rState(); });
-ipcMain.handle('remote:revoke', (_e, id) => { rDoor().devices.revoke(id); return rState(); });
-ipcMain.handle('remote:hide', (_e, id, on) => { rDoor().hidden.set(id, !!on); rPush(); return rState(); });
 ipcMain.handle('remote:copy', () => { if (!rTs.host) return false; clipboard.writeText(`https://${rTs.host}`); return true; });
-// 접속 기록: 최근 두 달 파일에서 300줄을 표로 그려 미리보기 창에 연다
+// 접속 기록: 최근 두 달 파일에서 300줄을 표로 그려 미리보기 창에 연다(문과 같은 폴더를 읽기만)
 ipcMain.handle('remote:log', () => {
   const dir = path.join(rDir(), 'log');
   let rows = [];
@@ -2016,10 +1910,10 @@ ipcMain.handle('remote:log', () => {
     }
   } catch {}
   rows = rows.slice(-300).reverse();
-  const names = new Map(rDoor().devices.list().map((d) => [d.id, d.name]));
+  const names = new Map((rState().devices || []).map((d) => [d.id, d.name]));
   for (const r of rows) if (r.device && r.name) names.set(r.device, r.name);
   const sysName = new Map(settings.systems().map((s) => [s.id, s.name]));
-  const EV = { open: '열기', save: '저장', deny: '거절', enable: '연결 켬', disable: '연결 끔', revoke: '끊기', expire: '열쇠 만료', 'pair-open': '등록 받기 시작', 'pair-start': '등록 요청', 'pair-approve': '허락', 'pair-reject': '거절함', 'pair-expire': '등록 요청 만료' };
+  const EV = { open: '열기', save: '저장', deny: '거절', enable: '연결 켬', disable: '연결 끔', revoke: '끊기', expire: '열쇠 만료', 'pair-open': '연결 받기 시작', 'pair-start': '연결 요청', 'pair-approve': '허락', 'pair-reject': '거절함', 'pair-expire': '연결 요청 만료' };
   const WHY = { host: '주소가 다름', 'no-identity': 'Tailscale 표시 없음', account: '다른 계정', port: '없는 포트', origin: '다른 화면에서 보냄', preflight: '사전 요청', device: '등록 안 된 기기', hidden: '폰에서 숨긴 시스템', server: '서버를 못 켬', upstream: '서버에 못 닿음', 'not-found': '없는 주소' };
   const e = (x) => String(x ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const body = rows.map((r) => `<tr class="${r.ev === 'deny' ? 'deny' : ''}"><td>${e(new Date(r.t).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' }))}</td><td>${e(EV[r.ev] || r.ev)}</td><td>${e(names.get(r.device) || r.name || '')}</td><td>${e(r.sys ? sysName.get(r.sys) || r.sys : r.ev === 'open' ? '첫 화면' : '')}</td><td>${e([r.method && r.method !== 'GET' ? r.method : '', r.path || '', r.status || ''].filter(Boolean).join(' '))}</td><td>${e(r.reason ? WHY[r.reason] || r.reason : '')}${r.ip ? ` <small>${e(r.ip)}</small>` : ''}</td></tr>`).join('');
@@ -2298,7 +2192,6 @@ app.on('before-quit', (e) => {
   for (const p of chats.values()) p.kill();
   chats.clear();
   for (const id of [...watchers.keys()]) stopWatch(id);
-  if (rDoorUp) door.close(); // Tailscale Serve 설정은 남는다(문이 닫혀 폰에서는 안 열린다). 다시 켜면 이어서 연다
 });
 
 app.on('window-all-closed', () => app.quit());
