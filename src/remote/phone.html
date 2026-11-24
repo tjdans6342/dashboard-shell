@@ -17,11 +17,11 @@
 <style>
 :root{
   --bg:#f5f5f2;--surface:#fff;--ink:#1d1d1b;--ink-2:#55554f;--ink-3:#6e6e67;--line:#e3e3df;--press:#efefeb;
-  --wait:#c4502a;--ok:#23845a;--busy:#1f6fe0;--warn-bg:#fbeee8;
+  --wait:#c4502a;--ok:#23845a;--busy:#1f6fe0;--warn-bg:#fbeee8;--amber:#c8961c;
 }
 @media (prefers-color-scheme:dark){:root{
   --bg:#18181b;--surface:#232326;--ink:#ececea;--ink-2:#b4b4ae;--ink-3:#8d8d87;--line:#333338;--press:#2c2c30;
-  --wait:#ff9d7a;--ok:#6fd39a;--busy:#7ab4ff;--warn-bg:#3a2620;
+  --wait:#ff9d7a;--ok:#6fd39a;--busy:#7ab4ff;--warn-bg:#3a2620;--amber:#e8c15a;
 }}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:15px/1.45 -apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo",sans-serif;word-break:keep-all;-webkit-text-size-adjust:100%}
@@ -31,13 +31,18 @@ button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:poin
 /* 첫 화면 */
 #home{min-height:100%;padding:max(16px,env(safe-area-inset-top)) 16px max(24px,env(safe-area-inset-bottom))}
 .top{display:flex;align-items:center;gap:10px;padding:6px 4px 2px}
-.top svg{width:30px;height:30px;flex:none}
+.top>svg{width:30px;height:30px;flex:none}
 .top h1{margin:0;font-size:24px;font-weight:700;letter-spacing:-.01em}
 .mac{margin:6px 4px 0;font-size:13px;color:var(--ink-3)}
-/* 맥 상태는 제목 오른쪽에 작은 칩으로(2026-11-24 사용자 요청: 한 줄 글보다 이모지로 한눈에) */
-.chips{margin-left:auto;display:flex;flex-wrap:wrap;justify-content:flex-end;gap:5px;min-width:0}
-.chip{display:inline-flex;align-items:center;gap:3px;height:26px;padding:0 8px;border-radius:999px;background:var(--surface);box-shadow:inset 0 0 0 1px var(--line);font-size:13px;font-weight:600;color:var(--ink-2);white-space:nowrap;font-variant-numeric:tabular-nums}
-.chip.hot{color:var(--wait);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--wait) 45%,transparent);background:var(--warn-bg)}
+/* 맥 상태는 제목 오른쪽 캡슐 하나에 직접 그린 아이콘으로(2026-11-24 사용자 요청: 한 줄 글 → 이모지 칩이 어색해서 → 아이콘).
+   색은 알릴 때만: 충전 초록, 저전력 노랑(아이폰과 같은 약속), 배터리 부족·뜨거움 주황. 넓으면 제목 아래로 내려간다 */
+.top{flex-wrap:wrap;row-gap:8px}
+.stat{margin-left:auto;display:inline-flex;align-items:center;height:30px;border-radius:999px;background:var(--surface);box-shadow:inset 0 0 0 1px var(--line);color:var(--ink-2);flex:none}
+.stat>span{position:relative;display:inline-flex;align-items:center;gap:5px;height:100%;padding:0 9px;font-size:13px;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
+.stat>span+span::before{content:"";position:absolute;left:0;top:8px;bottom:8px;width:1px;background:var(--line)}
+.stat svg{display:block;flex:none}
+.stat .ok{margin-left:-2px}
+.stat .warn{color:var(--wait)}.stat .amber{color:var(--amber)}.stat .ok{color:var(--ok)}
 .banner{margin:12px 0 0;padding:12px 14px;border-radius:12px;font-size:14px;line-height:1.5;background:var(--warn-bg);color:var(--wait);font-weight:600}
 .banner.off{background:var(--surface);color:var(--ink-2);font-weight:400;box-shadow:inset 0 0 0 1px var(--line)}
 h2{display:flex;align-items:baseline;gap:8px;margin:22px 4px 8px;font-size:13px;font-weight:600;color:var(--ink-3);letter-spacing:.02em}
@@ -79,6 +84,14 @@ h2 .w{color:var(--wait)}h2 .b{color:var(--busy)}h2 .d{color:var(--ok)}
 .loading{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:24px;text-align:center;background:var(--bg);color:var(--ink-2);font-size:15px}
 .loading small{font-size:13px;color:var(--ink-3)}
 .loading button{margin-top:8px;min-height:44px;padding:0 18px;border-radius:12px;background:var(--surface);box-shadow:inset 0 0 0 1px var(--line);font-weight:600}
+/* 끄기 전에 묻기(맥에서 보고 있거나 Claude가 일하는 중일 때만, 맥과 같은 규칙) */
+.ask{position:fixed;inset:0;z-index:5;display:flex;align-items:flex-end;justify-content:center;padding:16px 12px max(16px,env(safe-area-inset-bottom));background:rgba(0,0,0,.28)}
+.ask .card{width:100%;max-width:420px;border-radius:16px;background:var(--surface);padding:18px 16px 12px;box-shadow:0 8px 30px rgba(0,0,0,.2)}
+.ask b{display:block;font-size:17px;margin-bottom:8px}
+.ask p{margin:4px 0;font-size:14px;color:var(--ink-2);line-height:1.5}
+.ask .btns{display:flex;gap:8px;margin-top:14px}
+.ask button{flex:1;min-height:46px;border-radius:12px;font-weight:600;font-size:16px;background:var(--press)}
+.ask button.danger{background:var(--wait);color:#fff}
 </style>
 </head>
 <body>
@@ -112,16 +125,35 @@ function icon(id, fallback) {
 const now = () => Date.now();
 const clock = (t) => { const x = Math.max(0, Math.floor((now() - t) / 1000)); return x < 3600 ? `${Math.floor(x / 60)}:${String(x % 60).padStart(2, '0')}` : `${Math.floor(x / 3600)}시간+`; };
 const agoM = (t) => { const m = Math.max(0, Math.floor((now() - t) / 60000)); return m < 1 ? '방금' : m < 60 ? `${m}분` : `${Math.floor(m / 60)}시간 ${m % 60}분`; };
+// 맥 상태 아이콘(직접 그림, 16px 안팎·선 1.5px로 크기를 맞춤)
+const LAPTOP = '<svg width="17" height="13" viewBox="0 0 17 13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="1.5" width="11" height="7.6" rx="1.4"/><path d="M1 11.6h15"/></svg>';
+function batteryIcon(b, low) {
+  const w = Math.max(1.8, 15.5 * Math.min(100, Math.max(0, b.pct)) / 100);
+  const fill = low ? 'var(--wait)' : b.charging || b.ac ? 'var(--ok)' : 'currentColor';
+  return `<svg width="25" height="13" viewBox="0 0 25 13"><rect x=".75" y=".75" width="19.5" height="11.5" rx="3.4" fill="none" stroke="currentColor" stroke-opacity=".45" stroke-width="1.5"/><rect x="21.5" y="4.3" width="2" height="4.4" rx="1" fill="currentColor" fill-opacity=".45"/><rect x="2.75" y="2.75" width="${w.toFixed(2)}" height="7.5" rx="1.8" fill="${fill}"/></svg>`;
+}
+const BOLT = '<svg width="7" height="11" viewBox="0 0 8 12"><path d="M4.9.6 1 6.7h2.7L3 11.4l4-6.1H4.3z" fill="currentColor"/></svg>';
+function thermoIcon(level) {
+  const top = { nominal: 8.6, fair: 6.6, serious: 4.6, critical: 3.2 }[level] ?? 8.6;
+  return `<svg width="10" height="16" viewBox="0 0 10 16"><path d="M5 1.4a1.9 1.9 0 0 0-1.9 1.9v6.6a3.4 3.4 0 1 0 3.8 0V3.3A1.9 1.9 0 0 0 5 1.4z" fill="none" stroke="currentColor" stroke-opacity=".5" stroke-width="1.3"/><circle cx="5" cy="12.4" r="1.9" fill="currentColor"/><rect x="4.15" y="${top}" width="1.7" height="${(12.4 - top).toFixed(1)}" rx=".85" fill="currentColor"/></svg>`;
+}
 function macChips(m) {
   if (!m) return '';
-  const c = (e, t, hot, label) => `<span class="chip${hot ? ' hot' : ''}" role="img" aria-label="${esc(label)}">${e} ${esc(t)}</span>`;
-  const b = m.battery, out = [];
-  if (m.lid) out.push(c('💻', m.lid === 'closed' ? '닫힘' : '열림', false, `덮개 ${m.lid === 'closed' ? '닫힘' : '열림'}`));
-  if (b) out.push(c(b.charging ? '⚡' : b.ac ? '🔌' : b.pct <= 20 ? '🪫' : '🔋', `${b.pct}%`, !b.ac && b.pct <= 20, `배터리 ${b.pct}%${b.charging ? ' 충전 중' : b.ac ? ' 전원 연결' : ''}`));
-  const hot = m.thermal === 'serious' || m.thermal === 'critical';
-  if (m.thermal) out.push(c(hot ? '🔥' : '🌡️', { nominal: '정상', fair: '따뜻', serious: '뜨거움', critical: '아주 뜨거움' }[m.thermal] || '', hot, HEAT[m.thermal] || ''));
-  if (m.lowPower) out.push(c('🐢', '저전력', false, '저전력 모드'));
-  return `<span class="chips" title="${esc(macText(m))}">${out.join('')}</span>`;
+  const seg = (cls, svg, text, label) => `<span class="${cls}" role="img" aria-label="${esc(label)}">${svg}${text ? `<b>${esc(text)}</b>` : ''}</span>`;
+  const out = [];
+  if (m.lid) out.push(seg('', LAPTOP, m.lid === 'closed' ? '닫힘' : '열림', `덮개 ${m.lid === 'closed' ? '닫힘' : '열림'}`));
+  const b = m.battery;
+  if (b) {
+    const low = !b.ac && b.pct <= 20;
+    const cls = low ? 'warn' : m.lowPower ? 'amber' : '';
+    const mark = b.charging || b.ac ? `<span class="ok">${BOLT}</span>` : ''; // 충전 중·전원 연결
+    out.push(seg(cls, batteryIcon(b, low) + mark, `${b.pct}%`, `배터리 ${b.pct}%${b.charging ? ' 충전 중' : b.ac ? ' 전원 연결' : ''}${m.lowPower ? ' · 저전력 모드' : ''}`));
+  } else if (m.lowPower) out.push(seg('amber', '', '저전력', '저전력 모드'));
+  if (m.thermal) {
+    const cls = m.thermal === 'serious' || m.thermal === 'critical' ? 'warn' : m.thermal === 'fair' ? 'amber' : '';
+    out.push(seg(cls, thermoIcon(m.thermal), { fair: '따뜻', serious: '뜨거움', critical: '과열' }[m.thermal] || '', HEAT[m.thermal] || '')); // 정상이면 온도계만
+  }
+  return out.length ? `<span class="stat" title="${esc(macText(m))}">${out.join('')}</span>` : '';
 }
 function macText(m) {
   if (!m) return '';
@@ -216,11 +248,21 @@ function goHome() {
 $('back').addEventListener('click', goHome);
 // 끄기: 서버를 끄고 첫 화면으로(틀도 내린다: 시스템 화면이 1분마다 보내는 신호로 다시 켜지지 않게). 맥에서 보고 있으면 끄지 않는다
 let noteTimer = null;
+function askOff(name, why) {
+  return new Promise((done) => {
+    const el = document.createElement('div');
+    el.className = 'ask';
+    el.innerHTML = `<div class="card" role="dialog" aria-label="${esc(name)} 끄기"><b>${esc(name)} 끌까요?</b>${why.map((w) => `<p>${esc(w)}</p>`).join('')}<div class="btns"><button data-v="0">취소</button><button class="danger" data-v="1">끄기</button></div></div>`;
+    el.addEventListener('click', (e) => { const v = e.target.closest('[data-v]')?.dataset.v ?? (e.target === el ? '0' : null); if (v != null) { el.remove(); done(v === '1'); } });
+    document.body.append(el);
+  });
+}
 $('off').addEventListener('click', async () => {
   const id = cur, s = D?.systems?.[id];
   if (!s) return;
-  let r = null;
-  try { r = await (await fetch('/garden/stop?sys=' + encodeURIComponent(id), { method: 'POST' })).json(); } catch {}
+  const off = async (confirm) => { try { return await (await fetch(`/garden/stop?sys=${encodeURIComponent(id)}${confirm ? '&confirm=1' : ''}`, { method: 'POST' })).json(); } catch { return null; } };
+  let r = await off(false);
+  if (r?.ask) { if (!(await askOff(s.name, r.ask))) return; r = await off(true); }
   note = r?.ok ? `${s.name}을(를) 껐어요. 다시 열면 켜져요` : r?.why || '끄지 못했어요';
   clearTimeout(noteTimer);
   noteTimer = setTimeout(() => { note = ''; render(); }, 5000);

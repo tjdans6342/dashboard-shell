@@ -1642,6 +1642,17 @@ ipcMain.handle('server:stop', async (_e, id, now) => {
   if (!s?.exists) return { ok: false };
   return (await useAgent(id)) ? agentCall('release', id, !!now) : local().stop(s); // now = 맥에서 직접 끔(외부 기기가 쓰던 중이어도)
 });
+// 맥에서 사람이 보고 있나(맥·외부 기기 같은 규칙, 2026-11-24): Garden 창이 화면에 떠 있고 키·마우스 입력이 5분 안이고 화면이 안 잠겼다.
+// 맥 앱은 이때만 지금 탭을 '본 것'으로 친다(30분 안 보면 내림). 덮개로는 나누지 않는다(외부 모니터로 덮개를 닫고 쓴다)
+let screenLocked = false;
+powerMonitor.on('lock-screen', () => { screenLocked = true; });
+powerMonitor.on('unlock-screen', () => { screenLocked = false; });
+ipcMain.handle('mac:seen', () => !!win && !win.isDestroyed() && win.isVisible() && !win.isMinimized() && !screenLocked && powerMonitor.getSystemIdleTime() < 300);
+ipcMain.handle('server:seen', (_e, id) => (agentReady() ? agentCall('seen', id).catch(() => false) : false));
+// 끄기 전에 묻기: 외부 기기에서 보고 있나·Claude가 일하는 중인가(문이 안다)
+ipcMain.handle('server:stopInfo', (_e, id) => (agentReady() ? agentCall('stopInfo', id).catch(() => null) : null));
+// 이 서버를 누가 켰나: 폰이 켠 서버로는 맥에 탭을 저절로 열지 않는다
+ipcMain.handle('server:by', (_e, id) => (agentReady() ? agentCall('by', id).catch(() => null) : null));
 // 앱을 끌 때: 앱이 직접 켠 서버만 끈다. 문이 켠 서버는 문이 정한다(소켓이 끊기면 앱이 보던 것은 다 놓은 것으로 친다)
 function stopServers() {
   if (agentOn()) return Promise.all([...local().owned.keys()].map((id) => systemOf(id)).filter(Boolean).map((s) => local().stopManaged(s, 4000)));
@@ -1788,6 +1799,7 @@ function agentConnect() {
         if (msg.e) w.reject(new Error(msg.e)); else w.resolve(msg.r);
       } else if (msg.ev) {
         if (msg.ev === 'go') { trayGo(msg.d?.id, msg.d?.st); continue; } // Gate 메뉴의 줄을 누름
+        if (msg.ev === 'stopped') { send('server:stopped', msg.d); continue; } // 외부 기기에서 끔: 맥 화면에 '꺼졌어요 · 다시 켜기'
         agentCall('state').then((s) => { agentState = s; trayOwner(); gateCheck(); }).catch(() => {});
       }
     }

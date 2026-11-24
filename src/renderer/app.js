@@ -1271,9 +1271,10 @@ function ovOpenTile(t) {
   closeOverview(true);
   activate(id);
 }
-function ovTurnOff(t) {
+async function ovTurnOff(t) {
   const id = t.dataset.id;
   if (!byId[id] || !isOn(id)) return;
+  if (!(await confirmOff(id))) return;
   // 끄면 다음 카드를 고른 채로 (Atlas의 탭 닫기처럼)
   const tiles = [...$('ov').querySelectorAll('.ov-t, .ov-chip')];
   ovSel = tiles[tiles.indexOf(t) + 1]?.dataset.id || tiles[tiles.indexOf(t) - 1]?.dataset.id || null;
@@ -1438,14 +1439,25 @@ document.addEventListener('pointercancel', () => ovEndDrag(false));
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && ovDrag?.active) { e.preventDefault(); e.stopImmediatePropagation(); ovEndDrag(false); } }, true);
 
 /* 오래 안 본 대시보드는 메모리에서 내린다 (화면 하나에 약 100MB). 다시 누르면 다시 연다
-   서버형은 서버도 함께 끈다(열린 화면이 1분마다 ping으로 서버를 깨워 두므로). 다시 누르면 서버부터 켠다. 터미널·채팅은 그대로 */
+   서버형은 서버도 함께 끈다(열린 화면이 1분마다 ping으로 서버를 깨워 두므로). 다시 누르면 서버부터 켠다. 터미널·채팅은 그대로
+   '본 것'은 사람이 맥에서 Garden을 보고 있을 때만(창이 떠 있고 입력이 5분 안, 화면 안 잠김): 외부 기기와 같은 규칙(2026-11-24 사용자 결정).
+   그래서 지금 탭도 30분 넘게 아무도 안 보면 내린다(전엔 지금 탭은 늘 '본 것'이라 덮개를 닫고 몇 시간 둬도 서버가 켜져 있었다).
+   Claude가 그 시스템에서 일하는 중이면 내리지 않는다. 지금 탭을 내렸으면 사람이 돌아올 때 다시 켠다(checkServer의 sleep) */
 const UNLOAD_AFTER = 30 * 60000;
 const lastSeen = {};
-setInterval(() => {
-  lastSeen[st.active] = Date.now();
+setInterval(async () => {
+  const seenNow = await window.shell.macSeen().catch(() => true);
+  if (seenNow && st.active) {
+    lastSeen[st.active] = Date.now();
+    if (byId[st.active]?.kind === 'server') window.shell.serverSeen(st.active).catch(() => {}); // 문에 '맥에서 보고 있음'(외부 기기에서 끌 때 묻는다)
+  }
   for (const id of Object.keys(views)) {
-    if (id === st.active || busy[id]) continue;
-    if (Date.now() - (lastSeen[id] || 0) > UNLOAD_AFTER) { dropView(id); stopServer(id); renderSide(); }
+    if (busy[id]) continue;
+    if (Date.now() - (lastSeen[id] || 0) > UNLOAD_AFTER) {
+      dropView(id); stopServer(id);
+      if (id === st.active && byId[id]?.kind === 'server') serverStart[id] = { sleep: true };
+      renderSide();
+    }
   }
 }, 60000);
 
@@ -1549,7 +1561,7 @@ async function systemMenu(s) {
   else if (id === 'entry') { openPalette(); pickEntry(s); }
   else if (id === 'reveal') window.shell.reveal(s.cwd);
   else if (id === 'link') { window.shell.copy(link); toast('링크를 복사했어요'); }
-  else if (id === 'close') closeTab(s.id);
+  else if (id === 'close') { if (await confirmOff(s.id)) closeTab(s.id); }
   else if (id === 'hide' || id === 'unhide') patchSystem(s, { hidden: id === 'hide' });
   else if (id === 'unregister') showList(`${s.name} 등록을 해제할까요? (폴더는 그대로)`, [{ group: '등록 해제', name: '해제', sub: s.cwdLabel, run: () => unregister(s) }]);
 }
@@ -1605,25 +1617,33 @@ function closeTab(id) {
 }
 // ⌘W: 바로 끄지 않고 그 시스템의 독 아이콘 아래에서 한 번 묻는다(사용자 요청). ⌘W를 또 눌러도 끄지 않는다(누르고 있으면 키가 반복된다)
 let askingClose = false;
-async function askCloseTab(id) {
+// 끄기 전에 묻는다(맥·외부 기기 같은 규칙, 2026-11-24 사용자 결정): ⌘W는 늘(always), 메뉴 '끄기'·⌘⌫·⌘K '탭 닫기'는
+// 외부 기기에서 보고 있거나 Claude가 일하는 중일 때만(평소처럼 아무도 안 보면 바로). 끌지 정해지면 true
+async function confirmOff(id, always = false) {
   const s = byId[id];
-  if (!s || askingClose) return;
-  askingClose = true;
+  if (!s || askingClose) return false;
   // Garden 안의 Claude가 일하는 중이면 기본 선택을 취소로: 터미널에 치던 글의 ↩로 꺼지지 않게
   const working = (terms[id] || chats[id]) && (busy[id] || ['busy', 'wait'].includes(CL[id]?.st));
+  const info = s.kind === 'server' ? await window.shell.serverStopInfo(id).catch(() => null) : null;
+  const phone = !!info?.phone;
+  if (!always && !working && !phone) return true;
+  askingClose = true;
+  const careful = working || phone;
   const items = [
     { type: 'header', label: `${s.name} 끌까요?` },
     ...(working ? [{ type: 'note', label: 'Claude가 작업 중이에요 · 끄면 하던 일이 멈춰요' }] : []),
-    { id: 'off', label: '끄기', desc: s.kind === 'server' ? '화면·터미널·서버를 꺼요' : '화면·터미널을 닫아요', icon: 'x', danger: true, hint: working ? '' : '↩' },
-    { id: 'cancel', label: '취소', hint: working ? '↩' : 'esc' },
+    ...(phone ? [{ type: 'note', label: '외부 기기에서 보고 있어요 · 끄면 그 화면도 꺼져요' }] : []),
+    { id: 'off', label: '끄기', desc: s.kind === 'server' ? '화면·터미널·서버를 꺼요' : '화면·터미널을 닫아요', icon: 'x', danger: true, hint: careful ? '' : '↩' },
+    { id: 'cancel', label: '취소', hint: careful ? '↩' : 'esc' },
   ];
   lastPt = { x: innerWidth / 2 - 100, y: 46, el: dockEl(id) };
   const picked = popMenu(items);
-  menuSel(0, items.findIndex((x) => x.id === (working ? 'cancel' : 'off')), false);
+  menuSel(0, items.findIndex((x) => x.id === (careful ? 'cancel' : 'off')), false);
   const pick = await picked;
   askingClose = false;
-  if (pick === 'off') closeTab(id);
+  return pick === 'off';
 }
+async function askCloseTab(id) { if (await confirmOff(id, true)) closeTab(id); }
 
 /* ---------- 대시보드 ---------- */
 
@@ -1821,9 +1841,15 @@ async function checkServer(s) {
     return;
   }
   dropView(s.id);
+  if (serverStart[s.id]?.sleep && (await window.shell.macSeen().catch(() => true))) delete serverStart[s.id]; // 사람이 돌아왔다 → 다시 켠다
+  if (st.active !== s.id) return;
   if (s.start && !serverStart[s.id]) startServer(s);
   const state = serverStart[s.id];
-  if (state === 'starting') {
+  if (state?.stopped) { // 다른 곳에서 직접 끔: 저절로 다시 켜지 않는다(맥·외부 기기 같은 규칙)
+    emptyState(`<div><h2>${esc(state.stopped)}에서 껐어요</h2><p>다시 켜면 열려요.</p><button class="btn" data-act="restart">다시 켜기</button></div>`);
+  } else if (state?.sleep) {
+    emptyState(`<div><h2>오래 안 봐서 꺼 뒀어요</h2><p>맥으로 돌아오면 다시 켜져요.</p><button class="btn" data-act="restart">지금 켜기</button></div>`);
+  } else if (state === 'starting') {
     emptyState(`<div><div class="spin"></div><h2>서버 켜는 중…</h2><p>켜지면 자동으로 열립니다.</p></div>`);
   } else if (state?.error != null) {
     emptyState(`<div><h2>서버를 켜지 못했어요</h2><p><code>${esc(s.start)}</code></p>
@@ -1849,7 +1875,19 @@ async function startServer(s) {
   if (up) delete serverStart[s.id];
   if (st.active === s.id) checkServer(s);
 }
+// 외부 기기에서 끔(확인을 받고): 맥 화면은 '외부 기기에서 껐어요 · 다시 켜기'. 저절로 다시 켜지 않는다
+window.shell.onServerStopped((d) => {
+  const id = d?.id;
+  if (!byId[id]) return;
+  serverStart[id] = { stopped: d.by || '다른 곳' };
+  dropView(id);
+  serverUp[id] = false;
+  renderSide();
+  if (st.active === id) checkServer(byId[id]);
+  toast(`<b>${esc(byId[id].name)}</b> 를 ${esc(d.by || '다른 곳')}에서 껐어요`);
+});
 // 다른 탭을 보는 중에 서버가 새로 켜지면 탭만 뒤에서 열고 알린다 (화면은 그대로)
+// 외부 기기(폰)가 켠 서버는 빼고: 폰에서 시스템을 열 때마다 맥에 탭이 생겼다(2026-11-24)
 // 앱을 켤 때 이미 켜져 있던 서버는 '켜짐'으로 보지 않는다
 const serverUp = {};
 async function watchServers() {
@@ -1859,6 +1897,7 @@ async function watchServers() {
     serverUp[s.id] = up;
     if (was !== up) renderSide();
     if (was !== false || !up || !byId[s.id]) continue;
+    if ((await window.shell.serverBy(s.id).catch(() => null)) === 'phone') continue;
     if (!st.open.includes(s.id)) { st.open.push(s.id); renderSide(); save(); }
     if (s.id !== st.active) toast(`<b>${esc(s.name)}</b> 서버가 켜졌어요`);
   }
@@ -3757,7 +3796,7 @@ const COMMANDS = [
   { name: '터미널 위치: 오른쪽', run: () => setPos('right') },
   { name: '터미널 위치: 플로팅', run: () => setPos('float') },
   { name: '새로고침', key: 'reload', run: () => reloadView(st.active), when: () => views[st.active] },
-  { name: '탭 닫기', key: 'closeTab', run: () => closeTab(st.active), when: activeSys },
+  { name: '탭 닫기', key: 'closeTab', run: async () => { if (await confirmOff(st.active)) closeTab(st.active); }, when: activeSys },
   { name: '현재 시스템 이름 바꾸기', run: () => renameSystem(activeSys()), when: activeSys, keep: true },
   { name: '현재 시스템 열 파일 바꾸기', run: () => pickEntry(activeSys()), when: activeSys, keep: true },
   { name: '현재 시스템 등록 해제', run: () => unregister(activeSys()), when: activeSys },

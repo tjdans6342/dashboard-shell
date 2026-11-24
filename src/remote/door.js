@@ -63,13 +63,13 @@ const guardText = (g) => `${g.why}. ${g.level === 'stop' ? '식을 때까지 외
  * @param {string} o.dataDir  열쇠 해시·등록 계정·기록을 두는 곳(userData/remote). OneDrive에 두지 않는다
  * @param {() => string} o.host  이 맥의 Tailscale 이름(garden-mac.tailbbd470.ts.net)
  * @param {() => {id: string, name: string, port: number}[]} o.systems  폰에 보일 수 있는 시스템과 폰 쪽 포트
- * @param {(id: string) => Promise<number|null>} o.ensure  서버를 켜고(꺼져 있으면) 맥 쪽 포트를 돌려준다
+ * @param {(id: string, nav: boolean) => Promise<number|null|{guard}|{off}>} o.ensure  서버를 켜고(꺼져 있으면) 맥 쪽 포트를 돌려준다. nav = 화면을 여는 요청
  * @param {(what: string, data: any) => void} [o.onChange]  등록 요청·기기 목록이 바뀌면 맥 화면에 알린다
  * @param {string} [o.touchIcon]  아이폰 홈 화면 아이콘(PNG 180px)
  * @param {() => {mac: object|null, guard: {level: 'hold'|'stop', why: string}|null}} [o.macState]  맥 상태와 열 안전장치(5-2, Garden Gate가 알려 준다)
  * @param {() => {sections: {name: string|null, ids: string[]}[], icons: object, on: object, app: boolean, claude: object[]|null}} [o.homeInfo]  폰 첫 화면(3단계): 독 순서·그룹·아이콘·켜짐·Claude 현황
  * @param {string} [o.phonePage]  폰 화면 HTML(src/remote/phone.html). 없으면 예전 목록 화면
- * @param {(id: string) => Promise<{ok: boolean, why?: string}>} [o.stop]  폰에서 그 시스템 서버를 끔(맥에서 보고 있으면 끄지 않는다)
+ * @param {(id: string, confirm: boolean) => Promise<{ok: boolean, ask?: string[], why?: string}>} [o.stop]  외부 기기에서 그 시스템 서버를 끔. 맥에서 보고 있거나 Claude가 일하는 중이면 confirm 없이는 ask(맥과 같은 규칙)
  */
 function createDoor(o) {
   const { dataDir, host, systems, ensure, now = Date.now, onChange = () => {}, touchIcon, macState = () => ({ mac: null, guard: null }), homeInfo = () => null, phonePage = null, stop = async () => ({ ok: false, why: '끌 수 없어요' }) } = o;
@@ -321,9 +321,9 @@ ul{list-style:none;padding:0;margin:16px 0}li a{display:flex;min-height:48px;ali
     // 폰에서 끄기(시스템 화면 위 바의 버튼). 출처(443)는 위에서 확인했다. 다시 열면 문이 다시 켠다
     if (req.method === 'POST' && p === '/garden/stop') {
       if (!dev) return deny(req, res, ctx, 'device', 403, '등록하지 않은 기기예요');
-      const id = new URL(req.url, 'http://x').searchParams.get('sys');
+      const q = new URL(req.url, 'http://x').searchParams, id = q.get('sys');
       if (!id || !systems().some((s) => s.id === id)) return json(res, 404, { ok: false, why: '없는 시스템이에요' });
-      const r = await stop(id);
+      const r = await stop(id, q.get('confirm') === '1');
       if (r?.ok) { lastUse.delete(id); log({ ev: 'stop', sys: id, device: dev.id }); }
       return json(res, 200, r || { ok: false });
     }
@@ -369,8 +369,9 @@ ul{list-style:none;padding:0;margin:16px 0}li a{display:flex;min-height:48px;ali
   const lastUse = new Map();
   async function proxy(req, res, ctx, sys, dev) {
     let macPort = null;
-    try { macPort = await ensure(sys.id); } catch {}
+    try { macPort = await ensure(sys.id, isNav(req)); } catch {}
     if (macPort?.guard) return deny(req, res, ctx, 'guard', 503, guardText(macPort.guard)); // 열 안전장치(5-2)
+    if (macPort?.off) return deny(req, res, ctx, 'off', 503, `${macPort.off}에서 껐어요. 화면을 다시 열면 켜져요`); // 누가 직접 끔: 여는 동작으로만 다시
     if (!macPort) return deny(req, res, ctx, 'server', 502, `${sys.name} 서버를 켜지 못했어요`);
     lastUse.set(sys.id, now());
     const pub = originOf(sys.port), local = `http://localhost:${macPort}`;

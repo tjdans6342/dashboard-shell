@@ -265,7 +265,7 @@ function extHtml() {
   const note = busy ? `<div class="state"><i></i><span>${esc(stateLine()[1])}</span></div>`
     : isOn() && !isOk() ? `<div class="state bad"><i></i><span>${esc(S.err || '확인이 필요해요')}</span></div>` : '';
   return `<div class="sec"><div class="ph"><button class="exp ${devOpen ? 'open' : ''}" data-act="devToggle" aria-expanded="${devOpen}">${DEVICES(18)}<b>외부 기기 연결</b>${ds.length ? `<small>${ds.length}대</small>` : ''}<i>›</i></button>${switchBtn()}</div>
-    ${note}${isOn() ? guardHtml() : ''}${pairing() ? pairHtml() : ''}${rows}${msgHtml()}</div>`;
+    ${note}${guardHtml()}${pairing() ? pairHtml() : ''}${rows}${msgHtml()}</div>`;
 }
 const SERVER = '<svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><rect x="2" y="2.5" width="12" height="4.5" rx="1.2"/><rect x="2" y="9" width="12" height="4.5" rx="1.2"/><path d="M5 4.75h.01M5 11.25h.01"/></svg>';
 const GEAR = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>'; // Garden 앱 '내 정원'의 설정 버튼과 같은 톱니
@@ -309,7 +309,7 @@ function paneSystems() {
     <p class="note">끄면 외부 기기에서는 그 시스템이 목록에서 빠지고 주소로 열어도 막혀요. 맥에서는 그대로 써요.</p>`;
 }
 const EV = { open: '열기', save: '저장', deny: '막음', enable: '연결 켬', disable: '연결 끔', revoke: '끊기', expire: '열쇠 만료', 'pair-open': '연결 받기 시작', 'pair-start': '연결 요청', 'pair-approve': '허락', 'pair-reject': '거절함', 'pair-expire': '연결 요청 만료', stop: '외부 기기에서 끔', guard: '안전장치 걸림', 'guard-off': '안전장치 풀림' };
-const WHY = { host: '주소가 다름', 'no-identity': 'Tailscale 표시 없음', account: '다른 계정', port: '없는 포트', origin: '다른 화면에서 보냄', preflight: '사전 요청', device: '등록 안 된 기기', hidden: '외부 기기에서 숨긴 시스템', server: '서버를 못 켬', guard: '맥 안전장치', upstream: '서버에 못 닿음', 'not-found': '없는 주소' };
+const WHY = { host: '주소가 다름', 'no-identity': 'Tailscale 표시 없음', account: '다른 계정', port: '없는 포트', origin: '다른 화면에서 보냄', preflight: '사전 요청', device: '등록 안 된 기기', hidden: '외부 기기에서 숨긴 시스템', server: '서버를 못 켬', guard: '맥 안전장치', off: '다른 곳에서 끔', upstream: '서버에 못 닿음', 'not-found': '없는 주소' };
 function paneLog() {
   const dev = new Map((S?.devices || []).map((d) => [d.id, d.name]));
   for (const r of logRows) if (r.device && r.name) dev.set(r.device, r.name);
@@ -329,13 +329,14 @@ function paneGate() {
   const built = BUILD && /^\d{12,}$/.test(BUILD) ? new Date(+BUILD).toLocaleString('ko-KR', { year: 'numeric', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : BUILD || '-';
   return `<div class="grp">
       <div class="gr">${MARK}<div class="t"><b>Garden Gate</b><small class="${cls}">${esc(st)}</small></div></div>
-      <div class="gr"><div class="t"><b>맥 상태</b><small class="${S?.guard ? 'bad' : ''}">${esc(macText(S?.mac))}${S?.guard ? ` · ${esc(guardText(S.guard))}` : ''}</small></div></div>
+      <div class="gr"><div class="t"><b>맥 상태 · ${S?.mode === 'save' ? '절약 모드' : '보통 모드'}</b><small class="${S?.guard ? 'bad' : ''}">${esc(macText(S?.mac))}${S?.mac ? ` · ${S.mac.active === false ? '아무도 안 씀' : '쓰는 중'}` : ''}${S?.guard ? ` · ${esc(guardText(S.guard))}` : ''}</small></div></div>
       <div class="gr"><div class="t"><b>버전</b><small>${esc(built)} 빌드</small></div></div>
       <div class="gr"><div class="t"><b>다시 켜기</b><small>Garden Gate를 새로 켜요. 외부 기기 연결과 시스템 서버가 잠깐 끊겨요.</small></div><button class="btn" data-act="restart">다시 켜기</button></div>
     </div>
     ${msgHtml()}
     <p class="note">Garden Gate는 맥에 로그인하면 저절로 켜져 메뉴 막대에 있어요. Garden 앱을 꺼도 외부 기기에서 시스템을 열 수 있게 시스템 서버를 맡아요.</p>
-    <p class="note">덮개를 닫고 가방에 넣어 둘 때를 위해, 맥이 뜨겁거나 배터리가 10% 이하면 외부 기기 때문에 서버를 새로 켜지 않고, 아주 뜨거우면 외부 기기 요청을 막아요. 외부 기기만 쓰는 서버는 저전력 코어로 돌려요. 맥에서 직접 쓰는 것은 그대로예요.</p>`;
+    <p class="note">맥에서 열든 외부 기기에서 열든 규칙은 같아요. 누가 보고 있거나 Claude가 일하는 동안 시스템 서버를 켜 두고, 마지막으로 본 뒤 30분이 지나면 꺼요. 다른 곳에서 보고 있거나 Claude가 일하는 중이면 끄기 전에 물어요.</p>
+    <p class="note">나누는 것은 맥 상태뿐이에요. <b>절약 모드</b>는 아무도 맥을 안 쓰고(입력 5분 없음·화면 잠김) 배터리로 돌 때나 저전력 모드일 때예요. 이때는 모든 서버를 저전력 코어로 돌려요. 아무도 맥을 안 쓰는데 뜨겁거나 배터리가 10% 이하면 서버를 새로 켜지 않고, 아주 뜨거우면 서버를 꺼요. 맥 앞에 사람이 있으면 사람이 판단해요.</p>`;
 }
 const TAB_UI = { devices: ['외부 기기', DEVICES], systems: ['보일 시스템', GRID], log: ['접속 기록', LIST], gate: ['Garden Gate', () => MARK] };
 function renderSettings() {

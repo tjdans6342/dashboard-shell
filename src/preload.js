@@ -28,6 +28,11 @@ contextBridge.exposeInMainWorld('shell', {
   serverStatus: (id, light) => ipcRenderer.invoke('server:status', id, light),
   serverStart: (id) => ipcRenderer.invoke('server:start', id),
   serverStop: (id, now) => ipcRenderer.invoke('server:stop', id, now),
+  macSeen: () => ipcRenderer.invoke('mac:seen'),
+  serverSeen: (id) => ipcRenderer.invoke('server:seen', id),
+  serverStopInfo: (id) => ipcRenderer.invoke('server:stopInfo', id),
+  serverBy: (id) => ipcRenderer.invoke('server:by', id),
+  onServerStopped: on('server:stopped'),
   gateOpen: () => ipcRenderer.invoke('gate:open'), // 메뉴 막대 Garden Gate 패널(아이폰 연결)
 
   ptySpawn: (id, cols, rows, tone) => ipcRenderer.invoke('pty:spawn', id, cols, rows, tone),
