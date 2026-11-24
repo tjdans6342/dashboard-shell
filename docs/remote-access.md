@@ -84,6 +84,7 @@ Garden 문 (맥북 안, 127.0.0.1)
   - 누르는 곳이 작아요. 32px보다 작은 것의 비율: Health 88%, Life Compass 84%, Job 72%, Cashflow 64%.
   - 12px보다 작은 글자가 많아요: Life Compass 75%, Business OS 69%, Health 64%, Cashflow 55%.
   - 검색칸 글자가 16px보다 작아서, 누르면 화면이 확대돼요: Self Care, Job Manager, Vocal Log.
+- **요청** (2026-11-24): 시스템마다 그 시스템 채팅에 붙여 넣을 요청문을 만들어 드렸어요(기준은 각 시스템 `.garden/style-guide.md` '폰'). 고쳤다고 하면 Garden 쪽에서 393px로 다시 재서 이 표를 '고침'으로 바꿔요. Vocal Log는 Garden 규칙이 연결돼 있지 않아서 할 일 패널의 'Garden 규칙 연결'부터 해요.
 - **한계**: Safari가 아니라 Chromium의 폰 흉내로 쟀어요. 첫 화면과 그 페이지 전체만 봤고, 탭을 눌러 들어가는 화면과 기록을 넣는 폼은 열지 않았어요. 그런 화면은 시스템마다 고칠 때 확인해요.
 
 ### 2. Garden 문 (Claude)
