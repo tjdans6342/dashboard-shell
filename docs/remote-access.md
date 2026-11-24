@@ -352,6 +352,7 @@ Face ID와 알림은 웹으로도 돼요(6단계).
   - Serve에는 HTTPS 인증서 켜기가 필요해요.
   - 맥은 Standalone판을 권하고, App Store판과 Standalone판 모두 포트를 내보내는 Serve는 돼요(파일·폴더 바로 내보내기는 안 돼요. Garden은 쓰지 않아요).
   - `--bg`로 켠 Serve 설정은 맥을 다시 켜도 남아요. 끌 때는 켤 때와 같은 옵션에 `off`를 붙여요.
+  - Tailscale 실행 파일은 터미널 흔적(`TERM` 등)이 없으면 명령이 아니라 화면 앱으로 켜지려다 실패해요("The Tailscale GUI failed to start"). 로그인 항목으로 도는 Garden 문에서 그랬어요. 스크립트용 `TAILSCALE_BE_CLI=1`을 붙이면 어디서든 명령으로 동작해요(2026-11-24 확인).
 
 **아직 모름**
 - 대시보드들이 실제 폰 화면에서 어떻게 보이는지 (1단계)
