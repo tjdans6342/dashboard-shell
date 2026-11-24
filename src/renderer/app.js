@@ -2371,7 +2371,7 @@ function newConv(s, sid, o = {}) {
   host.className = 'chost';
   host.innerHTML = `<div class="clist"><div class="cempty">이 폴더(<b>${esc(s.dir)}</b>)에서 Claude Code에게 말로 요청하세요.<br>
       이미지는 붙여넣거나 끌어다 놓고, <kbd>@</kbd> 로 파일, <kbd>/</kbd> 로 스킬을 고릅니다.<br>파일 수정은 자동으로 허용되고, 명령 실행처럼 권한이 필요한 작업은 여기서 물어봅니다.</div></div>
-    <div class="cbox"><div class="cpop"></div><div class="cqueue"></div>
+    <div class="cbox"><button type="button" class="cdown" aria-label="맨 아래로">${DOWN_SVG}</button><div class="cpop"></div><div class="cqueue"></div>
       <div class="cform"><div class="cattach"></div><div class="cinput"><div class="chl"></div><textarea rows="1" placeholder="무엇을 할까요?  ↵ 보내기 · esc 숨기기"></textarea></div><button type="button">보내기</button></div>
       <div class="cfoot"><button type="button" class="cfb" data-cf="perm"></button><span class="sp"></span><button type="button" class="cfb" data-cf="model"></button><button type="button" class="cctx" data-cf="ctx" hidden></button><div class="cupop" data-pop="ctx"></div></div></div>`;
   $('termBody').appendChild(host);
@@ -2381,6 +2381,10 @@ function newConv(s, sid, o = {}) {
     sessionId: sid || null, sending: false, cur: null, queue: [], qbox: host.querySelector('.cqueue'), ctx: null,
   };
   convs[c.key] = c;
+  // 맨 아래로: 위로 올려 읽는 동안 입력창 위 가운데에 (2026-11-24 사용자 요청, Claude 앱처럼)
+  c.down = host.querySelector('.cdown');
+  c.list.addEventListener('scroll', () => downSync(c), { passive: true });
+  c.down.addEventListener('click', () => c.list.scrollTo({ top: c.list.scrollHeight, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }));
   c.cut = o.cut || 0;
   c.reattach = o.cut || 0;
   if (c.sessionId) c.loaded = loadHistory(c);
@@ -2897,7 +2901,10 @@ function chatAdd(c, cls, html) {
 }
 function chatScroll(c) {
   if (c.list.scrollHeight - c.list.scrollTop - c.list.clientHeight < 120) c.list.scrollTop = c.list.scrollHeight;
+  else downSync(c); // 올려 읽는 동안 아래에 글이 늘면 '맨 아래로'를 띄운다
 }
+const DOWN_SVG = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3v10M3.5 8.5 8 13l4.5-4.5"/></svg>';
+const downSync = (c) => c.down?.classList.toggle('on', c.list.scrollHeight - c.list.scrollTop - c.list.clientHeight > 240);
 
 // 말풍선 아래 동작 줄 (Claude 앱처럼): 복사. 말풍선 밖 바로 아래 한 줄이라 클릭이 가려지지 않는다
 // 마우스를 올린 말풍선의 줄만 보이고, 마지막 답의 줄은 늘 보인다
