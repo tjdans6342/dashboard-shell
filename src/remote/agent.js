@@ -381,6 +381,7 @@ const methods = {
   hello(c, role, build) {
     c.role = role === 'gate' ? 'gate' : 'app';
     if (c.role === 'gate') { gateBuild = build || null; broadcast({ ev: 'state' }, 'app'); }
+    else broadcast({ ev: 'state' }, 'gate'); // 앱이 켜짐: Gate·패널의 '앱 켜짐'을 바로 맞춘다
     return { build: BUILD, pid: process.pid };
   },
   // 앱 → Gate: Claude 현황(메뉴 막대 글·기다림·줄)
@@ -487,7 +488,7 @@ const ctl = net.createServer((c) => {
   const gone = () => {
     if (!conns.delete(c)) return;
     for (const [id, set] of macUse) if (set.delete(c)) maybeStop(id); // 앱이 꺼지면 앱이 보던 것은 다 release
-    if ((c.role || 'app') === 'app' && !hasRole('app')) { offPrev.clear(); offDone = {}; offSig = ''; offTick(); } // 앱이 꺼지면 문이 현황을 만든다(위 '앱이 꺼져 있을 때')
+    if ((c.role || 'app') === 'app' && !hasRole('app')) { offPrev.clear(); offDone = {}; offSig = ''; offTick(); broadcast({ ev: 'state' }, 'gate'); } // 앱이 꺼지면 문이 현황을 만들고, Gate·패널에 '앱 꺼짐'을 알린다
     if (c.role === 'gate') broadcast({ ev: 'state' }, 'app');
   };
   c.on('close', gone);

@@ -271,6 +271,7 @@ function req(port, { host, method = 'GET', path: p = '/', headers = {}, body }) 
   app.close();
   await sleep(700);
   let t = await gate2.call('trayGet');
+  check('앱이 꺼지면 Gate에 바로 알림(state)', gate2.events.includes('state'), gate2.events);
   check('앱이 꺼지면 문이 세션 파일로 현황을 만듦(작업 중)', t?.off && t.title === '1' && t.rows.some((r) => r.id === sys.id && r.st === 'busy' && r.detail === '터미널'), t);
   put({ status: 'waiting', waitingFor: 'permission prompt' });
   await sleep(700);
@@ -292,7 +293,10 @@ function req(port, { host, method = 'GET', path: p = '/', headers = {}, body }) 
   check('세션이 끝나면 줄이 빠짐(끝남은 남음)', !(await gate2.call('trayGet'))?.rows.some((r) => r.st === 'busy'));
   check('앱이 꺼져 있으면 Gate 줄 누름 = 기억(false)', (await gate2.call('go', sys.id, 'done')) === false);
   const appB = await client(sock);
+  const nState = gate2.events.filter((e) => e === 'state').length;
   await appB.call('hello');
+  await sleep(100);
+  check('앱이 켜져도 Gate에 바로 알림(state)', gate2.events.filter((e) => e === 'state').length > nState);
   check('켜진 앱이 누른 줄을 가져감', (await appB.call('takeGo'))?.id === sys.id);
   check('가져가면 비워짐', (await appB.call('takeGo')) === null);
   appB.close();
