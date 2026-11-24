@@ -3553,7 +3553,8 @@ function drawPhone() {
   clearInterval(ph.tick);
   if (!s) { p.innerHTML = `<div class="lp-h">${PHONE_SVG(20)}<b>아이폰 연결</b></div><div class="ph-state">불러오는 중…</div>`; return; }
   const on = s.enabled, ok = on && s.up && !s.err;
-  const [cls, text] = s.busy ? ['', on ? '바꾸는 중…' : '켜는 중… 확인 창이 뜨면 지문·워치·맥 암호로 확인해 주세요']
+  const [cls, text] = !s.door && !s.busy ? ['bad', s.err || 'Garden 문에 닿지 못했어요']
+    : s.busy ? ['', on ? '바꾸는 중…' : '켜는 중… 확인 창이 뜨면 지문·워치·맥 암호로 확인해 주세요']
     : !on ? [s.err ? 'bad' : '', s.err || '꺼짐 · 폰에서 Garden이 열리지 않아요']
     : ok ? ['ok', '켜짐 · 내 Tailscale 기기에서만 열려요'] : ['bad', s.err || '확인이 필요해요'];
   const pairing = ok && s.pairUntil > Date.now();
@@ -3568,7 +3569,7 @@ function drawPhone() {
   const hidden = new Set(s.hidden || []);
   const sys = (s.systems || []).map((id) => byId[id]).filter(Boolean)
     .map((x) => `<label class="${hidden.has(x.id) ? 'offs' : ''}">${iconHtml(x)}<span class="n">${esc(x.name)}</span><input type="checkbox" data-sys="${esc(x.id)}" ${hidden.has(x.id) ? '' : 'checked'}></label>`).join('');
-  p.innerHTML = `<div class="lp-h">${PHONE_SVG(20)}<b>아이폰 연결</b><button class="ph-sw ${on ? 'on' : ''}" id="phSw" ${s.busy ? 'disabled' : ''} aria-label="${on ? '끄기' : '켜기'}" data-tip="${on ? '끄기' : '켜기 (지문·워치·맥 암호로 확인)'}"></button></div>
+  p.innerHTML = `<div class="lp-h">${PHONE_SVG(20)}<b>아이폰 연결</b><button class="ph-sw ${on ? 'on' : ''}" id="phSw" ${s.busy || !s.door ? 'disabled' : ''} aria-label="${on ? '끄기' : '켜기'}" data-tip="${on ? '끄기' : '켜기 (지문·워치·맥 암호로 확인)'}"></button></div>
     <div class="ph-state ${cls}"><span class="d"></span><span>${esc(text)}</span></div>
     <div class="ph-b">
       <div class="ph-sec"><h4>기기</h4>
@@ -3581,7 +3582,7 @@ function drawPhone() {
       </div>
       ${sys ? `<div class="ph-sec"><h4>폰에서 보일 시스템</h4><div class="ph-sys">${sys}</div></div>` : ''}
     </div>
-    <div class="lp-f">${ok ? '<button class="ph-lnk" id="phCopy">폰 주소 복사</button>' : ''}<button class="ph-lnk" id="phLog">접속 기록 보기</button></div>`;
+    <div class="lp-f">${ok ? '<button class="ph-lnk" id="phCopy">폰 주소 복사</button>' : ''}<button class="ph-lnk" id="phLog">접속 기록 보기</button>${!s.door || s.err ? '<button class="ph-lnk" id="phRestart">Garden 문 다시 켜기</button>' : ''}</div>`;
   if (pairing) {
     const left = () => {
       const t = Math.max(0, Math.round((s.pairUntil - Date.now()) / 1000));
@@ -3621,6 +3622,7 @@ $('phonePop').addEventListener('click', async (e) => {
   else if (t.id === 'phPairStop') { ph.s = await sh.remotePairStop(); drawPhone(); }
   else if (t.id === 'phCopy') { if (await sh.remoteCopy()) toast('폰 주소를 복사했어요'); }
   else if (t.id === 'phLog') sh.remoteLog();
+  else if (t.id === 'phRestart') { phSay('Garden 문을 다시 켜는 중…'); ph.s = await sh.remoteRestart(); drawPhoneBtn(); phSay(ph.s.door ? 'Garden 문을 다시 켰어요' : 'Garden 문이 켜지지 않았어요', !ph.s.door); }
   else if (t.dataset.revoke) { ph.s = await sh.remoteRevoke(t.dataset.revoke); phSay('끊었어요. 그 기기는 다시 등록해야 열려요'); }
   else if (t.hasAttribute('data-rej')) { ph.s = await sh.remoteReject(t.closest('.ph-req').dataset.id); phSay("거절하고 연결 받기를 닫았어요. 다시 하려면 '새 기기 연결'을 눌러 주세요"); }
   else if (t.hasAttribute('data-ok')) {

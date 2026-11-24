@@ -114,15 +114,28 @@ function req(port, { host, method = 'GET', path: p = '/', headers = {} }) {
   await sleep(1500);
   check('앱이 끊겨도 폰이 쓰는 서버는 그대로', await listening(sys.port));
 
-  // 끄기: 문이 끝나고 문이 켠 서버도 꺼짐
+  // '아이폰 연결' 끄기 = 폰 입구만 닫힘. 문은 그대로 서버를 맡는다
+  const off = await app.call('phoneOff');
+  check('폰 입구 닫기 → phone=false', off.phone === false && off.up === false, off);
+  check('폰 입구 닫으면 문 HTTP가 닫힘', !(await listening(st.doorPort)));
+  check('폰 입구를 닫아도 설정에 enabled=false', JSON.parse(fs.readFileSync(path.join(ud, 'remote', 'config.json'), 'utf8')).enabled === false);
+  check('폰 입구를 닫아도 문(제어 소켓)은 그대로', (await app.call('hello')).pid === agent.pid);
+  await app.call('release', sys.id);
+  const r2 = await app.call('start', sys.id);
+  check('폰 입구가 닫혀도 맥 화면용 서버는 문이 켬', r2.ok && (await listening(sys.port)), r2);
+  const on = await app.call('phoneOn');
+  check('폰 입구 다시 열기 → 같은 포트로 문 HTTP', on.phone === true && on.up === true && (await listening(on.doorPort)), on);
+  check('다시 열어도 등록한 기기는 그대로', on.devices.length === 1, on.devices);
+
+  // 문 끝내기(로그아웃·다시 켜기 때의 SIGTERM): 문이 켠 서버를 끄고 소켓을 지운다. 폰 입구 설정은 남긴다(다시 켜지면 이어서)
   const exited = new Promise((r) => agent.once('exit', (code) => r(code)));
-  await app.call('disable');
+  agent.kill('SIGTERM');
   const code = await Promise.race([exited, sleep(8000).then(() => 'timeout')]);
-  check('아이폰 연결 끄기 → 문이 끝남(0)', code === 0, code);
+  check('문 끝내기 → 0으로 끝남', code === 0, code);
   check('제어 소켓 지움', !fs.existsSync(sock));
   await sleep(300);
   check('문이 켠 서버도 꺼짐', !(await listening(sys.port)));
-  check('끄면 설정에 enabled=false', JSON.parse(fs.readFileSync(path.join(ud, 'remote', 'config.json'), 'utf8')).enabled === false);
+  check('끝내도 폰 입구 설정은 남김(enabled=true)', JSON.parse(fs.readFileSync(path.join(ud, 'remote', 'config.json'), 'utf8')).enabled === true);
   check('실제 settings.json은 건드리지 않음', fs.statSync(SETTINGS).mtimeMs === settingsBefore);
 
   app.close();

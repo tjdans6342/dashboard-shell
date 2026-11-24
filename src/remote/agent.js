@@ -1,5 +1,6 @@
-// Garden 문(늘 켜짐): 아이폰 요청을 받고, 시스템 서버를 켜고 끈다. Garden 앱과 따로 macOS 로그인 항목(LaunchAgent)으로 돈다.
-// 2026-11-24 사용자 결정: 문은 늘 작게 돌고(앱을 끄면 저전력), 앱을 켜면 맥 위주로. '아이폰 연결'을 끄면 문도 꺼지고 로그인 항목에서 빠진다.
+// Garden 문(늘 켜짐): 시스템 서버를 켜고 끄고, 아이폰 입구를 맡는다. Garden 앱과 따로 macOS 로그인 항목으로 돈다.
+// 2026-11-24 사용자 결정: 문이 맨 위에서 맥 앱과 폰을 둘 다 받는다(아파트 관리실). 문은 늘 작게 돌고(앱을 끄면 저전력), 앱을 켜면 맥 위주로.
+// '아이폰 연결'은 문을 만들고 없애는 스위치가 아니라 폰 입구(문의 HTTP와 Tailscale Serve)만 열고 닫는 스위치다(cfg.enabled).
 // 실행: ELECTRON_RUN_AS_NODE=1 <Garden 실행 파일> src/remote/agent.js <userData>  (Electron 기능은 쓰지 않는 순수 Node)
 //
 // 서버의 주인은 문 하나다(앱과 문이 따로 켜면 같은 서버가 둘 뜨거나, 한쪽이 끄면 다른 쪽 화면이 깨진다).
@@ -29,7 +30,7 @@ const log = (...a) => console.log(new Date().toISOString(), ...a);
 let BUILD = 0;
 try { BUILD = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', 'build.json'), 'utf8')).builtAt || 0; } catch {}
 
-let cfg = { enabled: true, doorPort: 47099, phonePorts: {}, served: [] };
+let cfg = { enabled: false, doorPort: 47099, phonePorts: {}, served: [] }; // enabled = 폰 입구가 열려 있음
 try { cfg = { ...cfg, ...JSON.parse(fs.readFileSync(cfgFile, 'utf8')) }; } catch {}
 const saveCfg = () => {
   const tmp = cfgFile + '.tmp';
@@ -96,13 +97,27 @@ async function assignPorts() {
   if (changed) saveCfg();
 }
 
-// 문을 열고(늘), Tailscale이 켜져 있으면 Serve를 맞춘다
+// 폰 입구가 열려 있어야 하면 문(HTTP)을 열고 Tailscale Serve를 맞추고, 닫혀 있어야 하면 둘 다 닫는다
 async function up() {
+  if (!cfg.enabled) {
+    if (doorUp) { await door.close(); doorUp = false; log('폰 입구 닫음'); }
+    if (cfg.served.length && !NO_SERVE) {
+      if (!ts.host) ts = await remote.status();
+      if (ts.host) await remote.removeAll(ts.host, cfg.served);
+      cfg.served = [];
+      saveCfg();
+    }
+    err = '';
+    reconciled = '';
+    const sig0 = JSON.stringify([doorUp, err, false]);
+    if (sig0 !== lastSig) { lastSig = sig0; broadcast({ ev: 'state' }); }
+    return;
+  }
   if (!doorUp) {
     try { cfg.doorPort = await door.listen(cfg.doorPort); } catch { cfg.doorPort = await door.listen(0); }
     doorUp = true;
     saveCfg();
-    log('문 열림', cfg.doorPort);
+    log('폰 입구 열림', cfg.doorPort);
   }
   ts = await remote.status();
   if (!ts.installed) err = 'Tailscale이 설치돼 있지 않아요';
@@ -119,7 +134,7 @@ async function up() {
       if (!errs.length) reconciled = key;
     } else if (NO_SERVE || key === reconciled) err = '';
   }
-  const sig = JSON.stringify([doorUp, err, ts.host, ts.running]);
+  const sig = JSON.stringify([doorUp, err, ts.host, ts.running, true]);
   if (sig !== lastSig) { lastSig = sig; broadcast({ ev: 'state' }); } // 바뀌었을 때만 알린다(앱은 알림을 받으면 state를 묻는다)
 }
 let lastSig = '';
@@ -143,7 +158,7 @@ setInterval(() => {
 const conns = new Set();
 function broadcast(msg) { const line = JSON.stringify(msg) + '\n'; for (const c of conns) c.write(line); }
 function stateOf() {
-  return { up: doorUp, err, ts, doorPort: cfg.doorPort, pairUntil: door.pairing.until(), pairs: door.pairing.list(), devices: door.devices.list(), hidden: door.hidden.list(), systems: serverSystems().map((s) => s.id) };
+  return { phone: cfg.enabled, up: doorUp, err, ts, doorPort: cfg.doorPort, pairUntil: door.pairing.until(), pairs: door.pairing.list(), devices: door.devices.list(), hidden: door.hidden.list(), systems: serverSystems().map((s) => s.id) };
 }
 const methods = {
   hello: () => ({ build: BUILD, pid: process.pid }),
@@ -172,10 +187,11 @@ const methods = {
   reject: (_c, id) => { door.pairing.reject(id); return stateOf(); },
   revoke: (_c, id) => { door.devices.revoke(id); return stateOf(); },
   hide: (_c, id, on) => { door.hidden.set(id, !!on); broadcast({ ev: 'state' }); return stateOf(); },
-  async disable() { setTimeout(() => shutdown(true), 50); return { ok: true }; },
-  note: (_c, ev) => { if (['enable'].includes(ev)) door.log({ ev }); return true; },
+  // 폰 입구 열기(맥 주인 확인은 앱이 먼저 받는다)·닫기. 문 자체는 그대로 돈다
+  async phoneOn() { cfg.enabled = true; saveCfg(); door.log({ ev: 'enable' }); await upOnce(); return stateOf(); },
+  async phoneOff() { cfg.enabled = false; saveCfg(); door.pairing.close(); door.log({ ev: 'disable' }); await upOnce(); return stateOf(); },
 };
-for (const k of ['hello', 'state', 'sync', 'pairOpen', 'pairStop']) { const f = methods[k]; methods[k] = (_c, ...a) => f(...a); }
+for (const k of ['hello', 'state', 'sync', 'pairOpen', 'pairStop', 'phoneOn', 'phoneOff']) { const f = methods[k]; methods[k] = (_c, ...a) => f(...a); }
 
 const ctl = net.createServer((c) => {
   c.setEncoding('utf8');
@@ -207,20 +223,12 @@ ctl.listen(sockFile, () => { try { fs.chmodSync(sockFile, 0o600); } catch {} log
 
 // ---------- 끄기 ----------
 let closing = false;
-async function shutdown(disable) {
+// 끝낼 때(로그아웃·다시 켜기): 폰 입구 설정(Tailscale Serve)은 그대로 두고 문이 켠 서버만 끈다. 다시 켜지면 이어서 연다
+async function shutdown() {
   if (closing) return;
   closing = true;
-  log(disable ? '아이폰 연결 끔: 문을 닫고 끝냄' : '끝냄');
+  log('끝냄');
   try {
-    if (disable) {
-      if (!NO_SERVE) {
-        if (!ts.host) ts = await remote.status();
-        if (ts.host) await remote.removeAll(ts.host, cfg.served);
-        cfg.served = [];
-      }
-      cfg.enabled = false;
-      saveCfg();
-    }
     door.pairing.close();
     await Promise.race([servers.stopAll(serverSystems().filter((s) => servers.owned.has(s.id)), 3000), new Promise((r) => setTimeout(r, 4000))]);
     await door.close();
@@ -228,8 +236,8 @@ async function shutdown(disable) {
   try { ctl.close(); fs.unlinkSync(sockFile); } catch {}
   process.exit(0);
 }
-process.on('SIGTERM', () => shutdown(false));
-process.on('SIGINT', () => shutdown(false));
+process.on('SIGTERM', () => shutdown());
+process.on('SIGINT', () => shutdown());
 process.on('uncaughtException', (e) => log('처리 안 된 오류', e.stack || e.message));
 process.on('unhandledRejection', (e) => log('처리 안 된 거부', e?.stack || e));
 
