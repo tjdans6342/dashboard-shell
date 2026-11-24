@@ -221,6 +221,22 @@ const terms = {
     await termCall('write', tid, String(data).slice(0, 64 * 1024));
     return { ok: true };
   },
+  // 외부 기기에서 터미널 켜기(2026-11-25 사용자 피드백: 꺼져 있으면 '맥에서 켜 두라'는 막다른 화면이었다. 맥과 같은 규칙으로 어디서든 켠다).
+  // 맥 앱과 같은 셸: 그 시스템 폴더에서 zsh -l, 한글·256색, Garden open 연동(맥 앱이 만든 userData/shell이 있으면). 폰 크기로 켜고 폰이 잡는다.
+  // 이미 있으면 켜지 않고 이어 쓰기만. 맥에서 그 시스템의 터미널을 열면 붙어서 '폰에서 쓰는 중'이 보인다
+  async start(tid, devId, name, cols, rows, dark) {
+    cols = Math.round(Number(cols)); rows = Math.round(Number(rows));
+    if (!(cols >= 20 && cols <= 400 && rows >= 5 && rows <= 200)) return { ok: false, why: '화면 크기를 읽지 못했어요' };
+    const s = settings.systems().find((x) => x.id === tid && x.exists);
+    if (!s) return { ok: false, why: '없는 시스템이에요' };
+    if (fs.existsSync(TERM_SOCK) && ((await termCall('list').catch(() => null)) || []).some((t) => t.tid === tid)) return terms.take(tid, devId, name, cols, rows);
+    const r = await termClient().call('open', tid, { cwd: s.cwd, env: termEnv(tid, dark), cols, rows, file: '/bin/zsh', args: ['-l'] }); // 호스트가 없으면 띄운다
+    if (!r?.pid) return { ok: false, why: '터미널을 켜지 못했어요' };
+    log('외부 기기에서 터미널을 켬', tid, name);
+    tHold.set(tid, { dev: devId, name });
+    holdChanged(tid);
+    return { ok: true, started: true };
+  },
   // 여기서 이어 하기(폰 크기로). 이미 이 기기가 잡고 있으면 크기만 맞춘다(키보드가 뜨고 질 때)
   async take(tid, devId, name, cols, rows) {
     cols = Math.round(Number(cols)); rows = Math.round(Number(rows));
@@ -234,6 +250,21 @@ const terms = {
     return { ok: true };
   },
 };
+// 외부 기기에서 켜는 터미널의 환경: 맥 앱(main.js shellEnv·gardenEnv)과 같게
+function termEnv(id, dark) {
+  const env = { ...process.env, LANG: 'ko_KR.UTF-8', TERM: 'xterm-256color', COLORTERM: 'truecolor', COLORFGBG: dark ? '15;0' : '0;15' };
+  for (const k of Object.keys(env)) if (k.startsWith('ELECTRON_') || /^(CLAUDECODE|CLAUDE_CODE_.*|CLAUDE_PID|CLAUDE_EFFORT)$/.test(k) || /^npm_/i.test(k)) delete env[k];
+  const root = path.join(userData, 'shell');
+  if (fs.existsSync(path.join(root, 'zdot', '.zlogin'))) {
+    env.GARDEN_USER_ZDOTDIR = env.ZDOTDIR || os.homedir();
+    env.ZDOTDIR = path.join(root, 'zdot');
+    env.GARDEN_BIN = path.join(root, 'bin');
+    env.GARDEN_SOCK = path.join(root, 'open.sock');
+    env.GARDEN_SYS = String(id);
+    env.BROWSER = path.join(root, 'bin', 'open');
+  }
+  return env;
+}
 // 폰이 보는 동안: 맥에서 창 크기를 바꾸면 폰 화면도 그 크기로(1.5초마다 호스트의 목록을 본다)
 function termPoll() {
   if (tPoll) return;
