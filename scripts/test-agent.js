@@ -140,6 +140,13 @@ function req(port, { host, method = 'GET', path: p = '/', headers = {} }) {
   check('맥에서 보면 → 원래대로', pri() > 4, pri());
   await app.call('release', sys.id); await sleep(400);
   check('맥이 놓고 외부 기기만 남으면 → 다시 저전력 코어', pri() === 4, pri());
+  // 맥에서 직접 끄면 외부 기기가 10분 안에 썼어도 바로 끈다(폰에서 다시 열면 다시 켜진다)
+  await app.call('start', sys.id);
+  await app.call('release', sys.id, true);
+  for (let i = 0; i < 30 && (await listening(sys.port)); i++) await sleep(150);
+  check('맥에서 직접 끄면 외부 기기가 썼어도 바로 꺼짐', !(await listening(sys.port)));
+  const again = await req(st.doorPort, { host: `${host}:${sys.port}`, path: '/', headers: { ...id, cookie: key, 'sec-fetch-dest': 'document' } });
+  check('그 뒤 폰에서 열면 다시 켜짐', again.status === 200 && (await listening(sys.port)), again.status);
 
   // 앱이 보다가 꺼져도(소켓 끊김) 폰이 10분 안에 썼으면 둔다
   const app2 = await client(sock);

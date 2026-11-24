@@ -290,7 +290,7 @@ const methods = {
   gateQuit() { broadcast({ ev: 'gate-quit' }, 'gate'); return true; },
   // Garden Gate 패널용
   systemsInfo: () => systemsInfo(),
-  logRows: () => logRows(),
+  logRows: async () => { await door.flushLog(); return logRows(); }, // 쓰던 기록을 다 쓴 뒤에 읽는다(방금 일어난 일이 빠지지 않게)
   qr: (_c, url) => qrSvg(url),
   gateOpen() { broadcast({ ev: 'gate-open' }, 'gate'); return hasRole('gate'); }, // 앱의 ⌘K '외부 기기 연결'
   // 문 다시 켜기: 끝내면 Gate(또는 로그인 항목)가 다시 띄운다
@@ -306,7 +306,14 @@ const methods = {
     if (await running(s)) return { ok: true };
     return servers.start(s);
   },
-  async release(c, id) { macUse.get(id)?.delete(c); await maybeStop(id); return { ok: true, held: door.inUse(id, PHONE_IDLE) }; },
+  // now = 맥에서 직접 끔: 외부 기기가 10분 안에 썼어도 바로 끈다(다시 열면 2초쯤에 다시 켜진다). 아니면 맥도 외부 기기도 안 쓸 때만
+  async release(c, id, now) {
+    macUse.get(id)?.delete(c);
+    const s = systemOf(id);
+    if (now && s && !usedByMac(id) && servers.owned.has(id)) { log('서버 끔(맥에서 직접)', id); await servers.stop(s); return { ok: true, held: false }; }
+    await maybeStop(id);
+    return { ok: true, held: door.inUse(id, PHONE_IDLE) };
+  },
   async status(_c, id, light) {
     const s = systemOf(id);
     if (!s || s.kind !== 'server') return null;

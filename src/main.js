@@ -1637,10 +1637,10 @@ ipcMain.handle('server:start', async (_e, id) => {
   return local().start(systemOf(id));
 });
 // 전체 보기에서 끄기(⌘⌫): 그 서버만 끈다. 문이 주인이면 '이제 안 봐'만 알리고, 폰이 10분 안에 썼으면 문이 더 둔다
-ipcMain.handle('server:stop', async (_e, id) => {
+ipcMain.handle('server:stop', async (_e, id, now) => {
   const s = systemOf(id);
   if (!s?.exists) return { ok: false };
-  return (await useAgent(id)) ? agentCall('release', id) : local().stop(s);
+  return (await useAgent(id)) ? agentCall('release', id, !!now) : local().stop(s); // now = 맥에서 직접 끔(외부 기기가 쓰던 중이어도)
 });
 // 앱을 끌 때: 앱이 직접 켠 서버만 끈다. 문이 켠 서버는 문이 정한다(소켓이 끊기면 앱이 보던 것은 다 놓은 것으로 친다)
 function stopServers() {
