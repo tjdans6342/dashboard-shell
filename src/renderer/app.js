@@ -3571,6 +3571,7 @@ function drawPhone() {
     .map((x) => `<label class="${hidden.has(x.id) ? 'offs' : ''}">${iconHtml(x)}<span class="n">${esc(x.name)}</span><input type="checkbox" data-sys="${esc(x.id)}" ${hidden.has(x.id) ? '' : 'checked'}></label>`).join('');
   p.innerHTML = `<div class="lp-h">${PHONE_SVG(20)}<b>아이폰 연결</b><button class="ph-sw ${on ? 'on' : ''}" id="phSw" ${s.busy || !s.door ? 'disabled' : ''} aria-label="${on ? '끄기' : '켜기'}" data-tip="${on ? '끄기' : '켜기 (지문·워치·맥 암호로 확인)'}"></button></div>
     <div class="ph-state ${cls}"><span class="d"></span><span>${esc(text)}</span></div>
+    ${s.gateLogin === 'requires-approval' ? '<div class="ph-hint" style="padding:0 14px 8px 43px;margin:0">로그인 항목에서 Garden Gate가 꺼져 있어요. 시스템 설정 → 일반 → 로그인 항목에서 켜 주세요(맥을 다시 켜도 Garden 문이 저절로 켜지게).</div>' : ''}
     <div class="ph-b">
       <div class="ph-sec"><h4>기기</h4>
         ${!ok ? '<div class="ph-hint" style="margin:0">연결을 켜야 새 기기를 연결할 수 있어요.</div>'
