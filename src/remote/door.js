@@ -437,6 +437,8 @@ ul{list-style:none;padding:0;margin:16px 0}li a{display:flex;min-height:48px;ali
 
   // ---------- 시스템으로 넘기기 ----------
   const lastUse = new Map();
+  // 폰 화면의 틀 안 시스템 화면 → 폰 화면(443)에 스크롤 방향만 알린다(down·up·top). 어느 요소가 스크롤되든(앱형 화면은 안쪽 칸이 스크롤된다)
+  const frameJs = () => `<script>(()=>{if(parent===window)return;let last='';const tell=(d)=>{if(d!==last){last=d;parent.postMessage({garden:'scroll',d},${JSON.stringify('https://' + host())})}};addEventListener('scroll',(e)=>{const el=e.target===document?document.scrollingElement:e.target;if(!el||el.scrollHeight<=el.clientHeight+4)return;const y=el.scrollTop,p=el.__gy??y;el.__gy=y;if(y<8)tell('top');else if(y-p>6)tell('down');else if(p-y>6)tell('up')},{capture:true,passive:true})})()</script>`;
   async function proxy(req, res, ctx, sys, dev) {
     // 한 시스템은 한 곳에서만: 이 기기가 잡지 않았으면 여는 동작(nav)일 때 넘겨받기를 해 보고, 다른 곳이 보고 있으면 막는다.
     // 넘어간 뒤 남은 화면의 요청(저장·신호)은 막는다: 옛 화면이 다른 곳에서 고친 것을 덮어쓰지 않게
@@ -470,6 +472,8 @@ ul{list-style:none;padding:0;margin:16px 0}li a{display:flex;min-height:48px;ali
     if (ck) headers.cookie = ck; else delete headers.cookie;
     const unsafe = !['GET', 'HEAD'].includes(req.method);
     if (!unsafe && isNav(req)) log({ ev: 'open', sys: sys.id, path: ctx.path, device: dev.id });
+    const page = req.method === 'GET' && isNav(req);
+    if (page) headers['accept-encoding'] = 'identity'; // 스크롤 알림 코드를 끼우려고 압축 없이 받는다(아래 FRAME_JS)
 
     const up = http.request({ host: '127.0.0.1', port: macPort, method: req.method, path: req.url, headers }, (pr) => {
       const h = {};
@@ -485,6 +489,35 @@ ul{list-style:none;padding:0;margin:16px 0}li a{display:flex;min-height:48px;ali
       if (h['set-cookie']) { // 시스템이 열쇠와 같은 이름의 쿠키를 심지 못하게
         h['set-cookie'] = [].concat(h['set-cookie']).filter((c) => c.split('=')[0].trim() !== KEY);
         if (!h['set-cookie'].length) delete h['set-cookie'];
+      }
+      // 시스템 화면(HTML)의 맨 끝에 스크롤 알림 코드를 끼운다: 폰 화면이 위 바를 내릴 때 숨기고 올릴 때 보인다(2026-11-25 사용자 요청).
+      // 시스템은 고치지 않는다(맥 Garden이 대시보드에 스크롤바 CSS를 덧입히는 것과 같은 결). 4MB가 넘거나 압축돼 있으면 그대로 넘긴다
+      if (page && pr.statusCode === 200 && /text\/html/i.test(String(pr.headers['content-type'] || '')) && !/gzip|br|deflate/i.test(String(pr.headers['content-encoding'] || ''))) {
+        const parts = [];
+        let n = 0, raw = false;
+        const onData = (d) => {
+          parts.push(d); n += d.length;
+          if (n <= 4e6) return;
+          raw = true; pr.off('data', onData); pr.off('end', onEnd);
+          if (res.headersSent) return;
+          res.writeHead(pr.statusCode, pr.statusMessage, h);
+          for (const x of parts) res.write(x);
+          pr.pipe(res);
+        };
+        const onEnd = () => {
+          if (raw || res.headersSent) return; // 위쪽이 중간에 끊겼으면 이미 오류 화면을 보냈다
+          let body = Buffer.concat(parts).toString('utf8');
+          const i = body.toLowerCase().lastIndexOf('</body>');
+          body = i >= 0 ? body.slice(0, i) + frameJs() + body.slice(i) : body + frameJs();
+          const buf = Buffer.from(body, 'utf8');
+          delete h['transfer-encoding'];
+          h['content-length'] = buf.length;
+          res.writeHead(pr.statusCode, pr.statusMessage, h);
+          res.end(buf);
+        };
+        pr.on('data', onData);
+        pr.on('end', onEnd);
+        return;
       }
       res.writeHead(pr.statusCode, pr.statusMessage, h);
       pr.pipe(res);
