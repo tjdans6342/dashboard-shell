@@ -1462,23 +1462,41 @@ ipcMain.handle('chat:rename', async (_e, sessionId, title) => {
   if (!f || !t) return false;
   try { await fs.promises.appendFile(f, JSON.stringify({ type: 'custom-title', customTitle: t, sessionId }) + '\n'); return true; } catch { return false; }
 });
-ipcMain.handle('chat:exists', (_e, ids) => {
+// 기록 끝부분(128KB)의 마지막 이름 줄: 대화 목록을 열 때 대화마다 읽는다(기록 전체는 수백 MB일 수 있다).
+// Claude Code는 이름을 대화 중에 계속 다시 적어서(한 기록에 같은 이름 911줄, 2026-11-25 확인) 끝부분에 거의 늘 있다
+async function tailTitle(f) {
+  let fh;
+  try {
+    fh = await fs.promises.open(f, 'r');
+    const { size } = await fh.stat(), n = Math.min(size, 128 * 1024), buf = Buffer.alloc(n);
+    await fh.read(buf, 0, n, size - n);
+    const lines = buf.toString('utf8').split('\n');
+    for (let i = lines.length - 1; i >= 0; i--) {
+      if (!lines[i].startsWith('{"type":"custom-title"')) continue;
+      try { const t = JSON.parse(lines[i]).customTitle; if (t) return t; } catch {}
+    }
+  } catch {} finally { await fh?.close().catch(() => {}); }
+  return null;
+}
+ipcMain.handle('chat:exists', async (_e, ids) => {
   const days = cleanupDays();
-  return (ids || []).flatMap((id) => {
+  const out = await Promise.all((ids || []).map(async (id) => {
     const f = sessionFile(id);
-    if (!f) return [];
+    if (!f) return null;
     const mtime = fs.statSync(f).mtimeMs;
-    return [{ id, mtime, left: Math.max(0, Math.ceil((mtime + days * 86400000 - Date.now()) / 86400000)) }];
-  });
+    return { id, mtime, left: Math.max(0, Math.ceil((mtime + days * 86400000 - Date.now()) / 86400000)), title: await tailTitle(f) };
+  }));
+  return out.filter(Boolean);
 });
 ipcMain.handle('chat:history', (_e, sessionId) => {
   const file = sessionFile(sessionId);
   if (!file) return null;
   const out = [];
-  let lastModel = null, ctx = 0; // ctx: 마지막 답 때 컨텍스트에 든 토큰
+  let lastModel = null, ctx = 0, title = null; // ctx: 마지막 답 때 컨텍스트에 든 토큰 · title: 마지막 이름(/rename·Garden 이름 바꾸기)
   for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
     let o;
     try { o = JSON.parse(line); } catch { continue; }
+    if (o.type === 'custom-title') { if (o.customTitle) title = o.customTitle; continue; }
     if (o.isMeta || o.isSidechain || o.isCompactSummary || o.isVisibleInTranscriptOnly) continue;
     // /usage 같은 기본 명령의 결과, /compact의 경계
     if (o.type === 'system') {
@@ -1526,6 +1544,7 @@ ipcMain.handle('chat:history', (_e, sessionId) => {
     }
   }
   const res = out.slice(-400);
+  if (title) res.push({ role: 'title', text: title }); // 채팅 목록·이름 칩도 터미널 /rename과 같은 이름으로
   if (ctx) res.push({ role: 'ctx', tokens: ctx });
   if (lastModel) res.push({ role: 'model', model: lastModel }); // 채팅 하단에 이 대화의 모델을 보여준다
   return res;
