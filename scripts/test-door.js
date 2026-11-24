@@ -68,10 +68,10 @@ function send(doorPort, { host = HOST, port = null, method = 'GET', path: p = '/
   const SYS = [{ id: 'a', name: 'Alpha', port: 47001 }, { id: 'b', name: 'Beta', port: 47002 }];
   const macPorts = { a: A.port, b: B.port };
   const events = [];
-  let MAC = { mac: null, guard: null }, ENSURE_GUARD = null; // 5-2 맥 상태·열 안전장치
+  let MAC = { mac: null, guard: null }, ENSURE_GUARD = null, ENSURE_OFF = null; // 5-2 맥 상태·열 안전장치
   const HOME_INFO = { sections: [{ name: '그룹', ids: ['b', 'a'] }], icons: { a: { emoji: '💰' }, b: { url: 'javascript:alert(1)' } }, on: { a: true, b: false }, app: true, claude: [{ st: 'busy', id: 'a', name: 'Alpha', since: 1 }, { st: 'wait', id: 'zzz', name: '숨김' }] }; // 3단계 폰 화면
   let STOPPED = null;
-  const door = createDoor({ dataDir, host: () => HOST, systems: () => SYS, stop: async (id) => { STOPPED = id; return id === 'b' ? { ok: false, why: '맥에서 보고 있어서 끄지 않았어요' } : { ok: true }; }, ensure: async (id) => (ENSURE_GUARD ? { guard: ENSURE_GUARD } : macPorts[id] || null), macState: () => MAC, homeInfo: () => HOME_INFO, phonePage: path.join(__dirname, '..', 'src', 'remote', 'phone.html'), now: () => clock, onChange: (w, d) => events.push([w, d]), touchIcon: path.join(__dirname, '..', 'src', 'remote', 'touch-icon.png') });
+  const door = createDoor({ dataDir, host: () => HOST, systems: () => SYS, stop: async (id, confirm) => { if (id === 'b' && !confirm) return { ok: false, ask: ['맥에서 보고 있어요'] }; STOPPED = id; return { ok: true }; }, ensure: async (id) => (ENSURE_GUARD ? { guard: ENSURE_GUARD } : ENSURE_OFF ? { off: ENSURE_OFF } : macPorts[id] || null), macState: () => MAC, homeInfo: () => HOME_INFO, phonePage: path.join(__dirname, '..', 'src', 'remote', 'phone.html'), now: () => clock, onChange: (w, d) => events.push([w, d]), touchIcon: path.join(__dirname, '..', 'src', 'remote', 'touch-icon.png') });
   const dp = await door.listen(0);
   const id = { 'tailscale-user-login': ME, 'x-forwarded-for': '100.70.0.1' };
   const self = (port) => `https://${HOST}${port ? ':' + port : ''}`;
@@ -141,7 +141,8 @@ function send(doorPort, { host = HOST, port = null, method = 'GET', path: p = '/
   check('보는 중 신호: 다른 화면에서 → 403', (await send(dp, { method: 'POST', path: '/garden/seen?sys=a', headers: { ...kc, origin: self(47001) } })).status === 403);
   const so = await send(dp, { method: 'POST', path: '/garden/stop?sys=a', headers: { ...kc, origin: self() } });
   check('폰에서 끄기 → 문이 끄고 "보는 중"도 지움', so.json?.ok === true && STOPPED === 'a' && !door.inUse('a', 60e3), so.json);
-  check('폰에서 끄기: 맥에서 보는 중이면 이유', (await send(dp, { method: 'POST', path: '/garden/stop?sys=b', headers: { ...kc, origin: self() } })).json?.why?.includes('맥에서'));
+  check('폰에서 끄기: 맥에서 보고 있으면 먼저 물음', (await send(dp, { method: 'POST', path: '/garden/stop?sys=b', headers: { ...kc, origin: self() } })).json?.ask?.[0]?.includes('맥에서') && STOPPED === 'a');
+  check('폰에서 끄기: 확인(confirm=1)하면 끔', (await send(dp, { method: 'POST', path: '/garden/stop?sys=b&confirm=1', headers: { ...kc, origin: self() } })).json?.ok === true && STOPPED === 'b');
   STOPPED = null;
   check('폰에서 끄기: 다른 화면에서 → 403, 안 끔', (await send(dp, { method: 'POST', path: '/garden/stop?sys=a', headers: { ...kc, origin: self(47001) } })).status === 403 && STOPPED === null);
   check('보는 중 신호: 등록 안 된 기기 → 403', (await send(dp, { method: 'POST', path: '/garden/seen?sys=a', headers: { ...id, origin: self() } })).status === 403);
@@ -168,6 +169,10 @@ function send(doorPort, { host = HOST, port = null, method = 'GET', path: p = '/
   check('안전장치가 막으면 → 503 안내 화면', gd.status === 503 && gd.body.includes('맥이 아주 뜨거워요. 식을 때까지'), gd.status);
   check('안전장치가 막으면 시스템에 안 넘김', A.seen.at(-1).headers === h);
   ENSURE_GUARD = null; MAC = { mac: null, guard: null };
+  ENSURE_OFF = '맥';
+  const off = await send(dp, { port: 47001, path: '/api/ping', headers: kc });
+  check('직접 끈 서버는 화면의 신호로 안 켬 → 503 이유', off.status === 503 && off.json?.error?.includes('맥에서 껐어요'), off.json);
+  ENSURE_OFF = null;
 
   // ④ 출처·칸막이
   const before = A.seen.length;
@@ -252,7 +257,7 @@ function send(doorPort, { host = HOST, port = null, method = 'GET', path: p = '/
   await door.flushLog();
   const lines = fs.readdirSync(path.join(dataDir, 'log')).flatMap((f) => fs.readFileSync(path.join(dataDir, 'log', f), 'utf8').trim().split('\n')).map((l) => JSON.parse(l));
   const evs = new Set(lines.map((l) => l.ev + (l.reason ? ':' + l.reason : '')));
-  for (const e of ['stop', 'deny:guard', 'deny:host', 'deny:no-identity', 'deny:account', 'deny:origin', 'deny:device', 'deny:hidden', 'pair-open', 'pair-start', 'pair-approve', 'pair-reject', 'pair-expire', 'open', 'save', 'expire', 'revoke']) check(`기록: ${e}`, evs.has(e), [...evs]);
+  for (const e of ['stop', 'deny:off', 'deny:guard', 'deny:host', 'deny:no-identity', 'deny:account', 'deny:origin', 'deny:device', 'deny:hidden', 'pair-open', 'pair-start', 'pair-approve', 'pair-reject', 'pair-expire', 'open', 'save', 'expire', 'revoke']) check(`기록: ${e}`, evs.has(e), [...evs]);
   check('기록에 열쇠가 남지 않음', !JSON.stringify(lines).includes(key));
   // 1년 지난 달 파일은 지움
   fs.writeFileSync(path.join(dataDir, 'log', '2000-01.jsonl'), '{}\n');

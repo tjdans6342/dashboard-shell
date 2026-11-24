@@ -13,7 +13,7 @@ const fs = require('fs');
 const path = require('path');
 const settings = require('../settings');
 const { createServers, probe } = require('../servers');
-const { createDoor } = require('./door');
+const { createDoor, guardText } = require('./door');
 const { execFile } = require('child_process');
 const remote = require('./connect');
 const qrcode = (() => { try { return require('qrcode-generator'); } catch { return null; } })();
@@ -27,6 +27,8 @@ const sockFile = path.join(rDir, 'agent.sock');
 const NO_SERVE = process.env.GARDEN_DOOR_NO_SERVE === '1'; // 시험할 때: Tailscale 설정을 건드리지 않는다
 // 외부 기기가 마지막으로 본 뒤 이만큼 켜 둔다(2026-11-24 사용자 결정: 맥의 '30분 안 보면 내림'과 같게, 널널하게. 처음엔 마지막 요청 뒤 10분)
 const PHONE_IDLE = 30 * 60e3;
+const VIEW_NOW = 5 * 60e3; // '지금 보고 있음'(끌 때 묻는 기준): 5분 안에 봤다
+const seenMac = new Map(); // 시스템 id → 맥에서 사람이 마지막으로 본 시각(맥 앱이 알린다)
 // 그 시스템에서 Claude가 일하는 중(작업 중·기다림)이면 끄지 않는다: 일이 끝나자마자 폰에서 결과를 보게(앱이 보낸 현황)
 const claudeOn = (id) => !!trayData?.rows?.some((r) => r.id === id && (r.st === 'busy' || r.st === 'wait'));
 const log = (...a) => console.log(new Date().toISOString(), ...a);
@@ -65,36 +67,48 @@ async function running(s) {
   if (known && (await probe(`http://localhost:${known}/`))) return known;
   return null;
 }
-// 폰(외부 기기)이 열 때. 열 안전장치가 걸렸으면 { guard }를 돌려준다(문이 503 안내 화면으로)
-async function ensure(id) {
+// 외부 기기가 열 때. 열 안전장치가 걸렸으면 { guard }(문이 503 안내 화면으로).
+// 누가 직접 끈 서버는 여는 동작(nav: 화면 열기·새로고침)으로만 다시 켠다: 열어 둔 화면이 1분마다 보내는 신호로 슬그머니 다시 켜지면 끈 게 소용없다
+async function ensure(id, nav) {
   const s = systemOf(id);
   if (!s || s.kind !== 'server' || !s.exists) return null;
   if (guard?.level === 'stop') return { guard };
+  if (offBy.has(id)) { if (!nav) return { off: offBy.get(id) }; offBy.delete(id); }
   let p = await running(s);
   if (!p) {
     if (guard) return { guard }; // 뜨겁거나 배터리가 거의 없으면 새로 켜지 않는다(켜져 있는 것은 그대로 쓴다)
     const r = await servers.start(s);
     if (!r.ok) { log('서버를 켜지 못함', id, r.out); return null; }
+    startedBy.set(id, 'phone');
     p = await running(s);
   }
-  if (!usedByMac(id)) setBg(id, true);
+  applyBg(id);
   return p;
 }
+const startedBy = new Map(); // 시스템 id → 누가 켰나('phone'·'mac'). 맥 앱이 폰이 켠 서버로 탭을 저절로 열지 않게
+const offBy = new Map(); // 시스템 id → 누가 직접 껐나('맥'·'외부 기기'). 다시 여는 동작이 오면 지운다
 
-// ---------- 맥 상태와 열 안전장치(5-2) ----------
-// Garden Gate가 덮개·배터리·열(macOS thermalState)·저전력 모드를 알려 준다(mac). 문은 그걸로 판단만 한다:
-//   hold = 외부 기기 때문에 서버를 새로 켜지 않음(뜨거움 serious, 또는 전원 없이 배터리 10% 이하)
-//   stop = 외부 기기 요청을 다 막고, 외부 기기만 쓰던 서버는 끔(아주 뜨거움 critical). 맥에서 직접 쓰는 것은 그대로
+// ---------- 맥 상태·모드·열 안전장치(5-2) ----------
+// 2026-11-24 사용자 결정: 맥에서 쓰든 외부 기기에서 쓰든 규칙은 같고, 나누는 것은 맥 상태뿐이다(누가 접속했나로 차별하지 않는다).
+// Garden Gate가 덮개·배터리·열(macOS thermalState)·저전력 모드·사람이 쓰는 중(active: 입력 5분 안·잠금 아님)을 알려 준다(mac).
+//   모드: 절약 = 아무도 안 쓰고 배터리로 돌 때(가방 속), 또는 저전력 모드 → 모든 서버를 저전력 코어로. 그 밖은 보통
+//         (덮개로는 나누지 않는다: 외부 모니터로 덮개를 닫고 쓰거나, 충전기를 꽂아 두고 밖에서 폰으로 쓴다)
+//   열 안전장치: 아무도 맥을 안 쓸 때만(맥 앞에 사람이 있으면 사람이 판단, 뜨거워지면 macOS도 알아서 줄인다)
+//     hold = 서버를 새로 켜지 않음(뜨거움 serious, 또는 전원 없이 배터리 10% 이하)
+//     stop = 서버를 다 끄고 새로 켜지 않음(아주 뜨거움 critical)
 let mac = null, guard = null;
+const attended = () => !mac || mac.active !== false; // 모르면(Gate 없음) 쓰는 중으로
+const onPower = () => !mac?.battery || !!mac.battery.ac; // 배터리가 없는 맥(데스크톱)은 늘 전원
+const saving = () => !!mac && ((!attended() && !onPower()) || !!mac.lowPower);
 function guardOf(m) {
-  if (!m) return null;
+  if (!m || m.active !== false) return null;
   if (m.thermal === 'critical') return { level: 'stop', why: '맥이 아주 뜨거워요' };
   if (m.thermal === 'serious') return { level: 'hold', why: '맥이 뜨거워요' };
   const b = m.battery;
   if (b && !b.ac && b.pct <= 10) return { level: 'hold', why: `맥 배터리가 ${b.pct}% 남았어요` };
   return null;
 }
-// 외부 기기만 쓰는 서버는 저전력 코어로(taskpolicy -b = PRIO_DARWIN_BG: E코어·디스크 뒤로). 맥에서 열면 되돌린다(-B)
+// 절약 모드면 서버를 저전력 코어로(taskpolicy -b = PRIO_DARWIN_BG: E코어·디스크 뒤로), 보통이면 되돌린다(-B)
 const bgPid = new Map(); // 시스템 id → 낮춰 둔 pid
 function setBg(id, on) {
   const o = servers.owned.get(id), pid = o && o.proc.exitCode === null && !o.proc.killed ? o.proc.pid : null;
@@ -103,6 +117,8 @@ function setBg(id, on) {
   if (on) bgPid.set(id, pid); else bgPid.delete(id);
   execFile('/usr/sbin/taskpolicy', [on ? '-b' : '-B', '-p', String(pid)], (e) => { if (e) log('taskpolicy 실패', id, e.message); });
 }
+const applyBg = (id) => setBg(id, saving());
+const applyAllBg = () => { for (const id of servers.owned.keys()) applyBg(id); };
 
 // ---------- 문 ----------
 let ts = { installed: false, running: false, host: null }, err = '', doorUp = false, reconciled = '';
@@ -113,11 +129,15 @@ const door = createDoor({
   ensure,
   macState: () => ({ mac, guard }),
   homeInfo: () => homeInfo(),
-  // 폰에서 끄기: 맥에서 그 화면을 보고 있으면 끄지 않는다(맥 화면이 깨지지 않게). Claude가 일하는 중이어도 끈다(Claude 일은 서버와 상관없다)
-  stop: async (id) => {
-    if (usedByMac(id)) return { ok: false, why: '맥에서 보고 있어서 끄지 않았어요' };
+  // 외부 기기에서 끄기: 맥과 같은 규칙. 맥에서 보고 있거나 Claude가 일하는 중이면 먼저 묻고(confirm 없이 오면 ask), 끄면 맥 화면에 '꺼졌어요 · 다시 켜기'
+  stop: async (id, confirm) => {
+    const ask = [usedByMac(id) && Date.now() - (seenMac.get(id) || 0) < VIEW_NOW && '맥에서 보고 있어요 · 끄면 맥 화면도 꺼져요', claudeOn(id) && 'Claude가 이 시스템에서 일하는 중이에요 · 서버를 꺼도 Claude 일은 계속돼요'].filter(Boolean);
+    if (ask.length && !confirm) return { ok: false, ask };
+    macUse.delete(id);
+    offBy.set(id, '외부 기기');
     const s = systemOf(id);
     if (s && servers.owned.has(id)) { log('서버 끔(외부 기기에서)', id); await servers.stop(s); }
+    broadcast({ ev: 'stopped', d: { id, by: '외부 기기' } }, 'app');
     return { ok: true };
   },
   phonePage: path.join(__dirname, 'phone.html'),
@@ -188,9 +208,10 @@ const upOnce = () => (upP ||= up().catch((e) => { err = e.message; }).finally(()
 // ---------- 서버: 맥이 보거나 폰이 쓰는 동안만 ----------
 const macUse = new Map(); // 시스템 id → Set<제어 연결>
 const usedByMac = (id) => (macUse.get(id)?.size || 0) > 0;
+// 켜 두는 규칙(맥·외부 기기 같음): 맥에 화면이 떠 있거나(맥 앱이 30분 안 보면 내린다) 외부 기기가 30분 안에 봤거나 Claude가 일하는 중. 아주 뜨거우면 다 끈다
 async function maybeStop(id) {
-  if (!usedByMac(id) && servers.owned.has(id) && door.inUse(id, PHONE_IDLE) && guard?.level !== 'stop') { setBg(id, true); return; } // 이제 외부 기기만 씀
-  if (usedByMac(id) || ((door.inUse(id, PHONE_IDLE) || claudeOn(id)) && guard?.level !== 'stop') || !servers.owned.has(id)) return;
+  if (!servers.owned.has(id)) return;
+  if ((usedByMac(id) || door.inUse(id, PHONE_IDLE) || claudeOn(id)) && guard?.level !== 'stop') { applyBg(id); return; }
   const s = systemOf(id);
   if (s) { log('서버 끔', id); await servers.stop(s); }
 }
@@ -269,7 +290,7 @@ function qrSvg(url) {
   try { const q = qrcode(0, 'M'); q.addData(url); q.make(); return q.createSvgTag({ cellSize: 2, margin: 2, scalable: true }); } catch { return null; }
 }
 function stateOf() {
-  return { phone: cfg.enabled, app: hasRole('app'), servers: servers.owned.size, mac, guard, bg: [...bgPid.keys()], gate: { running: hasRole('gate'), build: gateBuild, frame: gateFrame }, up: doorUp, err, ts, doorPort: cfg.doorPort, pairUntil: door.pairing.until(), pairs: door.pairing.list(), devices: door.devices.list(), hidden: door.hidden.list(), systems: serverSystems().map((s) => s.id) };
+  return { phone: cfg.enabled, app: hasRole('app'), servers: servers.owned.size, mac, guard, mode: saving() ? 'save' : 'normal', bg: [...bgPid.keys()], gate: { running: hasRole('gate'), build: gateBuild, frame: gateFrame }, up: doorUp, err, ts, doorPort: cfg.doorPort, pairUntil: door.pairing.until(), pairs: door.pairing.list(), devices: door.devices.list(), hidden: door.hidden.list(), systems: serverSystems().map((s) => s.id) };
 }
 const methods = {
   hello(c, role, build) {
@@ -279,6 +300,12 @@ const methods = {
   },
   // 앱 → Gate: Claude 현황(메뉴 막대 글·기다림·줄)
   tray(_c, d) { trayData = d || null; broadcast({ ev: 'tray', d: trayData }, 'gate'); return true; },
+  // 맥 앱: 그 시스템 화면을 사람이 보고 있음(창이 보이고 입력이 5분 안). 끌 때 '맥에서 보고 있어요'를 알리는 데 쓴다
+  seen(_c, id) { seenMac.set(id, Date.now()); return true; }, // 1분마다
+  // 맥 앱이 끄기 전에 묻는다: 다른 곳(외부 기기)에서 보고 있나, Claude가 일하는 중인가
+  stopInfo: (_c, id) => ({ phone: door.inUse(id, VIEW_NOW), claude: claudeOn(id) }),
+  // 맥 앱: 이 서버를 누가 켰나(폰이 켠 서버로는 맥에 탭을 저절로 열지 않는다)
+  by: (_c, id) => startedBy.get(id) || null,
   // Gate → 문: 맥 상태가 바뀜(5-2). 안전장치가 바뀌면 기록하고, 아주 뜨거우면 외부 기기만 쓰던 서버를 끈다
   mac(_c, d) {
     mac = d && typeof d === 'object' ? { ...d, ts: Date.now() } : null;
@@ -289,6 +316,7 @@ const methods = {
       door.log({ ev: g ? 'guard' : 'guard-off', level: g?.level, why: g?.why, thermal: mac?.thermal, battery: mac?.battery?.pct });
       if (g?.level === 'stop') for (const id of [...servers.owned.keys()]) maybeStop(id);
     }
+    applyAllBg(); // 모드가 바뀌었으면 서버 속도도
     broadcast({ ev: 'mac' }, 'gate');
     return true;
   },
@@ -310,17 +338,20 @@ const methods = {
   async start(c, id) {
     if (!macUse.has(id)) macUse.set(id, new Set());
     macUse.get(id).add(c);
-    setBg(id, false); // 맥에서 보면 원래 속도로
+    offBy.delete(id); // 맥에서 열었다 = 다시 여는 동작
     const s = systemOf(id);
     if (!s) return { ok: false, out: '없는 시스템이에요' };
+    if (guard?.level === 'stop' || (guard && !(await running(s)))) return { ok: false, out: guardText(guard) }; // 맥에서 연 것도 같게
     if (await running(s)) return { ok: true };
-    return servers.start(s);
+    const r = await servers.start(s);
+    if (r.ok) { startedBy.set(id, 'mac'); applyBg(id); }
+    return r;
   },
   // now = 맥에서 직접 끔: 외부 기기가 10분 안에 썼어도 바로 끈다(다시 열면 2초쯤에 다시 켜진다). 아니면 맥도 외부 기기도 안 쓸 때만
   async release(c, id, now) {
     macUse.get(id)?.delete(c);
     const s = systemOf(id);
-    if (now && s && !usedByMac(id) && servers.owned.has(id)) { log('서버 끔(맥에서 직접)', id); await servers.stop(s); return { ok: true, held: false }; }
+    if (now && s && !usedByMac(id) && servers.owned.has(id)) { log('서버 끔(맥에서 직접)', id); offBy.set(id, '맥'); await servers.stop(s); return { ok: true, held: false }; }
     await maybeStop(id);
     return { ok: true, held: door.inUse(id, PHONE_IDLE) };
   },

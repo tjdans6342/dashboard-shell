@@ -156,6 +156,13 @@ final class MacWatch {
   func start() {
     NotificationCenter.default.addObserver(forName: ProcessInfo.thermalStateDidChangeNotification, object: nil, queue: .main) { [weak self] _ in self?.check() }
     NotificationCenter.default.addObserver(forName: .NSProcessInfoPowerStateDidChange, object: nil, queue: .main) { [weak self] _ in self?.check() }
+    // 사람이 돌아오면(화면이 깨어남·잠금 풀림) 30초를 기다리지 않고 바로
+    for n in [NSWorkspace.screensDidWakeNotification, NSWorkspace.screensDidSleepNotification, NSWorkspace.sessionDidBecomeActiveNotification] {
+      NSWorkspace.shared.notificationCenter.addObserver(forName: n, object: nil, queue: .main) { [weak self] _ in self?.check() }
+    }
+    for n in ["com.apple.screenIsLocked", "com.apple.screenIsUnlocked"] {
+      DistributedNotificationCenter.default().addObserver(forName: Notification.Name(n), object: nil, queue: .main) { [weak self] _ in DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self?.check() } }
+    }
     let me = Unmanaged.passUnretained(self).toOpaque()
     if let src = IOPSNotificationCreateRunLoopSource({ ctx in
       guard let ctx = ctx else { return }
@@ -187,6 +194,8 @@ final class MacWatch {
     @unknown default: d["thermal"] = "nominal"
     }
     d["lowPower"] = ProcessInfo.processInfo.isLowPowerModeEnabled
+    // 사람이 지금 맥을 쓰는 중: 마지막 키·마우스 입력이 5분 안이고 화면이 잠겨 있지 않다. 덮개로는 나누지 않는다(외부 모니터로 덮개를 닫고 쓰는 때가 있다)
+    d["active"] = idleSeconds() < 300 && !screenLocked()
     let root = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPMrootDomain"))
     if root != 0 {
       if let v = IORegistryEntryCreateCFProperty(root, "AppleClamshellState" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? Bool { d["lid"] = v ? "closed" : "open" }
@@ -203,6 +212,22 @@ final class MacWatch {
       }
     }
     return d
+  }
+  // 마지막 키·마우스 입력 뒤 초(IOHIDSystem HIDIdleTime, 권한 없이 읽힌다)
+  static func idleSeconds() -> Double {
+    var it: io_iterator_t = 0
+    guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOHIDSystem"), &it) == KERN_SUCCESS else { return 0 }
+    defer { IOObjectRelease(it) }
+    let e = IOIteratorNext(it)
+    guard e != 0 else { return 0 }
+    defer { IOObjectRelease(e) }
+    if let v = IORegistryEntryCreateCFProperty(e, "HIDIdleTime" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? NSNumber { return v.doubleValue / 1e9 }
+    return 0
+  }
+  static func screenLocked() -> Bool {
+    guard let d = CGSessionCopyCurrentDictionary() as? [String: Any] else { return false }
+    if let b = d["CGSSessionScreenIsLocked"] as? Bool { return b }
+    return (d["CGSSessionScreenIsLocked"] as? Int ?? 0) != 0
   }
 }
 

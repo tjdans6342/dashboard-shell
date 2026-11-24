@@ -131,15 +131,21 @@ function req(port, { host, method = 'GET', path: p = '/', headers = {} }) {
   check('폰 첫 화면 데이터: 실제 독 순서·이름·아이콘', order.length === Object.keys(hm.systems).length && order.includes(sys.id) && typeof hm.systems[sys.id].name === 'string' && 'icon' in hm.systems[sys.id] && hm.app === true, { sections: hm?.sections?.map((x) => x.name), n: order.length });
   check('폰 첫 화면 데이터: 켜진 시스템은 켜짐', hm?.systems?.[sys.id]?.on === true);
 
-  // 5-2: 외부 기기만 쓰는 서버는 저전력 코어(taskpolicy -b → ps 우선순위 4), 맥에서 보면 원래대로
+  check('폰이 켠 서버는 폰이 켰다고 알려 줌(맥에 탭을 저절로 열지 않게)', (await app.call('by', sys.id)) === 'phone');
+  // 모드(2026-11-24 사용자 결정: 누가 쓰냐가 아니라 맥 상태로): 절약 = 아무도 안 쓰고 배터리, 또는 저전력 모드 → 저전력 코어(taskpolicy -b → ps 우선순위 4)
   const spid = () => Number(String(execFileSync('lsof', ['-nP', `-iTCP:${sys.port}`, '-sTCP:LISTEN', '-t'])).trim().split('\n')[0]);
   const pri = () => Number(String(execFileSync('ps', ['-o', 'pri=', '-p', String(spid())])).trim());
+  const MACS = (o) => app.call('mac', { thermal: 'nominal', lid: 'closed', lowPower: false, active: false, battery: { pct: 80, charging: false, ac: false }, ...o });
   await sleep(400);
-  check('외부 기기만 쓰는 서버 → 저전력 코어', pri() === 4, pri());
-  await app.call('start', sys.id); await sleep(400);
-  check('맥에서 보면 → 원래대로', pri() > 4, pri());
-  await app.call('release', sys.id); await sleep(400);
-  check('맥이 놓고 외부 기기만 남으면 → 다시 저전력 코어', pri() === 4, pri());
+  check('맥 상태를 모르면 보통(원래 속도)', pri() > 4, pri());
+  await MACS({}); await sleep(400);
+  check('아무도 안 쓰고 배터리 → 절약: 저전력 코어', pri() === 4 && (await app.call('state')).mode === 'save', pri());
+  await MACS({ battery: { pct: 80, charging: true, ac: true } }); await sleep(400);
+  check('아무도 안 써도 전원이면 보통(충전기 꽂고 밖에서 폰으로)', pri() > 4 && (await app.call('state')).mode === 'normal', pri());
+  await MACS({ active: true, lowPower: true }); await sleep(400);
+  check('저전력 모드면 맥을 쓰는 중이어도 절약', pri() === 4, pri());
+  await MACS({ active: true }); await sleep(400);
+  check('맥을 쓰는 중이면 배터리여도 보통(덮개는 상관없음)', pri() > 4, pri());
   // 그 시스템에서 Claude가 일하는 중이면 아무도 안 봐도 끄지 않는다
   let sys3 = null;
   for (const sid of st.systems) { const p = cfg.phonePorts[sid]; if (sid !== sys.id && p && !(await listening(p))) { sys3 = { id: sid, port: p }; break; } }
@@ -154,20 +160,30 @@ function req(port, { host, method = 'GET', path: p = '/', headers = {} }) {
     check('Claude가 끝나고 아무도 안 보면 끔', !(await listening(sys3.port)));
   }
   // 폰에서 끄기: 맥에서 보고 있으면 안 끄고, 아니면 끈다
-  const stopReq = () => req(st.doorPort, { host, method: 'POST', path: `/garden/stop?sys=${encodeURIComponent(sys.id)}`, headers: { ...id, cookie: key, origin: `https://${host}` } });
+  // 끄기는 어디서 누르든 같은 규칙: 다른 곳에서 보고 있거나 Claude가 일하는 중이면 먼저 묻고, 끈 서버는 여는 동작으로만 다시 켠다
+  const stopReq = (confirm) => req(st.doorPort, { host, method: 'POST', path: `/garden/stop?sys=${encodeURIComponent(sys.id)}${confirm ? '&confirm=1' : ''}`, headers: { ...id, cookie: key, origin: `https://${host}` } });
+  const bg = () => req(st.doorPort, { host: `${host}:${sys.port}`, path: '/api/ping', headers: { ...id, cookie: key } });
+  const nav = () => req(st.doorPort, { host: `${host}:${sys.port}`, path: '/', headers: { ...id, cookie: key, 'sec-fetch-dest': 'document' } });
   await app.call('start', sys.id);
-  const s1 = await stopReq();
-  check('폰에서 끄기: 맥에서 보는 중이면 안 끔', s1.json?.ok === false && (await listening(sys.port)), s1.json);
-  await app.call('release', sys.id);
-  const s2 = await stopReq();
+  await app.call('seen', sys.id);
+  const s1 = await stopReq(false);
+  check('폰에서 끄기: 맥에서 보고 있으면 먼저 물음(안 끔)', s1.json?.ok === false && s1.json?.ask?.[0]?.includes('맥에서') && (await listening(sys.port)), s1.json);
+  const evS = app.events.length;
+  const s2 = await stopReq(true);
   for (let i = 0; i < 30 && (await listening(sys.port)); i++) await sleep(150);
-  check('폰에서 끄기 → 꺼짐', s2.json?.ok === true && !(await listening(sys.port)), s2.json);
-  await req(st.doorPort, { host: `${host}:${sys.port}`, path: '/', headers: { ...id, cookie: key, 'sec-fetch-dest': 'document' } });
+  check('확인하면 끔', s2.json?.ok === true && !(await listening(sys.port)), s2.json);
+  await sleep(100);
+  check('맥 앱에 "외부 기기에서 껐어요" 알림', app.events.slice(evS).includes('stopped'), app.events.slice(evS));
+  const b1 = await bg();
+  check('끈 서버는 열어 둔 화면의 신호로 다시 켜지지 않음(503)', b1.status === 503 && !(await listening(sys.port)), b1.status);
+  check('화면을 다시 열면 켜짐', (await nav()).status === 200 && (await listening(sys.port)));
+  await app.call('release', sys.id);
   // 맥에서 직접 끄면 외부 기기가 30분 안에 썼어도 바로 끈다(폰에서 다시 열면 다시 켜진다)
   await app.call('start', sys.id);
   await app.call('release', sys.id, true);
   for (let i = 0; i < 30 && (await listening(sys.port)); i++) await sleep(150);
   check('맥에서 직접 끄면 외부 기기가 썼어도 바로 꺼짐', !(await listening(sys.port)));
+  check('맥에서 끈 서버도 폰 화면의 신호로는 안 켜짐', (await bg()).status === 503 && !(await listening(sys.port)));
   const again = await req(st.doorPort, { host: `${host}:${sys.port}`, path: '/', headers: { ...id, cookie: key, 'sec-fetch-dest': 'document' } });
   check('그 뒤 폰에서 열면 다시 켜짐', again.status === 200 && (await listening(sys.port)), again.status);
 
@@ -180,17 +196,25 @@ function req(port, { host, method = 'GET', path: p = '/', headers = {} }) {
 
   // 5-2: 열 안전장치(Garden Gate가 맥 상태를 알려 주면 문이 판단)
   const page = (port) => req(st.doorPort, { host: `${host}:${port}`, path: '/', headers: { ...id, cookie: key, 'sec-fetch-dest': 'document' } });
-  const MAC = (o) => app.call('mac', { thermal: 'nominal', lid: 'closed', lowPower: false, battery: { pct: 80, charging: false, ac: false }, ...o });
+  const MAC = (o) => app.call('mac', { thermal: 'nominal', lid: 'closed', lowPower: false, active: false, battery: { pct: 80, charging: false, ac: false }, ...o });
+  await MAC({ thermal: 'serious', active: true });
+  check('맥을 쓰는 중이면 뜨거워도 안전장치 없음(사람이 판단)', (await app.call('state')).guard === null);
   await MAC({ thermal: 'serious' });
   let gs = await app.call('state');
   check('뜨거움 → 안전장치 hold', gs.guard?.level === 'hold' && gs.mac?.lid === 'closed', gs.guard);
   check('hold: 켜져 있는 서버는 그대로 열림', (await page(sys.port)).status === 200);
   let sys2 = null;
   for (const sid of st.systems) { const p = cfg.phonePorts[sid]; if (sid !== sys.id && p && !(await listening(p))) { sys2 = { id: sid, port: p }; break; } }
-  if (sys2) { const r3 = await page(sys2.port); check('hold: 꺼진 시스템은 새로 켜지 않음 → 503', r3.status === 503 && !(await listening(sys2.port)), r3.status); }
+  if (sys2) {
+    const r3 = await page(sys2.port);
+    check('hold: 꺼진 시스템은 새로 켜지 않음 → 503', r3.status === 503 && !(await listening(sys2.port)), r3.status);
+    const m3 = await app.call('start', sys2.id);
+    check('hold: 맥에서 열어도 같게 안 켬', m3.ok === false && /뜨거워요/.test(m3.out) && !(await listening(sys2.port)), m3);
+    await app.call('release', sys2.id);
+  }
   await MAC({ thermal: 'critical' });
   for (let i = 0; i < 30 && (await listening(sys.port)); i++) await sleep(150);
-  check('아주 뜨거움 → stop, 외부 기기만 쓰던 서버를 끔', (await app.call('state')).guard?.level === 'stop' && !(await listening(sys.port)));
+  check('아주 뜨거움 → stop, 서버를 끔', (await app.call('state')).guard?.level === 'stop' && !(await listening(sys.port)));
   check('stop: 외부 기기 요청 → 503', (await page(sys.port)).status === 503);
   await MAC({ battery: { pct: 8, charging: false, ac: false } });
   gs = await app.call('state');
