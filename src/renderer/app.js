@@ -506,7 +506,7 @@ async function goSession(id, sid) {
   if (info) return toast('이 터미널에 다른 Claude가 켜져 있어요 · 끈 뒤 다시 눌러 주세요');
   const fg = await window.shell.ptyFg(id);
   if (!isShell(fg)) return toast(`터미널에서 ${esc(fg || '다른 프로그램')}이(가) 실행 중이에요`);
-  window.shell.ptyWrite(id, `claude --resume ${sid}\r`);
+  ptyWrite(id, `claude --resume ${sid}\r`);
   focusTerm();
 }
 async function setTaskState(id, x, v) {
@@ -2019,7 +2019,7 @@ function applyTint(color) {
   $('term').dataset.tone = tone;
   Object.values(terms).forEach((t) => { t.term.options.theme = termTheme(); });
   // 알림을 켜 둔 프로그램(Claude Code 등)에 밝기가 바뀌었다고 알린다
-  for (const [id, t] of Object.entries(terms)) if (t.scheme && !t.dead) window.shell.ptyWrite(id, schemeReport());
+  for (const [id, t] of Object.entries(terms)) if (t.scheme && !t.dead) ptyWrite(id, schemeReport());
 }
 
 async function refreshTint() {
@@ -2179,20 +2179,20 @@ function termFor(s) {
       (async () => {
         const fg = t.dead ? 'zsh' : await window.shell.ptyFg(s.id);
         if (/^-?(zsh|bash|sh|fish)$/.test(fg || '')) setTerm(false);
-        else window.shell.ptyWrite(s.id, '\x1b');
+        else ptyWrite(s.id, '\x1b');
       })();
       return false;
     }
     // ⇧↩ = 줄바꿈: ⌥↩와 같은 ESC+CR을 보낸다 (Claude Code·zsh 모두 줄을 바꾼다. 그냥 두면 xterm은 ↩과 똑같이 보낸다)
     if (e.key === 'Enter' && e.shiftKey && !e.metaKey && !e.altKey && !e.ctrlKey) {
       e.preventDefault();
-      if (!t.dead) window.shell.ptyWrite(s.id, '\x1b\r');
+      if (!t.dead) ptyWrite(s.id, '\x1b\r');
       return false;
     }
     const seq = MAC_KEYS[`${e.metaKey ? 'meta' : e.altKey ? 'alt' : ''}+${e.key}`];
     if (!seq || e.ctrlKey || e.shiftKey || (e.metaKey && e.altKey)) return true;
     e.preventDefault();
-    if (!t.dead) window.shell.ptyWrite(s.id, seq);
+    if (!t.dead) ptyWrite(s.id, seq);
     return false;
   });
   // OSC 11(바탕색 질의)에 실제 바탕색으로 답한다. xterm 테마 바탕은 투명이라 그대로 두면 검정으로 답해
@@ -2215,7 +2215,7 @@ function termFor(s) {
     if (data !== '?') return false;
     const hex = (n) => Math.round(n).toString(16).padStart(2, '0').repeat(2);
     const [r, g, b] = toRgb(getComputedStyle($('main')).getPropertyValue('--dash-bg').trim() || '#fff');
-    if (!t.dead) window.shell.ptyWrite(s.id, `\x1b]11;rgb:${hex(r)}/${hex(g)}/${hex(b)}\x1b\\`);
+    if (!t.dead) ptyWrite(s.id, `\x1b]11;rgb:${hex(r)}/${hex(g)}/${hex(b)}\x1b\\`);
     return true;
   });
   // 밝기 변경 알림(DEC 2031): 프로그램이 켜 두면 대시보드 톤이 바뀔 때 CSI ?997;1n(다크)·2n(라이트)을 보낸다.
@@ -2225,7 +2225,7 @@ function termFor(s) {
   term.parser.registerCsiHandler({ prefix: '?', final: 'l' }, (params) => { if (!only2031(params)) return false; t.scheme = false; return true; });
   term.parser.registerCsiHandler({ prefix: '?', final: 'n' }, (params) => {
     if (params.length !== 1 || params[0] !== 996) return false;
-    if (!t.dead) window.shell.ptyWrite(s.id, schemeReport());
+    if (!t.dead) ptyWrite(s.id, schemeReport());
     return true;
   });
   // 휠: Claude Code(2.1.3xx~)는 대체 화면에 마우스 보고(SGR)를 켜고 스크롤을 직접 한다(터미널 스크롤 기록이 비어 있다).
@@ -2243,7 +2243,7 @@ function termFor(s) {
     if (n && !t.dead) {
       const col = Math.min(term.cols, Math.max(1, Math.floor((e.clientX - r.left) / (r.width / term.cols)) + 1));
       const row = Math.min(term.rows, Math.max(1, Math.floor((e.clientY - r.top) / ch) + 1));
-      window.shell.ptyWrite(s.id, `\x1b[<${n < 0 ? 64 : 65};${col};${row}M`.repeat(Math.min(Math.abs(n), 40)));
+      ptyWrite(s.id, `\x1b[<${n < 0 ? 64 : 65};${col};${row}M`.repeat(Math.min(Math.abs(n), 40)));
     }
     e.preventDefault();
     return false;
@@ -2252,7 +2252,7 @@ function termFor(s) {
   term.loadAddon(fit);
   term.open(host);
   termLinks(term, s);
-  const t = { term, fit, host, dead: false };
+  const t = { term, fit, host, dead: false, attaching: [] };
   terms[s.id] = t;
   // Claude Code는 터미널 제목을 지금 작업 요약으로 바꾼다("✳ example.com 연결 확인"). 현황의 '하는 일'로 쓴다
   term.onTitleChange((x) => {
@@ -2264,12 +2264,14 @@ function termFor(s) {
   term.onData((d) => {
     if (t.dead) { if (d === '\r') restartPty(s.id); return; }
     if (d === '\r') termEnter[s.id] = Date.now(); // 이 뒤에 열린 '선택' 화면은 사용자가 연 것(/usage 등, pollClaude)
-    window.shell.ptyWrite(s.id, d);
+    ptyWrite(s.id, d);
   });
-  term.onResize(({ cols, rows }) => window.shell.ptyResize(s.id, cols, rows));
+  // 크기 바꿈은 보이는 터미널의 말이 되는 크기만 보낸다(2026-11-24 사용자 피드백: 답하는 중에 앱을 끄면 Claude가 멈췄다.
+  // 시험해 보니 터미널을 아주 작게(6×2) 줄이면 Claude Code가 그 자리에서 멈췄다. 앱이 꺼지며 창이 정리될 때 그런 크기가 갈 수 있다)
+  term.onResize(({ cols, rows }) => { if (!appClosing && cols >= 20 && rows >= 5 && host.offsetWidth && host.offsetHeight) window.shell.ptyResize(s.id, cols, rows); });
   host.classList.add('on');
   safeFit(t);
-  window.shell.ptySpawn(s.id, term.cols, term.rows, $('term').dataset.tone);
+  window.shell.ptySpawn(s.id, term.cols, term.rows, $('term').dataset.tone).finally(() => flushAttach(t));
   return t;
 }
 
@@ -2278,8 +2280,21 @@ function restartPty(id) {
   if (!t) return;
   t.dead = false;
   t.term.write('\r\n');
-  window.shell.ptySpawn(id, t.term.cols, t.term.rows, $('term').dataset.tone);
+  t.attaching = [];
+  window.shell.ptySpawn(id, t.term.cols, t.term.rows, $('term').dataset.tone).finally(() => flushAttach(t));
   showTerm();
+}
+/* 터미널은 터미널 호스트가 들어 앱을 다시 켜도 그대로다(2026-11-24). 다시 붙으면 main이 지난 화면(pty:replay)을 먼저 보낸다.
+   - 붙는 동안 온 출력은 모아 두었다가: 지난 화면이 오면 버리고(그 안에 들어 있다), 안 오면(새로 띄움) 그대로 그린다
+   - 지난 화면을 그리는 동안(replaying)은 터미널이 내는 답(색·커서 위치 질의 등에 대한 xterm의 대답)을 보내지 않는다:
+     지난 출력 속 질문에 다시 답하면 그 글자가 Claude Code 입력으로 들어간다 */
+function ptyWrite(id, d) { if (!terms[id]?.replaying) window.shell.ptyWrite(id, d); }
+let appClosing = false; // 앱이 꺼지는 중: 터미널 크기 바꿈을 보내지 않는다(위 onResize)
+addEventListener('beforeunload', () => { appClosing = true; });
+function flushAttach(t) {
+  const q = t.attaching;
+  t.attaching = null;
+  if (q?.length) t.term.write(q.join(''));
 }
 
 function safeFit(t) {
@@ -2671,7 +2686,7 @@ async function moveToTerm() {
   }
   const fg = await window.shell.ptyFg(id);
   if (!isShell(fg)) return toast(`터미널에서 ${esc(fg || '다른 프로그램')}이(가) 실행 중이에요`);
-  window.shell.ptyWrite(id, `claude --resume ${sid}\r`);
+  ptyWrite(id, `claude --resume ${sid}\r`);
   chatAdd(c, 'cnote', '이 대화를 터미널로 옮겼어요 · 다시 여기서 이어가려면 <b>채팅으로 옮기기</b>');
   focusTerm();
 }
@@ -4621,9 +4636,18 @@ window.shell.onAway((away) => {
   else flushPty();
 });
 window.shell.onPtyData((id, data) => {
+  const ta = terms[id];
+  if (ta?.attaching) { ta.attaching.push(data); markBusy(id); return; }
   if (ptyAway) (ptyHeld.get(id) || ptyHeld.set(id, []).get(id)).push(data);
   else terms[id]?.term.write(data);
   markBusy(id);
+});
+window.shell.onPtyReplay((id, data) => {
+  const t = terms[id];
+  if (!t) return;
+  t.attaching = null; // 붙는 동안 모은 출력은 지난 화면 안에 들어 있다
+  t.replaying = true;
+  t.term.write(data, () => setTimeout(() => { t.replaying = false; }, 60));
 });
 window.shell.onChatEvent(onChatEvent);
 window.shell.onChatExit(onChatExit);

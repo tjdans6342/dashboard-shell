@@ -1,0 +1,98 @@
+// 터미널 호스트(src/remote/termhost.js)·붙는 쪽(src/termclient.js) 시험: node scripts/test-terms.js
+// 호스트는 Electron을 Node로 띄운다(node-pty가 Garden(Electron)용으로 빌드돼 있다). 임시 소켓으로, 실제 Garden 터미널은 건드리지 않는다
+'use strict';
+const { spawn, spawnSync } = require('child_process');
+const fs = require('fs');
+const net = require('net');
+const os = require('os');
+const path = require('path');
+const electron = require('electron'); // Node에서 부르면 Electron 실행 파일 경로
+const { createTermClient } = require('../src/termclient');
+
+const fails = [];
+let passed = 0;
+const check = (name, ok, info) => { if (ok) passed++; else { fails.push(name); console.log(`✗ ${name}${info !== undefined ? '  ← ' + JSON.stringify(info).slice(0, 300) : ''}`); } };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const until = async (f, ms = 4000) => { for (let t = 0; t < ms; t += 50) { if (await f()) return true; await sleep(50); } return false; };
+
+(async () => {
+  const dir = fs.mkdtempSync(path.join(os.homedir(), '.gtt-')); // 유닉스 소켓 경로는 104자까지
+  const sockPath = path.join(dir, 'term.sock');
+  process.env.GARDEN_TERMHOST_IDLE_MS = '800';
+  let hostPid = null;
+  process.on('exit', () => { try { if (hostPid) process.kill(hostPid, 'SIGKILL'); } catch {} fs.rmSync(dir, { recursive: true, force: true }); });
+  const out = { A: '', B: '' }, exits = [];
+  const mk = (name) => createTermClient({ sockPath, execPath: electron, onData: (tid, d) => { out[name] += d; }, onExit: (tid, code) => exits.push([name, tid, code]) });
+  const A = mk('A');
+
+  check('붙으면 호스트를 띄움', await A.connect());
+  hostPid = A.info()?.pid;
+  check('호스트 버전', A.info()?.version === 2, A.info());
+  const env = { ...process.env, PS1: '$ ', LANG: 'ko_KR.UTF-8' };
+  const o1 = await A.call('open', 'a', { cwd: dir, env, file: '/bin/sh', args: [], cols: 80, rows: 24 });
+  check('처음 열면 띄움', o1.existed === false && o1.pid > 0, o1);
+  await A.call('write', 'a', 'echo hello-garden\n');
+  check('출력이 붙은 쪽에 옴', await until(() => out.A.includes('hello-garden')), out.A.slice(-200));
+  await A.call('write', 'a', "printf '\\033[?1049h\\033[?2004h'; echo mode-set\n");
+  check('화면 모드를 바꾼 출력도 옴', await until(() => out.A.includes('mode-set')));
+  const fgName = await A.call('fg', 'a');
+  check('지금 맨 앞 프로그램', /sh$/.test(fgName || ''), fgName);
+
+  // 다른 쪽(앱을 다시 켠 것처럼)이 붙으면 지난 화면을 받는다
+  const B = mk('B');
+  const o2 = await B.call('open', 'a', { cols: 100, rows: 30 });
+  check('다시 붙으면 같은 터미널(existed)', o2.existed === true && o2.pid === o1.pid, o2);
+  check('지난 화면(replay)에 지난 출력', o2.replay.includes('hello-garden'));
+  check('replay 앞에 지금 화면 모드(대체 화면·붙여넣기 묶음)', o2.replay.startsWith('\x1b[?1049h') && o2.replay.slice(0, 40).includes('\x1b[?2004h'), JSON.stringify(o2.replay.slice(0, 40)));
+  await sleep(250);
+  const l1 = await B.call('list');
+  check('다시 붙은 쪽 크기로 바뀜(다시 그리기 신호 뒤)', l1[0]?.cols === 100 && l1[0]?.rows === 30, l1);
+  await B.call('resize', 'a', 6, 2);
+  await sleep(100);
+  check('말이 안 되게 작은 크기 바꿈은 무시', (await B.call('list'))[0]?.cols === 100);
+  await B.call('write', 'a', 'echo from-b\n');
+  check('붙은 두 쪽 모두 출력을 받음', await until(() => out.A.includes('from-b') && out.B.includes('from-b')));
+
+  // 띄운 쪽 프로세스가 끝나도 호스트와 터미널은 남는다
+  const child = spawnSync(process.execPath, ['-e', `
+    const { createTermClient } = require(${JSON.stringify(path.join(__dirname, '..', 'src', 'termclient'))});
+    const c = createTermClient({ sockPath: ${JSON.stringify(sockPath)}, execPath: ${JSON.stringify(electron)} });
+    c.call('open', 'b', { cwd: ${JSON.stringify(dir)}, file: '/bin/sh', args: [], env: process.env }).then(() => process.exit(0), () => process.exit(1));
+  `], { encoding: 'utf8', timeout: 15000 });
+  check('다른 프로세스가 터미널을 열고 끝남', child.status === 0, child.stderr);
+  check('그 프로세스가 끝나도 터미널이 남음', (await A.call('list')).some((x) => x.tid === 'b'));
+
+  // 호스트가 둘 뜨지 않는다
+  const second = spawn(electron, [path.join(__dirname, '..', 'src', 'remote', 'termhost.js'), sockPath], { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, stdio: 'ignore' });
+  const code2 = await new Promise((r) => { second.on('exit', (c) => r(c)); setTimeout(() => r('timeout'), 5000); });
+  check('이미 호스트가 있으면 새 호스트는 바로 끝남', code2 === 0, code2);
+  check('그래도 원래 호스트는 그대로', (await A.call('list')).length === 2);
+
+  // 붙은 쪽이 모두 끊겨도 터미널은 남는다
+  A.call('quit').catch(() => {}); // 터미널이 있으면 끝나지 않는다
+  await sleep(200);
+  check('터미널이 있으면 quit을 거절', (await B.call('list')).length === 2);
+  const C = mk('A');
+  check('새로 붙어도 두 터미널 그대로', (await C.call('list')).map((x) => x.tid).sort().join() === 'a,b');
+
+  // 끄기
+  await C.call('kill', 'a');
+  await C.call('kill', 'b');
+  check('끄면 끝남 알림', await until(() => exits.some(([, tid]) => tid === 'a')), exits);
+  check('끄면 목록에서 빠짐', (await C.call('list')).length === 0);
+
+  // 터미널도 붙은 곳도 없으면 스스로 끝난다(시험에서는 0.8초)
+  for (const s of [A, B, C]) s.call('hello').catch(() => {});
+  await sleep(100);
+  // 연결을 끊는다: 새 연결을 만들지 않게 내부 소켓을 닫는 대신 프로세스 밖에서 끊긴 것처럼 소켓 파일을 지켜본다
+  const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+  const conns = [];
+  for (const s of [A, B, C]) conns.push(s);
+  // termclient는 끊는 메서드가 없으니, 호스트 쪽에서 붙은 곳이 사라진 것과 같게 하려면 이 프로세스의 소켓을 닫아야 한다
+  for (const h of process._getActiveHandles()) if (h instanceof net.Socket && h.remotePort === undefined && !h.destroyed) h.destroy();
+  check('할 일이 없으면 호스트가 스스로 끝남', await until(() => !alive(hostPid), 5000), hostPid);
+  check('끝나면 소켓 파일도 지움', !fs.existsSync(sockPath));
+
+  console.log(`\n통과 ${passed} · 실패 ${fails.length}`);
+  process.exit(fails.length ? 1 : 0);
+})().catch((e) => { console.error(e); process.exit(1); });

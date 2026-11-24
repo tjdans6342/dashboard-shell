@@ -56,6 +56,7 @@ contextBridge.exposeInMainWorld('shell', {
   gardenLink: (id) => ipcRenderer.invoke('garden:link', id),
   ptyExitClaude: (id, pid) => ipcRenderer.invoke('pty:exitClaude', id, pid),
   onPtyData: on('pty:data'),
+  onPtyReplay: on('pty:replay'), // 다시 붙은 터미널의 지난 화면
   onAway: on('ui:away'), // Garden이 앞에 없음(다른 앱·최소화·숨김)
   onPtyExit: on('pty:exit'),
 
