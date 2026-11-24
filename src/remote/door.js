@@ -67,9 +67,11 @@ const guardText = (g) => `${g.why}. ${g.level === 'stop' ? '식을 때까지 외
  * @param {(what: string, data: any) => void} [o.onChange]  등록 요청·기기 목록이 바뀌면 맥 화면에 알린다
  * @param {string} [o.touchIcon]  아이폰 홈 화면 아이콘(PNG 180px)
  * @param {() => {mac: object|null, guard: {level: 'hold'|'stop', why: string}|null}} [o.macState]  맥 상태와 열 안전장치(5-2, Garden Gate가 알려 준다)
+ * @param {() => {sections: {name: string|null, ids: string[]}[], icons: object, on: object, app: boolean, claude: object[]|null}} [o.homeInfo]  폰 첫 화면(3단계): 독 순서·그룹·아이콘·켜짐·Claude 현황
+ * @param {string} [o.phonePage]  폰 화면 HTML(src/remote/phone.html). 없으면 예전 목록 화면
  */
 function createDoor(o) {
-  const { dataDir, host, systems, ensure, now = Date.now, onChange = () => {}, touchIcon, macState = () => ({ mac: null, guard: null }) } = o;
+  const { dataDir, host, systems, ensure, now = Date.now, onChange = () => {}, touchIcon, macState = () => ({ mac: null, guard: null }), homeInfo = () => null, phonePage = null } = o;
   let iconBuf;
   const stateFile = path.join(dataDir, 'door.json');
   const logDir = path.join(dataDir, 'log');
@@ -276,14 +278,41 @@ ul{list-style:none;padding:0;margin:16px 0}li a{display:flex;min-height:48px;ali
       if (!dev) return page(res, 200, 'Garden', PAIR_PAGE);
       log({ ev: 'open', sys: null, path: p, device: dev.id });
       const hide = new Set(state.hidden);
+      const shell = phoneHtml();
+      if (shell) {
+        // 폰 화면(3단계): 대시보드는 이 화면 안의 틀(iframe)에 띄운다(홈 화면 앱은 다른 포트로 넘어가면 앱 밖 브라우저로 열어서)
+        res.writeHead(200, { ...SEC, 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': SEC['Content-Security-Policy'].replace("default-src 'none';", `default-src 'none'; frame-src https://${host()}:*; manifest-src 'self';`) });
+        return res.end(shell);
+      }
       const items = systems().filter((s) => !hide.has(s.id)).map((s) => `<li><a href="${esc(originOf(s.port))}/">${esc(s.name)}</a></li>`).join('');
       return page(res, 200, 'Garden', `<h1>Garden</h1><p>${esc(dev.name)}에서 보고 있어요.</p>${macLine()}<ul>${items}</ul>`);
+    }
+    // 폰 첫 화면의 데이터(3단계). 등록한 기기만. 숨긴 시스템은 뺀다
+    if (req.method === 'GET' && p === '/garden/home') {
+      if (!dev) return deny(req, res, ctx, 'device', 403, '등록하지 않은 기기예요');
+      const hide = new Set(state.hidden), vis = new Map(systems().filter((s) => !hide.has(s.id)).map((s) => [s.id, s]));
+      const info = homeInfo() || {}, st = macState();
+      const sec = (info.sections || [{ name: null, ids: [...vis.keys()] }]).map((x) => ({ name: x.name, ids: x.ids.filter((id) => vis.has(id)) })).filter((x) => x.ids.length);
+      const listed = new Set(sec.flatMap((x) => x.ids)), more = [...vis.keys()].filter((id) => !listed.has(id));
+      if (more.length) sec.push({ name: null, ids: more });
+      const icon = (id) => { const i = info.icons?.[id]; return i?.url && /^data:image\//.test(i.url) ? { url: i.url } : i?.emoji ? { emoji: String(i.emoji).slice(0, 4) } : null; };
+      return json(res, 200, {
+        device: dev.name, mac: st.mac || null, guard: st.guard || null, app: !!info.app,
+        claude: info.app ? (info.claude || []).filter((r) => vis.has(r.id)) : null,
+        sections: sec,
+        systems: Object.fromEntries([...vis.values()].map((s) => [s.id, { name: s.name, url: originOf(s.port) + '/', icon: icon(s.id), on: info.on?.[s.id] ?? null }])),
+      });
     }
     // 맥 상태(덮개·배터리·열·안전장치). 등록한 기기만. 3단계 폰 화면이 쓴다
     if (req.method === 'GET' && p === '/garden/status') {
       if (!dev) return deny(req, res, ctx, 'device', 403, '등록하지 않은 기기예요');
       const st = macState();
       return json(res, 200, { mac: st.mac || null, guard: st.guard || null });
+    }
+    // 홈 화면 앱 정보(이름·아이콘·시작 주소). 열쇠 없이도 준다(그림과 이름뿐)
+    if (req.method === 'GET' && p === '/manifest.webmanifest') {
+      res.writeHead(200, { ...SEC, 'Content-Type': 'application/manifest+json; charset=utf-8' });
+      return res.end(JSON.stringify({ name: 'Garden', short_name: 'Garden', start_url: '/', scope: '/', display: 'standalone', background_color: '#f5f5f2', theme_color: '#f5f5f2', icons: [{ src: '/apple-touch-icon.png', sizes: '180x180', type: 'image/png', purpose: 'any' }] }));
     }
     // 홈 화면에 추가할 때 아이폰이 찾는 아이콘(apple-touch-icon*.png). 열쇠 없이도 준다(그림 하나, 내 Tailscale 기기만 닿는다)
     if ((req.method === 'GET' || req.method === 'HEAD') && /^\/(apple-touch-icon[\w-]*\.png|favicon\.ico)$/.test(p)) {
@@ -295,6 +324,17 @@ ul{list-style:none;padding:0;margin:16px 0}li a{display:flex;min-height:48px;ali
     // 모르는 주소로 화면을 열면 첫 화면으로(2026-11-24: Safari가 방문 기록의 옛 시험 주소 /set을 채워 넣어 홈 화면 아이콘이 그 주소로 만들어졌다)
     if (req.method === 'GET' && isNav(req)) { res.writeHead(302, { ...SEC, Location: '/' }); return res.end(); }
     return deny(req, res, ctx, 'not-found', 404, '없는 주소예요');
+  }
+
+  // 폰 화면 HTML: 고치면 다음 요청부터(바뀐 시각을 본다)
+  let shellCache = { at: 0, html: null };
+  function phoneHtml() {
+    if (!phonePage) return null;
+    try {
+      const m = fs.statSync(phonePage).mtimeMs;
+      if (m !== shellCache.at) shellCache = { at: m, html: fs.readFileSync(phonePage, 'utf8') };
+      return shellCache.html;
+    } catch { return null; }
   }
 
   // 폰 첫 화면의 맥 상태 한 줄(+ 안전장치가 걸렸으면 그 이유)
@@ -341,6 +381,8 @@ ul{list-style:none;padding:0;margin:16px 0}li a{display:flex;min-height:48px;ali
           if (u.origin === local || u.origin === `http://127.0.0.1:${macPort}`) h.location = pub + u.pathname + u.search + u.hash;
         } catch {}
       }
+      // 시스템 화면은 Garden 폰 화면(443)의 틀 안에서만 띄울 수 있게(다른 사이트가 틀로 감싸지 못하게)
+      h['content-security-policy'] = [...[].concat(h['content-security-policy'] || []), `frame-ancestors 'self' https://${host()}`];
       if (h['set-cookie']) { // 시스템이 열쇠와 같은 이름의 쿠키를 심지 못하게
         h['set-cookie'] = [].concat(h['set-cookie']).filter((c) => c.split('=')[0].trim() !== KEY);
         if (!h['set-cookie'].length) delete h['set-cookie'];

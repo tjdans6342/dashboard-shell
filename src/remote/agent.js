@@ -109,6 +109,8 @@ const door = createDoor({
   systems: phoneSystems,
   ensure,
   macState: () => ({ mac, guard }),
+  homeInfo: () => homeInfo(),
+  phonePage: path.join(__dirname, 'phone.html'),
   onChange: (what, data) => broadcast({ ev: what, d: data }),
   touchIcon: path.join(__dirname, 'touch-icon.png'),
 });
@@ -227,6 +229,30 @@ function logRows() {
     }
   } catch {}
   return rows.slice(-300).reverse();
+}
+// 폰 첫 화면(3단계): 독 순서·그룹, 아이콘, 켜짐, Claude 현황(메뉴 막대와 같은 값)
+function homeInfo() {
+  const sys = serverSystems(), byCwd = new Map(sys.map((s) => [s.cwd, s.id])), seen = new Set(), sections = [];
+  let loose = null;
+  for (const e of settings.sidebar()) {
+    if (e.folder != null) {
+      loose = null;
+      const ids = (e.items || []).map((x) => byCwd.get(x.path)).filter((id) => id && !seen.has(id));
+      ids.forEach((id) => seen.add(id));
+      if (ids.length) sections.push({ name: e.folder, ids });
+    } else {
+      const id = byCwd.get(e.path);
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      if (!loose) sections.push((loose = { name: null, ids: [] }));
+      loose.ids.push(id);
+    }
+  }
+  const rest = sys.map((s) => s.id).filter((id) => !seen.has(id));
+  if (rest.length) sections.push({ name: '독에 없음', ids: rest });
+  const icons = Object.fromEntries(systemsInfo().map((x) => [x.id, x.icon]));
+  const on = Object.fromEntries(sys.map((s) => [s.id, s.fixedUrl ? null : !!servers.serverUrl(s)]));
+  return { sections, icons, on, app: hasRole('app'), claude: trayData?.rows || null };
 }
 function qrSvg(url) {
   if (!qrcode || !url) return null;
