@@ -310,7 +310,7 @@ function qrSvg(url) {
   try { const q = qrcode(0, 'M'); q.addData(url); q.make(); return q.createSvgTag({ cellSize: 2, margin: 2, scalable: true }); } catch { return null; }
 }
 function stateOf() {
-  return { phone: cfg.enabled, app: hasRole('app'), servers: servers.owned.size, mac, guard, mode: saving() ? 'save' : 'normal', bg: [...bgPid.keys()], gate: { running: hasRole('gate'), build: gateBuild, frame: gateFrame }, up: doorUp, err, ts, doorPort: cfg.doorPort, pairUntil: door.pairing.until(), pairs: door.pairing.list(), devices: door.devices.list(), hidden: door.hidden.list(), systems: serverSystems().map((s) => s.id) };
+  return { phone: cfg.enabled, app: hasRole('app'), servers: servers.owned.size, mac, guard, mode: saving() ? 'save' : 'normal', bg: [...bgPid.keys()], gate: { running: hasRole('gate'), build: gateBuild, frame: gateFrame }, up: doorUp, err, ts, doorPort: cfg.doorPort, pairUntil: door.pairing.until(), pair: door.pairing.info(), devices: door.devices.list(), hidden: door.hidden.list(), systems: serverSystems().map((s) => s.id) };
 }
 const methods = {
   hello(c, role, build) {
@@ -389,8 +389,6 @@ const methods = {
   },
   pairOpen: () => { if (doorUp) door.pairing.open(); return stateOf(); },
   pairStop: () => { door.pairing.close(); return stateOf(); },
-  approve: (_c, id) => door.pairing.approve(id), // 맥 주인 확인은 앱이 먼저 받는다
-  reject: (_c, id) => { door.pairing.reject(id); return stateOf(); },
   revoke: (_c, id) => { door.devices.revoke(id); return stateOf(); },
   hide: (_c, id, on) => { door.hidden.set(id, !!on); broadcast({ ev: 'state' }); return stateOf(); },
   // 폰 입구 열기(맥 주인 확인은 앱이 먼저 받는다)·닫기. 문 자체는 그대로 돈다

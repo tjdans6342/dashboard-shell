@@ -256,7 +256,6 @@ final class Gate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
   var authing = false              // 지문 확인 창이 떠 있는 동안은 바깥 클릭으로 닫지 않는다
   var dropTimer: Timer?
   var clickMonitor: Any?
-  var pairSeen = Set<String>()
   var settingsWin: NSWindow?        // 설정 창(열 때 만들고 닫으면 내린다)
   var settingsWeb: WKWebView?
   let W: CGFloat = 384             // 패널 356 + 그림자 여백
@@ -305,7 +304,7 @@ final class Gate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
   }
   var webs: [WKWebView] { [web, settingsWeb].compactMap { $0 } }
   var settingsShown: Bool { settingsWin?.isVisible == true && settingsWin?.isMiniaturized == false }
-  func refresh() { link.call("state") { [weak self] r in if let s = r as? [String: Any] { self?.state = s; self?.autoOpen() } } }
+  func refresh() { link.call("state") { [weak self] r in if let s = r as? [String: Any] { self?.state = s } } }
   func event(_ ev: String, _ d: Any?) {
     switch ev {
     case "tray": tray = d as? [String: Any]; draw()
@@ -314,14 +313,6 @@ final class Gate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
     default: refresh()
     }
     toPanel(ev, d)
-  }
-  // 새 기기 등록 요청이 오면 패널을 연다(사용자 결정: 맥에서 '새 기기 연결'을 누른 10분 동안만 온다). 설정 창에서 시작했으면 설정 창을 앞으로
-  func autoOpen() {
-    let ids = ((state["pairs"] as? [[String: Any]]) ?? []).compactMap { $0["id"] as? String }
-    let fresh = ids.filter { !pairSeen.contains($0) }
-    pairSeen.formUnion(ids)
-    guard !fresh.isEmpty else { return }
-    if settingsShown { activate(); settingsWin?.makeKeyAndOrderFront(nil) } else if !shown { open() }
   }
   func toPanel(_ ev: String, _ d: Any?) {
     let evJ = json(ev), dJ = json(d ?? NSNull())
@@ -451,10 +442,9 @@ final class Gate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
       auth("외부 기기 연결 켜기") { ok, why in
         if ok { self.link.call("phoneOn") { r in self.refresh(); reply(r) } } else { reply(["ok": false, "why": why]) }
       }
-    case "approve":
-      let id = a.first as? String ?? "", label = a.count > 1 ? (a[1] as? String ?? "") : ""
-      auth("새 기기 허락 (\(label))") { ok, why in
-        if ok { self.link.call("approve", [id]) { r in reply(["ok": r != nil && !(r is NSNull)]) } } else { reply(["ok": false, "why": why]) }
+    case "pairOpen": // 새 기기 연결: 숫자 6자리를 띄우기 전에 맥 주인 확인(그 숫자를 넣으면 바로 연결되므로)
+      auth("새 기기 연결") { ok, why in
+        if ok { self.link.call("pairOpen") { r in self.refresh(); reply(r) } } else { reply(["ok": false, "why": why]) }
       }
     default: link.call(m, a) { r in if debug { NSLog("Garden Gate 문 답 ← %@ %@", m, String(describing: type(of: r))) }; reply(r) } // 나머지는 문으로
     }

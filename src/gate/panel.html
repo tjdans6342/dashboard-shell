@@ -112,6 +112,10 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;paddin
 .pair .req+.req{margin-top:8px}
 .req .who{font-size:12px;font-weight:600}.req .who small{font-weight:400;color:var(--ink-3)}
 .req .code{font:700 30px/1 ui-monospace,Menlo,monospace;letter-spacing:.18em;margin:8px 0 4px}
+.pair .pc{flex:1;min-width:0}
+.pair .code{font:700 26px/1 ui-monospace,Menlo,monospace;letter-spacing:.08em;margin:0 0 8px;color:var(--ink);display:flex;align-items:center;gap:6px}
+.pair .code i{width:6px}
+.pair .wrong{margin-top:8px;font-size:11.5px;font-weight:600;color:var(--wait)}
 .req .h{font-size:11px;color:var(--ink-3)}
 .req .a{display:flex;justify-content:flex-end;gap:6px;margin-top:8px}
 
@@ -210,7 +214,7 @@ async function load(sync) {
 /* ---------- 둘이 같이 쓰는 것 ---------- */
 const isOn = () => !!S?.phone;
 const isOk = () => isOn() && S.up && !S.err;
-const pairing = () => isOk() && S.pairUntil > now();
+const pairing = () => isOk() && !!S.pair && S.pairUntil > now();
 function stateLine() {
   if (busy) return ['', isOn() ? '바꾸는 중…' : '켜는 중… 확인 창이 뜨면 지문·워치·맥 암호로 확인해 주세요'];
   if (!isOn()) return ['', '꺼짐 · 외부 기기에서 Garden이 열리지 않아요'];
@@ -218,10 +222,13 @@ function stateLine() {
 }
 const switchBtn = () => `<button class="sw ${isOn() ? 'on' : ''}" data-act="${isOn() ? 'phoneOff' : 'phoneOn'}" ${busy ? 'disabled' : ''} aria-label="외부 기기 연결 ${isOn() ? '끄기' : '켜기'}"></button>`;
 const msgHtml = () => (msg ? `<div class="msg ${bad ? 'bad' : ''}">${esc(msg)}</div>` : '');
+// 새 기기 연결(2026-11-24 사용자 결정): 맥에 숫자 6자리가 뜨고, 폰의 Garden에서 그 숫자를 넣으면 연결된다(맥에서 '허락'을 누르지 않는다).
+// 맥 화면의 숫자는 맥 앞에 있는 사람만 본다. 틀린 시도가 있으면 알린다(5번 틀리면 닫힌다)
 function pairHtml() {
-  const reqs = (S.pairs || []).map((r) => `<div class="req" data-id="${esc(r.id)}" data-label="${esc(r.name + ' · ' + r.code)}"><div class="who">${esc(r.name)} <small>· ${esc(ago(r.created))} 요청</small></div><div class="code">${esc(r.code)}</div><div class="h">그 기기 화면의 숫자와 같을 때만 허락하세요.</div><div class="a"><button class="btn" data-rej>거절</button><button class="btn pri" data-ok ${approving === r.id ? 'disabled' : ''}>${approving === r.id ? '확인하는 중…' : '허락'}</button></div></div>`).join('');
+  const p = S.pair, code = String(p.code || '');
   return `<div class="pair"><div class="top"><span>새 기기 연결 ·<time data-until="${S.pairUntil}">${left(S.pairUntil)}</time> 남음</span><button class="lnk" data-act="pairStop">그만</button></div>
-    ${reqs || `<div class="in"><div class="qr">${qr.svg || ''}</div><ol><li>그 기기 카메라로 QR을 찍거나, 주소를 열기</li><li>그 기기에 뜬 숫자가 여기에도 뜨면 <b>허락</b></li></ol></div>`}</div>`;
+    <div class="in"><div class="qr">${qr.svg || ''}</div><div class="pc"><div class="code" aria-label="숫자 ${esc(code.split('').join(' '))}">${esc(code.slice(0, 3))}<i></i>${esc(code.slice(3))}</div><ol><li>그 기기에서 QR을 열고 홈 화면에 추가</li><li>홈 화면의 Garden에서 이 숫자를 입력</li></ol></div></div>
+    ${p.wrong ? `<div class="wrong">틀린 숫자가 ${p.wrong}번 들어왔어요 · ${p.left}번 더 틀리면 닫혀요</div>` : ''}</div>`;
 }
 // 맥 상태·열 안전장치(5-2, 문이 판단한다. 글은 문(door.js HEAT·guardText)과 같게)
 const HEAT = { nominal: '열 정상', fair: '조금 따뜻함', serious: '뜨거움', critical: '아주 뜨거움' };
@@ -293,7 +300,7 @@ function paneDevices() {
       ${isOn() && host ? `<div class="gr"><div class="t"><b>주소</b><span class="addr">https://${esc(host)}</span></div><button class="btn" data-act="copy">복사</button></div>` : ''}
       ${S.guard ? `<div class="gr"><div class="t"><b>안전장치</b><small class="bad">${esc(guardText(S.guard))}</small></div></div>` : ''}
     </div>
-    <p class="note">내 Tailscale 계정에 로그인된 기기(아이폰·아이패드·안드로이드·노트북) 중, 이 맥에서 허락한 브라우저에서만 열려요. 켜기와 새 기기 허락은 지문·워치·맥 암호로 확인해요.</p>
+    <p class="note">내 Tailscale 계정에 로그인된 기기(아이폰·아이패드·안드로이드·노트북) 중, 이 맥에 뜬 숫자 6자리를 넣어 연결한 브라우저에서만 열려요. 켜기와 새 기기 연결은 지문·워치·맥 암호로 확인해요.</p>
     ${msgHtml()}
     <h3><span>연결한 기기</span>${isOk() && !pairing() ? '<button class="btn" data-act="pairOpen">＋ 새 기기 연결</button>' : ''}</h3>
     ${pairing() ? pairHtml() : ''}
@@ -308,7 +315,7 @@ function paneSystems() {
     <div class="grp">${rows || '<div class="empty">시스템이 없어요.</div>'}</div>
     <p class="note">끄면 외부 기기에서는 그 시스템이 목록에서 빠지고 주소로 열어도 막혀요. 맥에서는 그대로 써요.</p>`;
 }
-const EV = { open: '열기', save: '저장', deny: '막음', enable: '연결 켬', disable: '연결 끔', revoke: '끊기', expire: '열쇠 만료', 'pair-open': '연결 받기 시작', 'pair-start': '연결 요청', 'pair-approve': '허락', 'pair-reject': '거절함', 'pair-expire': '연결 요청 만료', stop: '외부 기기에서 끔', guard: '안전장치 걸림', 'guard-off': '안전장치 풀림' };
+const EV = { open: '열기', save: '저장', deny: '막음', enable: '연결 켬', disable: '연결 끔', revoke: '끊기', expire: '열쇠 만료', 'pair-open': '연결 받기 시작', paired: '기기 연결', 'pair-wrong': '숫자 틀림', 'pair-close': '연결 받기 닫힘', 'pair-start': '연결 요청', 'pair-approve': '허락', 'pair-reject': '거절함', 'pair-expire': '연결 요청 만료', stop: '외부 기기에서 끔', guard: '안전장치 걸림', 'guard-off': '안전장치 풀림' };
 const WHY = { host: '주소가 다름', 'no-identity': 'Tailscale 표시 없음', account: '다른 계정', port: '없는 포트', origin: '다른 화면에서 보냄', preflight: '사전 요청', device: '등록 안 된 기기', hidden: '외부 기기에서 숨긴 시스템', server: '서버를 못 켬', guard: '맥 안전장치', off: '다른 곳에서 끔', upstream: '서버에 못 닿음', 'not-found': '없는 주소' };
 function paneLog() {
   const dev = new Map((S?.devices || []).map((d) => [d.id, d.name]));
@@ -384,7 +391,15 @@ document.addEventListener('click', async (e) => {
   if (act === 'openGarden') { B(act); return; }
   if (act === 'restart') { B(act); S = null; say('Garden Gate를 다시 켜는 중…'); return; }
   if (act === 'copy') { await B('copy', `https://${S.ts.host}`); say('주소를 복사했어요'); return; }
-  if (act === 'pairOpen' || act === 'pairStop') { msg = ''; S = (await B(act)) || S; render(); return; }
+  if (act === 'pairStop') { msg = ''; S = (await B(act)) || S; render(); return; }
+  if (act === 'pairOpen') { // 맥 주인 확인(지문·워치·암호)을 Gate가 먼저 받는다
+    msg = ''; busy = true; render();
+    const r = await B('pairOpen');
+    busy = false;
+    if (r && r.ok === false) say(r.why, !!r.why); else S = r || S;
+    await load(false);
+    return;
+  }
   if (act === 'phoneOff' || act === 'phoneOn') {
     busy = true; msg = ''; render();
     const r = await B(act);
@@ -394,15 +409,6 @@ document.addEventListener('click', async (e) => {
     return;
   }
   if (t.dataset.revoke) { S = (await B('revoke', t.dataset.revoke)) || S; say('끊었어요. 그 기기는 다시 연결해야 열려요'); return; }
-  const req = t.closest('.req');
-  if (req && t.hasAttribute('data-rej')) { S = (await B('reject', req.dataset.id)) || S; say("거절하고 연결 받기를 닫았어요. 다시 하려면 '새 기기 연결'을 눌러 주세요"); return; }
-  if (req && t.hasAttribute('data-ok')) {
-    approving = req.dataset.id; msg = ''; render();
-    const r = await B('approve', req.dataset.id, req.dataset.label);
-    approving = null;
-    await load(false);
-    if (r?.ok) say('허락했어요. 그 기기 화면이 곧 Garden으로 바뀌어요'); else say(r?.why || '', !!r?.why);
-  }
 });
 document.addEventListener('change', async (e) => {
   const id = e.target.dataset?.sys;
@@ -419,6 +425,7 @@ window.gateOpened = () => { msg = ''; load(true); };
 window.gateTab = (t) => { showTab(t); };
 window.gateEvent = (ev, d) => {
   if (ev === 'tray') { if (MODE === 'panel') { T = d || null; render(); } return; }
+  if (ev === 'paired') { msg = `${d?.name || '새 기기'}를 연결했어요`; bad = false; }
   load(false);
 };
 window.gateDisconnected = () => { S = null; T = null; render(); };

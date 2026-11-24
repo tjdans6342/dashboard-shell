@@ -19,7 +19,7 @@ const crypto = require('crypto');
 const KEY = 'garden_key';
 const IDLE_MS = 30 * 86400e3;       // 30일 안 쓰면 열쇠 만료(사용자 결정)
 const PAIR_MS = 10 * 60e3;          // '새 기기 연결'을 누른 뒤 받는 시간(홈 화면에 추가하는 데 시간이 걸려 5분에서 늘렸다)
-const PAIR_MAX = 3;                 // 한 번 열었을 때 받는 요청 수
+const PAIR_TRIES = 5;          // 숫자를 이만큼 틀리면 연결 받기를 닫는다
 const LOG_MONTHS = 12;              // 접속 기록은 1년(사용자 결정)
 const SEEN_SAVE_MS = 10 * 60e3;     // 마지막 사용 시각은 10분에 한 번만 저장
 const HOP = ['connection', 'keep-alive', 'proxy-connection', 'transfer-encoding', 'upgrade', 'te', 'trailer'];
@@ -129,75 +129,55 @@ function createDoor(o) {
   }
   const listDevices = () => state.devices.map(({ id, name, created, lastSeen }) => ({ id, name, created, lastSeen }));
 
-  // ---------- 기기 등록: 맥에서 연 5분 동안만, 맥에서 허락해야 열쇠를 준다 ----------
-  let pairUntil = 0;
-  const pairs = new Map(); // id → { id, code, login, name, ip, created, status, key? }
-  const livePairs = () => {
-    for (const p of pairs.values()) if (p.status === 'pending' && now() - p.created > PAIR_MS) { p.status = 'expired'; log({ ev: 'pair-expire', pair: p.id }); }
-    return [...pairs.values()].filter((p) => p.status === 'pending').map(({ id, code, name, ip, created }) => ({ id, code, name, ip, created }));
-  };
-  function pairStart(req, ctx) {
-    if (now() > pairUntil) return { status: 403, body: { error: "맥 메뉴 막대의 Garden 아이콘에서 '새 기기 연결'을 눌러 주세요" } };
-    if (livePairs().length >= PAIR_MAX) return { status: 429, body: { error: '등록 요청이 너무 많아요. 잠시 뒤에 다시 해 주세요' } };
-    const taken = new Set([...pairs.values()].map((p) => p.code));
-    let code;
-    do code = String(crypto.randomInt(0, 10000)).padStart(4, '0'); while (taken.has(code));
-    const p = { id: crypto.randomBytes(16).toString('hex'), code, login: ctx.login, name: deviceName(req.headers['user-agent']), ip: ctx.ip, created: now(), status: 'pending' };
-    pairs.set(p.id, p);
-    log({ ev: 'pair-start', pair: p.id, name: p.name, ip: p.ip, login: p.login });
-    onChange('pairs', livePairs());
-    return { status: 200, body: { id: p.id, code } };
+  // ---------- 기기 등록: 맥에서 '새 기기 연결'(맥 주인 확인)을 누르면 10분 동안 숫자 6자리를 보이고, 폰에서 그 숫자를 넣으면 등록 ----------
+  // 2026-11-24 사용자 결정: 폰과 맥에 같은 숫자를 띄워 비교하고 맥에서 '허락'을 누르던 방식은, 습관처럼 누르면 그 10분 사이에 끼어든
+  // 남의 요청을 허락할 수 있었다. 맥 화면에 뜬 숫자는 맥 앞에 있는 사람만 본다. 5번 틀리면 닫는다(무작위로 맞힐 확률 20만분의 1)
+  let pairUntil = 0, pairCode = null, pairTries = 0;
+  const pairOpen = () => now() <= pairUntil && !!pairCode;
+  const pairInfo = () => (pairOpen() ? { until: pairUntil, code: pairCode, wrong: pairTries, left: PAIR_TRIES - pairTries } : null);
+  function pairClose(why) {
+    if (!pairCode) return;
+    pairUntil = 0; pairCode = null;
+    if (why) log({ ev: 'pair-close', why });
+    onChange('pairs', null);
   }
-  function pairStatus(id, ctx, res) {
-    const p = pairs.get(id);
-    if (!p || p.login !== ctx.login) return { status: 404, body: { status: 'unknown' } };
-    livePairs();
-    if (p.status === 'approved' && p.key) {
-      res.setHeader('Set-Cookie', `${KEY}=${p.key}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=34560000`);
-      delete p.key; // 한 번만 건넨다
-      p.status = 'delivered';
-      return { status: 200, body: { status: 'approved' } };
+  function pairTry(req, ctx, res, body) {
+    if (!pairOpen()) return { status: 403, body: { error: "맥 메뉴 막대의 Garden 아이콘에서 '새 기기 연결'을 눌러 주세요", closed: true } };
+    const code = String(body?.code ?? '').replace(/\D/g, '');
+    const ok = code.length === 6 && crypto.timingSafeEqual(Buffer.from(code), Buffer.from(pairCode));
+    if (!ok) {
+      pairTries++;
+      const left = PAIR_TRIES - pairTries;
+      log({ ev: 'pair-wrong', ip: ctx.ip, login: ctx.login, name: deviceName(req.headers['user-agent']), left });
+      if (left <= 0) { pairClose('tries'); return { status: 403, body: { error: "여러 번 틀려서 연결 받기를 닫았어요. 맥에서 '새 기기 연결'을 다시 눌러 주세요", closed: true } }; }
+      onChange('pairs', pairInfo());
+      return { status: 400, body: { error: `숫자가 맞지 않아요 · ${left}번 남았어요`, left } };
     }
-    return { status: 200, body: { status: p.status === 'delivered' ? 'used' : p.status } };
+    const key = crypto.randomBytes(32).toString('base64url');
+    const dev = { id: crypto.randomBytes(6).toString('hex'), name: deviceName(req.headers['user-agent']), hash: sha(key), created: now(), lastSeen: now() };
+    state.account ||= ctx.login; // 처음 등록한 계정 하나만 받는다(사용자 결정)
+    state.devices.push(dev);
+    save();
+    res.setHeader('Set-Cookie', `${KEY}=${key}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=34560000`);
+    log({ ev: 'paired', device: dev.id, name: dev.name, ip: ctx.ip, login: ctx.login });
+    pairClose(null); // 하나 연결하면 닫는다. 하나 더 하려면 '새 기기 연결'을 다시 누른다
+    onChange('paired', { name: dev.name });
+    onChange('devices', listDevices());
+    return { status: 200, body: { ok: true, name: dev.name } };
   }
   const pairing = {
-    open() { pairUntil = now() + PAIR_MS; log({ ev: 'pair-open' }); onChange('pairs', livePairs()); return pairUntil; },
-    close() { pairUntil = 0; for (const p of pairs.values()) if (p.status === 'pending') p.status = 'expired'; onChange('pairs', livePairs()); },
-    until: () => pairUntil,
-    list: livePairs,
-    // 맥 화면의 허락 카드에서 부른다(맥 주인 확인은 부르는 쪽에서 먼저 받는다)
-    approve(id) {
-      livePairs();
-      const p = pairs.get(id);
-      if (!p || p.status !== 'pending') return null;
-      if (state.account && p.login !== state.account) return null;
-      const key = crypto.randomBytes(32).toString('base64url');
-      const dev = { id: crypto.randomBytes(6).toString('hex'), name: p.name, hash: sha(key), created: now(), lastSeen: now() };
-      state.account ||= p.login; // 처음 허락한 계정 하나만 받는다(사용자 결정)
-      state.devices.push(dev);
-      save();
-      Object.assign(p, { status: 'approved', key });
-      // 하나 허락하면 연결 받기를 닫는다(2026-11-24 사용자 피드백: 허락한 뒤에도 QR·카운트다운이 남았다).
-      // 함께 기다리던 다른 요청도 닫는다(내 기기가 아닐 수 있다). 하나 더 하려면 '새 기기 연결'을 다시 누른다
-      pairUntil = 0;
-      for (const q of pairs.values()) if (q.status === 'pending') q.status = 'expired';
-      log({ ev: 'pair-approve', pair: p.id, device: dev.id, name: dev.name });
-      onChange('pairs', livePairs());
-      onChange('devices', listDevices());
-      return { id: dev.id, name: dev.name };
+    // 맥 주인 확인은 부르는 쪽(Garden Gate)에서 먼저 받는다
+    open() {
+      pairUntil = now() + PAIR_MS;
+      pairCode = String(crypto.randomInt(0, 1e6)).padStart(6, '0');
+      pairTries = 0;
+      log({ ev: 'pair-open' });
+      onChange('pairs', pairInfo());
+      return pairUntil;
     },
-    // 거절 = '내 기기가 아니다'일 수 있어 연결 받기를 닫는다(다시 하려면 맥에서 '새 기기 연결'을 다시 누른다).
-    // 2026-11-24 사용자 피드백: 거절해도 폰이 저절로 다시 요청해 새 숫자가 떴다
-    reject(id) {
-      const p = pairs.get(id);
-      if (!p || p.status !== 'pending') return false;
-      p.status = 'rejected';
-      pairUntil = 0;
-      for (const q of pairs.values()) if (q.status === 'pending') q.status = 'expired';
-      log({ ev: 'pair-reject', pair: p.id });
-      onChange('pairs', livePairs());
-      return true;
-    },
+    close: () => pairClose('stop'),
+    until: () => (pairOpen() ? pairUntil : 0),
+    info: pairInfo,
   };
   const devices = {
     list: listDevices,
@@ -247,6 +227,7 @@ function createDoor(o) {
 h1{color:var(--ink);font-size:22px;margin:8px 0 10px}p{margin:8px 0}a{color:var(--accent)}
 button{font:600 16px/1 inherit;min-height:48px;padding:0 20px;border-radius:12px;border:0;background:var(--accent);color:#fff;margin-top:14px}
 .code{font:700 44px/1 ui-monospace,Menlo,monospace;letter-spacing:.12em;color:var(--ink);margin:18px 0 6px}
+form{display:flex;flex-direction:column;gap:10px;margin-top:14px}.pin{font:700 34px/1 ui-monospace,Menlo,monospace;letter-spacing:.3em;text-align:center;padding:14px 8px;border-radius:14px;border:1px solid var(--line);background:var(--surface);color:var(--ink);width:100%}form button{margin-top:0}#msg{color:var(--warn);font-weight:600}
 ul{list-style:none;padding:0;margin:16px 0}li a{display:flex;min-height:48px;align-items:center;padding:0 16px;background:var(--surface);border:1px solid var(--line);border-radius:12px;margin-bottom:8px;color:var(--ink);text-decoration:none;font-weight:600}</style>
 </head><body>${body}</body></html>`);
   }
@@ -262,21 +243,29 @@ ul{list-style:none;padding:0;margin:16px 0}li a{display:flex;min-height:48px;ali
     return json(res, status, { error: msg });
   }
 
+  function readBody(req, max) {
+    return new Promise((resolve, reject) => {
+      const parts = [];
+      let n = 0;
+      req.on('data', (d) => { n += d.length; if (n > max) { reject(new Error('too big')); req.destroy(); } else parts.push(d); });
+      req.on('end', () => resolve(Buffer.concat(parts)));
+      req.on('error', reject);
+    });
+  }
+
   // ---------- 문 자체의 화면(443): 첫 화면·기기 등록 ----------
   async function doorRoute(req, res, ctx, dev) {
     const p = ctx.path;
+    // 폰에서 맥에 뜬 숫자 6자리를 넣는다
     if (req.method === 'POST' && p === '/garden/pair') {
       if (dev) return json(res, 409, { error: '이미 등록된 기기예요' });
-      const r = pairStart(req, ctx);
+      let body = null;
+      try { body = JSON.parse((await readBody(req, 512)).toString('utf8') || '{}'); } catch { return json(res, 400, { error: '숫자를 읽지 못했어요' }); }
+      const r = pairTry(req, ctx, res, body);
       return json(res, r.status, r.body);
     }
-    // 등록 화면이 2초마다 묻는다: 맥에서 '새 기기 연결'을 눌렀나(누르면 폰이 저절로 다음으로 넘어간다)
-    if (req.method === 'GET' && p === '/garden/pair/open') return json(res, 200, { open: now() <= pairUntil, registered: !!dev });
-    const m = /^\/garden\/pair\/([0-9a-f]{32})$/.exec(p);
-    if (req.method === 'GET' && m) {
-      const r = pairStatus(m[1], ctx, res);
-      return json(res, r.status, r.body);
-    }
+    // 등록 화면이 2초마다 묻는다: 맥에서 '새 기기 연결'을 눌렀나(누르면 숫자 입력칸이 뜬다)
+    if (req.method === 'GET' && p === '/garden/pair/open') return json(res, 200, { open: pairOpen(), registered: !!dev });
     if (req.method === 'GET' && p === '/') {
       if (!dev) return page(res, 200, 'Garden', PAIR_PAGE);
       log({ ev: 'open', sys: null, path: p, device: dev.id });
@@ -483,59 +472,44 @@ ul{list-style:none;padding:0;margin:16px 0}li a{display:flex;min-height:48px;ali
   };
 }
 
-// 등록 화면(사용자와 정함 2026-11-24: QR로 들어온 폰을 맥으로 다시 돌려보내지 않게 한 흐름으로).
-// 맥 메뉴 막대 Garden Gate 패널에서 '새 기기 연결'을 누르면 QR이 뜨고 10분 동안 등록을 받는다. 이 화면은 2초마다 그걸 확인해 저절로 넘어간다.
-// 브라우저 탭이면 홈 화면에 추가하라고 안내하고(열쇠가 브라우저마다 따로라 쓸 곳에서 등록해야 한다), 홈 화면 앱이면 바로 숫자를 띄운다
+// 등록 화면(사용자와 정함 2026-11-24: 맥에 뜬 숫자 6자리를 폰에서 넣으면 연결. 맥에서 '허락'을 누르지 않는다).
+// 맥 메뉴 막대 Garden Gate 패널에서 '새 기기 연결'을 누르면(맥 주인 확인) QR과 숫자가 10분 동안 뜬다. 이 화면은 2초마다 그걸 확인해 입력칸을 띄운다.
+// 브라우저 탭이면 홈 화면에 추가하라고 안내한다(열쇠가 브라우저마다 따로라 쓸 곳에서 등록해야 한다)
 const PAIR_PAGE = `<h1>Garden 연결</h1>
-<div id="step"></div>
-<div class="code" id="code"></div><p id="msg"></p>
+<div id="step"></div><p id="msg"></p>
 <script>
 const $ = (id) => document.getElementById(id);
 const app = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
-let here = app, busy = false, stopped = false, last = '';
-const show = (html) => { if (html !== last) { $('step').innerHTML = html; last = html; } };
-const WAIT = "<p>맥 메뉴 막대의 <b>Garden 아이콘 → '새 기기 연결'</b>을 눌러 주세요. 누르면 여기서 저절로 이어져요.</p>";
-const ADD = "<p><b>홈 화면에 추가해서 쓰세요.</b></p><p>1. 브라우저의 공유 버튼 → '홈 화면에 추가'<br>2. 홈 화면에 생긴 <b>Garden</b> 아이콘으로 열기<br>3. 숫자가 뜨면 맥에서 같은 숫자를 보고 허락</p><p style='margin-top:16px'><a href='#' id='here'>홈 화면에 추가하지 않고 이 브라우저에서 쓰기</a></p>";
-async function ask() {
-  busy = true;
-  $('msg').textContent = '';
-  const r = await fetch('/garden/pair', { method: 'POST' }).catch(() => null);
+let here = app, last = '', sending = false;
+const show = (html) => { if (html !== last) { $('step').innerHTML = html; last = html; if ($('pin')) $('pin').focus(); } };
+const WAIT = "<p>맥 메뉴 막대의 <b>Garden 아이콘 → '새 기기 연결'</b>을 눌러 주세요. 맥에 숫자 6자리가 뜨면 여기에 입력칸이 나타나요.</p>";
+const ADD = "<p><b>홈 화면에 추가해서 쓰세요.</b></p><p>1. 브라우저의 공유 버튼 → '홈 화면에 추가'<br>2. 홈 화면에 생긴 <b>Garden</b> 아이콘으로 열기<br>3. 맥에 뜬 숫자 6자리 입력</p><p style='margin-top:16px'><a href='#' id='here'>홈 화면에 추가하지 않고 이 브라우저에서 쓰기</a></p>";
+const FORM = "<p>맥에 뜬 <b>숫자 6자리</b>를 입력해 주세요.</p><form id='f'><input id='pin' class='pin' inputmode='numeric' autocomplete='one-time-code' maxlength='6' pattern='[0-9]*' placeholder='······' aria-label='맥에 뜬 숫자 6자리'><button id='go'>연결</button></form>";
+async function send() {
+  const code = ($('pin')?.value || '').replace(/\\D/g, '');
+  if (code.length !== 6 || sending) { $('msg').textContent = code.length !== 6 ? '숫자 6자리를 입력해 주세요' : ''; return; }
+  sending = true; $('msg').textContent = '';
+  const r = await fetch('/garden/pair', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code }) }).catch(() => null);
   const j = r ? await r.json().catch(() => ({})) : { error: '맥에 닿지 못했어요' };
-  if (!r || !r.ok) { $('msg').textContent = j.error || '등록하지 못했어요'; busy = false; return; }
-  show('<p>맥 화면에 같은 숫자가 떴는지 보고, 맥에서 <b>허락</b>을 눌러 주세요.</p>');
-  $('code').textContent = j.code;
-  for (;;) {
-    await new Promise((ok) => setTimeout(ok, 1500));
-    const s = await fetch('/garden/pair/' + j.id).then((x) => x.json()).catch(() => ({ status: 'pending' }));
-    if (s.status === 'approved') { location.replace('/'); return; }
-    if (s.status === 'rejected') { // 거절되면 멈춘다. 다시 요청은 버튼을 눌렀을 때만
-      $('code').textContent = '';
-      $('msg').textContent = '';
-      stopped = true;
-      show("<p><b>맥에서 거절했어요.</b></p><p>다시 연결하려면 맥에서 '새 기기 연결'을 다시 누른 뒤 아래 버튼을 눌러 주세요.</p><button id='again'>다시 연결</button>");
-      busy = false; return;
-    }
-    if (s.status !== 'pending') {
-      $('code').textContent = '';
-      $('msg').textContent = '시간이 지났어요.';
-      busy = false; last = ''; return;
-    }
-  }
+  sending = false;
+  if (r && r.ok) { location.replace('/'); return; }
+  $('msg').textContent = j.error || '연결하지 못했어요';
+  if ($('pin')) { $('pin').value = ''; $('pin').focus(); }
+  if (j.closed) last = '';
 }
 async function tick() {
-  if (!busy && !stopped) {
+  if (!sending) {
     const o = await fetch('/garden/pair/open').then((x) => x.json()).catch(() => null);
     if (o?.registered) { location.replace('/'); return; }
     if (!here) show(ADD);
-    else if (!o?.open) show(WAIT);
-    else ask();
+    else if (o?.open) show(FORM);
+    else show(WAIT);
   }
   setTimeout(tick, 2000);
 }
-document.addEventListener('click', (e) => {
-  if (e.target.id === 'here') { e.preventDefault(); here = true; last = ''; }
-  if (e.target.id === 'again') { stopped = false; last = ''; }
-});
+document.addEventListener('click', (e) => { if (e.target.id === 'here') { e.preventDefault(); here = true; last = ''; } });
+document.addEventListener('submit', (e) => { e.preventDefault(); send(); });
+document.addEventListener('input', (e) => { if (e.target.id === 'pin' && e.target.value.replace(/\\D/g, '').length === 6) send(); }); // 6자리를 다 넣으면 바로
 tick();
 </script>`;
 
