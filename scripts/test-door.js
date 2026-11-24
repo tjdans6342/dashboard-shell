@@ -69,7 +69,8 @@ function send(doorPort, { host = HOST, port = null, method = 'GET', path: p = '/
   const macPorts = { a: A.port, b: B.port };
   const events = [];
   let MAC = { mac: null, guard: null }, ENSURE_GUARD = null; // 5-2 맥 상태·열 안전장치
-  const door = createDoor({ dataDir, host: () => HOST, systems: () => SYS, ensure: async (id) => (ENSURE_GUARD ? { guard: ENSURE_GUARD } : macPorts[id] || null), macState: () => MAC, now: () => clock, onChange: (w, d) => events.push([w, d]), touchIcon: path.join(__dirname, '..', 'src', 'remote', 'touch-icon.png') });
+  const HOME_INFO = { sections: [{ name: '그룹', ids: ['b', 'a'] }], icons: { a: { emoji: '💰' }, b: { url: 'javascript:alert(1)' } }, on: { a: true, b: false }, app: true, claude: [{ st: 'busy', id: 'a', name: 'Alpha', since: 1 }, { st: 'wait', id: 'zzz', name: '숨김' }] }; // 3단계 폰 화면
+  const door = createDoor({ dataDir, host: () => HOST, systems: () => SYS, ensure: async (id) => (ENSURE_GUARD ? { guard: ENSURE_GUARD } : macPorts[id] || null), macState: () => MAC, homeInfo: () => HOME_INFO, phonePage: path.join(__dirname, '..', 'src', 'remote', 'phone.html'), now: () => clock, onChange: (w, d) => events.push([w, d]), touchIcon: path.join(__dirname, '..', 'src', 'remote', 'touch-icon.png') });
   const dp = await door.listen(0);
   const id = { 'tailscale-user-login': ME, 'x-forwarded-for': '100.70.0.1' };
   const self = (port) => `https://${HOST}${port ? ':' + port : ''}`;
@@ -127,20 +128,28 @@ function send(doorPort, { host = HOST, port = null, method = 'GET', path: p = '/
 
   // 첫 화면·넘기기
   const home = await send(dp, { headers: { ...kc, 'sec-fetch-dest': 'document' } });
-  check('등록 뒤 첫 화면에 시스템 목록', home.status === 200 && home.body.includes('Alpha') && home.body.includes('Beta'));
+  check('등록 뒤 첫 화면 = 폰 화면', home.status === 200 && home.body.includes('id="home"'));
+  check('폰 화면은 내 시스템 포트만 틀로 띄울 수 있음(CSP frame-src)', String(home.headers['content-security-policy']).includes(`frame-src https://${HOST}:*;`) && /frame-ancestors 'none'/.test(home.headers['content-security-policy']), home.headers['content-security-policy']);
+  const hd = await send(dp, { path: '/garden/home', headers: kc });
+  check('/garden/home: 독 순서·그룹, 폰 주소', hd.status === 200 && JSON.stringify(hd.json?.sections) === '[{"name":"그룹","ids":["b","a"]}]' && hd.json?.systems?.a?.url === self(47001) + '/', hd.json);
+  check('/garden/home: 아이콘은 그림(data:)·글자만', hd.json?.systems?.a?.icon?.emoji === '💰' && hd.json?.systems?.b?.icon === null);
+  check('/garden/home: 켜짐·Claude 현황(보이는 시스템만)', hd.json?.systems?.a?.on === true && hd.json?.claude?.length === 1 && hd.json?.claude[0].id === 'a' && hd.json?.device === 'iPhone · Safari', hd.json?.claude);
+  check('/garden/home: 등록 안 된 기기 → 403', (await send(dp, { path: '/garden/home', headers: id })).status === 403);
+  const mf = await send(dp, { path: '/manifest.webmanifest', headers: id });
+  check('홈 화면 앱 정보(manifest)는 열쇠 없이(Tailscale 계정은 그대로 봄)', mf.status === 200 && JSON.parse(mf.body).display === 'standalone' && /manifest\+json/.test(mf.headers['content-type']));
   const g = await send(dp, { port: 47001, path: '/api/x', headers: { ...kc, 'x-forwarded-host': 'x' } });
   check('시스템으로 넘김(GET)', g.status === 200 && g.json?.port === A.port, g);
   const h = A.seen.at(-1).headers;
   check('넘길 때 Host = localhost:맥 포트', h.host === `localhost:${A.port}`, h.host);
   check('열쇠 쿠키는 시스템에 안 넘김(다른 쿠키는 그대로)', h.cookie === 'other=1', h.cookie);
   check('Tailscale·X-Forwarded 헤더는 안 넘김', !Object.keys(h).some((k) => k.startsWith('tailscale-') || k.startsWith('x-forwarded-')), Object.keys(h));
+  check('시스템 화면은 Garden 폰 화면의 틀 안에서만(frame-ancestors)', [].concat(g.headers['content-security-policy']).join(',').includes(`frame-ancestors 'self' https://${HOST}`), g.headers['content-security-policy']);
 
   // 맥 상태·열 안전장치(5-2)
-  check('맥 상태를 모르면 첫 화면에 안 보임', !home.body.includes('맥:'));
+  check('맥 상태를 모르면 폰 화면 데이터에 없음', (await send(dp, { path: '/garden/home', headers: kc })).json?.mac === null);
   MAC = { mac: { lid: 'closed', thermal: 'serious', lowPower: false, battery: { pct: 54, charging: false, ac: false } }, guard: { level: 'hold', why: '맥이 뜨거워요' } };
-  const home2 = await send(dp, { headers: { ...kc, 'sec-fetch-dest': 'document' } });
-  check('첫 화면에 맥 상태 한 줄', home2.body.includes('맥: 덮개 닫힘 · 배터리 54% · 뜨거움'), home2.body.match(/맥:[^<]*/)?.[0]);
-  check('첫 화면에 안전장치 이유', home2.body.includes('맥이 뜨거워요. 꺼져 있는 시스템은 지금 새로 켜지 않아요'));
+  const home2 = (await send(dp, { path: '/garden/home', headers: kc })).json;
+  check('폰 화면 데이터에 맥 상태·안전장치', home2?.mac?.lid === 'closed' && home2?.mac?.battery?.pct === 54 && home2?.guard?.why === '맥이 뜨거워요', home2);
   const stt = await send(dp, { path: '/garden/status', headers: kc });
   check('/garden/status: 등록한 기기는 맥 상태', stt.status === 200 && stt.json?.mac?.battery?.pct === 54 && stt.json?.guard?.level === 'hold', stt.json);
   check('/garden/status: 등록 안 된 기기 → 403', (await send(dp, { path: '/garden/status', headers: id })).status === 403);
@@ -182,6 +191,7 @@ function send(doorPort, { host = HOST, port = null, method = 'GET', path: p = '/
   // 키·기기
   check('틀린 열쇠 → 401', (await send(dp, { port: 47001, headers: { ...id, cookie: 'garden_key=nope' } })).status === 401);
   door.hidden.set('b', true);
+  check('숨긴 시스템은 폰 첫 화면 데이터에서도 빠짐', !JSON.stringify((await send(dp, { path: '/garden/home', headers: kc })).json).includes('Beta'));
   check('폰에서 숨긴 시스템 → 404', (await send(dp, { port: 47002, headers: kc })).status === 404);
   check('숨긴 시스템은 첫 화면 목록에서 빠짐', !(await send(dp, { headers: kc })).body.includes('Beta'));
   door.hidden.set('b', false);

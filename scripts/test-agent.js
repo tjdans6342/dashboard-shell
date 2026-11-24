@@ -126,6 +126,10 @@ function req(port, { host, method = 'GET', path: p = '/', headers = {} }) {
 
   const g = await req(st.doorPort, { host: `${host}:${sys.port}`, path: '/', headers: { ...id, cookie: key, 'sec-fetch-dest': 'document' } });
   check('폰이 열면 문이 서버를 켜서 넘김', g.status === 200 && (await listening(sys.port)), g.status);
+  const hm = (await req(st.doorPort, { host, path: '/garden/home', headers: { ...id, cookie: key } })).json;
+  const order = hm?.sections?.flatMap((x) => x.ids) || [];
+  check('폰 첫 화면 데이터: 실제 독 순서·이름·아이콘', order.length === Object.keys(hm.systems).length && order.includes(sys.id) && typeof hm.systems[sys.id].name === 'string' && 'icon' in hm.systems[sys.id] && hm.app === true, { sections: hm?.sections?.map((x) => x.name), n: order.length });
+  check('폰 첫 화면 데이터: 켜진 시스템은 켜짐', hm?.systems?.[sys.id]?.on === true);
 
   // 5-2: 외부 기기만 쓰는 서버는 저전력 코어(taskpolicy -b → ps 우선순위 4), 맥에서 보면 원래대로
   const spid = () => Number(String(execFileSync('lsof', ['-nP', `-iTCP:${sys.port}`, '-sTCP:LISTEN', '-t'])).trim().split('\n')[0]);
