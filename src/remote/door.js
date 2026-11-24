@@ -352,7 +352,7 @@ ul{list-style:none;padding:0;margin:16px 0}li a{display:flex;min-height:48px;ali
     const dev = deviceOf(req);
     if (!sys) return doorRoute(req, res, ctx, dev);
     if (!dev) return deny(req, res, ctx, 'device', 401, '이 기기는 아직 등록되지 않았어요.', `<p><a href="${esc(originOf(null))}/">Garden 첫 화면에서 등록하기</a></p>`);
-    if (state.hidden.includes(sys.id)) return deny(req, res, ctx, 'hidden', 404, `${sys.name}은(는) 폰에서 숨겨 두었어요`);
+    if (state.hidden.includes(sys.id)) return deny(req, res, ctx, 'hidden', 404, `${sys.name}은(는) 외부 기기에서 숨겨 두었어요`);
     return proxy(req, res, ctx, sys, dev);
   }
 

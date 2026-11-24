@@ -3,7 +3,8 @@
 // 하는 일
 //   1. Garden 문(remote/agent.js, Garden 실행 파일을 Node로)을 띄우고 지킨다. 죽으면 다시 켠다(1분에 5번 넘게 죽으면 1분 쉰다)
 //   2. 문의 제어 소켓(userData/remote/agent.sock)에 붙어 상태를 받는다
-//   3. 메뉴 막대 아이콘(앱이 켜져 있으면 앱이 보낸 Claude 현황 글)과 누르면 뜨는 Garden 모양 패널(panel.html): Claude 현황·아이폰 연결(설정 전부)·Garden 열기
+//   3. 메뉴 막대 아이콘(앱이 켜져 있으면 앱이 보낸 Claude 현황 글)과 누르면 뜨는 Garden 모양 패널(panel.html): Claude 현황·외부 기기 연결(켜고 끄기·새 기기)·Garden 열기
+//      자주 안 쓰는 것(기기 관리·보일 시스템·접속 기록·Garden Gate)은 따로 뜨는 설정 창(같은 panel.html#settings)
 //   4. 아이콘 위치를 문을 거쳐 앱에 알린다(앱이 그 아래에 말풍선을 띄운다)
 // 빌드: scripts/package.js(swiftc). 시험할 때는 GARDEN_GATE_USERDATA·GARDEN_GATE_EXE·GARDEN_GATE_AGENT·GARDEN_GATE_PANEL로 경로를 바꾼다
 import AppKit
@@ -147,7 +148,7 @@ final class Link {
 // 패널은 열 때 만들고 닫은 뒤 30초가 지나면 내린다(평소 메모리를 늘리지 않게)
 final class PanelWindow: NSPanel { override var canBecomeKey: Bool { true } }
 
-final class Gate: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithReply {
+final class Gate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMessageHandlerWithReply {
   let door = Door()
   let link = Link()
   var item: NSStatusItem!
@@ -161,6 +162,8 @@ final class Gate: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRep
   var dropTimer: Timer?
   var clickMonitor: Any?
   var pairSeen = Set<String>()
+  var settingsWin: NSWindow?        // 설정 창(열 때 만들고 닫으면 내린다)
+  var settingsWeb: WKWebView?
   let W: CGFloat = 384             // 패널 356 + 그림자 여백
 
   func applicationDidFinishLaunching(_ n: Notification) {
@@ -175,9 +178,10 @@ final class Gate: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRep
     link.onConnect = { [weak self] in self?.connected() }
     link.onDisconnect = { [weak self] in
       self?.tray = nil; self?.state = [:]; self?.draw()
-      self?.web?.evaluateJavaScript("window.gateDisconnected && gateDisconnected()")
+      self?.webs.forEach { $0.evaluateJavaScript("window.gateDisconnected && gateDisconnected()") }
     }
     link.onEvent = { [weak self] ev, d in self?.event(ev, d) }
+    makeMainMenu()
     door.start()
     link.connect()
     // 아이콘 자리가 바뀌면(다른 메뉴 막대 아이콘이 생기거나 화면이 바뀌면) 앱에 알린다(말풍선)
@@ -198,28 +202,32 @@ final class Gate: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRep
     lastFrame = ""
     sendFrame()
     if shown { web?.evaluateJavaScript("window.gateOpened && gateOpened()") }
+    settingsWeb?.evaluateJavaScript("window.gateEvent && gateEvent('state', null)")
+    if debug, let t = env["GARDEN_GATE_START_SETTINGS"], settingsWin == nil { openSettings(t) } // 시험: 설정 창을 바로 띄운다
   }
+  var webs: [WKWebView] { [web, settingsWeb].compactMap { $0 } }
+  var settingsShown: Bool { settingsWin?.isVisible == true && settingsWin?.isMiniaturized == false }
   func refresh() { link.call("state") { [weak self] r in if let s = r as? [String: Any] { self?.state = s; self?.autoOpen() } } }
   func event(_ ev: String, _ d: Any?) {
     switch ev {
     case "tray": tray = d as? [String: Any]; draw()
     case "gate-quit": NSApp.terminate(nil) // 새 버전: 앱이 곧 새 Garden Gate를 띄운다
-    case "gate-open": open()              // 앱의 ⌘K '아이폰 연결'
+    case "gate-open": open()              // 앱의 ⌘K '외부 기기 연결'
     default: refresh()
     }
     toPanel(ev, d)
   }
-  // 새 기기 등록 요청이 오면 패널을 연다(사용자 결정: 맥에서 '새 기기 연결'을 누른 10분 동안만 온다)
+  // 새 기기 등록 요청이 오면 패널을 연다(사용자 결정: 맥에서 '새 기기 연결'을 누른 10분 동안만 온다). 설정 창에서 시작했으면 설정 창을 앞으로
   func autoOpen() {
     let ids = ((state["pairs"] as? [[String: Any]]) ?? []).compactMap { $0["id"] as? String }
     let fresh = ids.filter { !pairSeen.contains($0) }
     pairSeen.formUnion(ids)
-    if !fresh.isEmpty && !shown { open() }
+    guard !fresh.isEmpty else { return }
+    if settingsShown { activate(); settingsWin?.makeKeyAndOrderFront(nil) } else if !shown { open() }
   }
   func toPanel(_ ev: String, _ d: Any?) {
-    guard let web = web else { return }
     let evJ = json(ev), dJ = json(d ?? NSNull())
-    web.evaluateJavaScript("window.gateEvent && gateEvent(\(evJ), \(dJ))")
+    webs.forEach { $0.evaluateJavaScript("window.gateEvent && gateEvent(\(evJ), \(dJ))") }
   }
   func json(_ v: Any) -> String {
     if let s = v as? String, let d = try? JSONSerialization.data(withJSONObject: [s], options: [.fragmentsAllowed]), let t = String(data: d, encoding: .utf8) { return String(t.dropFirst().dropLast()) }
@@ -318,11 +326,14 @@ final class Gate: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRep
   func userContentController(_ uc: WKUserContentController, didReceive message: WKScriptMessage, replyHandler: @escaping (Any?, String?) -> Void) {
     guard let body = message.body as? [String: Any], let m = body["m"] as? String else { replyHandler(nil, nil); return }
     let a = body["a"] as? [Any] ?? []
+    let fromSettings = message.webView != nil && message.webView === settingsWeb
     if debug { NSLog("Garden Gate 패널 → %@ %@", m, m == "size" ? "\(a.first ?? "")" : "") }
     let reply: (Any?) -> Void = { r in replyHandler((r is NSNull) ? nil : r, nil) }
     switch m {
-    case "size": if let h = a.first as? Double { place(CGFloat(h)) }; reply(true)
-    case "close": close(); reply(true)
+    case "size": if !fromSettings, let h = a.first as? Double { place(CGFloat(h)) }; reply(true)
+    case "close": if fromSettings { settingsWin?.close() } else { close() }; reply(true)
+    case "openSettings": openSettings(a.first as? String); reply(true)
+    case "info": reply(["build": build])
     case "jslog": NSLog("Garden Gate 패널 오류: %@", a.first as? String ?? ""); reply(true)
     case "openGarden": openGarden(); close(); reply(true)
     case "copy":
@@ -334,7 +345,7 @@ final class Gate: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRep
       if (state["app"] as? Bool) == true { link.call("go", a) { _ in } } else { openGarden() }
       close(); reply(true)
     case "phoneOn": // 접근을 넓히는 일: 맥 주인 확인(지문 → 워치 → 맥 암호, docs/remote-access.md)
-      auth("아이폰 연결 켜기") { ok, why in
+      auth("외부 기기 연결 켜기") { ok, why in
         if ok { self.link.call("phoneOn") { r in self.refresh(); reply(r) } } else { reply(["ok": false, "why": why]) }
       }
     case "approve":
@@ -354,11 +365,76 @@ final class Gate: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRep
       DispatchQueue.main.async {
         self.authing = false
         if self.shown { self.panel?.makeKeyAndOrderFront(nil) }
+        if self.settingsShown { self.settingsWin?.makeKeyAndOrderFront(nil) }
         done(ok, "")
       }
     }
   }
   func openGarden() { NSWorkspace.shared.openApplication(at: gardenURL, configuration: NSWorkspace.OpenConfiguration()) { _, _ in } }
+
+  // ---------- 설정 창 ----------
+  // 2026-11-24 사용자 결정: 접속 기록 같은 것은 패널 안에서 펼치지 않고, 앱들의 설정 창처럼 따로 띄운다. 패널은 자주 쓰는 것만
+  func activate() { if #available(macOS 14, *) { NSApp.activate() } else { NSApp.activate(ignoringOtherApps: true) } }
+  func openSettings(_ tab: String?) {
+    close()
+    if let w = settingsWin {
+      if let t = tab { settingsWeb?.evaluateJavaScript("window.gateTab && gateTab(\(json(t)))") }
+      activate(); w.makeKeyAndOrderFront(nil)
+      return
+    }
+    let cfg = WKWebViewConfiguration()
+    cfg.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "gate")
+    let size = NSRect(x: 0, y: 0, width: 640, height: 580)
+    let w = WKWebView(frame: size, configuration: cfg)
+    let win = NSWindow(contentRect: size, styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+    win.title = "Garden Gate 설정"
+    win.isReleasedWhenClosed = false
+    win.minSize = NSSize(width: 560, height: 420)
+    win.contentView = w
+    win.delegate = self
+    win.center()
+    win.setFrameAutosaveName("GardenGateSettings")
+    settingsWin = win
+    settingsWeb = w
+    var c = URLComponents(url: URL(fileURLWithPath: panelPath), resolvingAgainstBaseURL: false)!
+    c.fragment = "settings:" + (tab ?? "devices")
+    w.loadFileURL(c.url!, allowingReadAccessTo: URL(fileURLWithPath: panelPath).deletingLastPathComponent())
+    activate()
+    win.makeKeyAndOrderFront(nil)
+    if debug, let shot = env["GARDEN_GATE_SHOT"] { // 시험: 설정 창의 칸마다 그림 파일로(<shot>-settings-<칸>.png)
+      let wait = Double(env["GARDEN_GATE_SHOT_DELAY"] ?? "") ?? 1.2
+      for (i, t) in ["devices", "systems", "log", "gate"].enumerated() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + wait + Double(i) * 0.8) { [weak self] in
+          self?.settingsWeb?.evaluateJavaScript("gateTab('\(t)')")
+          DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+            self?.settingsWeb?.takeSnapshot(with: nil) { img, _ in
+              guard let img = img, let d = img.tiffRepresentation, let r = NSBitmapImageRep(data: d), let png = r.representation(using: .png, properties: [:]) else { return }
+              try? png.write(to: URL(fileURLWithPath: shot.replacingOccurrences(of: ".png", with: "-settings-\(t).png")))
+            }
+          }
+        }
+      }
+    }
+  }
+  func windowWillClose(_ n: Notification) {
+    guard (n.object as? NSWindow) === settingsWin else { return }
+    settingsWeb?.configuration.userContentController.removeAllScriptMessageHandlers()
+    settingsWin?.contentView = nil
+    settingsWeb = nil
+    DispatchQueue.main.async { self.settingsWin = nil }
+  }
+  // 메뉴 막대 앱이라 메뉴는 보이지 않지만, 설정 창에서 ⌘W·복사·전체 선택이 되게 단축키만 둔다(⌘Q는 두지 않는다: 문까지 꺼진다)
+  func makeMainMenu() {
+    let main = NSMenu()
+    let appItem = NSMenuItem(); main.addItem(appItem)
+    let appMenu = NSMenu(); appItem.submenu = appMenu
+    appMenu.addItem(withTitle: "창 닫기", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+    let editItem = NSMenuItem(); main.addItem(editItem)
+    let edit = NSMenu(title: "편집"); editItem.submenu = edit
+    edit.addItem(withTitle: "복사", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+    edit.addItem(withTitle: "전체 선택", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+    NSApp.mainMenu = main
+  }
 }
 
 let app = NSApplication.shared

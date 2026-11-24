@@ -1653,10 +1653,10 @@ ipcMain.handle('server:status', async (_e, id, light) => {
   return local().status(systemOf(id), light);
 });
 
-/* ---------- Garden 문과 아이폰 연결 (원격 접속, docs/remote-access.md) ----------
+/* ---------- Garden Gate와 외부 기기 연결 (원격 접속, docs/remote-access.md) ----------
    Garden Gate(메뉴 막대 앱 src/gate + 그 안의 문 remote/agent.js, 2026-11-24 사용자 결정으로 이름을 Garden Gate로)는 앱과 따로 늘 돈다(macOS 로그인 항목, 2026-11-24 사용자 결정: 문이 맨 위에서 맥 앱과 폰을 둘 다 받는다.
    문은 늘 작게, 앱은 켤 때만). 시스템 서버의 주인은 문이고, 앱은 제어 소켓(userData/remote/agent.sock)으로 부탁만 한다.
-   '아이폰 연결'(상단 바 왼쪽 폰 아이콘 패널)은 문의 폰 입구(문 HTTP + Tailscale Serve)만 연다: 켤 때 맥 주인 확인(지문·워치·암호).
+   '외부 기기 연결'(메뉴 막대 Garden Gate 패널·설정 창, 앱에는 없다)은 문의 외부 입구(문 HTTP + Tailscale Serve)만 연다: 켤 때 Gate가 맥 주인 확인(지문·워치·암호).
    문에 닿지 못하면 앱이 직접 서버를 켠다(맥 화면은 늘 열리게) */
 const rDir = () => path.join(app.getPath('userData'), 'remote');
 const AGENT_LABEL = 'local.ally.dashboard-shell.door';
@@ -1820,7 +1820,7 @@ function remoteInit() {
   (hasGate() ? gateInstall() : app.isPackaged ? agentInstall() : Promise.resolve()).then(() => agentConnect()).catch((e) => console.error('Garden Gate·문 준비 실패:', e.message));
   if (hasGate()) setTimeout(trayOwner, 8000); // Gate가 끝내 안 붙으면 앱이 메뉴 막대를 그린다
 }
-// ⌘K '아이폰 연결': 메뉴 막대 Garden Gate 패널을 연다(아이폰 연결 설정은 Gate로 옮겼다, 2026-11-24 사용자 결정)
+// ⌘K '외부 기기 연결': 메뉴 막대 Garden Gate 패널을 연다(연결 설정은 Gate로 옮겼다, 2026-11-24 사용자 결정)
 ipcMain.handle('gate:open', () => (agentReady() ? agentCall('gateOpen').catch(() => false) : false));
 
 function stopWatch(id) {

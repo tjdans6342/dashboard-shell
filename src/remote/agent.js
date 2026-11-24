@@ -221,7 +221,7 @@ const methods = {
   systemsInfo: () => systemsInfo(),
   logRows: () => logRows(),
   qr: (_c, url) => qrSvg(url),
-  gateOpen() { broadcast({ ev: 'gate-open' }, 'gate'); return hasRole('gate'); }, // 앱의 ⌘K '아이폰 연결'
+  gateOpen() { broadcast({ ev: 'gate-open' }, 'gate'); return hasRole('gate'); }, // 앱의 ⌘K '외부 기기 연결'
   // 문 다시 켜기: 끝내면 Gate(또는 로그인 항목)가 다시 띄운다
   exit() { setTimeout(() => shutdown(), 50); return true; },
   state: () => stateOf(),
