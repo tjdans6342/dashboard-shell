@@ -32,6 +32,7 @@
 ## 화면
 
 - 화면을 새로 만들거나 크게 고칠 때는 먼저 `.garden/style-guide.md`를 읽는다(색·글자·배치·부품. 실제 모양과 CSS는 `.garden/style-guide.html`).
+- 화면은 맥과 폰(iPhone, 393px 폭) 둘 다에서 쓸 수 있게 만든다. 사용자가 폰에서도 Garden을 연다. 지킬 것과 확인하는 법은 style-guide '폰'.
 - 이름은 `<title>`과 `.brand-name`에서 읽는다. 이름을 바꿀 때 둘 다 바꾸고, `.brand-name` 안에는 글자만 넣는다(아이콘을 앞에 넣으면 읽지 못한다).
 - 아이콘은 `<link rel="icon">`에서 읽는다. `data:image/svg+xml,…`이나 상대 경로만 읽힌다(`/`로 시작하는 경로는 읽지 못한다). 없으면 이름 첫 글자로 그린다.
 - 라이트·다크는 `prefers-color-scheme`만 따른다. 화면 안에 테마 버튼을 두지 않는다(Garden의 화면 모드가 정한다).

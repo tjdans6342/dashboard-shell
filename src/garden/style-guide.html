@@ -94,6 +94,7 @@
    2. 바탕 글자
    ===================================================================== */
 * { box-sizing: border-box; margin: 0; padding: 0; }
+html { -webkit-text-size-adjust: 100%; }   /* iPhone이 가로로 돌릴 때 글자를 멋대로 키우지 않게 */
 body {
   background: var(--bg); color: var(--ink-2);
   font: 13px/1.55 var(--font); letter-spacing: -.005em;
@@ -126,6 +127,7 @@ a:hover { text-decoration: underline; }
   :root { --pad: 16px; }
   .layout { grid-template-columns: 1fr; }
   .side { position: static; grid-auto-flow: column; overflow-x: auto; }
+  .side > * { white-space: nowrap; }   /* 가로 한 줄이 된 탐색: 이름·항목이 두 줄로 꺾이지 않고 옆으로 밀린다 */
   .grid > * { grid-column: span 12; }
 }
 
@@ -170,6 +172,8 @@ a:hover { text-decoration: underline; }
 .tbl tr:last-child td { border-bottom: 0; }
 .tbl tbody tr:hover td { background: var(--hover); }
 .tbl td.num, .tbl th.num { text-align: right; font-variant-numeric: tabular-nums; }   /* 개수·금액 칸. 날짜처럼 왼쪽에 둘 숫자는 <span class="num"> */
+.tbl-wrap { overflow-x: auto; }   /* 표는 이 안에 둔다: 좁으면 표만 옆으로 밀리고 페이지는 넓어지지 않는다 */
+.tbl-wrap > .tbl { min-width: 480px; }   /* 칸이 찌그러지기 전에 밀리게. 칸 수에 맞춰 바꾼다 */
 
 /* 칩·배지 */
 .chip { display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 8px; border-radius: 999px; background: var(--surface-2); color: var(--ink-2); font-size: 11.5px; font-weight: 600; white-space: nowrap; }
@@ -221,6 +225,22 @@ textarea.input { height: auto; min-height: 76px; padding: 9px 11px; line-height:
 /* 빈 상태: 무엇이 비었는지 + 할 수 있는 일 하나 */
 .empty { display: grid; justify-items: center; gap: 8px; padding: 32px 20px; border: 1px dashed var(--line); border-radius: var(--r); text-align: center; color: var(--ink-3); }
 .empty b { font-size: 14px; }
+
+/* 폰(style-guide.md '폰'): 손가락으로 누르기 좋게, 입력칸을 눌러도 화면이 확대되지 않게.
+   크기는 폭이 좁거나 손가락으로 쓰는 기기에서만 키운다(맥에서는 위 크기 그대로) */
+@media (max-width: 600px), (pointer: coarse) {
+  .btn, .btn.sm, .seg button, .nav, .row { min-height: 44px; }
+  .tabs button { min-height: 40px; }
+  .input { min-height: 44px; font-size: 16px; }   /* 16px보다 작으면 누를 때마다 iPhone이 화면을 확대한다 */
+  .chip, .tbl th, .nav .count, .legend, .heat-key, .chart-tip { font-size: 12px; }
+  .desk-only { display: none !important; }   /* 키보드 단축키·끌어다 놓기처럼 폰에서 못 쓰는 안내 */
+}
+@media (max-width: 600px) {
+  .head { flex-direction: column; align-items: stretch; }   /* 머리 문장이 폭을 다 쓰고, 동작 버튼은 그 아래로 */
+  .tabs { overflow-x: auto; scrollbar-width: none; }   /* 탭이 많으면 한 줄로 두고 옆으로 민다(두 줄로 꺾지 않는다) */
+  .tabs::-webkit-scrollbar { display: none; }
+  .tabs button { flex-shrink: 0; white-space: nowrap; }
+}
 
 /* 누르고 올릴 때: 색만 짧게 바뀐다 */
 .btn, .nav, .row, .seg button, .tabs button, .input, .chip { transition: background-color var(--dur-fast) ease, border-color var(--dur-fast) ease, box-shadow var(--dur-fast) ease, color var(--dur-fast) ease, transform var(--dur-fast) ease; }
@@ -433,7 +453,7 @@ details.sg-code pre { margin-top: 8px; padding: 12px 14px; border-radius: var(--
         <div class="card-head"><span class="card-title">입력</span></div>
         <div class="sg-demo" style="display:grid; gap:12px">
           <label class="field"><span>책 제목</span><input class="input" placeholder="예: 물고기는 존재하지 않는다"></label>
-          <label class="field"><span>메모</span><textarea class="input" placeholder="읽으며 떠오른 것"></textarea><span class="hint">↵ 줄바꿈 · ⌘↵ 저장</span></label>
+          <label class="field"><span>메모</span><textarea class="input" placeholder="읽으며 떠오른 것"></textarea><span class="hint desk-only">↵ 줄바꿈 · ⌘↵ 저장</span></label>
         </div>
         <details class="sg-code"><summary>HTML 보기</summary><pre></pre></details>
       </div>
@@ -450,14 +470,14 @@ details.sg-code pre { margin-top: 8px; padding: 12px 14px; border-radius: var(--
       <div class="card span-12">
         <div class="card-head"><span class="card-title">표</span></div>
         <div class="sg-demo">
-          <table class="tbl">
+          <div class="tbl-wrap"><table class="tbl">
             <thead><tr><th>날짜</th><th>책</th><th>메모</th><th class="num">쪽</th></tr></thead>
             <tbody>
               <tr><td><span class="num">11-13</span></td><td>물고기는 존재하지 않는다</td><td>분류는 세계를 보는 방식이다</td><td class="num">42</td></tr>
               <tr><td><span class="num">11-12</span></td><td>도둑맞은 집중력</td><td>—</td><td class="num">18</td></tr>
               <tr><td><span class="num">11-11</span></td><td>물고기는 존재하지 않는다</td><td>데이비드 스타 조던의 집착</td><td class="num">1,036</td></tr>
             </tbody>
-          </table>
+          </table></div>
         </div>
         <details class="sg-code"><summary>HTML 보기</summary><pre></pre></details>
       </div>
@@ -605,9 +625,11 @@ function yAxis(svg, { left, right, max, step, gy }) {
 }
 // x축 이름은 듬성듬성(6개 안팎), 마지막은 늘
 function xLabels(svg, labels, gx, y) {
-  const every = Math.ceil(labels.length / 6), last = labels.length - 1;
+  // 6개 안팎, 글자 사이는 56px 넘게(폰처럼 좁으면 덜 단다). 처음과 끝은 늘 단다
+  const last = labels.length - 1, gap = 56, unit = last > 0 ? Math.abs(gx(1) - gx(0)) : gap;
+  const every = Math.max(Math.ceil(labels.length / 6), Math.ceil(gap / unit));
   labels.forEach((l, i) => {
-    if (i !== last && (i % every || last - i < every * .6)) return;
+    if (i !== last && (i % every || Math.abs(gx(last) - gx(i)) < gap)) return;
     svgEl('text', { x: gx(i), y, class: 'tick', 'text-anchor': i === 0 ? 'start' : i === last ? 'end' : 'middle' }, svg).textContent = l;
   });
 }
@@ -631,6 +653,16 @@ function chartTip(x, y, title, rows) {
   tipBox.style.left = `${Math.min(innerWidth - w - 8, x + 14)}px`;
   tipBox.style.top = `${y - h - 12 < 8 ? y + 18 : y - h - 12}px`;
 }
+// 값 보이기: 마우스는 올린 동안, 손가락은 누르면 보이고 다른 곳을 누를 때까지 남는다(폰에는 '올리기'가 없다)
+let tipHide = null;
+function tipOn(el, show, hide) {
+  el.addEventListener('pointermove', show);
+  el.addEventListener('pointerdown', (e) => { if (e.pointerType === 'mouse') return; if (tipHide && tipHide !== hide) tipHide(); tipHide = hide; show(e); });
+  el.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse') hide(); });
+}
+document.addEventListener('pointerdown', (e) => {
+  if (e.pointerType !== 'mouse' && tipHide && !e.target.closest?.('.chart-svg, .parts, .heat')) { tipHide(); tipHide = null; }
+}, true);
 function chartLegend(items) {
   const box = document.createElement('div'); box.className = 'legend';
   for (const it of items) {
@@ -681,13 +713,12 @@ function lineChart(host, { labels, series, goal, unit = '', height = 200 }) {
   });
   const cross = svgEl('line', { y1: m.t, y2: H - m.b, class: 'cross' }, svg);
   const hit = svgEl('rect', { x: m.l, y: 0, width: W - m.l - m.r, height: H, fill: 'transparent' }, svg);
-  hit.addEventListener('pointermove', (e) => {
+  tipOn(hit, (e) => {
     const r = svg.getBoundingClientRect(), px = ((e.clientX - r.left) * W) / r.width;
     const i = Math.max(0, Math.min(labels.length - 1, Math.round(((px - m.l) * (labels.length - 1)) / (W - m.l - m.r))));
     cross.setAttribute('x1', gx(i)); cross.setAttribute('x2', gx(i)); cross.style.opacity = 1;
     chartTip(e.clientX, e.clientY, labels[i], series.map((s, k) => ({ color: seriesColor(k, single), value: fmtNum(s.values[i]) + unit, name: single ? '' : s.name })));
-  });
-  hit.addEventListener('pointerleave', () => { cross.style.opacity = 0; chartTip(); });
+  }, () => { cross.style.opacity = 0; chartTip(); });
   host.replaceChildren(svg);
   if (!single) host.appendChild(chartLegend(series.map((s, k) => ({ name: s.name, color: seriesColor(k), line: true }))));
 }
@@ -707,8 +738,8 @@ function columns(host, { labels, values, unit = '', current = values.length - 1,
     const bar = svgEl('path', { d: h > 0 ? `M${x},${y + h}V${y + r}Q${x},${y} ${x + r},${y}H${x + bw - r}Q${x + bw},${y} ${x + bw},${y + r}V${y + h}Z` : '', class: 'col', style: `fill:${fill};--i:${i}` }, svg);
     if (now) svgEl('text', { x: x + bw / 2, y: y - 6, class: 'tick', 'text-anchor': 'middle', style: 'fill:var(--ink);font-weight:600' }, svg).textContent = fmtNum(v);
     const hit = svgEl('rect', { x: m.l + band * i, y: m.t, width: band, height: H - m.t - m.b, fill: 'transparent' }, svg);
-    hit.addEventListener('pointermove', (e) => { bar.classList.add('on'); chartTip(e.clientX, e.clientY, labels[i], [{ color: fill, value: fmtNum(v) + unit }]); });
-    hit.addEventListener('pointerleave', () => { bar.classList.remove('on'); chartTip(); });
+    tipOn(hit, (e) => { bar.classList.add('on'); chartTip(e.clientX, e.clientY, labels[i], [{ color: fill, value: fmtNum(v) + unit }]); },
+      () => { bar.classList.remove('on'); chartTip(); });
   });
   host.replaceChildren(svg);
 }
@@ -737,8 +768,7 @@ function parts(host, items, { max = 6, unit = '' } = {}) {
   const bar = document.createElement('div'); bar.className = 'parts';
   list.forEach((d, k) => {
     const seg = document.createElement('i'); seg.style.flex = `${d.value} 0 0`; seg.style.background = color(d, k);
-    seg.addEventListener('pointermove', (e) => chartTip(e.clientX, e.clientY, d.name, [{ color: color(d, k), value: pct(d), name: fmtNum(d.value) + unit }]));
-    seg.addEventListener('pointerleave', () => chartTip());
+    tipOn(seg, (e) => chartTip(e.clientX, e.clientY, d.name, [{ color: color(d, k), value: pct(d), name: fmtNum(d.value) + unit }]), () => chartTip());
     bar.appendChild(seg);
   });
   host.replaceChildren(bar, chartLegend(list.map((d, k) => ({ name: `${d.name} ${pct(d)}`, color: color(d, k) }))));
@@ -751,8 +781,7 @@ function heatmap(host, days, { unit = '' } = {}) {
   for (let k = new Date(`${days[0].date}T00:00`).getDay(); k > 0; k--) { const b = document.createElement('i'); b.style.visibility = 'hidden'; grid.appendChild(b); }
   for (const d of days) {
     const c = document.createElement('i'); c.dataset.l = d.value ? Math.min(4, Math.ceil((d.value / max) * 4)) : 0;
-    c.addEventListener('pointermove', (e) => chartTip(e.clientX, e.clientY, d.date, [{ color: 'var(--accent)', value: fmtNum(d.value) + unit }]));
-    c.addEventListener('pointerleave', () => chartTip());
+    tipOn(c, (e) => chartTip(e.clientX, e.clientY, d.date, [{ color: 'var(--accent)', value: fmtNum(d.value) + unit }]), () => chartTip());
     grid.appendChild(c);
   }
   const key = document.createElement('div'); key.className = 'heat-key';
