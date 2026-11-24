@@ -1,0 +1,221 @@
+// Garden 문(src/remote/door.js) 자동 시험: node scripts/test-door.js
+// 가짜 시스템 서버 두 개를 띄우고 docs/remote-access.md '만들고 나서 확인할 것' 중 맥 안에서 되는 것을 두드린다.
+// 실제 Tailscale·Garden 없이 돈다(시계도 가짜라 30일 만료를 바로 시험한다).
+'use strict';
+const http = require('http');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { createDoor } = require('../src/remote/door');
+
+const HOST = 'garden-mac.example.ts.net';
+const ME = 'me@example.com';
+let clock = Date.now();
+const fails = [];
+let passed = 0;
+function check(name, ok, info) {
+  if (ok) passed++;
+  else { fails.push(name); console.log(`✗ ${name}${info !== undefined ? '  ← ' + JSON.stringify(info).slice(0, 300) : ''}`); }
+}
+
+// 틀 서버처럼: 주소가 이 맥이 아니면 403, 다른 출처의 저장은 403
+function fakeSystem() {
+  const seen = [];
+  const srv = http.createServer((q, r) => {
+    seen.push({ method: q.method, url: q.url, headers: q.headers });
+    if (!/^(127\.0\.0\.1|localhost)(:\d+)?$/.test(q.headers.host || '')) { r.writeHead(403); return r.end('이 맥에서만'); }
+    if (q.headers.origin && !['GET', 'HEAD'].includes(q.method)) {
+      let h = null;
+      try { h = new URL(q.headers.origin).host; } catch {}
+      if (h !== q.headers.host) { r.writeHead(403); return r.end('다른 사이트'); }
+    }
+    const port = srv.address().port;
+    if (q.url === '/redirect') { r.writeHead(302, { Location: `http://localhost:${port}/next?a=1` }); return r.end(); }
+    if (q.url === '/setcookie') { r.writeHead(200, { 'Set-Cookie': ['garden_key=evil; Path=/', 'other=1; Path=/'] }); return r.end('ok'); }
+    if (q.url === '/sse') {
+      r.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' });
+      let i = 0;
+      const t = setInterval(() => { r.write(`data: ${i++}\n\n`); if (i > 3) { clearInterval(t); r.end(); } }, 150);
+      return;
+    }
+    let body = '';
+    q.on('data', (d) => { body += d; });
+    q.on('end', () => { r.writeHead(200, { 'Content-Type': 'application/json' }); r.end(JSON.stringify({ port, url: q.url, body })); });
+  });
+  return new Promise((ok) => srv.listen(0, '127.0.0.1', () => ok({ srv, seen, port: srv.address().port })));
+}
+
+function send(doorPort, { host = HOST, port = null, method = 'GET', path: p = '/', headers = {}, body } = {}) {
+  return new Promise((resolve, reject) => {
+    const r = http.request({ host: '127.0.0.1', port: doorPort, method, path: p, headers: { host: port ? `${host}:${port}` : host, ...headers } }, (res) => {
+      let data = '';
+      res.on('data', (d) => { data += d; });
+      res.on('end', () => {
+        let j = null;
+        try { j = JSON.parse(data); } catch {}
+        resolve({ status: res.statusCode, headers: res.headers, body: data, json: j });
+      });
+    });
+    r.on('error', reject);
+    if (body) r.write(body);
+    r.end();
+  });
+}
+
+(async () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'garden-door-test-'));
+  const A = await fakeSystem(), B = await fakeSystem();
+  const SYS = [{ id: 'a', name: 'Alpha', port: 47001 }, { id: 'b', name: 'Beta', port: 47002 }];
+  const macPorts = { a: A.port, b: B.port };
+  const events = [];
+  const door = createDoor({ dataDir, host: () => HOST, systems: () => SYS, ensure: async (id) => macPorts[id] || null, now: () => clock, onChange: (w, d) => events.push([w, d]) });
+  const dp = await door.listen(0);
+  const id = { 'tailscale-user-login': ME, 'x-forwarded-for': '100.70.0.1' };
+  const self = (port) => `https://${HOST}${port ? ':' + port : ''}`;
+
+  // ① 주소 ② 계정
+  check('다른 주소(Host) → 421', (await send(dp, { host: 'evil.example' , headers: id })).status === 421);
+  check('맥 안에서 직접(localhost Host) → 421', (await send(dp, { host: 'localhost', port: dp, headers: id })).status === 421);
+  check('계정 표시 없음 → 403', (await send(dp, {})).status === 403);
+  check('없는 포트 → 404', (await send(dp, { port: 47999, headers: id })).status === 404);
+
+  // 등록 전
+  const home0 = await send(dp, { headers: { ...id, 'sec-fetch-dest': 'document' } });
+  check('등록 전 첫 화면 = 등록 화면', home0.status === 200 && home0.body.includes('이 기기 등록'), home0.status);
+  check('문 화면은 다른 사이트 틀에 못 넣음(frame-ancestors)', /frame-ancestors 'none'/.test(home0.headers['content-security-policy'] || ''));
+  check('등록 전 시스템 → 401', (await send(dp, { port: 47001, headers: id })).status === 401);
+  check("'새 기기 등록'을 안 눌렀으면 등록 요청 → 403", (await send(dp, { method: 'POST', path: '/garden/pair', headers: { ...id, origin: self() } })).status === 403);
+
+  // 기기 등록
+  door.pairing.open();
+  check('등록 요청에 Origin 없음 → 403', (await send(dp, { method: 'POST', path: '/garden/pair', headers: id })).status === 403);
+  check('등록 요청을 시스템 화면(다른 포트)에서 → 403', (await send(dp, { method: 'POST', path: '/garden/pair', headers: { ...id, origin: self(47001) } })).status === 403);
+  const ua = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Mobile/15E148 Safari/604.1';
+  const st = await send(dp, { method: 'POST', path: '/garden/pair', headers: { ...id, origin: self(), 'user-agent': ua } });
+  check('등록 요청 → 숫자 네 개', st.status === 200 && /^\d{4}$/.test(st.json?.code || ''), st.json);
+  const list = door.pairing.list();
+  check('맥 쪽에 같은 숫자·기기 이름이 보임', list.length === 1 && list[0].code === st.json.code && list[0].name === 'iPhone · Safari', list);
+  check('맥 화면에 알림(onChange pairs)', events.some(([w, d]) => w === 'pairs' && d.length === 1));
+  check('허락 전 상태 = pending', (await send(dp, { path: `/garden/pair/${st.json.id}`, headers: id })).json?.status === 'pending');
+  check('다른 계정으로 상태 묻기 → 404', (await send(dp, { path: `/garden/pair/${st.json.id}`, headers: { ...id, 'tailscale-user-login': 'other@example.com' } })).status === 404);
+  const dev = door.pairing.approve(st.json.id);
+  check('맥에서 허락 → 기기 생김', dev && door.devices.list().length === 1);
+  const ok = await send(dp, { path: `/garden/pair/${st.json.id}`, headers: id });
+  const setc = [].concat(ok.headers['set-cookie'] || [])[0] || '';
+  check('허락 뒤 상태 → 열쇠 쿠키(HttpOnly·Secure·SameSite=Strict)', ok.json?.status === 'approved' && /^garden_key=[\w-]{40,};/.test(setc) && /HttpOnly/.test(setc) && /Secure/.test(setc) && /SameSite=Strict/.test(setc), setc);
+  const again = await send(dp, { path: `/garden/pair/${st.json.id}`, headers: id });
+  check('열쇠는 한 번만 건넴', again.json?.status === 'used' && !again.headers['set-cookie']);
+  const key = setc.split(';')[0].split('=')[1];
+  const state = fs.readFileSync(path.join(dataDir, 'door.json'), 'utf8');
+  check('맥에는 열쇠가 아니라 해시만 저장', !state.includes(key) && /"hash": "[0-9a-f]{64}"/.test(state));
+  check('저장 파일은 나만 읽기(600)', (fs.statSync(path.join(dataDir, 'door.json')).mode & 0o777) === 0o600);
+  check('처음 허락한 계정을 기억', door.account() === ME);
+  const kc = { ...id, cookie: `other=1; garden_key=${key}` };
+
+  // ② 다른 계정
+  check('다른 Tailscale 계정 → 403', (await send(dp, { port: 47001, headers: { ...kc, 'tailscale-user-login': 'other@example.com' } })).status === 403);
+
+  // 첫 화면·넘기기
+  const home = await send(dp, { headers: { ...kc, 'sec-fetch-dest': 'document' } });
+  check('등록 뒤 첫 화면에 시스템 목록', home.status === 200 && home.body.includes('Alpha') && home.body.includes('Beta'));
+  const g = await send(dp, { port: 47001, path: '/api/x', headers: { ...kc, 'x-forwarded-host': 'x' } });
+  check('시스템으로 넘김(GET)', g.status === 200 && g.json?.port === A.port, g);
+  const h = A.seen.at(-1).headers;
+  check('넘길 때 Host = localhost:맥 포트', h.host === `localhost:${A.port}`, h.host);
+  check('열쇠 쿠키는 시스템에 안 넘김(다른 쿠키는 그대로)', h.cookie === 'other=1', h.cookie);
+  check('Tailscale·X-Forwarded 헤더는 안 넘김', !Object.keys(h).some((k) => k.startsWith('tailscale-') || k.startsWith('x-forwarded-')), Object.keys(h));
+
+  // ④ 출처·칸막이
+  const before = A.seen.length;
+  const p1 = await send(dp, { port: 47001, method: 'POST', path: '/api/save', headers: { ...kc, origin: self(47001), 'content-type': 'application/json' }, body: '{"v":1}' });
+  check('같은 시스템 화면에서 저장 → 넘김, 시스템의 출처 검사도 통과', p1.status === 200 && p1.json?.body === '{"v":1}', p1);
+  check('넘길 때 Origin = http://localhost:맥 포트', A.seen.at(-1).headers.origin === `http://localhost:${A.port}`);
+  check('다른 시스템 화면(47002)에서 47001로 저장 → 403', (await send(dp, { port: 47001, method: 'POST', path: '/api/save', headers: { ...kc, origin: self(47002) } })).status === 403);
+  check('첫 화면(443)에서 시스템으로 저장 → 403', (await send(dp, { port: 47001, method: 'POST', path: '/api/save', headers: { ...kc, origin: self() } })).status === 403);
+  check('다른 사이트에서 저장 → 403', (await send(dp, { port: 47001, method: 'POST', path: '/api/save', headers: { ...kc, origin: 'https://evil.example' } })).status === 403);
+  check('Origin 없는 저장 → 403', (await send(dp, { port: 47001, method: 'DELETE', path: '/api/save', headers: kc })).status === 403);
+  check('사전 요청(OPTIONS) → 403', (await send(dp, { port: 47001, method: 'OPTIONS', path: '/api/save', headers: { ...kc, origin: self(47002) } })).status === 403);
+  check('거절된 저장은 시스템에 닿지 않음', A.seen.length === before + 1, A.seen.length - before);
+
+  // 넘긴 응답 다듬기
+  const rd = await send(dp, { port: 47001, path: '/redirect', headers: kc });
+  check('이동(Location)을 폰 주소로 바꿈', rd.status === 302 && rd.headers.location === `${self(47001)}/next?a=1`, rd.headers.location);
+  const sc = await send(dp, { port: 47001, path: '/setcookie', headers: kc });
+  const scs = [].concat(sc.headers['set-cookie'] || []);
+  check('시스템이 열쇠 이름의 쿠키를 심지 못함', scs.length === 1 && scs[0].startsWith('other='), scs);
+
+  // 실시간 흘려보내기(SSE)
+  const sse = await new Promise((resolve) => {
+    const t0 = Date.now(), times = [];
+    http.get({ host: '127.0.0.1', port: dp, path: '/sse', headers: { host: `${HOST}:47001`, ...kc } }, (res) => {
+      res.on('data', () => times.push(Date.now() - t0));
+      res.on('end', () => resolve({ times, total: Date.now() - t0 }));
+    });
+  });
+  check('SSE를 모으지 않고 바로 넘김', sse.times.length >= 3 && sse.times[0] < sse.total - 300, sse);
+
+  // 키·기기
+  check('틀린 열쇠 → 401', (await send(dp, { port: 47001, headers: { ...id, cookie: 'garden_key=nope' } })).status === 401);
+  door.hidden.set('b', true);
+  check('폰에서 숨긴 시스템 → 404', (await send(dp, { port: 47002, headers: kc })).status === 404);
+  check('숨긴 시스템은 첫 화면 목록에서 빠짐', !(await send(dp, { headers: kc })).body.includes('Beta'));
+  door.hidden.set('b', false);
+  check('숨기기를 풀면 다시 열림', (await send(dp, { port: 47002, headers: kc })).status === 200);
+
+  // 등록 요청 수 제한·시간 지남
+  door.pairing.open();
+  const codes = [];
+  for (let i = 0; i < 4; i++) codes.push((await send(dp, { method: 'POST', path: '/garden/pair', headers: { ...id, origin: self() } })).status);
+  check('한 번 열었을 때 등록 요청은 3개까지', codes.join() === '200,200,200,429', codes);
+  check('등록된 기기로 또 등록 → 409', (await send(dp, { method: 'POST', path: '/garden/pair', headers: { ...kc, origin: self() } })).status === 409);
+  const pend = door.pairing.list();
+  clock += 6 * 60e3;
+  check('5분 지나면 등록 요청 만료', door.pairing.list().length === 0 && (await send(dp, { path: `/garden/pair/${pend[0].id}`, headers: id })).json?.status === 'expired');
+  check('5분 지나면 새 등록 요청도 403', (await send(dp, { method: 'POST', path: '/garden/pair', headers: { ...id, origin: self() } })).status === 403);
+  door.pairing.open();
+  const rj = (await send(dp, { method: 'POST', path: '/garden/pair', headers: { ...id, origin: self() } })).json;
+  door.pairing.reject(rj.id);
+  check('맥에서 거절 → rejected, 열쇠 없음', (await send(dp, { path: `/garden/pair/${rj.id}`, headers: id })).json?.status === 'rejected');
+
+  // 30일 만료·끊기
+  clock += 29 * 86400e3;
+  check('29일 쉰 뒤에는 열림(쓰면 다시 30일)', (await send(dp, { port: 47001, headers: kc })).status === 200);
+  clock += 31 * 86400e3;
+  check('30일 넘게 안 쓰면 열쇠 만료 → 401', (await send(dp, { port: 47001, headers: kc })).status === 401 && door.devices.list().length === 0);
+  door.pairing.open();
+  const s2 = (await send(dp, { method: 'POST', path: '/garden/pair', headers: { ...id, origin: self() } })).json;
+  const d2 = door.pairing.approve(s2.id);
+  const k2 = [].concat((await send(dp, { path: `/garden/pair/${s2.id}`, headers: id })).headers['set-cookie'])[0].split(';')[0].split('=')[1];
+  check('다시 등록한 기기는 열림', (await send(dp, { port: 47001, headers: { ...id, cookie: `garden_key=${k2}` } })).status === 200);
+  door.devices.revoke(d2.id);
+  check('맥에서 끊은 기기 → 401', (await send(dp, { port: 47001, headers: { ...id, cookie: `garden_key=${k2}` } })).status === 401);
+
+  // 같은 와이파이의 다른 기기: 문은 127.0.0.1에서만 듣는다
+  const lan = Object.values(os.networkInterfaces()).flat().find((a) => a && a.family === 'IPv4' && !a.internal);
+  if (lan) {
+    const refused = await new Promise((resolve) => {
+      const r = http.get({ host: lan.address, port: dp, path: '/', timeout: 2000 }, () => resolve(false));
+      r.on('error', () => resolve(true));
+      r.on('timeout', () => { r.destroy(); resolve(true); });
+    });
+    check(`같은 와이파이 주소(${lan.address}:문 포트)로는 연결 안 됨`, refused);
+  }
+
+  // 기록
+  await door.flushLog();
+  const lines = fs.readdirSync(path.join(dataDir, 'log')).flatMap((f) => fs.readFileSync(path.join(dataDir, 'log', f), 'utf8').trim().split('\n')).map((l) => JSON.parse(l));
+  const evs = new Set(lines.map((l) => l.ev + (l.reason ? ':' + l.reason : '')));
+  for (const e of ['deny:host', 'deny:no-identity', 'deny:account', 'deny:origin', 'deny:device', 'deny:hidden', 'pair-open', 'pair-start', 'pair-approve', 'pair-reject', 'pair-expire', 'open', 'save', 'expire', 'revoke']) check(`기록: ${e}`, evs.has(e), [...evs]);
+  check('기록에 열쇠가 남지 않음', !JSON.stringify(lines).includes(key));
+  // 1년 지난 달 파일은 지움
+  fs.writeFileSync(path.join(dataDir, 'log', '2000-01.jsonl'), '{}\n');
+  await door.close();
+  const door2 = createDoor({ dataDir, host: () => HOST, systems: () => SYS, ensure: async () => null, now: () => clock });
+  check('1년 지난 기록 파일을 지움', !fs.existsSync(path.join(dataDir, 'log', '2000-01.jsonl')));
+  check('다시 켜도 등록 계정을 기억', door2.account() === ME);
+
+  A.srv.close(); B.srv.close();
+  fs.rmSync(dataDir, { recursive: true, force: true });
+  console.log(`\n통과 ${passed} · 실패 ${fails.length}`);
+  process.exit(fails.length ? 1 : 0);
+})().catch((e) => { console.error(e); process.exit(1); });
