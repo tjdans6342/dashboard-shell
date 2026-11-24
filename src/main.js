@@ -1073,14 +1073,20 @@ const trayIcon = (wait) => {
 };
 function trayInit() {
   if (process.platform !== 'darwin' || tray) return;
-  tray = new Tray(trayIcon(false));
+  tray = new Tray(trayIcon(!!trayData.wait));
+  if (trayData.title) tray.setTitle(' ' + trayData.title, { fontType: 'monospacedDigit' }); // Gate가 그리다 앱이 이어받을 때
   tray.setToolTip('Garden');
   tray.on('click', trayMenu);
   tray.on('right-click', trayMenu);
 }
 ipcMain.on('tray:set', (_e, d) => {
-  if (!tray || !d) return;
+  if (!d) return;
   if (bubbleCur?.kind === 'wait' && !d.rows.some((r) => r.st === 'wait' && r.id === bubbleCur.id)) bubbleHide(); // 기다림이 풀림(다른 데서 허락함 등)
+  if (gateRunning() || !tray) { // Garden Gate가 메뉴 막대를 그린다(문을 거쳐 보낸다)
+    trayData = d;
+    if (gateRunning()) agentCall('tray', d).catch(() => {});
+    return;
+  }
   if (!!d.wait !== !!trayData.wait) tray.setImage(trayIcon(d.wait));
   if (d.title !== trayData.title) tray.setTitle(d.title ? ' ' + d.title : '', { fontType: 'monospacedDigit' });
   trayData = d;
@@ -1134,10 +1140,11 @@ function bubbleWin() {
   return bubble;
 }
 function bubbleShow(d) {
-  if (!tray || !d || BrowserWindow.getFocusedWindow()) return; // Garden(미리보기 창 포함)을 보고 있으면 독의 섬이 알린다
+  if (!d || BrowserWindow.getFocusedWindow()) return; // Garden(미리보기 창 포함)을 보고 있으면 독의 섬이 알린다
   // 메뉴 막대가 꽉 차면 macOS가 아이콘을 화면 밖에 숨긴다(bounds가 어느 화면에도 없다, 2026-11-16 이 맥에서 x -3217로 확인).
   // 그럴 땐 지금 쓰는 화면(마우스가 있는 곳)의 왼쪽 위에 꼬리 없이(오른쪽 위는 macOS 알림 배너 자리라 겹친다, 같은 날 사용자 결정)
-  const b = tray.getBounds(), cx = b.x + b.width / 2, cy = b.y + b.height / 2;
+  // 메뉴 막대 아이콘 자리: 앱이 그리면 Tray, Garden Gate가 그리면 Gate가 알려 준 자리
+  const b = tray ? tray.getBounds() : agentState?.gate?.frame || { x: 0, y: 0, width: 0, height: 0 }, cx = b.x + b.width / 2, cy = b.y + b.height / 2;
   const seen = b.width > 0 && b.height > 0 && screen.getAllDisplays().some(({ bounds: r }) => cx >= r.x && cx < r.x + r.width && cy >= r.y && cy < r.y + r.height);
   const disp = screen.getDisplayNearestPoint(seen ? { x: Math.round(cx), y: Math.round(cy) } : screen.getCursorScreenPoint()), r = disp.bounds;
   const x = Math.round(seen ? Math.min(Math.max(cx - BW / 2, r.x + 4), r.x + r.width - BW - 4) : r.x + 6);
@@ -1699,6 +1706,45 @@ async function agentInstall() {
   if (!r.ok) await launchctl('kickstart', `${gui()}/${AGENT_LABEL}`); // 이미 등록돼 있으면 켜기만
 }
 
+// Garden Gate(메뉴 막대 앱, Garden.app/Contents/Library/LoginItems): 문을 띄우고 지키며 메뉴 막대 아이콘을 그린다(5-1b, 2026-11-24 사용자 결정).
+// macOS 공식 로그인 항목(SMAppService, Electron loginItemService)으로 등록해 Garden.app을 지우면 같이 빠진다.
+// Gate가 없으면(개발용 npm start, swiftc 없이 만든 빌드) 5-1a 방식: 문을 LaunchAgent로, 메뉴 막대는 앱이
+const GATE_ID = 'local.ally.dashboard-shell.gate';
+const gateApp = () => path.resolve(app.getAppPath(), '..', '..', 'Library', 'LoginItems', 'Garden Gate.app');
+const hasGate = () => app.isPackaged && fs.existsSync(gateApp());
+const gateRunning = () => !!agentState?.gate?.running;
+const gateBuildOf = () => { try { return (fs.readFileSync(path.join(gateApp(), 'Contents', 'Info.plist'), 'utf8').match(/<key>CFBundleVersion<\/key>\s*<string>([^<]*)</) || [])[1] || null; } catch { return null; } };
+const gateOpen = () => require('child_process').execFile('/usr/bin/open', ['-g', gateApp()], () => {});
+let gateLoginStatus = null, gateRelaunched = false;
+async function gateInstall() {
+  // 5-1a의 임시 로그인 항목(문을 직접 띄우던 LaunchAgent)은 지운다: 이제 Gate가 문을 띄운다
+  if (fs.existsSync(agentPlist())) { await launchctl('bootout', `${gui()}/${AGENT_LABEL}`); try { fs.unlinkSync(agentPlist()); } catch {} }
+  try {
+    app.setLoginItemSettings({ openAtLogin: true, type: 'loginItemService', serviceName: GATE_ID });
+    gateLoginStatus = app.getLoginItemSettings({ type: 'loginItemService', serviceName: GATE_ID }).status || null;
+  } catch (e) { gateLoginStatus = 'error'; console.error('Garden Gate 로그인 항목 등록 실패:', e.message); }
+  // 등록만으로는 다음 로그인부터 켜질 수 있어, 지금 안 떠 있으면 띄운다
+  const running = await new Promise((r) => require('child_process').execFile('/usr/bin/pgrep', ['-f', 'Garden Gate.app/Contents/MacOS/Garden Gate'], (e) => r(!e)));
+  if (!running) gateOpen();
+}
+// 새 버전의 Gate: 옛 Gate를 끝내고(옛 Gate가 띄운 문도 같이) 새 Gate를 띄운다. 앱이 켜진 동안 한 번만
+function gateCheck() {
+  if (!hasGate() || gateRelaunched || !gateRunning()) return;
+  const want = gateBuildOf(), have = agentState.gate.build;
+  if (!want || !have || String(want) === String(have)) return;
+  gateRelaunched = true;
+  agentCall('gateQuit').catch(() => {});
+  setTimeout(gateOpen, 1500);
+}
+// 메뉴 막대: Gate가 떠 있으면 Gate가 그리고(앱은 데이터만 보낸다), 아니면 예전처럼 앱이(Gate를 기다리는 처음 8초는 빼고)
+const appStartedAt = Date.now();
+function trayOwner() {
+  if (gateRunning()) {
+    if (tray) { tray.destroy(); tray = null; }
+    agentCall('tray', trayData).catch(() => {});
+  } else if (!tray && !(hasGate() && Date.now() - appStartedAt < 8000)) trayInit();
+}
+
 // 제어 소켓 연결: 줄마다 JSON. 요청 {id, m, a} → 답 {id, r | e}, 알림 {ev, d}
 let agentSock = null, agentBuf = '', agentSeq = 0, agentTimer = 0, agentDialing = null, agentRestarted = false;
 const agentWait = new Map();
@@ -1728,12 +1774,15 @@ function agentConnect() {
       const mine = (() => { try { return JSON.parse(fs.readFileSync(path.join(app.getAppPath(), 'build.json'), 'utf8')).builtAt || 0; } catch { return 0; } })();
       if (app.isPackaged && hi.build !== mine && !agentRestarted) { // 새 버전을 설치했다: 문도 새 코드로(앱이 켜진 동안 한 번만)
         agentRestarted = true;
+        if (hasGate()) await agentCall('exit').catch(() => {}); // Gate가 새 코드로 다시 띄운다
         sock.destroy();
-        await launchctl('kickstart', '-k', `${gui()}/${AGENT_LABEL}`);
+        if (!hasGate()) await launchctl('kickstart', '-k', `${gui()}/${AGENT_LABEL}`);
         return;
       }
       agentState = await agentCall('state');
       rPush();
+      trayOwner();
+      gateCheck();
     } catch {}
   });
   sock.on('data', (d) => {
@@ -1748,14 +1797,15 @@ function agentConnect() {
         agentWait.delete(msg.id);
         if (msg.e) w.reject(new Error(msg.e)); else w.resolve(msg.r);
       } else if (msg.ev) {
+        if (msg.ev === 'go') { trayGo(msg.d?.id, msg.d?.st); continue; } // Gate 메뉴의 줄을 누름
         if (msg.ev === 'pairs') rPairs(msg.d);
-        agentCall('state').then((s) => { agentState = s; rPush(); }).catch(() => {});
+        agentCall('state').then((s) => { agentState = s; rPush(); trayOwner(); gateCheck(); }).catch(() => {});
       }
     }
   });
   const drop = () => {
     if (agentDialing === sock) agentDialing = null;
-    if (agentSock === sock) { agentSock = null; agentState = null; rPush(); }
+    if (agentSock === sock) { agentSock = null; agentState = null; rPush(); trayOwner(); }
     for (const w of agentWait.values()) w.reject(new Error('Garden 문과 연결이 끊겼어요'));
     agentWait.clear();
     agentTimer = setTimeout(agentConnect, 2000); // 문이 다시 켜지는 중일 수 있다
@@ -1798,7 +1848,7 @@ function rState() {
     const a = agentState;
     if (a.ts) rTs = a.ts;
     const url = rTs.host ? `https://${rTs.host}` : null;
-    return { door: true, enabled: !!a.phone, up: a.up, busy: rBusy, err: rErr || a.err, ts: rTs, url, qr: qrSvg(url), pairUntil: a.pairUntil, pairs: a.pairs, devices: a.devices, hidden: a.hidden, systems: a.systems };
+    return { gateLogin: gateLoginStatus, door: true, enabled: !!a.phone, up: a.up, busy: rBusy, err: rErr || a.err, ts: rTs, url, qr: qrSvg(url), pairUntil: a.pairUntil, pairs: a.pairs, devices: a.devices, hidden: a.hidden, systems: a.systems };
   }
   // 문에 닿지 못함: 맥 화면은 앱이 직접 서버를 켜서 그대로 쓰고, 패널에는 다시 켜기를 보인다
   return { door: false, enabled: rEnabled(), up: false, busy: rBusy, err: rErr || 'Garden 문에 닿지 못했어요', ts: rTs, url: null, qr: null, pairUntil: 0, pairs: [], devices: [], hidden: [], systems: serverIds() };
@@ -1809,12 +1859,16 @@ function rSyncSoon() { if (agentReady()) setTimeout(() => agentCall('sync').then
 
 // 앱이 켜질 때: 문이 로그인 항목에 있는지 보고(없으면 등록) 연결한다. 개발용 Garden(npm start)은 등록하지 않는다(로그인 항목이 개발 폴더를 가리키게 되므로)
 function remoteInit() {
-  (app.isPackaged ? agentInstall() : Promise.resolve()).then(() => agentConnect()).catch((e) => { rErr = e.message; });
+  (hasGate() ? gateInstall() : app.isPackaged ? agentInstall() : Promise.resolve()).then(() => agentConnect()).catch((e) => { rErr = e.message; });
+  if (hasGate()) setTimeout(trayOwner, 8000); // Gate가 끝내 안 붙으면 앱이 메뉴 막대를 그린다
 }
 ipcMain.handle('remote:restartDoor', async () => {
   agentState = null;
   rErr = '';
-  if (app.isPackaged) { await agentInstall(); await launchctl('kickstart', '-k', `${gui()}/${AGENT_LABEL}`); }
+  if (gateRunning()) await agentCall('exit').catch(() => {}); // Gate가 다시 띄운다
+  else if (hasGate()) gateOpen();
+  else if (app.isPackaged) { await agentInstall(); await launchctl('kickstart', '-k', `${gui()}/${AGENT_LABEL}`); }
+  await new Promise((r) => setTimeout(r, 800));
   await agentReadyWait(8000);
   return rState();
 });
@@ -2018,7 +2072,7 @@ app.whenReady().then(() => {
   setupPermissions();
   buildMenu();
   createWindow();
-  trayInit();
+  if (!hasGate()) trayInit(); // Gate가 있으면 Gate가 메뉴 막대를 그린다(trayOwner)
   remoteInit();
   if (app.isPackaged) setInterval(checkUpdate, 5000);
   app.on('activate', () => { if (!win) createWindow(); });

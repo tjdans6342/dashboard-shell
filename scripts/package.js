@@ -3,6 +3,7 @@
 //   node scripts/package.js --install 빌드 후 /Applications에 설치
 //     앱이 실행 중이면 옆에 새 버전을 준비만 해 두고(STAGE), 앱이 '다시 시작' 버튼을 띄운다. 누르면 앱이 끝난 뒤 바꿔 끼우고 다시 연다
 const { packager } = require('@electron/packager');
+const { buildGate } = require('./build-gate');
 const { execFileSync } = require('child_process');
 const fs = require('fs');
 const os = require('os');
@@ -59,8 +60,13 @@ function buildAuthHelper() {
     ignore: [/^\/out($|\/)/, /^\/design($|\/)/, /^\/scripts($|\/)/, /^\/build($|\/)/, /^\/\.git/, /^\/(README|CLAUDE)\.md$/],
   });
   const app = path.join(outDir, `${APP_NAME}.app`);
-  // 빌드 시각: 실행 중인 앱이 설치본과 비교해 새 버전인지 안다
-  fs.writeFileSync(path.join(app, 'Contents', 'Resources', 'app', 'build.json'), JSON.stringify({ builtAt: Date.now() }));
+  // 빌드 시각: 실행 중인 앱이 설치본과 비교해 새 버전인지 안다. Garden 문·Garden Gate도 같은 값으로 버전을 맞춘다
+  const builtAt = Date.now();
+  fs.writeFileSync(path.join(app, 'Contents', 'Resources', 'app', 'build.json'), JSON.stringify({ builtAt }));
+  // Garden Gate(메뉴 막대 앱): Garden.app 안쪽 LoginItems에. 서명은 아래 --deep이 함께 한다
+  const items = path.join(app, 'Contents', 'Library', 'LoginItems');
+  fs.mkdirSync(items, { recursive: true });
+  console.log('Garden Gate:', buildGate(items, String(builtAt)) || '없음(앱이 예전 방식으로 문을 띄운다)');
   // 서명: 키체인의 'Garden Local Signing'(자체 서명 인증서)이 있으면 그것으로. ad-hoc 서명은 macOS가 빌드마다 바뀌는 cdhash로
   // 앱을 알아봐서 새 버전마다 파일·폴더 접근 권한을 다시 물었다(사용자 피드백). 인증서로 서명하면 '이 이름 + 이 인증서'로 알아봐 권한이 남는다.
   // 인증서가 없는 맥(다른 사람)은 예전처럼 ad-hoc (Apple Silicon은 서명 없는 바이너리를 실행하지 않는다)

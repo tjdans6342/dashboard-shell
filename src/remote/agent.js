@@ -154,14 +154,32 @@ setInterval(() => {
   upOnce(); // Tailscale이 켜지거나 시스템이 바뀌면 맞춘다(1분마다)
 }, 60e3).unref();
 
-// ---------- 제어 소켓(앱 ↔ 문). userData/remote(나만 읽기) 안, 줄마다 JSON ----------
+// ---------- 제어 소켓(앱·Garden Gate ↔ 문). userData/remote(나만 읽기) 안, 줄마다 JSON ----------
+// 붙는 쪽은 둘: 앱(role app, 맥 화면)과 Garden Gate(role gate, 메뉴 막대). 메뉴 막대 아이콘은 Gate가 그리고,
+// Claude 현황은 앱이 보내 문이 Gate에 넘긴다(tray). Gate 메뉴의 줄을 누르면 문이 앱에 넘긴다(go). Gate 아이콘 위치는 앱의 말풍선용(gateFrame)
 const conns = new Set();
-function broadcast(msg) { const line = JSON.stringify(msg) + '\n'; for (const c of conns) c.write(line); }
+function broadcast(msg, role) { const line = JSON.stringify(msg) + '\n'; for (const c of conns) if (!role || (c.role || 'app') === role) c.write(line); }
+let trayData = null, gateBuild = null, gateFrame = null;
+const hasRole = (role) => [...conns].some((c) => (c.role || 'app') === role);
 function stateOf() {
-  return { phone: cfg.enabled, up: doorUp, err, ts, doorPort: cfg.doorPort, pairUntil: door.pairing.until(), pairs: door.pairing.list(), devices: door.devices.list(), hidden: door.hidden.list(), systems: serverSystems().map((s) => s.id) };
+  return { phone: cfg.enabled, app: hasRole('app'), gate: { running: hasRole('gate'), build: gateBuild, frame: gateFrame }, up: doorUp, err, ts, doorPort: cfg.doorPort, pairUntil: door.pairing.until(), pairs: door.pairing.list(), devices: door.devices.list(), hidden: door.hidden.list(), systems: serverSystems().map((s) => s.id) };
 }
 const methods = {
-  hello: () => ({ build: BUILD, pid: process.pid }),
+  hello(c, role, build) {
+    c.role = role === 'gate' ? 'gate' : 'app';
+    if (c.role === 'gate') { gateBuild = build || null; broadcast({ ev: 'state' }, 'app'); }
+    return { build: BUILD, pid: process.pid };
+  },
+  // 앱 → Gate: Claude 현황(메뉴 막대 글·기다림·줄)
+  tray(_c, d) { trayData = d || null; broadcast({ ev: 'tray', d: trayData }, 'gate'); return true; },
+  trayGet: () => trayData,
+  // Gate → 앱: 메뉴의 줄을 누름(그 시스템으로), Gate 아이콘 위치(말풍선)
+  go(_c, id, st) { broadcast({ ev: 'go', d: { id, st } }, 'app'); return hasRole('app'); },
+  gateFrame(_c, f) { gateFrame = f || null; broadcast({ ev: 'gate', d: gateFrame }, 'app'); return true; },
+  // 앱이 새 버전의 Gate를 띄우기 전에 옛 Gate를 끝낸다
+  gateQuit() { broadcast({ ev: 'gate-quit' }, 'gate'); return true; },
+  // 문 다시 켜기: 끝내면 Gate(또는 로그인 항목)가 다시 띄운다
+  exit() { setTimeout(() => shutdown(), 50); return true; },
   state: () => stateOf(),
   sync: async () => { await upOnce(); return stateOf(); }, // Tailscale 상태를 새로 읽고 Serve를 맞춘 뒤
   async start(c, id) {
@@ -191,7 +209,7 @@ const methods = {
   async phoneOn() { cfg.enabled = true; saveCfg(); door.log({ ev: 'enable' }); await upOnce(); return stateOf(); },
   async phoneOff() { cfg.enabled = false; saveCfg(); door.pairing.close(); door.log({ ev: 'disable' }); await upOnce(); return stateOf(); },
 };
-for (const k of ['hello', 'state', 'sync', 'pairOpen', 'pairStop', 'phoneOn', 'phoneOff']) { const f = methods[k]; methods[k] = (_c, ...a) => f(...a); }
+for (const k of ['state', 'sync', 'pairOpen', 'pairStop', 'phoneOn', 'phoneOff', 'trayGet', 'gateQuit', 'exit']) { const f = methods[k]; methods[k] = (_c, ...a) => f(...a); }
 
 const ctl = net.createServer((c) => {
   c.setEncoding('utf8');
@@ -213,6 +231,8 @@ const ctl = net.createServer((c) => {
   const gone = () => {
     if (!conns.delete(c)) return;
     for (const [id, set] of macUse) if (set.delete(c)) maybeStop(id); // 앱이 꺼지면 앱이 보던 것은 다 release
+    if ((c.role || 'app') === 'app' && !hasRole('app')) { trayData = null; broadcast({ ev: 'tray', d: null }, 'gate'); } // 앱이 꺼지면 메뉴 막대는 아이콘만
+    if (c.role === 'gate') broadcast({ ev: 'state' }, 'app');
   };
   c.on('close', gone);
   c.on('error', gone);
