@@ -1,0 +1,104 @@
+// 터미널 호스트(remote/termhost.js)에 붙는 쪽. 맥 앱(main.js)과 Garden Gate의 문(remote/agent.js)이 함께 쓴다.
+// 호스트가 없으면 Garden 실행 파일을 Node로 띄운다(detached: 띄운 쪽이 끝나도 호스트와 그 안의 터미널은 남는다).
+// 줄마다 JSON: 요청 {id, m, a} → 답 {id, r | e}, 알림 {ev: 'data' | 'exit', tid, ...}
+'use strict';
+const { spawn } = require('child_process');
+const fs = require('fs');
+const net = require('net');
+const path = require('path');
+
+const HOST_VERSION = 1; // termhost.js의 VERSION과 같게. 이보다 옛 호스트는 터미널이 없을 때만 새로 띄운다
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * @param {object} o
+ * @param {string} o.sockPath  userData/remote/term.sock
+ * @param {string} [o.hostPath]  termhost.js 경로
+ * @param {string} [o.execPath]  호스트를 띄울 실행 파일(Garden/Electron, ELECTRON_RUN_AS_NODE로 돈다)
+ * @param {(tid: string, data: string) => void} o.onData
+ * @param {(tid: string, code: number) => void} o.onExit
+ */
+function createTermClient({ sockPath, hostPath = path.join(__dirname, 'remote', 'termhost.js'), execPath = process.execPath, onData = () => {}, onExit = () => {}, log = () => {} }) {
+  let sock = null, buf = '', seq = 0, dialing = null, info = null;
+  const wait = new Map();
+
+  function attach(s) {
+    sock = s;
+    buf = '';
+    s.setEncoding('utf8');
+    s.on('data', (d) => {
+      buf += d;
+      for (let i; (i = buf.indexOf('\n')) >= 0;) {
+        let m;
+        try { m = JSON.parse(buf.slice(0, i)); } catch { m = null; }
+        buf = buf.slice(i + 1);
+        if (!m) continue;
+        if (m.id && wait.has(m.id)) { const w = wait.get(m.id); wait.delete(m.id); m.e ? w.rej(new Error(m.e)) : w.res(m.r); }
+        else if (m.ev === 'data') onData(m.tid, m.data);
+        else if (m.ev === 'exit') onExit(m.tid, m.code);
+      }
+    });
+    const drop = () => {
+      if (sock !== s) return;
+      sock = null;
+      for (const w of wait.values()) w.rej(new Error('터미널 호스트와 연결이 끊겼어요'));
+      wait.clear();
+    };
+    s.on('close', drop);
+    s.on('error', drop);
+  }
+  const tryConnect = () => new Promise((resolve) => {
+    const s = net.connect(sockPath);
+    s.once('connect', () => resolve(s));
+    s.once('error', () => resolve(null));
+  });
+  function spawnHost() {
+    fs.mkdirSync(path.dirname(sockPath), { recursive: true, mode: 0o700 });
+    const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1' };
+    const p = spawn(execPath, [hostPath, sockPath], { detached: true, stdio: 'ignore', env, cwd: path.dirname(hostPath) });
+    p.unref();
+    log('터미널 호스트를 띄움', p.pid);
+  }
+  const raw = (m, ...a) => new Promise((res, rej) => {
+    if (!sock) return rej(new Error('터미널 호스트에 닿지 못했어요'));
+    const id = ++seq;
+    wait.set(id, { res, rej });
+    sock.write(JSON.stringify({ id, m, a }) + '\n');
+  });
+  async function connect() {
+    if (sock) return true;
+    if (dialing) return dialing;
+    dialing = (async () => {
+      let s = await tryConnect();
+      if (!s) {
+        spawnHost();
+        for (let i = 0; i < 60 && !s; i++) { await sleep(100); s = await tryConnect(); }
+      }
+      if (!s) return false;
+      attach(s);
+      info = await raw('hello').catch(() => null);
+      // 옛 호스트: 터미널이 없으면 새로 띄우고, 있으면 그대로 쓴다(주고받는 말은 예전 것과 맞게 둔다)
+      if (info && info.version < HOST_VERSION && !info.terms.length) {
+        await raw('quit').catch(() => {});
+        s.destroy();
+        sock = null;
+        await sleep(150);
+        spawnHost();
+        let s2 = null;
+        for (let i = 0; i < 60 && !s2; i++) { await sleep(100); s2 = await tryConnect(); }
+        if (!s2) return false;
+        attach(s2);
+        info = await raw('hello').catch(() => null);
+      }
+      return !!sock;
+    })().finally(() => { dialing = null; });
+    return dialing;
+  }
+  async function call(m, ...a) {
+    if (!sock && !(await connect())) throw new Error('터미널 호스트에 닿지 못했어요');
+    return raw(m, ...a);
+  }
+  return { call, connect, ready: () => !!sock, info: () => info };
+}
+
+module.exports = { createTermClient, HOST_VERSION };

@@ -5,7 +5,7 @@ const net = require('net');
 const os = require('os');
 const path = require('path');
 const { pathToFileURL, fileURLToPath } = require('url');
-const pty = require('node-pty');
+const { createTermClient } = require('./termclient');
 const settings = require('./settings');
 const { readLog } = require('./claude-log');
 const { createTasks, link: gardenLink, syncGuides } = require('./tasks');
@@ -15,7 +15,7 @@ const { createTasks, link: gardenLink, syncGuides } = require('./tasks');
 if (app.getName() === 'Garden') app.setPath('userData', path.join(app.getPath('appData'), 'dashboard-shell'));
 
 const systemOf = (id) => settings.systems().find((s) => s.id === id);
-const ptys = new Map();     // 탭 id → pty
+const termPids = new Map(); // 탭 id → 터미널 셸 pid(터미널은 터미널 호스트가 든다, 아래 '터미널')
 const chats = new Map();    // 탭 id → claude headless 프로세스 (채팅 모드)
 const watchers = new Map(); // 탭 id → { watcher, timer, mtime }
 let win = null;
@@ -915,12 +915,13 @@ function shellEnv() {
    로컬 HTML·PDF·그림·글·localhost·웹 주소 하나면 Garden 미리보기 창(그 시스템 소속), 그 밖(폴더·옵션·-a 앱·로그인 주소 등)은 진짜 /usr/bin/open.
    로그인 셸은 /etc/zprofile의 path_helper가 PATH 순서를 다시 짜서 앞에 넣은 폴더가 /usr/bin 뒤로 밀린다
    → ZDOTDIR을 Garden 폴더로 돌려 사용자 설정 파일을 그대로 읽게 하고, 마지막(.zlogin)에 PATH 맨 앞에 넣은 뒤 ZDOTDIR을 되돌린다(VS Code 셸 연동과 같은 방식).
-   Garden ↔ 셸은 Garden마다 따로인 유닉스 소켓(npm start 확인용 Garden이 설치본의 소켓을 뺏지 않게 pid로) */
+   Garden ↔ 셸은 userData의 유닉스 소켓 하나. 터미널은 터미널 호스트가 들어 앱보다 오래 살므로(앱을 다시 켜도 그 셸이 그대로) 늘 같은 주소다.
+   앱이 꺼져 있으면 소켓이 없어 셸의 open은 macOS open 그대로. (예전엔 Garden마다 pid로 따로였다: npm start Garden은 이제 설치본의 소켓을 이어받는다) */
 let gsh = null;
 function gardenShell() {
   if (gsh) return gsh;
   const root = path.join(app.getPath('userData'), 'shell'), bin = path.join(root, 'bin'), zdot = path.join(root, 'zdot');
-  const sock = path.join(os.tmpdir(), `garden-${process.pid}.sock`);
+  const sock = path.join(root, 'open.sock');
   try {
     fs.mkdirSync(bin, { recursive: true });
     fs.mkdirSync(zdot, { recursive: true });
@@ -1014,34 +1015,41 @@ ipcMain.handle('term:paths', async (_e, id, list) => {
   }));
 });
 
-ipcMain.handle('pty:spawn', (_e, id, cols, rows, tone) => {
-  if (ptys.has(id)) return true;
+/* 터미널(2026-11-24 사용자 결정: 터미널·채팅 세션은 Garden Gate 쪽이 들고 맥 앱과 폰은 붙어서 화면만).
+   셸(pty)은 따로 도는 작은 터미널 호스트(remote/termhost.js)가 든다. 앱은 붙어서 화면만 그리므로, 앱을 끄거나 다시 켜도(업데이트)
+   터미널과 그 안의 Claude가 끊기지 않는다. 다시 붙으면 지난 화면(replay)을 받아 다시 그린다(renderer가 그 사이 답은 보내지 않는다) */
+const TERM_SOCK = path.join(app.getPath('userData'), 'remote', 'term.sock'); // rDir()는 아래에서 정의된다
+const termc = createTermClient({
+  sockPath: TERM_SOCK,
+  onData: (id, data) => send('pty:data', id, data),
+  onExit: (id, code) => { termPids.delete(id); send('pty:exit', id, code); },
+  log: (...a) => console.log('[터미널]', ...a),
+});
+const termCall = (m, ...a) => termc.call(m, ...a).catch((e) => { console.error('[터미널]', m, e.message); return null; });
+ipcMain.handle('pty:spawn', async (_e, id, cols, rows, tone) => {
   const cwd = cwdOf(id), env = gardenEnv(shellEnv(), id);
   // 터미널 바탕이 밝은지 어두운지 알려 준다 (Claude Code 테마 'Auto (match terminal)' 등이 읽는다. xterm은 OSC 11 질의에도 답한다)
   env.COLORFGBG = tone === 'dark' ? '15;0' : '0;15';
   // Dock 실행 시 .zshrc PATH를 못 받으므로 login shell로 실행
-  const p = pty.spawn('/bin/zsh', ['-l'], { name: 'xterm-256color', cols: cols || 80, rows: rows || 24, cwd, env });
-  p.onData((data) => send('pty:data', id, data));
-  p.onExit(({ exitCode }) => {
-    if (ptys.get(id) === p) ptys.delete(id);
-    send('pty:exit', id, exitCode);
-  });
-  ptys.set(id, p);
+  const r = await termCall('open', id, { cwd, env, cols: cols || 80, rows: rows || 24, file: '/bin/zsh', args: ['-l'] });
+  if (!r) { send('pty:exit', id, -1); return false; }
+  termPids.set(id, r.pid);
+  if (r.replay) send('pty:replay', id, r.replay); // 앱을 다시 켜서 다시 붙음: 지난 화면
   return true;
 });
 
-ipcMain.on('pty:write', (_e, id, data) => ptys.get(id)?.write(data));
+ipcMain.on('pty:write', (_e, id, data) => { termCall('write', id, data); });
 // 지금 터미널 맨 앞에서 돌고 있는 프로그램 이름 (셸 프롬프트면 zsh)
 // 터미널에서 돌고 있는 claude: 셸의 자손 프로세스 중 Claude Code가 ~/.claude/sessions/<pid>.json을 남긴 것
 // → { pid, sessionId, status('busy'|'idle') }. 대화를 터미널 ↔ 채팅으로 옮길 때 쓴다
 function ptyClaude(id) {
-  const p = ptys.get(id);
-  if (!p) return null;
+  const shellPid = termPids.get(id);
+  if (!shellPid) return null;
   let rows;
   try { rows = execFileSync('ps', ['-A', '-o', 'pid=,ppid='], { encoding: 'utf8' }).trim().split('\n').map((l) => l.trim().split(/\s+/).map(Number)); } catch { return null; }
   const kids = new Map();
   for (const [pid, ppid] of rows) kids.set(ppid, [...(kids.get(ppid) || []), pid]);
-  const todo = [...(kids.get(p.pid) || [])];
+  const todo = [...(kids.get(shellPid) || [])];
   while (todo.length) {
     const pid = todo.shift();
     try {
@@ -1175,7 +1183,10 @@ ipcMain.on('bubble:go', () => {
 });
 ipcMain.on('bubble:close', () => bubbleHide());
 ipcMain.on('bubble:hover', (_e, on) => { bubbleHover = on; if (on) clearTimeout(bubbleT); else bubbleTimer(2500); });
-ipcMain.handle('claude:status', () => {
+ipcMain.handle('claude:status', async () => {
+  // 앱을 다시 켠 뒤 아직 안 연 터미널도 Garden 터미널로 보이게: 호스트가 떠 있으면(소켓이 있으면) 붙어서 목록을 받는다
+  if (!termc.ready() && fs.existsSync(TERM_SOCK)) await termc.connect().catch(() => {});
+  if (termc.ready()) for (const t of (await termCall('list')) || []) termPids.set(t.tid, t.pid);
   const dir = path.join(os.homedir(), '.claude', 'sessions');
   const skip = new Set([...helperPids, ...[...chats.values()].map((p) => p.pid)]);
   let list = [];
@@ -1193,7 +1204,7 @@ ipcMain.handle('claude:status', () => {
   const owner = new Map();
   try {
     const up = new Map(execFileSync('ps', ['-A', '-o', 'pid=,ppid='], { encoding: 'utf8' }).trim().split('\n').map((l) => l.trim().split(/\s+/).map(Number)));
-    const ptyOf = new Map([...ptys].map(([id, p]) => [p.pid, id]));
+    const ptyOf = new Map([...termPids].map(([id, pid]) => [pid, id]));
     for (const j of list) for (let x = j.pid, n = 0; x > 1 && n < 30; x = up.get(x), n++) if (ptyOf.has(x)) { owner.set(j.pid, ptyOf.get(x)); break; }
   } catch {}
   return list.map((j) => ({
@@ -1261,26 +1272,19 @@ ipcMain.handle('tasks:set', (_e, id, name, state) => { const s = systemOf(id); r
 ipcMain.handle('garden:link', (_e, id) => { const s = systemOf(id); if (!s?.exists) return false; try { gardenLink(s.cwd); return true; } catch { return false; } });
 // 쉬는 중인 claude를 끈다: ⌃C 두 번(입력 중인 글이 있으면 첫 번째가 지운다). 대화는 기록 파일에 남는다
 ipcMain.handle('pty:exitClaude', async (_e, id, pid) => {
-  const p = ptys.get(id);
-  if (!p || !pid) return false;
+  if (!termPids.has(id) || !pid) return false;
   for (let round = 0; round < 3 && alive(pid); round++) {
-    p.write('\x03');
+    await termCall('write', id, '\x03');
     await new Promise((r) => setTimeout(r, 150));
-    p.write('\x03');
+    await termCall('write', id, '\x03');
     for (let i = 0; i < 15 && alive(pid); i++) await new Promise((r) => setTimeout(r, 100));
   }
   return !alive(pid);
 });
-ipcMain.handle('pty:fg', (_e, id) => { try { return ptys.get(id)?.process || null; } catch { return null; } });
-ipcMain.on('pty:resize', (_e, id, cols, rows) => {
-  if (cols > 0 && rows > 0) ptys.get(id)?.resize(cols, rows);
-});
-ipcMain.on('pty:kill', (_e, id) => {
-  const p = ptys.get(id);
-  if (!p) return;
-  ptys.delete(id);
-  p.kill();
-});
+ipcMain.handle('pty:fg', (_e, id) => (termPids.has(id) ? termCall('fg', id) : null));
+ipcMain.on('pty:resize', (_e, id, cols, rows) => { if (cols > 0 && rows > 0 && termPids.has(id)) termCall('resize', id, cols, rows); });
+// 터미널 끄기(시스템 끄기·⌘W): 호스트의 셸을 끈다
+ipcMain.on('pty:kill', (_e, id) => { termPids.delete(id); termCall('kill', id); });
 
 /* ---------- 채팅 모드 (실험): claude headless를 stream-json으로 주고받는다 ---------- */
 
@@ -2050,12 +2054,12 @@ function setupDownloads() {
     item.once('done', (_ev, state) => send('download', { state, name: path.basename(p), path: p }));
   });
 }
-// 끄기 전에: 작업 중인 claude(터미널·채팅)가 있으면 묻는다. 끄면 하던 작업이 중간에 멈춘다 (대화 기록은 남는다)
+// 끄기 전에: 작업 중인 claude(채팅)가 있으면 묻는다. 끄면 하던 작업이 중간에 멈춘다 (대화 기록은 남는다).
+// 터미널은 터미널 호스트가 들어 앱을 꺼도 그대로라 묻지 않는다(2026-11-24)
 let quitConfirmed = false;
 function confirmQuit() {
   const nameOf = (id) => systemOf(id)?.name || id;
   const busy = [
-    ...[...ptys.keys()].filter((id) => ptyClaude(id)?.status === 'busy').map((id) => `${nameOf(id)} (터미널)`),
     ...new Set([...chatBusy].filter((key) => chats.has(key)).map((key) => `${nameOf(sysOfKey(key))} (채팅)`)),
   ];
   if (!busy.length) return true;
@@ -2097,8 +2101,6 @@ app.on('before-quit', (e) => {
     Promise.race([stopServers(), new Promise((r) => setTimeout(r, 6000))]).finally(() => app.quit());
     return;
   }
-  for (const p of ptys.values()) p.kill();
-  ptys.clear();
   for (const p of chats.values()) p.kill();
   chats.clear();
   for (const id of [...watchers.keys()]) stopWatch(id);
