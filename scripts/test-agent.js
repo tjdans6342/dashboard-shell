@@ -140,7 +140,30 @@ function req(port, { host, method = 'GET', path: p = '/', headers = {} }) {
   check('맥에서 보면 → 원래대로', pri() > 4, pri());
   await app.call('release', sys.id); await sleep(400);
   check('맥이 놓고 외부 기기만 남으면 → 다시 저전력 코어', pri() === 4, pri());
-  // 맥에서 직접 끄면 외부 기기가 10분 안에 썼어도 바로 끈다(폰에서 다시 열면 다시 켜진다)
+  // 그 시스템에서 Claude가 일하는 중이면 아무도 안 봐도 끄지 않는다
+  let sys3 = null;
+  for (const sid of st.systems) { const p = cfg.phonePorts[sid]; if (sid !== sys.id && p && !(await listening(p))) { sys3 = { id: sid, port: p }; break; } }
+  if (sys3) {
+    await app.call('start', sys3.id);
+    await app.call('tray', { title: '1', wait: false, rows: [{ st: 'busy', id: sys3.id, name: 'x', since: Date.now() }] });
+    await app.call('release', sys3.id); await sleep(300);
+    check('Claude가 일하는 중이면 아무도 안 봐도 켜 둠', await listening(sys3.port));
+    await app.call('tray', { title: '', wait: false, rows: [] });
+    await app.call('release', sys3.id);
+    for (let i = 0; i < 30 && (await listening(sys3.port)); i++) await sleep(150);
+    check('Claude가 끝나고 아무도 안 보면 끔', !(await listening(sys3.port)));
+  }
+  // 폰에서 끄기: 맥에서 보고 있으면 안 끄고, 아니면 끈다
+  const stopReq = () => req(st.doorPort, { host, method: 'POST', path: `/garden/stop?sys=${encodeURIComponent(sys.id)}`, headers: { ...id, cookie: key, origin: `https://${host}` } });
+  await app.call('start', sys.id);
+  const s1 = await stopReq();
+  check('폰에서 끄기: 맥에서 보는 중이면 안 끔', s1.json?.ok === false && (await listening(sys.port)), s1.json);
+  await app.call('release', sys.id);
+  const s2 = await stopReq();
+  for (let i = 0; i < 30 && (await listening(sys.port)); i++) await sleep(150);
+  check('폰에서 끄기 → 꺼짐', s2.json?.ok === true && !(await listening(sys.port)), s2.json);
+  await req(st.doorPort, { host: `${host}:${sys.port}`, path: '/', headers: { ...id, cookie: key, 'sec-fetch-dest': 'document' } });
+  // 맥에서 직접 끄면 외부 기기가 30분 안에 썼어도 바로 끈다(폰에서 다시 열면 다시 켜진다)
   await app.call('start', sys.id);
   await app.call('release', sys.id, true);
   for (let i = 0; i < 30 && (await listening(sys.port)); i++) await sleep(150);

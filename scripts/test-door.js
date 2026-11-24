@@ -70,7 +70,8 @@ function send(doorPort, { host = HOST, port = null, method = 'GET', path: p = '/
   const events = [];
   let MAC = { mac: null, guard: null }, ENSURE_GUARD = null; // 5-2 맥 상태·열 안전장치
   const HOME_INFO = { sections: [{ name: '그룹', ids: ['b', 'a'] }], icons: { a: { emoji: '💰' }, b: { url: 'javascript:alert(1)' } }, on: { a: true, b: false }, app: true, claude: [{ st: 'busy', id: 'a', name: 'Alpha', since: 1 }, { st: 'wait', id: 'zzz', name: '숨김' }] }; // 3단계 폰 화면
-  const door = createDoor({ dataDir, host: () => HOST, systems: () => SYS, ensure: async (id) => (ENSURE_GUARD ? { guard: ENSURE_GUARD } : macPorts[id] || null), macState: () => MAC, homeInfo: () => HOME_INFO, phonePage: path.join(__dirname, '..', 'src', 'remote', 'phone.html'), now: () => clock, onChange: (w, d) => events.push([w, d]), touchIcon: path.join(__dirname, '..', 'src', 'remote', 'touch-icon.png') });
+  let STOPPED = null;
+  const door = createDoor({ dataDir, host: () => HOST, systems: () => SYS, stop: async (id) => { STOPPED = id; return id === 'b' ? { ok: false, why: '맥에서 보고 있어서 끄지 않았어요' } : { ok: true }; }, ensure: async (id) => (ENSURE_GUARD ? { guard: ENSURE_GUARD } : macPorts[id] || null), macState: () => MAC, homeInfo: () => HOME_INFO, phonePage: path.join(__dirname, '..', 'src', 'remote', 'phone.html'), now: () => clock, onChange: (w, d) => events.push([w, d]), touchIcon: path.join(__dirname, '..', 'src', 'remote', 'touch-icon.png') });
   const dp = await door.listen(0);
   const id = { 'tailscale-user-login': ME, 'x-forwarded-for': '100.70.0.1' };
   const self = (port) => `https://${HOST}${port ? ':' + port : ''}`;
@@ -135,6 +136,15 @@ function send(doorPort, { host = HOST, port = null, method = 'GET', path: p = '/
   check('/garden/home: 아이콘은 그림(data:)·글자만', hd.json?.systems?.a?.icon?.emoji === '💰' && hd.json?.systems?.b?.icon === null);
   check('/garden/home: 켜짐·Claude 현황(보이는 시스템만)', hd.json?.systems?.a?.on === true && hd.json?.claude?.length === 1 && hd.json?.claude[0].id === 'a' && hd.json?.device === 'iPhone · Safari', hd.json?.claude);
   check('/garden/home: 등록 안 된 기기 → 403', (await send(dp, { path: '/garden/home', headers: id })).status === 403);
+  check('보는 중 신호 전에는 안 씀', !door.inUse('b', 60e3));
+  check('보는 중 신호(폰 화면에서) → 204', (await send(dp, { method: 'POST', path: '/garden/seen?sys=b', headers: { ...kc, origin: self() } })).status === 204 && door.inUse('b', 60e3));
+  check('보는 중 신호: 다른 화면에서 → 403', (await send(dp, { method: 'POST', path: '/garden/seen?sys=a', headers: { ...kc, origin: self(47001) } })).status === 403);
+  const so = await send(dp, { method: 'POST', path: '/garden/stop?sys=a', headers: { ...kc, origin: self() } });
+  check('폰에서 끄기 → 문이 끄고 "보는 중"도 지움', so.json?.ok === true && STOPPED === 'a' && !door.inUse('a', 60e3), so.json);
+  check('폰에서 끄기: 맥에서 보는 중이면 이유', (await send(dp, { method: 'POST', path: '/garden/stop?sys=b', headers: { ...kc, origin: self() } })).json?.why?.includes('맥에서'));
+  STOPPED = null;
+  check('폰에서 끄기: 다른 화면에서 → 403, 안 끔', (await send(dp, { method: 'POST', path: '/garden/stop?sys=a', headers: { ...kc, origin: self(47001) } })).status === 403 && STOPPED === null);
+  check('보는 중 신호: 등록 안 된 기기 → 403', (await send(dp, { method: 'POST', path: '/garden/seen?sys=a', headers: { ...id, origin: self() } })).status === 403);
   const mf = await send(dp, { path: '/manifest.webmanifest', headers: id });
   check('홈 화면 앱 정보(manifest)는 열쇠 없이(Tailscale 계정은 그대로 봄)', mf.status === 200 && JSON.parse(mf.body).display === 'standalone' && /manifest\+json/.test(mf.headers['content-type']));
   const g = await send(dp, { port: 47001, path: '/api/x', headers: { ...kc, 'x-forwarded-host': 'x' } });
@@ -242,7 +252,7 @@ function send(doorPort, { host = HOST, port = null, method = 'GET', path: p = '/
   await door.flushLog();
   const lines = fs.readdirSync(path.join(dataDir, 'log')).flatMap((f) => fs.readFileSync(path.join(dataDir, 'log', f), 'utf8').trim().split('\n')).map((l) => JSON.parse(l));
   const evs = new Set(lines.map((l) => l.ev + (l.reason ? ':' + l.reason : '')));
-  for (const e of ['deny:guard', 'deny:host', 'deny:no-identity', 'deny:account', 'deny:origin', 'deny:device', 'deny:hidden', 'pair-open', 'pair-start', 'pair-approve', 'pair-reject', 'pair-expire', 'open', 'save', 'expire', 'revoke']) check(`기록: ${e}`, evs.has(e), [...evs]);
+  for (const e of ['stop', 'deny:guard', 'deny:host', 'deny:no-identity', 'deny:account', 'deny:origin', 'deny:device', 'deny:hidden', 'pair-open', 'pair-start', 'pair-approve', 'pair-reject', 'pair-expire', 'open', 'save', 'expire', 'revoke']) check(`기록: ${e}`, evs.has(e), [...evs]);
   check('기록에 열쇠가 남지 않음', !JSON.stringify(lines).includes(key));
   // 1년 지난 달 파일은 지움
   fs.writeFileSync(path.join(dataDir, 'log', '2000-01.jsonl'), '{}\n');

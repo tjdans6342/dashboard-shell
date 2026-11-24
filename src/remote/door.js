@@ -69,9 +69,10 @@ const guardText = (g) => `${g.why}. ${g.level === 'stop' ? '식을 때까지 외
  * @param {() => {mac: object|null, guard: {level: 'hold'|'stop', why: string}|null}} [o.macState]  맥 상태와 열 안전장치(5-2, Garden Gate가 알려 준다)
  * @param {() => {sections: {name: string|null, ids: string[]}[], icons: object, on: object, app: boolean, claude: object[]|null}} [o.homeInfo]  폰 첫 화면(3단계): 독 순서·그룹·아이콘·켜짐·Claude 현황
  * @param {string} [o.phonePage]  폰 화면 HTML(src/remote/phone.html). 없으면 예전 목록 화면
+ * @param {(id: string) => Promise<{ok: boolean, why?: string}>} [o.stop]  폰에서 그 시스템 서버를 끔(맥에서 보고 있으면 끄지 않는다)
  */
 function createDoor(o) {
-  const { dataDir, host, systems, ensure, now = Date.now, onChange = () => {}, touchIcon, macState = () => ({ mac: null, guard: null }), homeInfo = () => null, phonePage = null } = o;
+  const { dataDir, host, systems, ensure, now = Date.now, onChange = () => {}, touchIcon, macState = () => ({ mac: null, guard: null }), homeInfo = () => null, phonePage = null, stop = async () => ({ ok: false, why: '끌 수 없어요' }) } = o;
   let iconBuf;
   const stateFile = path.join(dataDir, 'door.json');
   const logDir = path.join(dataDir, 'log');
@@ -260,7 +261,7 @@ ul{list-style:none;padding:0;margin:16px 0}li a{display:flex;min-height:48px;ali
   }
 
   // ---------- 문 자체의 화면(443): 첫 화면·기기 등록 ----------
-  function doorRoute(req, res, ctx, dev) {
+  async function doorRoute(req, res, ctx, dev) {
     const p = ctx.path;
     if (req.method === 'POST' && p === '/garden/pair') {
       if (dev) return json(res, 409, { error: '이미 등록된 기기예요' });
@@ -308,6 +309,23 @@ ul{list-style:none;padding:0;margin:16px 0}li a{display:flex;min-height:48px;ali
       if (!dev) return deny(req, res, ctx, 'device', 403, '등록하지 않은 기기예요');
       const st = macState();
       return json(res, 200, { mac: st.mac || null, guard: st.guard || null });
+    }
+    // 폰 화면이 시스템을 열어 둔 동안 5분마다 "보는 중"(요청 없이 읽기만 해도 서버를 켜 두게). 출처(443)는 위에서 확인했다
+    if (req.method === 'POST' && p === '/garden/seen') {
+      if (!dev) return deny(req, res, ctx, 'device', 403, '등록하지 않은 기기예요');
+      const id = new URL(req.url, 'http://x').searchParams.get('sys');
+      if (id && systems().some((s) => s.id === id) && !state.hidden.includes(id)) lastUse.set(id, now());
+      res.writeHead(204, SEC);
+      return res.end();
+    }
+    // 폰에서 끄기(시스템 화면 위 바의 버튼). 출처(443)는 위에서 확인했다. 다시 열면 문이 다시 켠다
+    if (req.method === 'POST' && p === '/garden/stop') {
+      if (!dev) return deny(req, res, ctx, 'device', 403, '등록하지 않은 기기예요');
+      const id = new URL(req.url, 'http://x').searchParams.get('sys');
+      if (!id || !systems().some((s) => s.id === id)) return json(res, 404, { ok: false, why: '없는 시스템이에요' });
+      const r = await stop(id);
+      if (r?.ok) { lastUse.delete(id); log({ ev: 'stop', sys: id, device: dev.id }); }
+      return json(res, 200, r || { ok: false });
     }
     // 홈 화면 앱 정보(이름·아이콘·시작 주소). 열쇠 없이도 준다(그림과 이름뿐)
     if (req.method === 'GET' && p === '/manifest.webmanifest') {
