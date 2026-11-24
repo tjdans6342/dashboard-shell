@@ -56,6 +56,7 @@ function req(port, { host, method = 'GET', path: p = '/', headers = {} }) {
   const settingsBefore = fs.statSync(SETTINGS).mtimeMs;
 
   const agent = spawn(process.execPath, [path.join(ROOT, 'src/remote/agent.js'), ud], { env: { ...process.env, GARDEN_DOOR_NO_SERVE: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
+  process.on('exit', () => { try { agent.kill('SIGKILL'); } catch {} fs.rmSync(ud, { recursive: true, force: true }); }); // 시험이 중간에 실패해도 문을 남기지 않는다(2026-11-24: 남은 시험용 문이 몇 시간 돌았다)
   let out = '';
   agent.stdout.on('data', (d) => { out += d; });
   agent.stderr.on('data', (d) => { out += d; });
