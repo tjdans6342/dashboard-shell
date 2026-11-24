@@ -68,7 +68,7 @@ function send(doorPort, { host = HOST, port = null, method = 'GET', path: p = '/
   const SYS = [{ id: 'a', name: 'Alpha', port: 47001 }, { id: 'b', name: 'Beta', port: 47002 }];
   const macPorts = { a: A.port, b: B.port };
   const events = [];
-  const door = createDoor({ dataDir, host: () => HOST, systems: () => SYS, ensure: async (id) => macPorts[id] || null, now: () => clock, onChange: (w, d) => events.push([w, d]) });
+  const door = createDoor({ dataDir, host: () => HOST, systems: () => SYS, ensure: async (id) => macPorts[id] || null, now: () => clock, onChange: (w, d) => events.push([w, d]), touchIcon: path.join(__dirname, '..', 'src', 'remote', 'touch-icon.png') });
   const dp = await door.listen(0);
   const id = { 'tailscale-user-login': ME, 'x-forwarded-for': '100.70.0.1' };
   const self = (port) => `https://${HOST}${port ? ':' + port : ''}`;
@@ -84,6 +84,12 @@ function send(doorPort, { host = HOST, port = null, method = 'GET', path: p = '/
   check('등록 전 첫 화면 = 등록 화면', home0.status === 200 && home0.body.includes('이 기기 등록'), home0.status);
   check('문 화면은 다른 사이트 틀에 못 넣음(frame-ancestors)', /frame-ancestors 'none'/.test(home0.headers['content-security-policy'] || ''));
   check('등록 전 시스템 → 401', (await send(dp, { port: 47001, headers: id })).status === 401);
+  const stale = await send(dp, { path: '/set', headers: { ...id, 'sec-fetch-dest': 'document' } });
+  check('모르는 주소로 화면을 열면 첫 화면으로(302 /)', stale.status === 302 && stale.headers.location === '/', [stale.status, stale.headers.location]);
+  check('모르는 주소의 API 요청은 404', (await send(dp, { path: '/nope', headers: id })).status === 404);
+  const ic = await send(dp, { path: '/apple-touch-icon-precomposed.png', headers: id });
+  check('홈 화면 아이콘(열쇠 없이도)', ic.status === 200 && ic.headers['content-type'] === 'image/png', [ic.status, ic.headers['content-type']]);
+  check('등록 화면에 홈 화면 앱 설정(제목 Garden·아이콘)', /apple-mobile-web-app-title" content="Garden"/.test(home0.body) && /apple-touch-icon/.test(home0.body));
   check("'새 기기 등록'을 안 눌렀으면 등록 요청 → 403", (await send(dp, { method: 'POST', path: '/garden/pair', headers: { ...id, origin: self() } })).status === 403);
 
   // 기기 등록

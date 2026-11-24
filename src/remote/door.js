@@ -61,9 +61,11 @@ const isNav = (req) => {
  * @param {() => {id: string, name: string, port: number}[]} o.systems  폰에 보일 수 있는 시스템과 폰 쪽 포트
  * @param {(id: string) => Promise<number|null>} o.ensure  서버를 켜고(꺼져 있으면) 맥 쪽 포트를 돌려준다
  * @param {(what: string, data: any) => void} [o.onChange]  등록 요청·기기 목록이 바뀌면 맥 화면에 알린다
+ * @param {string} [o.touchIcon]  아이폰 홈 화면 아이콘(PNG 180px)
  */
 function createDoor(o) {
-  const { dataDir, host, systems, ensure, now = Date.now, onChange = () => {} } = o;
+  const { dataDir, host, systems, ensure, now = Date.now, onChange = () => {}, touchIcon } = o;
+  let iconBuf;
   const stateFile = path.join(dataDir, 'door.json');
   const logDir = path.join(dataDir, 'log');
   fs.mkdirSync(logDir, { recursive: true, mode: 0o700 });
@@ -219,6 +221,7 @@ function createDoor(o) {
     res.writeHead(status, { ...SEC, 'Content-Type': 'text/html; charset=utf-8' });
     res.end(`<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="light dark"><title>${esc(title)}</title>
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Garden"><link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <style>:root{--bg:#F5F6F8;--surface:#fff;--ink:#14171c;--ink-2:#4b5361;--line:#e3e6ea;--accent:#3B5BDB}
 @media (prefers-color-scheme: dark){:root{--bg:#101216;--surface:#181B21;--ink:#eef0f3;--ink-2:#a3aab5;--line:#2a2f37;--accent:#7b93f0}}
 *{box-sizing:border-box;margin:0}body{background:var(--bg);color:var(--ink-2);font:15px/1.6 -apple-system,BlinkMacSystemFont,sans-serif;padding:max(24px,env(safe-area-inset-top)) 20px 32px;word-break:keep-all}
@@ -254,13 +257,21 @@ ul{list-style:none;padding:0;margin:16px 0}li a{display:flex;min-height:48px;ali
       return json(res, r.status, r.body);
     }
     if (req.method === 'GET' && p === '/') {
-      if (!dev) return page(res, 200, 'Garden 기기 등록', PAIR_PAGE);
+      if (!dev) return page(res, 200, 'Garden', PAIR_PAGE);
       log({ ev: 'open', sys: null, path: p, device: dev.id });
       const hide = new Set(state.hidden);
       const items = systems().filter((s) => !hide.has(s.id)).map((s) => `<li><a href="${esc(originOf(s.port))}/">${esc(s.name)}</a></li>`).join('');
       return page(res, 200, 'Garden', `<h1>Garden</h1><p>${esc(dev.name)}에서 보고 있어요.</p><ul>${items}</ul>`);
     }
-    if (req.method === 'GET' && p === '/favicon.ico') { res.writeHead(204, SEC); return res.end(); }
+    // 홈 화면에 추가할 때 아이폰이 찾는 아이콘(apple-touch-icon*.png). 열쇠 없이도 준다(그림 하나, 내 Tailscale 기기만 닿는다)
+    if ((req.method === 'GET' || req.method === 'HEAD') && /^\/(apple-touch-icon[\w-]*\.png|favicon\.ico)$/.test(p)) {
+      if (touchIcon && iconBuf === undefined) try { iconBuf = fs.readFileSync(touchIcon); } catch { iconBuf = null; }
+      if (!iconBuf) { res.writeHead(204, SEC); return res.end(); }
+      res.writeHead(200, { ...SEC, 'Content-Type': 'image/png', 'Cache-Control': 'max-age=86400', 'Content-Length': iconBuf.length });
+      return res.end(req.method === 'HEAD' ? undefined : iconBuf);
+    }
+    // 모르는 주소로 화면을 열면 첫 화면으로(2026-11-24: Safari가 방문 기록의 옛 시험 주소 /set을 채워 넣어 홈 화면 아이콘이 그 주소로 만들어졌다)
+    if (req.method === 'GET' && isNav(req)) { res.writeHead(302, { ...SEC, Location: '/' }); return res.end(); }
     return deny(req, res, ctx, 'not-found', 404, '없는 주소예요');
   }
 

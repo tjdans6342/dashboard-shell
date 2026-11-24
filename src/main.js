@@ -11,6 +11,7 @@ const { readLog } = require('./claude-log');
 const { createTasks, link: gardenLink, syncGuides } = require('./tasks');
 const { createDoor } = require('./remote/door');
 const remote = require('./remote/connect');
+const qrcode = require('qrcode-generator');
 
 // 보이는 이름은 Garden(2026-10-27 사용자 결정)이지만 저장 폴더는 예전 이름 그대로 둔다.
 // 이름을 따라 바뀌면 창 위치·채팅 대화 목록 같은 화면 상태가 새 폴더로 가며 사라진다
@@ -1866,6 +1867,7 @@ function rDoor() {
     systems: phoneSystems,
     ensure: phoneEnsure,
     onChange: (what, data) => { if (what === 'pairs') rPairs(data); rPush(); },
+    touchIcon: path.join(__dirname, 'remote', 'touch-icon.png'),
   });
   return door;
 }
@@ -1878,10 +1880,20 @@ function rPairs(list) {
   bubbleShow({ kind: 'wait', phone: true, name: '아이폰 연결', text: '새 기기 허락 기다림', since: Date.now(), detail: `${fresh[0].name} · ${fresh[0].code}` });
 }
 
+// 폰 주소 QR(SVG). 우리 주소로만 만든다(흰 바탕·검은 칸이라 다크에서도 읽힌다)
+let rQr = { url: null, svg: null };
+function qrSvg(url) {
+  if (!url) return null;
+  if (rQr.url !== url) {
+    try { const q = qrcode(0, 'M'); q.addData(url); q.make(); rQr = { url, svg: q.createSvgTag({ cellSize: 2, margin: 2, scalable: true }) }; } catch { rQr = { url, svg: null }; }
+  }
+  return rQr.svg;
+}
 function rState() {
   const d = rDoor();
+  const url = rTs.host ? `https://${rTs.host}` : null;
   return {
-    enabled: rCfg.enabled, up: rDoorUp, busy: rBusy, err: rErr, ts: rTs, url: rTs.host ? `https://${rTs.host}` : null,
+    enabled: rCfg.enabled, up: rDoorUp, busy: rBusy, err: rErr, ts: rTs, url, qr: qrSvg(url),
     pairUntil: d.pairing.until(), pairs: d.pairing.list(), devices: d.devices.list(), hidden: d.hidden.list(),
     systems: serverSystems().map((s) => s.id),
   };
