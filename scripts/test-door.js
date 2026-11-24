@@ -183,6 +183,9 @@ function send(doorPort, { host = HOST, port = null, method = 'GET', path: p = '/
   const cf = await send(dp, { method: 'POST', path: '/garden/claim?sys=a&force=1', headers: { ...kc, origin: self() } });
   check('여기서 열기 → 넘겨받고 새로 읽기(changed)', cf.json?.ok === true && cf.json?.changed === true && HOLD.who.startsWith('ext:'), cf.json);
   check('넘겨받은 뒤에는 그대로 열림', (await send(dp, { port: 47001, path: '/api/x', headers: kc })).status === 200);
+  clock += 6 * 60e3; // 한참 '넘어갔어요' 화면에 있다가
+  await send(dp, { method: 'POST', path: '/garden/claim?sys=a&force=1', headers: { ...kc, origin: self() } });
+  check('여기서 열기를 누른 순간부터 보는 중(맥이 묻지 않고 되가져가지 않게)', door.inUse('a', 5 * 60e3));
   check('폰 첫 화면 데이터: 이 기기가 잡음 = me', (await send(dp, { path: '/garden/home', headers: kc })).json?.systems?.a?.held === 'me');
   HOLD = { id: 'a', who: 'mac', name: '맥', viewing: false };
   check('폰 첫 화면 데이터: 맥이 잡음 = mac', (await send(dp, { path: '/garden/home', headers: kc })).json?.systems?.a?.held === 'mac');

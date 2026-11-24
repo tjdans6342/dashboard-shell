@@ -100,6 +100,7 @@ function claim(id, who, name, force) {
   if (!h || h.who === who) { holder.set(id, { who, name }); return { ok: true, changed: false }; }
   if (!force && viewingNow(id, h.who)) return { ok: false, ask: `${h.name}에서 보고 있어요`, by: h.name };
   holder.set(id, { who, name });
+  if (who === 'mac') seenMac.set(id, Date.now()); // 잡은 순간부터 '보는 중': 넘겨받자마자 반대편이 묻지도 않고 되가져가지 않게(폰 쪽은 문이 적는다)
   log('넘겨받음', id, h.name, '→', name);
   door.log({ ev: 'handover', sys: id, from: h.name, to: name });
   if (h.who === 'mac') broadcast({ ev: 'taken', d: { id, by: name } }, 'app'); // 맥 화면: 대시보드 칸만 닫고 '○○로 넘어갔어요'
