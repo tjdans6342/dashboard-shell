@@ -1,4 +1,4 @@
-// Garden 문(늘 켜짐, src/remote/agent.js) 통합 시험: node scripts/test-agent.js
+// Garden Gate의 문(늘 켜짐, src/remote/agent.js) 통합 시험: node scripts/test-agent.js
 // 임시 userData로 문을 띄워 제어 소켓(앱 쪽)과 문(폰 쪽)을 함께 두드린다. Tailscale Serve는 건드리지 않는다(GARDEN_DOOR_NO_SERVE).
 // 실제 설정(OneDrive settings.json)은 읽기만 하는지도 본다. 지금 꺼져 있는 실제 서버형 시스템 하나를 켰다 끈다.
 'use strict';
@@ -105,6 +105,25 @@ function req(port, { host, method = 'GET', path: p = '/', headers = {} }) {
   const key = String([].concat(ok.headers['set-cookie'] || [])[0] || '').split(';')[0];
   check('열쇠 받음', key.startsWith('garden_key='), ok.headers);
   check('허락하면 연결 받기 닫힘', (await app.call('state')).pairUntil === 0);
+  // Garden Gate 패널이 문에 묻는 것(2026-11-24: 아이폰 연결 설정을 앱에서 Gate 패널로 옮김)
+  const info = await app.call('systemsInfo');
+  check('패널용 시스템 이름·아이콘', Array.isArray(info) && info.some((x) => x.id === sys.id && typeof x.name === 'string' && 'icon' in x), info?.slice?.(0, 2));
+  check('패널용 QR(SVG)', String(await app.call('qr', `https://${host}`)).startsWith('<svg'));
+  check('패널용 접속 기록(새것부터)', (await app.call('logRows'))[0]?.ev === 'pair-approve');
+  check('Gate가 없으면 패널 열기 = false', (await app.call('gateOpen')) === false);
+  const gate = await client(sock);
+  await gate.call('hello', 'gate', 'test');
+  check('Gate가 붙으면 패널 열기 = true', (await app.call('gateOpen')) === true);
+  await app.call('tray', { title: '1', wait: false, rows: [{ st: 'busy', id: sys.id, name: 'x', since: Date.now() }] });
+  await sleep(150);
+  check('패널 열기·Claude 현황이 Gate로 감', gate.events.includes('gate-open') && gate.events.includes('tray'), gate.events);
+  check('앱이 끊기기 전까지 현황을 기억', (await gate.call('trayGet'))?.title === '1');
+  await gate.call('go', sys.id, 'busy');
+  await sleep(150);
+  check('패널에서 Claude 줄을 누르면 앱으로', app.events.includes('go'), app.events);
+  check('Gate는 앱으로 치지 않음', (await gate.call('state')).app === true);
+  gate.close();
+
   const g = await req(st.doorPort, { host: `${host}:${sys.port}`, path: '/', headers: { ...id, cookie: key, 'sec-fetch-dest': 'document' } });
   check('폰이 열면 문이 서버를 켜서 넘김', g.status === 200 && (await listening(sys.port)), g.status);
 

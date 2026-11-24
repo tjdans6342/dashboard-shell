@@ -1,5 +1,5 @@
 /* ---------- 서버형: Garden이 직접 띄우는 서버 · .server.json · 고정 URL ----------
-   Garden 앱(main.js)과 Garden 문(remote/agent.js)이 함께 쓴다. 아이폰 연결을 켜 두면 문이 서버의 주인이 되고(앱은 부탁만),
+   Garden 앱(main.js)과 Garden Gate의 문(remote/agent.js)이 함께 쓴다. Garden Gate가 떠 있으면 문이 서버의 주인이 되고(앱은 부탁만),
    끄면 앱이 예전처럼 직접 켜고 끈다(2026-11-24 사용자 결정: 문은 늘 작게 돌고 앱은 켤 때만).
 
    Garden이 직접 띄우는 서버(managed, 2026-11-04 사용자 결정: 시스템 쪽 규칙을 'server.js는 PORT에서 듣는다' 하나로).

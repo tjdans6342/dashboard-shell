@@ -28,21 +28,7 @@ contextBridge.exposeInMainWorld('shell', {
   serverStatus: (id, light) => ipcRenderer.invoke('server:status', id, light),
   serverStart: (id) => ipcRenderer.invoke('server:start', id),
   serverStop: (id) => ipcRenderer.invoke('server:stop', id),
-  // 아이폰 연결(상단 바 왼쪽 폰 아이콘)
-  remoteState: () => ipcRenderer.invoke('remote:state'),
-  remoteEnable: () => ipcRenderer.invoke('remote:enable'),
-  remoteDisable: () => ipcRenderer.invoke('remote:disable'),
-  remotePairOpen: () => ipcRenderer.invoke('remote:pairOpen'),
-  remotePairStop: () => ipcRenderer.invoke('remote:pairStop'),
-  remoteApprove: (id) => ipcRenderer.invoke('remote:approve', id),
-  remoteReject: (id) => ipcRenderer.invoke('remote:reject', id),
-  remoteRevoke: (id) => ipcRenderer.invoke('remote:revoke', id),
-  remoteHide: (id, on) => ipcRenderer.invoke('remote:hide', id, on),
-  remoteCopy: () => ipcRenderer.invoke('remote:copy'),
-  remoteLog: () => ipcRenderer.invoke('remote:log'),
-  remoteRestart: () => ipcRenderer.invoke('remote:restartDoor'),
-  onRemoteChanged: on('remote:changed'),
-  onRemotePair: on('remote:pair'),
+  gateOpen: () => ipcRenderer.invoke('gate:open'), // 메뉴 막대 Garden Gate 패널(아이폰 연결)
 
   ptySpawn: (id, cols, rows, tone) => ipcRenderer.invoke('pty:spawn', id, cols, rows, tone),
   ptyWrite: (id, data) => ipcRenderer.send('pty:write', id, data),

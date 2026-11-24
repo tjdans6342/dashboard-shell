@@ -17,7 +17,7 @@ function buildGate(outDir, build = String(Date.now())) {
   fs.mkdirSync(path.join(contents, 'Resources'), { recursive: true });
   try {
     execFileSync('xcrun', ['swiftc', '-O', '-o', path.join(contents, 'MacOS', 'Garden Gate'), path.join(ROOT, 'src', 'gate', 'main.swift'),
-      '-framework', 'AppKit', '-framework', 'LocalAuthentication'], { stdio: ['ignore', 'ignore', 'inherit'] });
+      '-framework', 'AppKit', '-framework', 'LocalAuthentication', '-framework', 'WebKit'], { stdio: ['ignore', 'ignore', 'inherit'] });
   } catch (e) {
     fs.rmSync(app, { recursive: true, force: true });
     console.warn('Garden Gate를 만들지 못했습니다(swiftc):', e.message);
@@ -40,7 +40,7 @@ function buildGate(outDir, build = String(Date.now())) {
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>LSUIElement</key><true/>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
-  <key>NSHumanReadableCopyright</key><string>Garden의 메뉴 막대와 Garden 문(시스템 서버·아이폰 연결)</string>
+  <key>NSHumanReadableCopyright</key><string>Garden의 메뉴 막대·시스템 서버·아이폰 연결</string>
 </dict></plist>
 `);
   return app;

@@ -30,20 +30,7 @@ function cachedZipDir() {
   } catch { return undefined; }
 }
 
-// 맥 주인 확인 도우미(src/remote/auth.swift → src/remote/bin/Garden): 지문 → Apple Watch → 맥 암호.
-// swiftc(Command Line Tools)가 없는 맥은 건너뛴다. 앱은 도우미가 없으면 Electron 지문 확인(지문만)으로 대신한다
-function buildAuthHelper() {
-  const src = path.join(ROOT, 'src', 'remote', 'auth.swift'), out = path.join(ROOT, 'src', 'remote', 'bin', 'Garden');
-  try {
-    if (fs.existsSync(out) && fs.statSync(out).mtimeMs >= fs.statSync(src).mtimeMs) return;
-    fs.mkdirSync(path.dirname(out), { recursive: true });
-    execFileSync('xcrun', ['swiftc', '-O', '-o', out, src], { stdio: 'inherit' });
-    console.log('맥 주인 확인 도우미:', out);
-  } catch (e) { console.warn('맥 주인 확인 도우미를 만들지 못했습니다(앱은 Electron 지문 확인으로 대신):', e.message); }
-}
-
 (async () => {
-  buildAuthHelper();
   const electronZipDir = cachedZipDir();
   const [outDir] = await packager({
     ...(electronZipDir ? { electronZipDir } : {}),

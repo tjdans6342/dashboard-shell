@@ -150,11 +150,12 @@ src/
   preload.js     렌더러에 노출하는 최소 API
   settings.js    설정 파일 읽기·쓰기, 루트 폴더 탐색
   system-template/  새 시스템의 시작 틀 (server.js·api.js·public/·CLAUDE.md)
-  servers.js     서버형 시스템 서버 켜고 끄기 (앱과 Garden 문이 함께 씀)
-  remote/agent.js  Garden 문(Garden Gate, 늘 켜짐, macOS 로그인 항목): 서버 주인 + 폰 입구 + 앱과 이야기하는 제어 소켓
-  gate/main.swift  Garden Gate: 메뉴 막대 앱(Garden.app 안쪽 로그인 항목). 문을 띄우고 지키며 메뉴 막대 아이콘을 그림
-  remote/door.js  Garden 문: 아이폰(Tailscale)에서 온 요청을 확인하고 시스템으로 넘김
-  remote/connect.js  Tailscale 상태·Serve 설정, 맥 주인 확인 (auth.swift = 지문·워치·암호 도우미)
+  servers.js     서버형 시스템 서버 켜고 끄기 (앱과 Garden Gate의 문이 함께 씀)
+  remote/agent.js  Garden Gate의 문(늘 켜짐): 서버 주인 + 폰 입구 + 앱·Gate와 이야기하는 제어 소켓
+  gate/main.swift  Garden Gate: 메뉴 막대 앱(Garden.app 안쪽 로그인 항목). 문을 띄우고 지키며 메뉴 막대 아이콘과 패널을 그림
+  gate/panel.html  Garden Gate 패널(메뉴 막대 Garden 아이콘): Claude 현황 + 아이폰 연결 설정 전부
+  remote/door.js  문: 아이폰(Tailscale)에서 온 요청을 확인하고 시스템으로 넘김
+  remote/connect.js  Tailscale 상태·Serve 설정
   renderer/      탭·대시보드(<webview>)·터미널(xterm.js)·⌘K 팔레트
 design/
   mockup.html    확정된 레이아웃 목업
@@ -163,8 +164,8 @@ docs/
 scripts/
   package.js     .app 빌드·서명·설치
   measure-energy.py  Garden·WindowServer CPU·GPU 측정
-  test-door.js   Garden 문 자동 시험 (`node scripts/test-door.js`)
-  test-agent.js  늘 켜진 Garden 문 통합 시험 (`node scripts/test-agent.js`)
+  test-door.js   문 자동 시험 (`node scripts/test-door.js`)
+  test-agent.js  늘 켜진 문(Garden Gate) 통합 시험 (`node scripts/test-agent.js`)
   build-gate.js  Garden Gate.app 만들기(swiftc, package.js가 씀)
 ```
 
@@ -176,7 +177,7 @@ scripts/
 - [x] 터미널 토글·크기·위치 전환, 창 크기·위치 복원
 - [x] 루트 폴더 자동 탐색, 설정 저장·복원
 - [x] 서버형 대시보드(`.server.json`·고정 URL) 연결
-- [ ] 아이폰에서 접속 (설계: [`docs/remote-access.md`](docs/remote-access.md)). 1단계 폰 화면 끝, 2단계 Garden 문과 상단 바 왼쪽 '아이폰 연결' 패널 시험 중
+- [ ] 아이폰에서 접속 (설계: [`docs/remote-access.md`](docs/remote-access.md)). 1·2단계 끝, 5단계(덮개 닫고 쓰기) 중: Garden Gate가 늘 켜져 앱 없이도 폰에서 열림, 아이폰 연결은 메뉴 막대 Garden 아이콘 패널에서
 
 ## 기술
 

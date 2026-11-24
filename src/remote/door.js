@@ -127,7 +127,7 @@ function createDoor(o) {
     return [...pairs.values()].filter((p) => p.status === 'pending').map(({ id, code, name, ip, created }) => ({ id, code, name, ip, created }));
   };
   function pairStart(req, ctx) {
-    if (now() > pairUntil) return { status: 403, body: { error: "맥의 Garden에서 '새 기기 연결'을 눌러 주세요" } };
+    if (now() > pairUntil) return { status: 403, body: { error: "맥 메뉴 막대의 Garden 아이콘에서 '새 기기 연결'을 눌러 주세요" } };
     if (livePairs().length >= PAIR_MAX) return { status: 429, body: { error: '등록 요청이 너무 많아요. 잠시 뒤에 다시 해 주세요' } };
     const taken = new Set([...pairs.values()].map((p) => p.code));
     let code;
@@ -380,7 +380,7 @@ ul{list-style:none;padding:0;margin:16px 0}li a{display:flex;min-height:48px;ali
 }
 
 // 등록 화면(사용자와 정함 2026-11-24: QR로 들어온 폰을 맥으로 다시 돌려보내지 않게 한 흐름으로).
-// 맥에서 '새 기기 연결'을 누르면 QR이 뜨고 10분 동안 등록을 받는다. 이 화면은 2초마다 그걸 확인해 저절로 넘어간다.
+// 맥 메뉴 막대 Garden Gate 패널에서 '새 기기 연결'을 누르면 QR이 뜨고 10분 동안 등록을 받는다. 이 화면은 2초마다 그걸 확인해 저절로 넘어간다.
 // 브라우저 탭이면 홈 화면에 추가하라고 안내하고(열쇠가 브라우저마다 따로라 쓸 곳에서 등록해야 한다), 홈 화면 앱이면 바로 숫자를 띄운다
 const PAIR_PAGE = `<h1>Garden 연결</h1>
 <div id="step"></div>
@@ -390,7 +390,7 @@ const $ = (id) => document.getElementById(id);
 const app = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
 let here = app, busy = false, stopped = false, last = '';
 const show = (html) => { if (html !== last) { $('step').innerHTML = html; last = html; } };
-const WAIT = "<p>맥의 Garden에서 상단 바 왼쪽 <b>폰 아이콘 → '새 기기 연결'</b>을 눌러 주세요. 누르면 여기서 저절로 이어져요.</p>";
+const WAIT = "<p>맥 메뉴 막대의 <b>Garden 아이콘 → '새 기기 연결'</b>을 눌러 주세요. 누르면 여기서 저절로 이어져요.</p>";
 const ADD = "<p><b>홈 화면에 추가해서 쓰세요.</b></p><p>1. 브라우저의 공유 버튼 → '홈 화면에 추가'<br>2. 홈 화면에 생긴 <b>Garden</b> 아이콘으로 열기<br>3. 숫자가 뜨면 맥에서 같은 숫자를 보고 허락</p><p style='margin-top:16px'><a href='#' id='here'>홈 화면에 추가하지 않고 이 브라우저에서 쓰기</a></p>";
 async function ask() {
   busy = true;

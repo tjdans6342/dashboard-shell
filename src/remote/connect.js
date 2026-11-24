@@ -1,4 +1,4 @@
-// 아이폰 연결의 바깥쪽: Tailscale 상태 읽기, Serve 설정 넣고 빼기, 맥 주인 확인(지문·워치·암호).
+// 아이폰 연결의 바깥쪽: Tailscale 상태 읽기, Serve 설정 넣고 빼기(맥 주인 확인은 Garden Gate가 직접 한다).
 // 문(door.js)은 맥 안의 일만 하고, 이 파일이 Tailscale·macOS와 이야기한다. 설계는 docs/remote-access.md
 'use strict';
 const { execFile } = require('child_process');
@@ -72,17 +72,4 @@ async function removeAll(host, ports) {
   return errors;
 }
 
-// 맥 주인 확인: 지문 → Apple Watch → 맥 암호. 도우미(auth.swift)가 없으면 Electron의 지문 확인(지문만)
-async function ownerCheck(reason, { helperDirs = [], systemPreferences } = {}) {
-  const helper = helperDirs.map((d) => path.join(d, 'Garden')).find((f) => fs.existsSync(f)); // 확인 창에 이 이름이 뜬다
-  if (helper) {
-    const r = await run(helper, [reason], 120000);
-    if (r.out === 'ok') return { ok: true };
-    if (r.out.startsWith('unavailable')) return { ok: false, why: '이 맥에서 지문·워치·암호 확인을 쓸 수 없어요' };
-    return { ok: false, why: '확인하지 않았어요', cancel: true };
-  }
-  if (!systemPreferences?.canPromptTouchID?.()) return { ok: false, why: '이 맥에서 지문 확인을 쓸 수 없어요' };
-  try { await systemPreferences.promptTouchID(reason); return { ok: true }; } catch { return { ok: false, why: '확인하지 않았어요', cancel: true }; }
-}
-
-module.exports = { TS, status, served, reconcile, removeAll, ownerCheck };
+module.exports = { TS, status, served, reconcile, removeAll };

@@ -3534,124 +3534,6 @@ document.addEventListener('mousedown', (e) => { if (usageOpen() && !e.target.clo
 window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && usageOpen() && !document.querySelector('.cm-back')) { setUsage(false); e.stopPropagation(); } }, true);
 drawUsageBtn();
 
-/* 아이폰 연결(원격 접속 2단계, docs/remote-access.md): 상단 바 왼쪽 폰 아이콘 → 패널. 시안 design/iphone-panel.html.
-   Garden 전체에 하나라 왼쪽(Garden 공통 자리, 사용자 제안). 꺼짐 = 아이콘 흐리게, 새 기기가 허락을 기다리면 주황 점.
-   켜기·허락은 main이 지문·워치·맥 암호로 확인한 뒤에 한다(끄기·끊기·숨기기는 바로). 등록 요청이 오면 패널이 저절로 열린다
-   (사용자 결정: 맥에서 '새 기기 등록'을 누른 5분 동안만 오니 갑자기 뜨지 않는다. Garden이 앞에 없으면 main이 말풍선을 띄운다) */
-const ph = { s: null, msg: '', bad: false, approving: null, tick: 0 };
-const phoneOpen = () => $('phonePop').classList.contains('on');
-const PHONE_SVG = (w = 16) => `<svg width="${w}" height="${w}" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="1.75" width="8" height="12.5" rx="2"/><path d="M7 11.75h2"/></svg>`;
-const phAgo = (t) => { const m = Math.max(0, Math.round((Date.now() - t) / 60000)); return m < 1 ? '방금' : m < 60 ? `${m}분 전` : m < 1440 ? `${Math.round(m / 60)}시간 전` : `${Math.round(m / 1440)}일 전`; };
-function drawPhoneBtn() {
-  const b = $('openPhone'), s = ph.s;
-  b.classList.toggle('off', !s?.enabled);
-  b.classList.toggle('pend', !!s?.pairs?.length);
-  b.dataset.tip = !s?.enabled ? '아이폰 연결 · 꺼짐' : s.pairs?.length ? '아이폰 연결 · 새 기기 허락 기다림' : s.err ? '아이폰 연결 · 확인 필요' : '아이폰 연결 · 켜짐';
-}
-function drawPhone() {
-  const s = ph.s, p = $('phonePop');
-  clearInterval(ph.tick);
-  if (!s) { p.innerHTML = `<div class="lp-h">${PHONE_SVG(20)}<b>아이폰 연결</b></div><div class="ph-state">불러오는 중…</div>`; return; }
-  const on = s.enabled, ok = on && s.up && !s.err;
-  const [cls, text] = !s.door && !s.busy ? ['bad', s.err || 'Garden 문에 닿지 못했어요']
-    : s.busy ? ['', on ? '바꾸는 중…' : '켜는 중… 확인 창이 뜨면 지문·워치·맥 암호로 확인해 주세요']
-    : !on ? [s.err ? 'bad' : '', s.err || '꺼짐 · 폰에서 Garden이 열리지 않아요']
-    : ok ? ['ok', '켜짐 · 내 Tailscale 기기에서만 열려요'] : ['bad', s.err || '확인이 필요해요'];
-  const pairing = ok && s.pairUntil > Date.now();
-  const reqs = (s.pairs || []).map((r) => `<div class="ph-req" data-id="${esc(r.id)}"><div class="who">${esc(r.name)} <small>· ${esc(phAgo(r.created))} 요청</small></div>
-    <div class="code">${esc(r.code)}</div><div class="ph-hint">폰 화면의 숫자와 같을 때만 허락하세요.</div>
-    <div class="acts"><button class="ph-btn" data-rej>거절</button><button class="ph-btn pri" data-ok ${ph.approving === r.id ? 'disabled' : ''}>${ph.approving === r.id ? '확인하는 중…' : '허락'}</button></div></div>`).join('');
-  const devs = (s.devices || []).map((d) => {
-    const idle = Math.floor((Date.now() - d.lastSeen) / 86400000), left = 30 - idle;
-    const sub = left <= 7 ? `<small class="warn">마지막 접속 ${esc(phAgo(d.lastSeen))} · ${Math.max(0, left)}일 뒤 만료</small>` : `<small>마지막 접속 ${esc(phAgo(d.lastSeen))} · ${new Date(d.created).toLocaleDateString('ko-KR', { month: 'long', day: 'numeric' })} 등록</small>`;
-    return `<div class="ph-dev">${PHONE_SVG()}<div class="t"><b>${esc(d.name)}</b>${sub}</div><button class="x" data-revoke="${esc(d.id)}">끊기</button></div>`;
-  }).join('') || '<div class="ph-hint">아직 등록한 기기가 없어요.</div>';
-  const hidden = new Set(s.hidden || []);
-  const sys = (s.systems || []).map((id) => byId[id]).filter(Boolean)
-    .map((x) => `<label class="${hidden.has(x.id) ? 'offs' : ''}">${iconHtml(x)}<span class="n">${esc(x.name)}</span><input type="checkbox" data-sys="${esc(x.id)}" ${hidden.has(x.id) ? '' : 'checked'}></label>`).join('');
-  p.innerHTML = `<div class="lp-h">${PHONE_SVG(20)}<b>아이폰 연결</b><button class="ph-sw ${on ? 'on' : ''}" id="phSw" ${s.busy || !s.door ? 'disabled' : ''} aria-label="${on ? '끄기' : '켜기'}" data-tip="${on ? '끄기' : '켜기 (지문·워치·맥 암호로 확인)'}"></button></div>
-    <div class="ph-state ${cls}"><span class="d"></span><span>${esc(text)}</span></div>
-    ${s.gateLogin === 'requires-approval' ? '<div class="ph-hint" style="padding:0 14px 8px 43px;margin:0">로그인 항목에서 Garden Gate가 꺼져 있어요. 시스템 설정 → 일반 → 로그인 항목에서 켜 주세요(맥을 다시 켜도 Garden 문이 저절로 켜지게).</div>' : ''}
-    <div class="ph-b">
-      <div class="ph-sec"><h4>기기</h4>
-        ${!ok ? '<div class="ph-hint" style="margin:0">연결을 켜야 새 기기를 연결할 수 있어요.</div>'
-          : pairing ? `<div class="ph-pairing">새 기기 연결 · <time id="phLeft"></time> 남음<span class="sp"></span><button class="ph-lnk" id="phPairStop">그만</button></div>
-            ${reqs || `<div class="ph-open">${s.qr ? `<div class="ph-qr">${s.qr}</div>` : ''}<ol class="ph-steps"><li>폰 카메라로 QR을 찍어 열기</li><li>폰에 뜬 숫자가 여기에도 뜨면 <b>허락</b></li></ol></div>`}`
-          : `${reqs}<button class="ph-btn" id="phPair">＋ 새 기기 연결</button><div class="ph-hint">누르면 QR이 뜨고 10분 동안 연결을 받아요.</div>`}
-        ${ph.msg ? `<div class="ph-msg ${ph.bad ? 'bad' : ''}">${esc(ph.msg)}</div>` : ''}
-        <div class="ph-devs">${devs}</div>
-      </div>
-      ${sys ? `<div class="ph-sec"><h4>폰에서 보일 시스템</h4><div class="ph-sys">${sys}</div></div>` : ''}
-    </div>
-    <div class="lp-f">${ok ? '<button class="ph-lnk" id="phCopy">폰 주소 복사</button>' : ''}<button class="ph-lnk" id="phLog">접속 기록 보기</button>${!s.door || s.err ? '<button class="ph-lnk" id="phRestart">Garden 문 다시 켜기</button>' : ''}</div>`;
-  if (pairing) {
-    const left = () => {
-      const t = Math.max(0, Math.round((s.pairUntil - Date.now()) / 1000));
-      if ($('phLeft')) $('phLeft').textContent = `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
-      if (!t) { clearInterval(ph.tick); drawPhone(); }
-    };
-    left();
-    ph.tick = setInterval(left, 1000);
-  }
-}
-async function phoneLoad() { ph.s = await window.shell.remoteState(); drawPhoneBtn(); if (phoneOpen()) drawPhone(); }
-function setPhone(on) {
-  $('phonePop').classList.toggle('on', on);
-  $('openPhone').classList.toggle('on', on);
-  if (!on) { clearInterval(ph.tick); ph.msg = ''; return; }
-  if (logOpen()) setLog(false);
-  if (filesOpen()) setFiles(false);
-  if (memoOpen()) setMemo(false);
-  if (usageOpen()) setUsage(false);
-  drawPhone();
-  phoneLoad();
-}
-const phSay = (msg, bad) => { ph.msg = msg || ''; ph.bad = !!bad; drawPhone(); };
-$('openPhone').addEventListener('click', () => setPhone(!phoneOpen()));
-$('phonePop').addEventListener('click', async (e) => {
-  const t = e.target.closest('button');
-  if (!t || t.disabled) return;
-  const sh = window.shell;
-  if (t.id === 'phSw') {
-    ph.msg = '';
-    ph.s = { ...ph.s, busy: true };
-    drawPhone();
-    ph.s = await (ph.s.enabled ? sh.remoteDisable() : sh.remoteEnable());
-    drawPhoneBtn();
-    drawPhone();
-  } else if (t.id === 'phPair') { ph.msg = ''; ph.s = await sh.remotePairOpen(); drawPhone(); }
-  else if (t.id === 'phPairStop') { ph.s = await sh.remotePairStop(); drawPhone(); }
-  else if (t.id === 'phCopy') { if (await sh.remoteCopy()) toast('폰 주소를 복사했어요'); }
-  else if (t.id === 'phLog') sh.remoteLog();
-  else if (t.id === 'phRestart') { phSay('Garden 문을 다시 켜는 중…'); ph.s = await sh.remoteRestart(); drawPhoneBtn(); phSay(ph.s.door ? 'Garden 문을 다시 켰어요' : 'Garden 문이 켜지지 않았어요', !ph.s.door); }
-  else if (t.dataset.revoke) { ph.s = await sh.remoteRevoke(t.dataset.revoke); phSay('끊었어요. 그 기기는 다시 등록해야 열려요'); }
-  else if (t.hasAttribute('data-rej')) { ph.s = await sh.remoteReject(t.closest('.ph-req').dataset.id); phSay("거절하고 연결 받기를 닫았어요. 다시 하려면 '새 기기 연결'을 눌러 주세요"); }
-  else if (t.hasAttribute('data-ok')) {
-    const id = t.closest('.ph-req').dataset.id;
-    ph.approving = id;
-    phSay('');
-    const r = await sh.remoteApprove(id);
-    ph.approving = null;
-    ph.s = await sh.remoteState();
-    drawPhoneBtn();
-    if (r.ok) phSay('허락했어요. 폰 화면이 곧 Garden으로 바뀌어요');
-    else phSay(r.why, !!r.why);
-  }
-});
-$('phonePop').addEventListener('change', async (e) => {
-  const id = e.target.dataset?.sys;
-  if (!id) return;
-  e.target.closest('label').classList.toggle('offs', !e.target.checked);
-  ph.s = await window.shell.remoteHide(id, !e.target.checked);
-});
-window.shell.onRemoteChanged((s) => {
-  ph.s = { ...s, busy: s.busy };
-  drawPhoneBtn();
-  if (phoneOpen() && !ph.approving) drawPhone();
-});
-window.shell.onRemotePair(() => setPhone(true));
-document.addEventListener('mousedown', (e) => { if (phoneOpen() && !e.target.closest('#phonePop, #openPhone')) setPhone(false); });
-window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && phoneOpen() && !document.querySelector('.cm-back')) { setPhone(false); e.stopPropagation(); } }, true);
 setTimeout(loadUsage, 4000);
 
 function onChatExit(key, code, err, current) {
@@ -3884,7 +3766,7 @@ const COMMANDS = [
   { name: '화면 모드: 라이트', run: () => setTheme('light', true) },
   { name: '화면 모드: 다크', run: () => setTheme('dark', true) },
   { name: '플랜 사용량', run: () => setUsage(true) },
-  { name: '아이폰 연결', run: () => setPhone(true) },
+  { name: '아이폰 연결', run: () => window.shell.gateOpen() }, // 메뉴 막대 Garden Gate 패널
   { name: '메모', run: () => setMemo(true) },
   { name: '설정…', hint: '⌘,', run: () => openSettings() },
   { name: '설정 파일 위치 열기', run: () => window.shell.revealSettings() },
