@@ -3571,20 +3571,17 @@ function drawPhone() {
   p.innerHTML = `<div class="lp-h">${PHONE_SVG(20)}<b>아이폰 연결</b><button class="ph-sw ${on ? 'on' : ''}" id="phSw" ${s.busy ? 'disabled' : ''} aria-label="${on ? '끄기' : '켜기'}" data-tip="${on ? '끄기' : '켜기 (지문·워치·맥 암호로 확인)'}"></button></div>
     <div class="ph-state ${cls}"><span class="d"></span><span>${esc(text)}</span></div>
     <div class="ph-b">
-      ${ok ? `<div class="ph-sec"><h4>폰에서 열기</h4><div class="ph-open">${s.qr ? `<div class="ph-qr">${s.qr}</div>` : ''}<div>
-        <div class="ph-addr">${esc(s.url)}</div>
-        <div class="ph-hint">폰 카메라로 QR을 찍어 Safari에서 열고, 공유 → '홈 화면에 추가'. 주소를 복사하면 같은 Apple 계정의 아이폰에서 바로 붙여 넣을 수도 있어요.</div>
-        <button class="ph-lnk" id="phCopy" style="margin-top:4px">주소 복사</button></div></div></div>` : ''}
       <div class="ph-sec"><h4>기기</h4>
-        ${!ok ? '<div class="ph-hint" style="margin:0">연결을 켜야 새 기기를 등록할 수 있어요.</div>'
-          : pairing ? `<div class="ph-pairing">등록 받는 중 · <time id="phLeft"></time> 남음<span class="sp"></span><button class="ph-lnk" id="phPairStop">그만</button></div>${reqs || '<div class="ph-hint">폰에서 Garden 주소를 열고 \'이 기기 등록\'을 눌러 주세요.</div>'}`
-          : `${reqs}<button class="ph-btn" id="phPair">＋ 새 기기 등록</button><div class="ph-hint">누르면 5분 동안 등록을 받아요. 폰에서 '이 기기 등록'을 누르면 여기에 같은 숫자가 떠요.</div>`}
+        ${!ok ? '<div class="ph-hint" style="margin:0">연결을 켜야 새 기기를 연결할 수 있어요.</div>'
+          : pairing ? `<div class="ph-pairing">새 기기 연결 · <time id="phLeft"></time> 남음<span class="sp"></span><button class="ph-lnk" id="phPairStop">그만</button></div>
+            ${reqs || `<div class="ph-open">${s.qr ? `<div class="ph-qr">${s.qr}</div>` : ''}<ol class="ph-steps"><li>폰 카메라로 QR을 찍어 열기</li><li>홈 화면에 추가하고 그 <b>Garden</b> 아이콘으로 열기</li><li>폰에 뜬 숫자가 여기에도 뜨면 <b>허락</b></li></ol></div>`}`
+          : `${reqs}<button class="ph-btn" id="phPair">＋ 새 기기 연결</button><div class="ph-hint">누르면 QR이 뜨고 10분 동안 연결을 받아요. 폰은 QR로 열고 홈 화면 아이콘으로 열면 저절로 이어져요.</div>`}
         ${ph.msg ? `<div class="ph-msg ${ph.bad ? 'bad' : ''}">${esc(ph.msg)}</div>` : ''}
         <div class="ph-devs">${devs}</div>
       </div>
       ${sys ? `<div class="ph-sec"><h4>폰에서 보일 시스템</h4><div class="ph-sys">${sys}</div></div>` : ''}
     </div>
-    <div class="lp-f"><button class="ph-lnk" id="phLog">접속 기록 보기</button></div>`;
+    <div class="lp-f">${ok ? '<button class="ph-lnk" id="phCopy">폰 주소 복사</button>' : ''}<button class="ph-lnk" id="phLog">접속 기록 보기</button></div>`;
   if (pairing) {
     const left = () => {
       const t = Math.max(0, Math.round((s.pairUntil - Date.now()) / 1000));

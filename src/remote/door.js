@@ -18,7 +18,7 @@ const crypto = require('crypto');
 
 const KEY = 'garden_key';
 const IDLE_MS = 30 * 86400e3;       // 30일 안 쓰면 열쇠 만료(사용자 결정)
-const PAIR_MS = 5 * 60e3;           // '새 기기 등록'을 누른 뒤 받는 시간
+const PAIR_MS = 10 * 60e3;          // '새 기기 연결'을 누른 뒤 받는 시간(홈 화면에 추가하는 데 시간이 걸려 5분에서 늘렸다)
 const PAIR_MAX = 3;                 // 한 번 열었을 때 받는 요청 수
 const LOG_MONTHS = 12;              // 접속 기록은 1년(사용자 결정)
 const SEEN_SAVE_MS = 10 * 60e3;     // 마지막 사용 시각은 10분에 한 번만 저장
@@ -127,7 +127,7 @@ function createDoor(o) {
     return [...pairs.values()].filter((p) => p.status === 'pending').map(({ id, code, name, ip, created }) => ({ id, code, name, ip, created }));
   };
   function pairStart(req, ctx) {
-    if (now() > pairUntil) return { status: 403, body: { error: "맥의 Garden 설정에서 '새 기기 등록'을 먼저 눌러 주세요" } };
+    if (now() > pairUntil) return { status: 403, body: { error: "맥의 Garden에서 '새 기기 연결'을 눌러 주세요" } };
     if (livePairs().length >= PAIR_MAX) return { status: 429, body: { error: '등록 요청이 너무 많아요. 잠시 뒤에 다시 해 주세요' } };
     const taken = new Set([...pairs.values()].map((p) => p.code));
     let code;
@@ -251,6 +251,8 @@ ul{list-style:none;padding:0;margin:16px 0}li a{display:flex;min-height:48px;ali
       const r = pairStart(req, ctx);
       return json(res, r.status, r.body);
     }
+    // 등록 화면이 2초마다 묻는다: 맥에서 '새 기기 연결'을 눌렀나(누르면 폰이 저절로 다음으로 넘어간다)
+    if (req.method === 'GET' && p === '/garden/pair/open') return json(res, 200, { open: now() <= pairUntil, registered: !!dev });
     const m = /^\/garden\/pair\/([0-9a-f]{32})$/.exec(p);
     if (req.method === 'GET' && m) {
       const r = pairStatus(m[1], ctx, res);
@@ -369,31 +371,50 @@ ul{list-style:none;padding:0;margin:16px 0}li a{display:flex;min-height:48px;ali
   };
 }
 
-// 등록 화면: 맥에서 '새 기기 등록'을 누른 뒤 여기서 누르면 숫자 네 개가 뜨고, 맥에서 같은 숫자를 보고 허락한다
-const PAIR_PAGE = `<h1>이 기기 등록</h1>
-<p>맥의 Garden 설정에서 <b>'새 기기 등록'</b>을 누른 뒤 아래 버튼을 눌러 주세요.</p>
-<p>홈 화면에 추가해서 쓸 거라면, 홈 화면 아이콘으로 연 다음에 등록해 주세요(Safari와 열쇠를 따로 둬요).</p>
-<button id="go">이 기기 등록</button>
+// 등록 화면(사용자와 정함 2026-11-24: QR로 들어온 폰을 맥으로 다시 돌려보내지 않게 한 흐름으로).
+// 맥에서 '새 기기 연결'을 누르면 QR이 뜨고 10분 동안 등록을 받는다. 이 화면은 2초마다 그걸 확인해 저절로 넘어간다.
+// 브라우저 탭이면 홈 화면에 추가하라고 안내하고(열쇠가 브라우저마다 따로라 쓸 곳에서 등록해야 한다), 홈 화면 앱이면 바로 숫자를 띄운다
+const PAIR_PAGE = `<h1>Garden 연결</h1>
+<div id="step"></div>
 <div class="code" id="code"></div><p id="msg"></p>
 <script>
 const $ = (id) => document.getElementById(id);
-$('go').onclick = async () => {
-  $('go').disabled = true;
+const app = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+let here = app, busy = false, last = '';
+const show = (html) => { if (html !== last) { $('step').innerHTML = html; last = html; } };
+const WAIT = "<p>맥의 Garden에서 상단 바 왼쪽 <b>폰 아이콘 → '새 기기 연결'</b>을 눌러 주세요. 누르면 여기서 저절로 이어져요.</p>";
+const ADD = "<p><b>홈 화면에 추가해서 쓰세요.</b></p><p>1. 브라우저의 공유 버튼 → '홈 화면에 추가'<br>2. 홈 화면에 생긴 <b>Garden</b> 아이콘으로 열기<br>3. 숫자가 뜨면 맥에서 같은 숫자를 보고 허락</p><p style='margin-top:16px'><a href='#' id='here'>홈 화면에 추가하지 않고 이 브라우저에서 쓰기</a></p>";
+async function ask() {
+  busy = true;
+  $('msg').textContent = '';
   const r = await fetch('/garden/pair', { method: 'POST' }).catch(() => null);
   const j = r ? await r.json().catch(() => ({})) : { error: '맥에 닿지 못했어요' };
-  if (!r || !r.ok) { $('msg').textContent = j.error || '등록하지 못했어요'; $('go').disabled = false; return; }
+  if (!r || !r.ok) { $('msg').textContent = j.error || '등록하지 못했어요'; busy = false; return; }
+  show('<p>맥 화면에 같은 숫자가 떴는지 보고, 맥에서 <b>허락</b>을 눌러 주세요.</p>');
   $('code').textContent = j.code;
-  $('msg').textContent = '맥 화면에 같은 숫자가 떴는지 보고, 맥에서 허락해 주세요.';
   for (;;) {
     await new Promise((ok) => setTimeout(ok, 1500));
     const s = await fetch('/garden/pair/' + j.id).then((x) => x.json()).catch(() => ({ status: 'pending' }));
     if (s.status === 'approved') { location.replace('/'); return; }
     if (s.status !== 'pending') {
-      $('msg').textContent = s.status === 'rejected' ? '맥에서 거절했어요.' : '시간이 지났어요. 다시 눌러 주세요.';
-      $('code').textContent = ''; $('go').disabled = false; return;
+      $('code').textContent = '';
+      $('msg').textContent = s.status === 'rejected' ? '맥에서 거절했어요.' : '시간이 지났어요.';
+      busy = false; last = ''; return;
     }
   }
-};
+}
+async function tick() {
+  if (!busy) {
+    const o = await fetch('/garden/pair/open').then((x) => x.json()).catch(() => null);
+    if (o?.registered) { location.replace('/'); return; }
+    if (!here) show(ADD);
+    else if (!o?.open) show(WAIT);
+    else ask();
+  }
+  setTimeout(tick, 2000);
+}
+document.addEventListener('click', (e) => { if (e.target.id === 'here') { e.preventDefault(); here = true; last = ''; } });
+tick();
 </script>`;
 
 module.exports = { createDoor, parseHost, deviceName };
