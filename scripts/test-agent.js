@@ -35,7 +35,7 @@ function client(sock) {
     c.once('error', reject);
   });
 }
-function req(port, { host, method = 'GET', path: p = '/', headers = {} }) {
+function req(port, { host, method = 'GET', path: p = '/', headers = {}, body }) {
   return new Promise((resolve, reject) => {
     const r = http.request({ host: '127.0.0.1', port, method, path: p, headers: { host, ...headers } }, (res) => {
       let data = '';
@@ -43,6 +43,7 @@ function req(port, { host, method = 'GET', path: p = '/', headers = {} }) {
       res.on('end', () => { let j = null; try { j = JSON.parse(data); } catch {} resolve({ status: res.statusCode, headers: res.headers, json: j }); });
     });
     r.on('error', reject);
+    if (body) r.write(body);
     r.end();
   });
 }
@@ -95,21 +96,21 @@ function req(port, { host, method = 'GET', path: p = '/', headers = {} }) {
   const host = st.ts?.host;
   check('Tailscale 이름을 읽음', !!host, st.ts);
   const id = { 'tailscale-user-login': 'me@example.com', 'x-forwarded-for': '100.70.0.1' };
-  await app.call('pairOpen');
-  const ps = await req(st.doorPort, { host, method: 'POST', path: '/garden/pair', headers: { ...id, origin: `https://${host}` } });
-  check('폰 등록 요청', ps.status === 200 && ps.json?.id, ps);
+  // 새 기기 연결: 맥(Gate 패널)에 숫자 6자리가 뜨고, 폰에서 그 숫자를 넣으면 연결
+  const po = await app.call('pairOpen');
+  check('새 기기 연결 → 상태에 숫자 6자리', /^\d{6}$/.test(po.pair?.code || ''), po.pair);
   await sleep(100);
-  check('앱에 등록 요청 알림', app.events.includes('pairs'), app.events);
-  check('맥에서 허락', !!(await app.call('approve', ps.json.id)));
-  const ok = await req(st.doorPort, { host, path: `/garden/pair/${ps.json.id}`, headers: id });
+  check('앱·Gate에 알림(pairs)', app.events.includes('pairs'), app.events);
+  const ok = await req(st.doorPort, { host, method: 'POST', path: '/garden/pair', headers: { ...id, origin: `https://${host}`, 'content-type': 'application/json' }, body: JSON.stringify({ code: po.pair.code }) });
   const key = String([].concat(ok.headers['set-cookie'] || [])[0] || '').split(';')[0];
-  check('열쇠 받음', key.startsWith('garden_key='), ok.headers);
-  check('허락하면 연결 받기 닫힘', (await app.call('state')).pairUntil === 0);
+  check('폰에서 숫자를 넣으면 열쇠 받음', ok.status === 200 && key.startsWith('garden_key='), [ok.status, ok.json]);
+  await sleep(100);
+  check('연결하면 연결 받기 닫힘 · 앱에 알림(paired)', (await app.call('state')).pairUntil === 0 && app.events.includes('paired'));
   // Garden Gate 패널이 문에 묻는 것(2026-11-24: 아이폰 연결 설정을 앱에서 Gate 패널로 옮김)
   const info = await app.call('systemsInfo');
   check('패널용 시스템 이름·아이콘', Array.isArray(info) && info.some((x) => x.id === sys.id && typeof x.name === 'string' && 'icon' in x), info?.slice?.(0, 2));
   check('패널용 QR(SVG)', String(await app.call('qr', `https://${host}`)).startsWith('<svg'));
-  check('패널용 접속 기록(새것부터)', (await app.call('logRows'))[0]?.ev === 'pair-approve');
+  check('패널용 접속 기록(새것부터)', (await app.call('logRows'))[0]?.ev === 'paired');
   check('Gate가 없으면 패널 열기 = false', (await app.call('gateOpen')) === false);
   const gate = await client(sock);
   await gate.call('hello', 'gate', 'test');

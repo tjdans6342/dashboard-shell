@@ -94,34 +94,34 @@ function send(doorPort, { host = HOST, port = null, method = 'GET', path: p = '/
   const ic = await send(dp, { path: '/apple-touch-icon-precomposed.png', headers: id });
   check('홈 화면 아이콘(열쇠 없이도)', ic.status === 200 && ic.headers['content-type'] === 'image/png', [ic.status, ic.headers['content-type']]);
   check('등록 화면에 홈 화면 앱 설정(제목 Garden·아이콘)', /apple-mobile-web-app-title" content="Garden"/.test(home0.body) && /apple-touch-icon/.test(home0.body));
-  check("'새 기기 등록'을 안 눌렀으면 등록 요청 → 403", (await send(dp, { method: 'POST', path: '/garden/pair', headers: { ...id, origin: self() } })).status === 403);
-
-  // 기기 등록
-  door.pairing.open();
-  check("'새 기기 연결'을 누르면 열림 = true(폰이 저절로 넘어감)", (await send(dp, { path: '/garden/pair/open', headers: id })).json?.open === true);
-  check('등록 요청에 Origin 없음 → 403', (await send(dp, { method: 'POST', path: '/garden/pair', headers: id })).status === 403);
-  check('등록 요청을 시스템 화면(다른 포트)에서 → 403', (await send(dp, { method: 'POST', path: '/garden/pair', headers: { ...id, origin: self(47001) } })).status === 403);
+  // 기기 등록(2026-11-24 사용자 결정): 맥에 숫자 6자리, 폰의 Garden에서 그 숫자를 넣으면 연결. 맥에서 '허락'을 누르지 않는다
   const ua = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Mobile/15E148 Safari/604.1';
-  const st = await send(dp, { method: 'POST', path: '/garden/pair', headers: { ...id, origin: self(), 'user-agent': ua } });
-  check('등록 요청 → 숫자 네 개', st.status === 200 && /^\d{4}$/.test(st.json?.code || ''), st.json);
-  const list = door.pairing.list();
-  check('맥 쪽에 같은 숫자·기기 이름이 보임', list.length === 1 && list[0].code === st.json.code && list[0].name === 'iPhone · Safari', list);
-  check('맥 화면에 알림(onChange pairs)', events.some(([w, d]) => w === 'pairs' && d.length === 1));
-  check('허락 전 상태 = pending', (await send(dp, { path: `/garden/pair/${st.json.id}`, headers: id })).json?.status === 'pending');
-  check('다른 계정으로 상태 묻기 → 404', (await send(dp, { path: `/garden/pair/${st.json.id}`, headers: { ...id, 'tailscale-user-login': 'other@example.com' } })).status === 404);
-  const dev = door.pairing.approve(st.json.id);
-  check('맥에서 허락 → 기기 생김', dev && door.devices.list().length === 1);
-  check('하나 허락하면 연결 받기를 닫음', door.pairing.until() === 0 && (await send(dp, { path: '/garden/pair/open', headers: id })).json?.open === false);
-  const ok = await send(dp, { path: `/garden/pair/${st.json.id}`, headers: id });
-  const setc = [].concat(ok.headers['set-cookie'] || [])[0] || '';
-  check('허락 뒤 상태 → 열쇠 쿠키(HttpOnly·Secure·SameSite=Strict)', ok.json?.status === 'approved' && /^garden_key=[\w-]{40,};/.test(setc) && /HttpOnly/.test(setc) && /Secure/.test(setc) && /SameSite=Strict/.test(setc), setc);
-  const again = await send(dp, { path: `/garden/pair/${st.json.id}`, headers: id });
-  check('열쇠는 한 번만 건넴', again.json?.status === 'used' && !again.headers['set-cookie']);
+  const pin = (code, h = {}) => send(dp, { method: 'POST', path: '/garden/pair', headers: { ...id, origin: self(), 'content-type': 'application/json', 'user-agent': ua, ...h }, body: JSON.stringify({ code }) });
+  check("'새 기기 연결'을 안 눌렀으면 숫자를 넣어도 → 403", (await pin('123456')).status === 403);
+  door.pairing.open();
+  const pinfo = door.pairing.info();
+  check("'새 기기 연결'을 누르면 맥에 숫자 6자리", /^\d{6}$/.test(pinfo?.code || '') && pinfo.left === 5, pinfo);
+  check('열림 = true(폰에 입력칸)', (await send(dp, { path: '/garden/pair/open', headers: id })).json?.open === true);
+  check('맥 화면에 알림(onChange pairs)', events.some(([w, d]) => w === 'pairs' && d?.code === pinfo.code));
+  check('등록 화면에 숫자 입력칸', home0.body.includes("inputmode='numeric'") && !home0.body.includes('허락을 눌러'));
+  check('숫자 넣기에 Origin 없음 → 403', (await send(dp, { method: 'POST', path: '/garden/pair', headers: { ...id, 'content-type': 'application/json' }, body: JSON.stringify({ code: pinfo.code }) })).status === 403);
+  check('숫자 넣기를 시스템 화면(다른 포트)에서 → 403', (await pin(pinfo.code, { origin: self(47001) })).status === 403);
+  const wrongPin = pinfo.code === '000000' ? '000001' : '000000';
+  const w1 = await pin(wrongPin);
+  check('틀린 숫자 → 400, 남은 횟수, 열쇠 없음', w1.status === 400 && w1.json?.left === 4 && !w1.headers['set-cookie'], w1.json);
+  check('맥에 틀린 시도가 보임', door.pairing.info()?.wrong === 1);
+  const okp = await pin(pinfo.code);
+  const setc = [].concat(okp.headers['set-cookie'] || [])[0] || '';
+  check('맞는 숫자 → 열쇠 쿠키(HttpOnly·Secure·SameSite=Strict)', okp.status === 200 && okp.json?.ok === true && /^garden_key=[\w-]{40,};/.test(setc) && /HttpOnly/.test(setc) && /Secure/.test(setc) && /SameSite=Strict/.test(setc), [okp.status, setc]);
+  check('기기 생김(이름은 브라우저로)', door.devices.list().length === 1 && door.devices.list()[0].name === 'iPhone · Safari', door.devices.list());
+  check('하나 연결하면 연결 받기를 닫음', door.pairing.until() === 0 && door.pairing.info() === null && (await send(dp, { path: '/garden/pair/open', headers: id })).json?.open === false);
+  check('맥에 연결 알림(onChange paired)', events.some(([w, d]) => w === 'paired' && d?.name === 'iPhone · Safari'));
+  check('같은 숫자를 또 넣어도 → 403(이미 닫힘)', (await pin(pinfo.code)).status === 403);
   const key = setc.split(';')[0].split('=')[1];
   const state = fs.readFileSync(path.join(dataDir, 'door.json'), 'utf8');
   check('맥에는 열쇠가 아니라 해시만 저장', !state.includes(key) && /"hash": "[0-9a-f]{64}"/.test(state));
   check('저장 파일은 나만 읽기(600)', (fs.statSync(path.join(dataDir, 'door.json')).mode & 0o777) === 0o600);
-  check('처음 허락한 계정을 기억', door.account() === ME);
+  check('처음 연결한 계정을 기억', door.account() === ME);
   const kc = { ...id, cookie: `other=1; garden_key=${key}` };
 
   // ② 다른 계정
@@ -230,22 +230,23 @@ function send(doorPort, { host = HOST, port = null, method = 'GET', path: p = '/
   door.hidden.set('b', false);
   check('숨기기를 풀면 다시 열림', (await send(dp, { port: 47002, headers: kc })).status === 200);
 
-  // 등록 요청 수 제한·시간 지남
+  // 5번 틀리면 닫힘·시간 지남·다른 계정
   door.pairing.open();
-  const codes = [];
-  for (let i = 0; i < 4; i++) codes.push((await send(dp, { method: 'POST', path: '/garden/pair', headers: { ...id, origin: self() } })).status);
-  check('한 번 열었을 때 등록 요청은 3개까지', codes.join() === '200,200,200,429', codes);
+  const c3 = door.pairing.info().code, w3 = c3 === '111111' ? '222222' : '111111';
+  const tries = [];
+  for (let i = 0; i < 5; i++) tries.push((await pin(w3)).status);
+  check('5번 틀리면 연결 받기를 닫음', tries.join() === '400,400,400,400,403' && door.pairing.until() === 0, tries);
+  check('닫힌 뒤에는 맞는 숫자도 → 403', (await pin(c3)).status === 403);
   check('등록된 기기는 열림 확인에서 registered = true', (await send(dp, { path: '/garden/pair/open', headers: kc })).json?.registered === true);
-  check('등록된 기기로 또 등록 → 409', (await send(dp, { method: 'POST', path: '/garden/pair', headers: { ...kc, origin: self() } })).status === 409);
-  const pend = door.pairing.list();
-  clock += 11 * 60e3;
-  check('10분 지나면 등록 요청 만료', door.pairing.list().length === 0 && (await send(dp, { path: `/garden/pair/${pend[0].id}`, headers: id })).json?.status === 'expired');
-  check('10분 지나면 새 등록 요청도 403', (await send(dp, { method: 'POST', path: '/garden/pair', headers: { ...id, origin: self() } })).status === 403);
   door.pairing.open();
-  const rj = (await send(dp, { method: 'POST', path: '/garden/pair', headers: { ...id, origin: self() } })).json;
-  door.pairing.reject(rj.id);
-  check('맥에서 거절 → rejected, 열쇠 없음', (await send(dp, { path: `/garden/pair/${rj.id}`, headers: id })).json?.status === 'rejected');
-  check('거절하면 연결 받기를 닫음(폰이 다시 요청해도 403)', (await send(dp, { path: '/garden/pair/open', headers: id })).json?.open === false && (await send(dp, { method: 'POST', path: '/garden/pair', headers: { ...id, origin: self() } })).status === 403);
+  check('등록된 기기로 또 등록 → 409', (await send(dp, { method: 'POST', path: '/garden/pair', headers: { ...kc, origin: self(), 'content-type': 'application/json' }, body: JSON.stringify({ code: door.pairing.info().code }) })).status === 409);
+  check('다른 Tailscale 계정으로 숫자를 넣어도 → 403', (await pin(door.pairing.info().code, { 'tailscale-user-login': 'other@example.com' })).status === 403 && door.devices.list().length === 1);
+  const c4 = door.pairing.info().code;
+  clock += 11 * 60e3;
+  check('10분 지나면 맞는 숫자도 → 403', (await pin(c4)).status === 403 && door.pairing.info() === null);
+  door.pairing.open();
+  door.pairing.close();
+  check("맥에서 '그만' → 닫힘", door.pairing.until() === 0 && (await send(dp, { path: '/garden/pair/open', headers: id })).json?.open === false);
 
   // 30일 만료·끊기
   clock += 29 * 86400e3;
@@ -253,9 +254,9 @@ function send(doorPort, { host = HOST, port = null, method = 'GET', path: p = '/
   clock += 31 * 86400e3;
   check('30일 넘게 안 쓰면 열쇠 만료 → 401', (await send(dp, { port: 47001, headers: kc })).status === 401 && door.devices.list().length === 0);
   door.pairing.open();
-  const s2 = (await send(dp, { method: 'POST', path: '/garden/pair', headers: { ...id, origin: self() } })).json;
-  const d2 = door.pairing.approve(s2.id);
-  const k2 = [].concat((await send(dp, { path: `/garden/pair/${s2.id}`, headers: id })).headers['set-cookie'])[0].split(';')[0].split('=')[1];
+  const r2 = await pin(door.pairing.info().code);
+  const k2 = [].concat(r2.headers['set-cookie'])[0].split(';')[0].split('=')[1];
+  const d2 = door.devices.list().at(-1);
   check('다시 등록한 기기는 열림', (await send(dp, { port: 47001, headers: { ...id, cookie: `garden_key=${k2}` } })).status === 200);
   door.devices.revoke(d2.id);
   check('맥에서 끊은 기기 → 401', (await send(dp, { port: 47001, headers: { ...id, cookie: `garden_key=${k2}` } })).status === 401);
@@ -275,7 +276,7 @@ function send(doorPort, { host = HOST, port = null, method = 'GET', path: p = '/
   await door.flushLog();
   const lines = fs.readdirSync(path.join(dataDir, 'log')).flatMap((f) => fs.readFileSync(path.join(dataDir, 'log', f), 'utf8').trim().split('\n')).map((l) => JSON.parse(l));
   const evs = new Set(lines.map((l) => l.ev + (l.reason ? ':' + l.reason : '')));
-  for (const e of ['stop', 'deny:held', 'deny:off', 'deny:guard', 'deny:host', 'deny:no-identity', 'deny:account', 'deny:origin', 'deny:device', 'deny:hidden', 'pair-open', 'pair-start', 'pair-approve', 'pair-reject', 'pair-expire', 'open', 'save', 'expire', 'revoke']) check(`기록: ${e}`, evs.has(e), [...evs]);
+  for (const e of ['stop', 'deny:held', 'deny:off', 'deny:guard', 'deny:host', 'deny:no-identity', 'deny:account', 'deny:origin', 'deny:device', 'deny:hidden', 'pair-open', 'paired', 'pair-wrong', 'pair-close', 'open', 'save', 'expire', 'revoke']) check(`기록: ${e}`, evs.has(e), [...evs]);
   check('기록에 열쇠가 남지 않음', !JSON.stringify(lines).includes(key));
   // 1년 지난 달 파일은 지움
   fs.writeFileSync(path.join(dataDir, 'log', '2000-01.jsonl'), '{}\n');
