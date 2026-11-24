@@ -2342,7 +2342,10 @@ function showTerm() {
   if (!st.term) return; // 숨겨져 있으면 pty를 미리 띄우지 않는다
   if (st.mode === 'chat') {
     $('termProj').classList.remove('dead');
-    chatFor(s).host.classList.add('on');
+    const c = chatFor(s);
+    c.host.classList.add('on');
+    if (c.atEnd !== false) c.list.scrollTop = c.list.scrollHeight; // 안 보이는 동안 맨 아래였으면(새로 그린 기록·이어 붙은 답 포함) 맨 아래로
+    downSync(c);
     return;
   }
   const t = termFor(s);
@@ -2383,7 +2386,10 @@ function newConv(s, sid, o = {}) {
   convs[c.key] = c;
   // 맨 아래로: 위로 올려 읽는 동안 입력창 위 가운데에 (2026-11-24 사용자 요청, Claude 앱처럼)
   c.down = host.querySelector('.cdown');
-  c.list.addEventListener('scroll', () => downSync(c), { passive: true });
+  c.list.addEventListener('scroll', () => {
+    if (c.list.clientHeight) c.atEnd = c.list.scrollHeight - c.list.scrollTop - c.list.clientHeight < 40;
+    downSync(c);
+  }, { passive: true });
   c.down.addEventListener('click', () => c.list.scrollTo({ top: c.list.scrollHeight, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }));
   c.cut = o.cut || 0;
   c.reattach = o.cut || 0;
@@ -2585,7 +2591,7 @@ async function loadHistory(c) {
   c.list.querySelector('.cempty')?.remove();
   c.list.prepend(frag);
   markLastAct(c);
-  c.list.scrollTop = c.list.scrollHeight;
+  toEnd(c);
 }
 
 // 다른 대화로. sid가 있으면 그 대화(뒤에서 돌던 화면이 있으면 그것), 없으면 새 대화
@@ -2894,14 +2900,22 @@ function chatAdd(c, cls, html) {
   const el = document.createElement('div');
   el.className = cls;
   el.innerHTML = html;
-  const atBottom = c.list.scrollHeight - c.list.scrollTop - c.list.clientHeight < 40;
+  const atBottom = nearEnd(c, 40);
   c.list.appendChild(el);
-  if (atBottom) c.list.scrollTop = c.list.scrollHeight;
+  if (atBottom) toEnd(c);
   return el;
 }
 function chatScroll(c) {
-  if (c.list.scrollHeight - c.list.scrollTop - c.list.clientHeight < 120) c.list.scrollTop = c.list.scrollHeight;
+  if (nearEnd(c, 120)) toEnd(c);
   else downSync(c); // 올려 읽는 동안 아래에 글이 늘면 '맨 아래로'를 띄운다
+}
+/* 보이지 않는 동안(채팅 칸이 닫혀 있거나 뒤에서 도는 대화)에는 스크롤을 잴 수도 옮길 수도 없다.
+   마지막으로 맨 아래였는지(c.atEnd)를 기억해 두고 보이는 순간 맞춘다(showTerm). 2026-11-25 사용자 피드백:
+   답하는 중에 앱을 끄고 다시 켜면 이어 붙은 대화가 맨 위부터 보였다(켤 때 채팅 칸이 닫힌 채로 기록을 그렸다) */
+const nearEnd = (c, px) => (c.list.clientHeight ? c.list.scrollHeight - c.list.scrollTop - c.list.clientHeight < px : c.atEnd !== false);
+function toEnd(c) {
+  c.list.scrollTop = c.list.scrollHeight;
+  if (!c.list.clientHeight) c.atEnd = true;
 }
 const DOWN_SVG = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3v10M3.5 8.5 8 13l4.5-4.5"/></svg>';
 const downSync = (c) => c.down?.classList.toggle('on', c.list.scrollHeight - c.list.scrollTop - c.list.clientHeight > 240);
