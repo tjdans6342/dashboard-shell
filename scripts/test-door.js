@@ -68,7 +68,7 @@ function send(doorPort, { host = HOST, port = null, method = 'GET', path: p = '/
   const SYS = [{ id: 'a', name: 'Alpha', port: 47001 }, { id: 'b', name: 'Beta', port: 47002 }];
   const macPorts = { a: A.port, b: B.port };
   const events = [];
-  const door = createDoor({ dataDir, host: () => HOST, systems: () => SYS, ensure: async (id) => macPorts[id] || null, now: () => clock, onChange: (w, d) => events.push([w, d]) });
+  const door = createDoor({ dataDir, host: () => HOST, systems: () => SYS, ensure: async (id) => macPorts[id] || null, now: () => clock, onChange: (w, d) => events.push([w, d]), touchIcon: path.join(__dirname, '..', 'src', 'remote', 'touch-icon.png') });
   const dp = await door.listen(0);
   const id = { 'tailscale-user-login': ME, 'x-forwarded-for': '100.70.0.1' };
   const self = (port) => `https://${HOST}${port ? ':' + port : ''}`;
@@ -81,13 +81,21 @@ function send(doorPort, { host = HOST, port = null, method = 'GET', path: p = '/
 
   // 등록 전
   const home0 = await send(dp, { headers: { ...id, 'sec-fetch-dest': 'document' } });
-  check('등록 전 첫 화면 = 등록 화면', home0.status === 200 && home0.body.includes('이 기기 등록'), home0.status);
+  check('등록 전 첫 화면 = 등록 화면', home0.status === 200 && home0.body.includes('Garden 연결') && home0.body.includes('/garden/pair/open'), home0.status);
+  check("'새 기기 연결' 전에는 열림 = false", (await send(dp, { path: '/garden/pair/open', headers: id })).json?.open === false);
   check('문 화면은 다른 사이트 틀에 못 넣음(frame-ancestors)', /frame-ancestors 'none'/.test(home0.headers['content-security-policy'] || ''));
   check('등록 전 시스템 → 401', (await send(dp, { port: 47001, headers: id })).status === 401);
+  const stale = await send(dp, { path: '/set', headers: { ...id, 'sec-fetch-dest': 'document' } });
+  check('모르는 주소로 화면을 열면 첫 화면으로(302 /)', stale.status === 302 && stale.headers.location === '/', [stale.status, stale.headers.location]);
+  check('모르는 주소의 API 요청은 404', (await send(dp, { path: '/nope', headers: id })).status === 404);
+  const ic = await send(dp, { path: '/apple-touch-icon-precomposed.png', headers: id });
+  check('홈 화면 아이콘(열쇠 없이도)', ic.status === 200 && ic.headers['content-type'] === 'image/png', [ic.status, ic.headers['content-type']]);
+  check('등록 화면에 홈 화면 앱 설정(제목 Garden·아이콘)', /apple-mobile-web-app-title" content="Garden"/.test(home0.body) && /apple-touch-icon/.test(home0.body));
   check("'새 기기 등록'을 안 눌렀으면 등록 요청 → 403", (await send(dp, { method: 'POST', path: '/garden/pair', headers: { ...id, origin: self() } })).status === 403);
 
   // 기기 등록
   door.pairing.open();
+  check("'새 기기 연결'을 누르면 열림 = true(폰이 저절로 넘어감)", (await send(dp, { path: '/garden/pair/open', headers: id })).json?.open === true);
   check('등록 요청에 Origin 없음 → 403', (await send(dp, { method: 'POST', path: '/garden/pair', headers: id })).status === 403);
   check('등록 요청을 시스템 화면(다른 포트)에서 → 403', (await send(dp, { method: 'POST', path: '/garden/pair', headers: { ...id, origin: self(47001) } })).status === 403);
   const ua = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Mobile/15E148 Safari/604.1';
@@ -100,6 +108,7 @@ function send(doorPort, { host = HOST, port = null, method = 'GET', path: p = '/
   check('다른 계정으로 상태 묻기 → 404', (await send(dp, { path: `/garden/pair/${st.json.id}`, headers: { ...id, 'tailscale-user-login': 'other@example.com' } })).status === 404);
   const dev = door.pairing.approve(st.json.id);
   check('맥에서 허락 → 기기 생김', dev && door.devices.list().length === 1);
+  check('하나 허락하면 연결 받기를 닫음', door.pairing.until() === 0 && (await send(dp, { path: '/garden/pair/open', headers: id })).json?.open === false);
   const ok = await send(dp, { path: `/garden/pair/${st.json.id}`, headers: id });
   const setc = [].concat(ok.headers['set-cookie'] || [])[0] || '';
   check('허락 뒤 상태 → 열쇠 쿠키(HttpOnly·Secure·SameSite=Strict)', ok.json?.status === 'approved' && /^garden_key=[\w-]{40,};/.test(setc) && /HttpOnly/.test(setc) && /Secure/.test(setc) && /SameSite=Strict/.test(setc), setc);
@@ -167,15 +176,17 @@ function send(doorPort, { host = HOST, port = null, method = 'GET', path: p = '/
   const codes = [];
   for (let i = 0; i < 4; i++) codes.push((await send(dp, { method: 'POST', path: '/garden/pair', headers: { ...id, origin: self() } })).status);
   check('한 번 열었을 때 등록 요청은 3개까지', codes.join() === '200,200,200,429', codes);
+  check('등록된 기기는 열림 확인에서 registered = true', (await send(dp, { path: '/garden/pair/open', headers: kc })).json?.registered === true);
   check('등록된 기기로 또 등록 → 409', (await send(dp, { method: 'POST', path: '/garden/pair', headers: { ...kc, origin: self() } })).status === 409);
   const pend = door.pairing.list();
-  clock += 6 * 60e3;
-  check('5분 지나면 등록 요청 만료', door.pairing.list().length === 0 && (await send(dp, { path: `/garden/pair/${pend[0].id}`, headers: id })).json?.status === 'expired');
-  check('5분 지나면 새 등록 요청도 403', (await send(dp, { method: 'POST', path: '/garden/pair', headers: { ...id, origin: self() } })).status === 403);
+  clock += 11 * 60e3;
+  check('10분 지나면 등록 요청 만료', door.pairing.list().length === 0 && (await send(dp, { path: `/garden/pair/${pend[0].id}`, headers: id })).json?.status === 'expired');
+  check('10분 지나면 새 등록 요청도 403', (await send(dp, { method: 'POST', path: '/garden/pair', headers: { ...id, origin: self() } })).status === 403);
   door.pairing.open();
   const rj = (await send(dp, { method: 'POST', path: '/garden/pair', headers: { ...id, origin: self() } })).json;
   door.pairing.reject(rj.id);
   check('맥에서 거절 → rejected, 열쇠 없음', (await send(dp, { path: `/garden/pair/${rj.id}`, headers: id })).json?.status === 'rejected');
+  check('거절하면 연결 받기를 닫음(폰이 다시 요청해도 403)', (await send(dp, { path: '/garden/pair/open', headers: id })).json?.open === false && (await send(dp, { method: 'POST', path: '/garden/pair', headers: { ...id, origin: self() } })).status === 403);
 
   // 30일 만료·끊기
   clock += 29 * 86400e3;

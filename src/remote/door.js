@@ -18,7 +18,7 @@ const crypto = require('crypto');
 
 const KEY = 'garden_key';
 const IDLE_MS = 30 * 86400e3;       // 30일 안 쓰면 열쇠 만료(사용자 결정)
-const PAIR_MS = 5 * 60e3;           // '새 기기 등록'을 누른 뒤 받는 시간
+const PAIR_MS = 10 * 60e3;          // '새 기기 연결'을 누른 뒤 받는 시간(홈 화면에 추가하는 데 시간이 걸려 5분에서 늘렸다)
 const PAIR_MAX = 3;                 // 한 번 열었을 때 받는 요청 수
 const LOG_MONTHS = 12;              // 접속 기록은 1년(사용자 결정)
 const SEEN_SAVE_MS = 10 * 60e3;     // 마지막 사용 시각은 10분에 한 번만 저장
@@ -61,9 +61,11 @@ const isNav = (req) => {
  * @param {() => {id: string, name: string, port: number}[]} o.systems  폰에 보일 수 있는 시스템과 폰 쪽 포트
  * @param {(id: string) => Promise<number|null>} o.ensure  서버를 켜고(꺼져 있으면) 맥 쪽 포트를 돌려준다
  * @param {(what: string, data: any) => void} [o.onChange]  등록 요청·기기 목록이 바뀌면 맥 화면에 알린다
+ * @param {string} [o.touchIcon]  아이폰 홈 화면 아이콘(PNG 180px)
  */
 function createDoor(o) {
-  const { dataDir, host, systems, ensure, now = Date.now, onChange = () => {} } = o;
+  const { dataDir, host, systems, ensure, now = Date.now, onChange = () => {}, touchIcon } = o;
+  let iconBuf;
   const stateFile = path.join(dataDir, 'door.json');
   const logDir = path.join(dataDir, 'log');
   fs.mkdirSync(logDir, { recursive: true, mode: 0o700 });
@@ -125,7 +127,7 @@ function createDoor(o) {
     return [...pairs.values()].filter((p) => p.status === 'pending').map(({ id, code, name, ip, created }) => ({ id, code, name, ip, created }));
   };
   function pairStart(req, ctx) {
-    if (now() > pairUntil) return { status: 403, body: { error: "맥의 Garden 설정에서 '새 기기 등록'을 먼저 눌러 주세요" } };
+    if (now() > pairUntil) return { status: 403, body: { error: "맥의 Garden에서 '새 기기 연결'을 눌러 주세요" } };
     if (livePairs().length >= PAIR_MAX) return { status: 429, body: { error: '등록 요청이 너무 많아요. 잠시 뒤에 다시 해 주세요' } };
     const taken = new Set([...pairs.values()].map((p) => p.code));
     let code;
@@ -165,15 +167,23 @@ function createDoor(o) {
       state.devices.push(dev);
       save();
       Object.assign(p, { status: 'approved', key });
+      // 하나 허락하면 연결 받기를 닫는다(2026-11-24 사용자 피드백: 허락한 뒤에도 QR·카운트다운이 남았다).
+      // 함께 기다리던 다른 요청도 닫는다(내 기기가 아닐 수 있다). 하나 더 하려면 '새 기기 연결'을 다시 누른다
+      pairUntil = 0;
+      for (const q of pairs.values()) if (q.status === 'pending') q.status = 'expired';
       log({ ev: 'pair-approve', pair: p.id, device: dev.id, name: dev.name });
       onChange('pairs', livePairs());
       onChange('devices', listDevices());
       return { id: dev.id, name: dev.name };
     },
+    // 거절 = '내 기기가 아니다'일 수 있어 연결 받기를 닫는다(다시 하려면 맥에서 '새 기기 연결'을 다시 누른다).
+    // 2026-11-24 사용자 피드백: 거절해도 폰이 저절로 다시 요청해 새 숫자가 떴다
     reject(id) {
       const p = pairs.get(id);
       if (!p || p.status !== 'pending') return false;
       p.status = 'rejected';
+      pairUntil = 0;
+      for (const q of pairs.values()) if (q.status === 'pending') q.status = 'expired';
       log({ ev: 'pair-reject', pair: p.id });
       onChange('pairs', livePairs());
       return true;
@@ -219,6 +229,7 @@ function createDoor(o) {
     res.writeHead(status, { ...SEC, 'Content-Type': 'text/html; charset=utf-8' });
     res.end(`<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="light dark"><title>${esc(title)}</title>
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Garden"><link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <style>:root{--bg:#F5F6F8;--surface:#fff;--ink:#14171c;--ink-2:#4b5361;--line:#e3e6ea;--accent:#3B5BDB}
 @media (prefers-color-scheme: dark){:root{--bg:#101216;--surface:#181B21;--ink:#eef0f3;--ink-2:#a3aab5;--line:#2a2f37;--accent:#7b93f0}}
 *{box-sizing:border-box;margin:0}body{background:var(--bg);color:var(--ink-2);font:15px/1.6 -apple-system,BlinkMacSystemFont,sans-serif;padding:max(24px,env(safe-area-inset-top)) 20px 32px;word-break:keep-all}
@@ -248,19 +259,29 @@ ul{list-style:none;padding:0;margin:16px 0}li a{display:flex;min-height:48px;ali
       const r = pairStart(req, ctx);
       return json(res, r.status, r.body);
     }
+    // 등록 화면이 2초마다 묻는다: 맥에서 '새 기기 연결'을 눌렀나(누르면 폰이 저절로 다음으로 넘어간다)
+    if (req.method === 'GET' && p === '/garden/pair/open') return json(res, 200, { open: now() <= pairUntil, registered: !!dev });
     const m = /^\/garden\/pair\/([0-9a-f]{32})$/.exec(p);
     if (req.method === 'GET' && m) {
       const r = pairStatus(m[1], ctx, res);
       return json(res, r.status, r.body);
     }
     if (req.method === 'GET' && p === '/') {
-      if (!dev) return page(res, 200, 'Garden 기기 등록', PAIR_PAGE);
+      if (!dev) return page(res, 200, 'Garden', PAIR_PAGE);
       log({ ev: 'open', sys: null, path: p, device: dev.id });
       const hide = new Set(state.hidden);
       const items = systems().filter((s) => !hide.has(s.id)).map((s) => `<li><a href="${esc(originOf(s.port))}/">${esc(s.name)}</a></li>`).join('');
       return page(res, 200, 'Garden', `<h1>Garden</h1><p>${esc(dev.name)}에서 보고 있어요.</p><ul>${items}</ul>`);
     }
-    if (req.method === 'GET' && p === '/favicon.ico') { res.writeHead(204, SEC); return res.end(); }
+    // 홈 화면에 추가할 때 아이폰이 찾는 아이콘(apple-touch-icon*.png). 열쇠 없이도 준다(그림 하나, 내 Tailscale 기기만 닿는다)
+    if ((req.method === 'GET' || req.method === 'HEAD') && /^\/(apple-touch-icon[\w-]*\.png|favicon\.ico)$/.test(p)) {
+      if (touchIcon && iconBuf === undefined) try { iconBuf = fs.readFileSync(touchIcon); } catch { iconBuf = null; }
+      if (!iconBuf) { res.writeHead(204, SEC); return res.end(); }
+      res.writeHead(200, { ...SEC, 'Content-Type': 'image/png', 'Cache-Control': 'max-age=86400', 'Content-Length': iconBuf.length });
+      return res.end(req.method === 'HEAD' ? undefined : iconBuf);
+    }
+    // 모르는 주소로 화면을 열면 첫 화면으로(2026-11-24: Safari가 방문 기록의 옛 시험 주소 /set을 채워 넣어 홈 화면 아이콘이 그 주소로 만들어졌다)
+    if (req.method === 'GET' && isNav(req)) { res.writeHead(302, { ...SEC, Location: '/' }); return res.end(); }
     return deny(req, res, ctx, 'not-found', 404, '없는 주소예요');
   }
 
@@ -358,31 +379,60 @@ ul{list-style:none;padding:0;margin:16px 0}li a{display:flex;min-height:48px;ali
   };
 }
 
-// 등록 화면: 맥에서 '새 기기 등록'을 누른 뒤 여기서 누르면 숫자 네 개가 뜨고, 맥에서 같은 숫자를 보고 허락한다
-const PAIR_PAGE = `<h1>이 기기 등록</h1>
-<p>맥의 Garden 설정에서 <b>'새 기기 등록'</b>을 누른 뒤 아래 버튼을 눌러 주세요.</p>
-<p>홈 화면에 추가해서 쓸 거라면, 홈 화면 아이콘으로 연 다음에 등록해 주세요(Safari와 열쇠를 따로 둬요).</p>
-<button id="go">이 기기 등록</button>
+// 등록 화면(사용자와 정함 2026-11-24: QR로 들어온 폰을 맥으로 다시 돌려보내지 않게 한 흐름으로).
+// 맥에서 '새 기기 연결'을 누르면 QR이 뜨고 10분 동안 등록을 받는다. 이 화면은 2초마다 그걸 확인해 저절로 넘어간다.
+// 브라우저 탭이면 홈 화면에 추가하라고 안내하고(열쇠가 브라우저마다 따로라 쓸 곳에서 등록해야 한다), 홈 화면 앱이면 바로 숫자를 띄운다
+const PAIR_PAGE = `<h1>Garden 연결</h1>
+<div id="step"></div>
 <div class="code" id="code"></div><p id="msg"></p>
 <script>
 const $ = (id) => document.getElementById(id);
-$('go').onclick = async () => {
-  $('go').disabled = true;
+const app = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+let here = app, busy = false, stopped = false, last = '';
+const show = (html) => { if (html !== last) { $('step').innerHTML = html; last = html; } };
+const WAIT = "<p>맥의 Garden에서 상단 바 왼쪽 <b>폰 아이콘 → '새 기기 연결'</b>을 눌러 주세요. 누르면 여기서 저절로 이어져요.</p>";
+const ADD = "<p><b>홈 화면에 추가해서 쓰세요.</b></p><p>1. 브라우저의 공유 버튼 → '홈 화면에 추가'<br>2. 홈 화면에 생긴 <b>Garden</b> 아이콘으로 열기<br>3. 숫자가 뜨면 맥에서 같은 숫자를 보고 허락</p><p style='margin-top:16px'><a href='#' id='here'>홈 화면에 추가하지 않고 이 브라우저에서 쓰기</a></p>";
+async function ask() {
+  busy = true;
+  $('msg').textContent = '';
   const r = await fetch('/garden/pair', { method: 'POST' }).catch(() => null);
   const j = r ? await r.json().catch(() => ({})) : { error: '맥에 닿지 못했어요' };
-  if (!r || !r.ok) { $('msg').textContent = j.error || '등록하지 못했어요'; $('go').disabled = false; return; }
+  if (!r || !r.ok) { $('msg').textContent = j.error || '등록하지 못했어요'; busy = false; return; }
+  show('<p>맥 화면에 같은 숫자가 떴는지 보고, 맥에서 <b>허락</b>을 눌러 주세요.</p>');
   $('code').textContent = j.code;
-  $('msg').textContent = '맥 화면에 같은 숫자가 떴는지 보고, 맥에서 허락해 주세요.';
   for (;;) {
     await new Promise((ok) => setTimeout(ok, 1500));
     const s = await fetch('/garden/pair/' + j.id).then((x) => x.json()).catch(() => ({ status: 'pending' }));
     if (s.status === 'approved') { location.replace('/'); return; }
+    if (s.status === 'rejected') { // 거절되면 멈춘다. 다시 요청은 버튼을 눌렀을 때만
+      $('code').textContent = '';
+      $('msg').textContent = '';
+      stopped = true;
+      show("<p><b>맥에서 거절했어요.</b></p><p>다시 연결하려면 맥에서 '새 기기 연결'을 다시 누른 뒤 아래 버튼을 눌러 주세요.</p><button id='again'>다시 연결</button>");
+      busy = false; return;
+    }
     if (s.status !== 'pending') {
-      $('msg').textContent = s.status === 'rejected' ? '맥에서 거절했어요.' : '시간이 지났어요. 다시 눌러 주세요.';
-      $('code').textContent = ''; $('go').disabled = false; return;
+      $('code').textContent = '';
+      $('msg').textContent = '시간이 지났어요.';
+      busy = false; last = ''; return;
     }
   }
-};
+}
+async function tick() {
+  if (!busy && !stopped) {
+    const o = await fetch('/garden/pair/open').then((x) => x.json()).catch(() => null);
+    if (o?.registered) { location.replace('/'); return; }
+    if (!here) show(ADD);
+    else if (!o?.open) show(WAIT);
+    else ask();
+  }
+  setTimeout(tick, 2000);
+}
+document.addEventListener('click', (e) => {
+  if (e.target.id === 'here') { e.preventDefault(); here = true; last = ''; }
+  if (e.target.id === 'again') { stopped = false; last = ''; }
+});
+tick();
 </script>`;
 
 module.exports = { createDoor, parseHost, deviceName };

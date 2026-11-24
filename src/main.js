@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, Tray, WebContentsView, clipboard, dialog, ipcMain, nativeImage, nativeTheme, powerMonitor, screen, session, shell, webContents } = require('electron');
+const { app, BrowserWindow, Menu, Tray, WebContentsView, clipboard, dialog, ipcMain, nativeImage, nativeTheme, powerMonitor, screen, session, shell, systemPreferences, webContents } = require('electron');
 const { spawn, execFileSync } = require('child_process');
 const fs = require('fs');
 const net = require('net');
@@ -9,6 +9,9 @@ const pty = require('node-pty');
 const settings = require('./settings');
 const { readLog } = require('./claude-log');
 const { createTasks, link: gardenLink, syncGuides } = require('./tasks');
+const { createDoor } = require('./remote/door');
+const remote = require('./remote/connect');
+const qrcode = require('qrcode-generator');
 
 // 보이는 이름은 Garden(2026-10-27 사용자 결정)이지만 저장 폴더는 예전 이름 그대로 둔다.
 // 이름을 따라 바뀌면 창 위치·채팅 대화 목록 같은 화면 상태가 새 폴더로 가며 사라진다
@@ -791,11 +794,12 @@ app.on('web-contents-created', (_e, contents) => {
 ipcMain.handle('systems:list', () => settings.systems());
 ipcMain.handle('systems:candidates', () => settings.candidates());
 ipcMain.handle('systems:entries', (_e, dir) => settings.entries(dir));
-ipcMain.handle('systems:upsert', (_e, item) => { settings.upsert(item); return settings.systems(); });
-ipcMain.handle('systems:remove', (_e, p) => { settings.remove(p); return settings.systems(); });
+ipcMain.handle('systems:upsert', (_e, item) => { settings.upsert(item); rSyncSoon(); return settings.systems(); });
+ipcMain.handle('systems:remove', (_e, p) => { settings.remove(p); rSyncSoon(); return settings.systems(); });
 ipcMain.handle('systems:create', (_e, name) => {
   const r = settings.create(name, path.join(__dirname, 'system-template'));
   if (r.path) try { gardenLink(r.path); } catch {}
+  rSyncSoon();
   return r;
 });
 ipcMain.handle('systems:meta', () => Object.fromEntries(settings.systems().filter((s) => s.exists).map((s) => [s.id, settings.meta(s)])));
@@ -1160,7 +1164,12 @@ function bubbleHide() {
   setTimeout(() => { if (!bubbleCur && bubble && !bubble.isDestroyed()) bubble.hide(); }, 260);
 }
 ipcMain.on('bubble:show', (_e, d) => bubbleShow(d));
-ipcMain.on('bubble:go', () => { const d = bubbleCur; bubbleHide(); if (d) trayGo(d.id, d.kind); });
+ipcMain.on('bubble:go', () => {
+  const d = bubbleCur;
+  bubbleHide();
+  if (d?.phone) { trayGo(); send('remote:pair'); return; } // 새 기기 허락: Garden을 앞으로 가져와 아이폰 연결 패널을 연다
+  if (d) trayGo(d.id, d.kind);
+});
 ipcMain.on('bubble:close', () => bubbleHide());
 ipcMain.on('bubble:hover', (_e, on) => { bubbleHover = on; if (on) clearTimeout(bubbleT); else bubbleTimer(2500); });
 ipcMain.handle('claude:status', () => {
@@ -1755,20 +1764,25 @@ function runIn(cwd, cmd, timeout) {
 }
 
 const starting = new Map(); // 탭 id → 진행 중인 start (여러 번 불려도 한 번만)
-ipcMain.handle('server:start', (_e, id) => {
+function startServer(id) {
   const s = systemOf(id);
-  if (!s?.managed && !s?.start) return { ok: false, out: 'settings.json에 start 명령이 없습니다' };
+  if (!s?.managed && !s?.start) return Promise.resolve({ ok: false, out: 'settings.json에 start 명령이 없습니다' });
   if (!starting.has(id)) starting.set(id, (s.managed ? startManaged(s) : runIn(s.cwd, s.start, 60000)).finally(() => starting.delete(id)));
   return starting.get(id);
-});
+}
+ipcMain.handle('server:start', (_e, id) => { phoneHold.delete(id); return startServer(id); });
 
-// 전체 보기에서 끄기(⌘⌫): 그 서버만 끈다
-ipcMain.handle('server:stop', async (_e, id) => {
-  const s = systemOf(id);
-  if (!s?.exists) return { ok: false };
+function stopServer(s) {
   if (s.managed) return stopManaged(s, 5000);
   if (!s.stop) return { ok: false };
   return runIn(s.cwd, s.stop, 8000);
+}
+// 전체 보기에서 끄기(⌘⌫): 그 서버만 끈다. 아이폰에서 보는 중이면 폰이 10분 쉴 때까지 둔다(아래 '아이폰 연결')
+ipcMain.handle('server:stop', async (_e, id) => {
+  const s = systemOf(id);
+  if (!s?.exists) return { ok: false };
+  if (rDoorUp && door?.inUse(id, PHONE_IDLE)) { phoneHold.add(id); return { ok: true, held: true }; }
+  return stopServer(s);
 });
 // 앱을 끌 때 켜져 있는 서버를 모두 끈다 (SwiftBar 대신 앱이 관리, 사용자 결정)
 function stopServers() {
@@ -1787,6 +1801,238 @@ ipcMain.handle('server:status', async (_e, id, light) => {
   const url = serverUrl(s);
   if (url && light && !s.fixedUrl) return url;
   return url && (await probe(url)) ? url : null;
+});
+
+/* ---------- 아이폰 연결 (원격 접속 2단계, docs/remote-access.md) ----------
+   상단 바 왼쪽 폰 아이콘의 패널에서 켜고 끈다. 켜면 맥 주인 확인(지문·워치·암호) 뒤 문(remote/door.js)을 127.0.0.1에 열고,
+   Tailscale Serve가 첫 화면(443)과 시스템마다의 폰 포트를 문으로 넘기게 한다. 끄면 Serve에서 뺀다.
+   폰 포트 = 맥에서 그 시스템이 쓰는 포트 번호(한 번 정하면 그대로: 폰의 localStorage도 주소마다라).
+   폰이 보는 동안은 맥에서 화면을 꺼도 서버를 두고(phoneHold), 폰이 10분 쉬고 맥에서도 안 보면 끈다 */
+const PHONE_IDLE = 10 * 60e3;
+const phoneHold = new Set();
+const rDir = () => path.join(app.getPath('userData'), 'remote');
+const rCfgFile = () => path.join(rDir(), 'config.json');
+let rCfg = { enabled: false, doorPort: 47099, phonePorts: {}, served: [] };
+let door = null, rDoorUp = false, rBusy = false, rErr = '', rTs = { installed: false, running: false, host: null };
+const rPairSeen = new Set();
+
+function rSave() {
+  fs.mkdirSync(rDir(), { recursive: true, mode: 0o700 });
+  fs.writeFileSync(rCfgFile(), JSON.stringify(rCfg, null, 2) + '\n', { mode: 0o600 });
+}
+const serverSystems = () => settings.systems().filter((s) => s.kind === 'server' && s.exists);
+const phoneSystems = () => serverSystems().filter((s) => rCfg.phonePorts[s.id]).map((s) => ({ id: s.id, name: s.name, port: rCfg.phonePorts[s.id] }));
+const ownerCheck = (reason) => remote.ownerCheck(reason, { helperDirs: [path.join(__dirname, 'remote', 'bin')], systemPreferences });
+
+async function rPorts() {
+  const used = new Set([443, rCfg.doorPort, ...Object.values(rCfg.phonePorts)]);
+  let changed = false;
+  for (const s of serverSystems()) {
+    if (rCfg.phonePorts[s.id]) continue;
+    let p = portMap()[s.id] || null;
+    if (!p && s.fixedUrl) try { p = Number(new URL(s.fixedUrl).port) || null; } catch {}
+    if (!p && s.managed) p = await portFor(s.id);
+    if (!p || used.has(p)) continue;
+    rCfg.phonePorts[s.id] = p;
+    used.add(p);
+    changed = true;
+  }
+  if (changed) rSave();
+}
+
+// 맥 안에서 그 서버를 보고 있나(대시보드·미리보기 창): 폰 때문에 켠 서버를 끄기 전에 본다
+function macShows(port) {
+  return webContents.getAllWebContents().some((wc) => { try { return new URL(wc.getURL()).port === String(port); } catch { return false; } });
+}
+// 문이 요청마다 부른다: 켜져 있으면 맥 포트를, 꺼져 있으면 켜고(폰 몫으로 표시) 맥 포트를
+async function phoneEnsure(id) {
+  const o = owned.get(id);
+  if (o && o.proc.exitCode === null && !o.proc.killed) return o.port;
+  const s = systemOf(id);
+  if (!s || s.kind !== 'server' || !s.exists) return null;
+  let url = serverUrl(s);
+  if (!url) {
+    const r = await startServer(id);
+    if (!r.ok) return null;
+    url = serverUrl(s);
+    if (url) phoneHold.add(id);
+  }
+  try { return Number(new URL(url).port) || null; } catch { return null; }
+}
+
+function rDoor() {
+  door ||= createDoor({
+    dataDir: rDir(),
+    host: () => rTs.host,
+    systems: phoneSystems,
+    ensure: phoneEnsure,
+    onChange: (what, data) => { if (what === 'pairs') rPairs(data); rPush(); },
+    touchIcon: path.join(__dirname, 'remote', 'touch-icon.png'),
+  });
+  return door;
+}
+// 새 등록 요청: 패널을 연다(사용자 결정: 맥 앞에서 '새 기기 등록'을 누른 5분 동안만 온다). Garden이 앞에 없으면 말풍선
+function rPairs(list) {
+  const fresh = list.filter((p) => !rPairSeen.has(p.id));
+  for (const p of list) rPairSeen.add(p.id);
+  if (!fresh.length) return;
+  send('remote:pair');
+  bubbleShow({ kind: 'wait', phone: true, name: '아이폰 연결', text: '새 기기 허락 기다림', since: Date.now(), detail: `${fresh[0].name} · ${fresh[0].code}` });
+}
+
+// 폰 주소 QR(SVG). 우리 주소로만 만든다(흰 바탕·검은 칸이라 다크에서도 읽힌다)
+let rQr = { url: null, svg: null };
+function qrSvg(url) {
+  if (!url) return null;
+  if (rQr.url !== url) {
+    try { const q = qrcode(0, 'M'); q.addData(url); q.make(); rQr = { url, svg: q.createSvgTag({ cellSize: 2, margin: 2, scalable: true }) }; } catch { rQr = { url, svg: null }; }
+  }
+  return rQr.svg;
+}
+function rState() {
+  const d = rDoor();
+  const url = rTs.host ? `https://${rTs.host}` : null;
+  return {
+    enabled: rCfg.enabled, up: rDoorUp, busy: rBusy, err: rErr, ts: rTs, url, qr: qrSvg(url),
+    pairUntil: d.pairing.until(), pairs: d.pairing.list(), devices: d.devices.list(), hidden: d.hidden.list(),
+    systems: serverSystems().map((s) => s.id),
+  };
+}
+const rPush = () => send('remote:changed', rState());
+
+// 켜져 있어야 할 때: 문을 열고 Serve 설정을 맞춘다(확인은 켤 때 한 번 받았다. Garden을 다시 켤 때는 묻지 않는다)
+// 켜기·맞추기는 한 번에 하나만(켤 때·패널을 열 때·1분마다·시스템이 바뀔 때가 겹칠 수 있다)
+let rUpP = null;
+const rUpOnce = () => (rUpP ||= rUp().finally(() => { rUpP = null; }));
+async function rUp() {
+  rTs = await remote.status();
+  if (!rTs.installed) { rErr = 'Tailscale이 설치돼 있지 않아요'; return false; }
+  if (!rTs.running || !rTs.host) { rErr = 'Tailscale이 꺼져 있어요. 메뉴 막대의 Tailscale에서 연결을 켜 주세요'; return false; }
+  await rPorts();
+  const d = rDoor();
+  if (!rDoorUp) {
+    try { rCfg.doorPort = await d.listen(rCfg.doorPort); } catch { rCfg.doorPort = await d.listen(0); }
+    rDoorUp = true;
+    rSave();
+  }
+  const want = [443, ...phoneSystems().map((s) => s.port)];
+  const errs = await remote.reconcile(rTs.host, want, `http://127.0.0.1:${rCfg.doorPort}`, rCfg.served);
+  rCfg.served = want;
+  rSave();
+  rErr = errs.length ? `Tailscale에 넣지 못한 포트가 있어요: ${errs.join(' · ')}` : '';
+  return !errs.length;
+}
+async function rDown() {
+  if (!rTs.host) rTs = await remote.status();
+  const errs = rTs.host ? await remote.removeAll(rTs.host, rCfg.served) : [];
+  rCfg.served = [];
+  rDoor().pairing.close();
+  if (rDoorUp) { await door.close(); rDoorUp = false; }
+  rErr = errs.length ? `Tailscale에서 빼지 못한 포트가 있어요: ${errs.join(' · ')}` : '';
+}
+let rSyncT = 0;
+function rSyncSoon() { // 시스템을 더하거나 빼면 Serve 포트도 맞춘다
+  clearTimeout(rSyncT);
+  rSyncT = setTimeout(() => { if (rCfg.enabled && rDoorUp && !rBusy) rUpOnce().then(rPush).catch(() => {}); }, 1500);
+}
+
+function remoteInit() {
+  try { rCfg = { ...rCfg, ...JSON.parse(fs.readFileSync(rCfgFile(), 'utf8')) }; } catch {}
+  rDoor();
+  if (rCfg.enabled) rUpOnce().then(rPush).catch((e) => { rErr = e.message; });
+  setInterval(() => {
+    for (const id of [...phoneHold]) {
+      const s = systemOf(id), port = owned.get(id)?.port;
+      if (!s?.exists || (port && macShows(port))) { phoneHold.delete(id); continue; } // 맥에서 보고 있으면 맥 몫
+      if (rDoorUp && door.inUse(id, PHONE_IDLE)) continue;
+      phoneHold.delete(id);
+      stopServer(s);
+    }
+    if (rCfg.enabled && !rBusy && (!rDoorUp || rErr)) rUpOnce().then(rPush).catch(() => {});
+  }, 60e3);
+}
+
+ipcMain.handle('remote:state', async () => {
+  if (!rBusy) {
+    if (rCfg.enabled) await rUpOnce().catch((e) => { rErr = e.message; });
+    else rTs = await remote.status();
+  }
+  return rState();
+});
+ipcMain.handle('remote:enable', async () => {
+  if (rBusy) return rState();
+  rBusy = true;
+  rPush();
+  try {
+    rTs = await remote.status();
+    if (!rTs.installed) rErr = 'Tailscale이 설치돼 있지 않아요';
+    else if (!rTs.running || !rTs.host) rErr = 'Tailscale이 꺼져 있어요. 메뉴 막대의 Tailscale에서 연결을 켜 주세요';
+    else {
+      const ok = await ownerCheck('아이폰 연결 켜기');
+      if (!ok.ok) rErr = ok.cancel ? '' : ok.why;
+      else {
+        rCfg.enabled = true;
+        rSave();
+        await rUpOnce();
+        rDoor().log({ ev: 'enable' });
+      }
+    }
+  } catch (e) { rErr = e.message; } finally { rBusy = false; rPush(); }
+  return rState();
+});
+ipcMain.handle('remote:disable', async () => {
+  if (rBusy) return rState();
+  rBusy = true;
+  rPush();
+  try {
+    if (rUpP) await rUpP.catch(() => {}); // 켜는 중이던 게 끝난 뒤에 끈다
+    await rDown();
+    rCfg.enabled = false;
+    rSave();
+    rDoor().log({ ev: 'disable' });
+  } catch (e) { rErr = e.message; } finally { rBusy = false; rPush(); }
+  return rState();
+});
+ipcMain.handle('remote:pairOpen', () => { if (rDoorUp) rDoor().pairing.open(); return rState(); });
+ipcMain.handle('remote:pairStop', () => { rDoor().pairing.close(); return rState(); });
+ipcMain.handle('remote:approve', async (_e, id) => {
+  const p = rDoor().pairing.list().find((x) => x.id === id);
+  if (!p) return { ok: false, why: '시간이 지났어요. 폰에서 다시 눌러 주세요' };
+  const ok = await ownerCheck(`새 기기 허락 (${p.name} · ${p.code})`);
+  if (!ok.ok) return { ok: false, why: ok.cancel ? '' : ok.why };
+  return door.pairing.approve(id) ? { ok: true } : { ok: false, why: '시간이 지났어요. 폰에서 다시 눌러 주세요' };
+});
+ipcMain.handle('remote:reject', (_e, id) => { rDoor().pairing.reject(id); return rState(); });
+ipcMain.handle('remote:revoke', (_e, id) => { rDoor().devices.revoke(id); return rState(); });
+ipcMain.handle('remote:hide', (_e, id, on) => { rDoor().hidden.set(id, !!on); rPush(); return rState(); });
+ipcMain.handle('remote:copy', () => { if (!rTs.host) return false; clipboard.writeText(`https://${rTs.host}`); return true; });
+// 접속 기록: 최근 두 달 파일에서 300줄을 표로 그려 미리보기 창에 연다
+ipcMain.handle('remote:log', () => {
+  const dir = path.join(rDir(), 'log');
+  let rows = [];
+  try {
+    for (const f of fs.readdirSync(dir).filter((x) => /^\d{4}-\d{2}\.jsonl$/.test(x)).sort().slice(-2)) {
+      for (const l of fs.readFileSync(path.join(dir, f), 'utf8').split('\n')) { try { if (l) rows.push(JSON.parse(l)); } catch {} }
+    }
+  } catch {}
+  rows = rows.slice(-300).reverse();
+  const names = new Map(rDoor().devices.list().map((d) => [d.id, d.name]));
+  for (const r of rows) if (r.device && r.name) names.set(r.device, r.name);
+  const sysName = new Map(settings.systems().map((s) => [s.id, s.name]));
+  const EV = { open: '열기', save: '저장', deny: '거절', enable: '연결 켬', disable: '연결 끔', revoke: '끊기', expire: '열쇠 만료', 'pair-open': '등록 받기 시작', 'pair-start': '등록 요청', 'pair-approve': '허락', 'pair-reject': '거절함', 'pair-expire': '등록 요청 만료' };
+  const WHY = { host: '주소가 다름', 'no-identity': 'Tailscale 표시 없음', account: '다른 계정', port: '없는 포트', origin: '다른 화면에서 보냄', preflight: '사전 요청', device: '등록 안 된 기기', hidden: '폰에서 숨긴 시스템', server: '서버를 못 켬', upstream: '서버에 못 닿음', 'not-found': '없는 주소' };
+  const e = (x) => String(x ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const body = rows.map((r) => `<tr class="${r.ev === 'deny' ? 'deny' : ''}"><td>${e(new Date(r.t).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' }))}</td><td>${e(EV[r.ev] || r.ev)}</td><td>${e(names.get(r.device) || r.name || '')}</td><td>${e(r.sys ? sysName.get(r.sys) || r.sys : r.ev === 'open' ? '첫 화면' : '')}</td><td>${e([r.method && r.method !== 'GET' ? r.method : '', r.path || '', r.status || ''].filter(Boolean).join(' '))}</td><td>${e(r.reason ? WHY[r.reason] || r.reason : '')}${r.ip ? ` <small>${e(r.ip)}</small>` : ''}</td></tr>`).join('');
+  const html = `<!doctype html><meta charset="utf-8"><title>아이폰 접속 기록</title><meta name="color-scheme" content="light dark">
+<style>body{font:13px/1.5 -apple-system,sans-serif;margin:20px;color:#1d1d1b;background:#fafaf9}@media (prefers-color-scheme:dark){body{color:#ececea;background:#1f1f22}td,th{border-color:#36363a!important}}
+h1{font-size:17px}p{color:#6e6e67}table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:6px 8px;border-bottom:1px solid #e3e3df;vertical-align:top}th{font-size:11.5px;color:#6e6e67}
+td:first-child{white-space:nowrap;font-variant-numeric:tabular-nums}tr.deny td{color:#c4483b}small{opacity:.6}</style>
+<h1>아이폰 접속 기록</h1><p>최근 ${rows.length}건(새것부터). 맥에만 1년 동안 남아요: ${e(dir)}</p>
+<table><tr><th>시각</th><th>일</th><th>기기</th><th>시스템</th><th>내용</th><th>거절 이유</th></tr>${body || '<tr><td colspan="6">아직 기록이 없어요</td></tr>'}</table>`;
+  const file = path.join(rDir(), 'log.html');
+  fs.writeFileSync(file, html, { mode: 0o600 });
+  openPreview(pathToFileURL(file).href);
+  return true;
 });
 
 function stopWatch(id) {
@@ -1902,6 +2148,7 @@ app.whenReady().then(() => {
   buildMenu();
   createWindow();
   trayInit();
+  remoteInit();
   if (app.isPackaged) setInterval(checkUpdate, 5000);
   app.on('activate', () => { if (!win) createWindow(); });
 });
@@ -2051,6 +2298,7 @@ app.on('before-quit', (e) => {
   for (const p of chats.values()) p.kill();
   chats.clear();
   for (const id of [...watchers.keys()]) stopWatch(id);
+  if (rDoorUp) door.close(); // Tailscale Serve 설정은 남는다(문이 닫혀 폰에서는 안 열린다). 다시 켜면 이어서 연다
 });
 
 app.on('window-all-closed', () => app.quit());
