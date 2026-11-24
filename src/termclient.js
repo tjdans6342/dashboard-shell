@@ -7,7 +7,7 @@ const fs = require('fs');
 const net = require('net');
 const path = require('path');
 
-const HOST_VERSION = 1; // termhost.js의 VERSION과 같게. 이보다 옛 호스트는 터미널이 없을 때만 새로 띄운다
+const HOST_VERSION = 2; // termhost.js의 VERSION과 같게. 이보다 옛 호스트는 터미널이 없을 때만 새로 띄운다
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /**

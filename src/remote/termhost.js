@@ -7,7 +7,7 @@
 // 붙은 쪽(맥 앱·문)이 다시 붙으면 지난 화면을 다시 그릴 수 있게 출력 끝부분(512KB)과 화면 모드(대체 화면·마우스 등)를 기억한다.
 // 터미널도 붙은 곳도 없이 10분이 지나면 스스로 끝난다(쓰는 쪽이 다시 띄운다)
 'use strict';
-const VERSION = 1;
+const VERSION = 2; // 2: 말이 안 되게 작은 크기 바꿈은 무시
 const fs = require('fs');
 const net = require('net');
 const pty = require('node-pty');
@@ -16,6 +16,7 @@ const sock = process.argv[2];
 if (!sock) { console.error('소켓 경로가 필요해요'); process.exit(2); }
 const REPLAY_MAX = 512 * 1024;
 const IDLE_MS = Number(process.env.GARDEN_TERMHOST_IDLE_MS) || 10 * 60e3;
+const MIN_COLS = 20, MIN_ROWS = 5;
 // 다시 그릴 때 먼저 켜 둘 화면 모드: 대체 화면, 커서 보임, 마우스 보고, 포커스, 붙여넣기 묶음, 밝기 알림
 const MODES = [1049, 1047, 47, 25, 1000, 1002, 1003, 1005, 1006, 1015, 1004, 2004, 2031];
 
@@ -54,7 +55,7 @@ const methods = {
   open(tid, o = {}) {
     const t = terms.get(tid);
     if (t) {
-      if (o.cols > 0 && o.rows > 0) nudge(t, o.cols, o.rows);
+      if (o.cols >= MIN_COLS && o.rows >= MIN_ROWS) nudge(t, o.cols, o.rows);
       return { existed: true, replay: replayOf(t), pid: t.p.pid };
     }
     const cols = o.cols || 80, rows = o.rows || 24;
@@ -70,9 +71,10 @@ const methods = {
     return { existed: false, replay: '', pid: p.pid };
   },
   write(tid, data) { terms.get(tid)?.p.write(String(data)); return true; },
+  // 20칸 × 5줄보다 작게는 줄이지 않는다: 그만큼 작아지면 Claude Code가 그 자리에서 멈췄다(2026-11-24 시험, 앱이 꺼지며 창이 정리될 때)
   resize(tid, cols, rows) {
     const t = terms.get(tid);
-    if (t && cols > 0 && rows > 0) { t.p.resize(cols, rows); t.cols = cols; t.rows = rows; }
+    if (t && cols >= MIN_COLS && rows >= MIN_ROWS) { t.p.resize(cols, rows); t.cols = cols; t.rows = rows; }
     return true;
   },
   kill(tid) {

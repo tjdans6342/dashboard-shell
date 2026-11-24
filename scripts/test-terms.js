@@ -27,7 +27,7 @@ const until = async (f, ms = 4000) => { for (let t = 0; t < ms; t += 50) { if (a
 
   check('붙으면 호스트를 띄움', await A.connect());
   hostPid = A.info()?.pid;
-  check('호스트 버전', A.info()?.version === 1, A.info());
+  check('호스트 버전', A.info()?.version === 2, A.info());
   const env = { ...process.env, PS1: '$ ', LANG: 'ko_KR.UTF-8' };
   const o1 = await A.call('open', 'a', { cwd: dir, env, file: '/bin/sh', args: [], cols: 80, rows: 24 });
   check('처음 열면 띄움', o1.existed === false && o1.pid > 0, o1);
@@ -47,6 +47,9 @@ const until = async (f, ms = 4000) => { for (let t = 0; t < ms; t += 50) { if (a
   await sleep(250);
   const l1 = await B.call('list');
   check('다시 붙은 쪽 크기로 바뀜(다시 그리기 신호 뒤)', l1[0]?.cols === 100 && l1[0]?.rows === 30, l1);
+  await B.call('resize', 'a', 6, 2);
+  await sleep(100);
+  check('말이 안 되게 작은 크기 바꿈은 무시', (await B.call('list'))[0]?.cols === 100);
   await B.call('write', 'a', 'echo from-b\n');
   check('붙은 두 쪽 모두 출력을 받음', await until(() => out.A.includes('from-b') && out.B.includes('from-b')));
 

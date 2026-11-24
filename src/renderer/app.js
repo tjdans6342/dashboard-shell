@@ -2266,7 +2266,9 @@ function termFor(s) {
     if (d === '\r') termEnter[s.id] = Date.now(); // 이 뒤에 열린 '선택' 화면은 사용자가 연 것(/usage 등, pollClaude)
     ptyWrite(s.id, d);
   });
-  term.onResize(({ cols, rows }) => window.shell.ptyResize(s.id, cols, rows));
+  // 크기 바꿈은 보이는 터미널의 말이 되는 크기만 보낸다(2026-11-24 사용자 피드백: 답하는 중에 앱을 끄면 Claude가 멈췄다.
+  // 시험해 보니 터미널을 아주 작게(6×2) 줄이면 Claude Code가 그 자리에서 멈췄다. 앱이 꺼지며 창이 정리될 때 그런 크기가 갈 수 있다)
+  term.onResize(({ cols, rows }) => { if (!appClosing && cols >= 20 && rows >= 5 && host.offsetWidth && host.offsetHeight) window.shell.ptyResize(s.id, cols, rows); });
   host.classList.add('on');
   safeFit(t);
   window.shell.ptySpawn(s.id, term.cols, term.rows, $('term').dataset.tone).finally(() => flushAttach(t));
@@ -2287,6 +2289,8 @@ function restartPty(id) {
    - 지난 화면을 그리는 동안(replaying)은 터미널이 내는 답(색·커서 위치 질의 등에 대한 xterm의 대답)을 보내지 않는다:
      지난 출력 속 질문에 다시 답하면 그 글자가 Claude Code 입력으로 들어간다 */
 function ptyWrite(id, d) { if (!terms[id]?.replaying) window.shell.ptyWrite(id, d); }
+let appClosing = false; // 앱이 꺼지는 중: 터미널 크기 바꿈을 보내지 않는다(위 onResize)
+addEventListener('beforeunload', () => { appClosing = true; });
 function flushAttach(t) {
   const q = t.attaching;
   t.attaching = null;
