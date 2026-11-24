@@ -130,6 +130,19 @@ h2 .w{color:var(--wait)}h2 .b{color:var(--busy)}h2 .d{color:var(--ok)}
 .tin textarea{flex:1;min-width:0;height:44px;max-height:132px;resize:none;padding:11px 12px;border-radius:12px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font:16px/1.4 -apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo",sans-serif}
 .tin button{flex:none;height:44px;padding:0 16px;border-radius:12px;background:var(--ink);color:var(--bg);font-weight:600}
 .row .t small.me{color:var(--ok)}
+/* 다른 곳에서 쓰는 중(한 시스템은 한 곳에서만): 맥 Garden과 같은 그림·말. 폰이 나라서 폰 ┄● 맥, 점이 맥으로 건너간다 */
+.ho{display:flex;flex-direction:column;align-items:center;text-align:center;max-width:340px;padding:8px 20px}
+.ho-art{display:flex;align-items:center;justify-content:center;gap:10px;color:var(--ink-3)}
+.ho-art svg{display:block}
+.ho-path{position:relative;width:46px;height:2px;border-radius:1px;background:repeating-linear-gradient(90deg,var(--line) 0 4px,transparent 4px 8px)}
+.ho-path i{position:absolute;left:0;top:-3px;width:8px;height:8px;border-radius:50%;background:var(--ink-2);opacity:0;animation:hoGo .9s .15s cubic-bezier(.45,0,.2,1) both}
+.ho-art svg:last-child{animation:hoGot .4s .95s ease-out both}
+@keyframes hoGo{0%{transform:translateX(-4px);opacity:0}15%{opacity:1}85%{opacity:1}100%{transform:translateX(42px);opacity:0}}
+@keyframes hoGot{0%{color:var(--ink-3)}40%{color:var(--ink);transform:scale(1.08)}100%{color:var(--ink-2);transform:none}}
+@media (prefers-reduced-motion:reduce){.ho-path i,.ho-art svg:last-child{animation:none}}
+.ho b{display:block;margin:16px 0 6px;font-size:17px;font-weight:600;color:var(--ink)}
+.ho p{margin:0;font-size:14px;line-height:1.55;color:var(--ink-2)}
+.loading .ho button{margin-top:18px}
 /* xterm 기본 CSS는 스크롤 영역을 검게 칠한다(양옆 검은 띠) → 맥 앱처럼 투명, 스크롤바 없이 */
 .tx .xterm-viewport{background:transparent!important;scrollbar-width:none}
 .tx .xterm-viewport::-webkit-scrollbar{display:none}
@@ -317,7 +330,7 @@ function frameTo(s) {
   clearTimeout(loadTimer);
   loadTimer = setTimeout(() => { l.innerHTML = `<span>${esc(s.name)}이(가) 오래 걸려요</span><small>맥이 잠들었거나 인터넷이 느릴 수 있어요</small><button id="retry">다시 시도</button>`; }, 20000);
 }
-// 시스템을 열어 둔 동안 1분마다 "보는 중"을 알린다: 문은 마지막으로 본 뒤 30분 동안 그 서버를 켜 둔다(요청 없이 읽기만 해도).
+// 시스템을 열어 둔 동안 3초마다 "보는 중"을 알린다: 문은 마지막으로 본 뒤 30분 동안 그 서버를 켜 둔다(요청 없이 읽기만 해도).
 // 답으로 아직 이 기기가 잡고 있는지 온다: 맥으로 넘어갔으면 화면을 닫는다(옛 화면이 맥에서 고친 것을 덮어쓰지 않게)
 async function seen() {
   if (!cur || $('sys').hidden || document.hidden) return;
@@ -326,32 +339,34 @@ async function seen() {
   try { r = await (await fetch('/garden/seen?sys=' + encodeURIComponent(id), { method: 'POST', keepalive: true })).json(); } catch {}
   if (r && r.held === false && cur === id) taken(id, r.by || '다른 곳');
 }
-setInterval(seen, 60e3);
-// 다른 곳으로 넘어감: 틀을 내리고 '○○로 넘어갔어요 · 여기서 다시 열기'
+setInterval(seen, 3e3); // 3초마다(시스템 화면이 보일 때만): 맥이 가져가면 바로 넘겨받기 화면으로(전엔 1분이라 맥이 가로채도 폰이 그대로였다)
+// 다른 곳에서 쓰는 중: 틀을 내리고 맥 Garden과 같은 넘겨받기 화면('○○에서 보고 있어요 · 여기서 열기', 2026-11-25 사용자 요청).
+// 들어갈 때 다른 곳에서 보고 있을 때(ask)와 다른 곳이 가져갔을 때(taken) 모두
+const PHONE_I = '<svg width="20" height="30" viewBox="0 0 20 30" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="2" width="15" height="26" rx="3.5"/><path d="M8 24h4"/></svg>';
+const LAPTOP_I = '<svg width="38" height="30" viewBox="0 0 38 30" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="3" width="26" height="18" rx="2.5"/><path d="M2 26h34"/></svg>';
 function taken(id, by) {
   const s = D?.systems?.[id];
   $('frame').querySelector('iframe')?.remove();
   cur = null;
   clearTimeout(loadTimer);
   const l = $('loading');
-  l.innerHTML = `<span>${esc(by)}(으)로 넘어갔어요</span><small>한 시스템은 한 곳에서만 열려요</small><button id="retake" data-id="${esc(id)}">여기서 다시 열기</button>`;
+  l.innerHTML = `<div class="ho"><div class="ho-art" aria-hidden="true">${PHONE_I}<span class="ho-path"><i></i></span>${by === '맥' ? LAPTOP_I : PHONE_I}</div>
+    <b>${esc(by)}에서 보고 있어요</b><p>한 시스템은 한 곳에서만 열려요. 여기서 열면 ${esc(by)} 화면은 닫혀요.<br>터미널·채팅은 그대로예요.</p><button id="retake" data-id="${esc(id)}">여기서 열기</button></div>`;
   l.hidden = false;
   if (s) $('sysName').innerHTML = `${icon(id)}<span>${esc(s.name)}</span>`;
 }
 // 한 시스템은 한 곳에서만(2026-11-24 사용자 결정): 열기 전에 잡는다. 맥이 안 보고 있으면 저절로 넘어오고, 보고 있으면 한 번 묻는다
 async function claimSys(id, force) { try { return await (await fetch(`/garden/claim?sys=${encodeURIComponent(id)}${force ? '&force=1' : ''}`, { method: 'POST' })).json(); } catch { return null; } }
-async function openSys(id) {
+async function openSys(id, force) {
   const s = D?.systems?.[id];
   if (!s) return;
-  let c = await claimSys(id, false);
-  if (c && !c.ok && c.ask) {
-    if (!(await askSheet(`${s.name} 여기서 열까요?`, [c.ask, `여기서 열면 ${c.by} 화면은 닫혀요`], '여기서 열기', false))) return;
-    c = await claimSys(id, true);
-  }
+  const c = await claimSys(id, !!force);
   history.replaceState(null, '', '#' + encodeURIComponent(id));
   $('sysName').innerHTML = `${icon(id)}<span>${esc(s.name)}</span>`;
   $('home').hidden = true;
+  $('term').hidden = true;
   $('sys').hidden = false;
+  if (c && !c.ok && c.ask) return taken(id, c.by); // 다른 곳에서 보고 있으면 넘겨받기 화면(맥 Garden과 같은 모양)
   if (cur !== id || c?.changed) { cur = id; frameTo(s); } // 같은 시스템으로 돌아오면 그대로, 다른 곳에서 쓰다 넘어왔으면 새로 읽기
   seen();
 }
@@ -390,7 +405,7 @@ $('off').addEventListener('click', async () => {
 $('reload').addEventListener('click', () => { const s = D?.systems?.[cur]; if (s) frameTo(s); });
 $('loading').addEventListener('click', (e) => {
   if (e.target.id === 'retry') { const s = D?.systems?.[cur]; if (s) frameTo(s); }
-  if (e.target.id === 'retake') openSys(e.target.dataset.id);
+  if (e.target.id === 'retake') openSys(e.target.dataset.id, true);
 });
 document.addEventListener('click', (e) => {
   const b = e.target.closest('[data-open]');
