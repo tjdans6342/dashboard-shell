@@ -31,6 +31,7 @@ function fakeSystem() {
     }
     const port = srv.address().port;
     if (q.url === '/redirect') { r.writeHead(302, { Location: `http://localhost:${port}/next?a=1` }); return r.end(); }
+    if (q.url === '/page') { const b = Buffer.from('<html><body><p>대시보드</p></body></html>'); r.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Content-Length': b.length }); return r.end(b); }
     if (q.url === '/setcookie') { r.writeHead(200, { 'Set-Cookie': ['garden_key=evil; Path=/', 'other=1; Path=/'] }); return r.end('ok'); }
     if (q.url === '/sse') {
       r.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' });
@@ -170,6 +171,11 @@ function send(doorPort, { host = HOST, port = null, method = 'GET', path: p = '/
   check('안전장치가 막으면 → 503 안내 화면', gd.status === 503 && gd.body.includes('맥이 아주 뜨거워요. 식을 때까지'), gd.status);
   check('안전장치가 막으면 시스템에 안 넘김', A.seen.at(-1).headers === h);
   ENSURE_GUARD = null; MAC = { mac: null, guard: null };
+  // 폰 화면의 위 바: 시스템 화면(HTML)에 스크롤 방향을 알리는 코드를 끼운다. 페이지를 여는 요청에만, 압축 없이 받아서
+  const pg = await send(dp, { port: 47001, path: '/page', headers: { ...kc, 'sec-fetch-dest': 'iframe', 'accept-encoding': 'gzip' } });
+  check('시스템 화면(HTML)에 스크롤 알림 코드를 끼움(</body> 앞, 길이 맞춤)', pg.status === 200 && /garden:'scroll'.*<\/script><\/body>/s.test(pg.body) && pg.body.includes('대시보드') && Number(pg.headers['content-length']) === Buffer.byteLength(pg.body) && A.seen.at(-1).headers['accept-encoding'] === 'identity', [pg.status, pg.body.slice(-120), pg.headers['content-length']]);
+  const pj = await send(dp, { port: 47001, path: '/api/x', headers: kc });
+  check('페이지가 아닌 요청(JSON)에는 끼우지 않음', pj.status === 200 && !pj.body.includes('garden:'), pj.body.slice(0, 80));
   // 한 시스템은 한 곳에서만
   HOLD = { id: 'a', who: 'mac', name: '맥', viewing: true };
   const hb = await send(dp, { port: 47001, path: '/api/ping', headers: kc });
