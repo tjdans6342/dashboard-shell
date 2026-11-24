@@ -234,7 +234,7 @@ final class Gate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
     item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     item.button?.image = icon(false)
     item.button?.imagePosition = .imageLeft
-    item.button?.toolTip = "Garden"
+    item.button?.toolTip = "Garden Gate"
     item.button?.font = NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
     item.button?.target = self
     item.button?.action = #selector(toggle)
@@ -318,7 +318,12 @@ final class Gate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
   }
 
   // ---------- 패널 ----------
-  @objc func toggle() { shown ? close() : open() }
+  // 왼쪽 클릭 = 패널, 오른쪽 클릭(⌃클릭) = 설정 창(2026-11-24 사용자 결정: 보통 메뉴 막대 앱처럼, 패널은 핵심만)
+  @objc func toggle() {
+    let e = NSApp.currentEvent
+    if e?.type == .rightMouseUp || e?.modifierFlags.contains(.control) == true { openSettings(nil); return }
+    shown ? close() : open()
+  }
   func open() {
     dropTimer?.invalidate()
     shown = true
