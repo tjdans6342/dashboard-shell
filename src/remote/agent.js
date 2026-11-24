@@ -9,6 +9,7 @@
 // 앱이 꺼지거나 죽어 소켓이 끊기면 그 앱이 보던 것은 모두 release로 친다.
 'use strict';
 const net = require('net');
+const os = require('os');
 const fs = require('fs');
 const path = require('path');
 const settings = require('../settings');
@@ -247,6 +248,70 @@ const conns = new Set();
 function broadcast(msg, role) { const line = JSON.stringify(msg) + '\n'; for (const c of conns) if (!role || (c.role || 'app') === role) c.write(line); }
 let trayData = null, gateBuild = null, gateFrame = null;
 const hasRole = (role) => [...conns].some((c) => (c.role || 'app') === role);
+
+/* ---------- 앱이 꺼져 있을 때의 Claude 현황 ----------
+   앱이 켜져 있으면 앱이 보낸 것(tray)을 그대로 넘긴다. 꺼져 있으면 문이 ~/.claude/sessions/<pid>.json을 읽어 같은 모양으로 만든다
+   (2026-11-24 사용자 피드백: 터미널·채팅은 앱을 꺼도 호스트에서 계속 도는데 Gate 패널은 '앱이 꺼져 있어요'만 보였다).
+   채팅(claude -p)도 세션 파일에 작업 중·허락 기다림·쉼을 적는다(entrypoint sdk-cli, 2026-11-24 확인). .key 파일은 읽지 않는다.
+   판단은 앱과 같게: 기다림 > 작업 중 > 끝남. '선택 기다림'(dialog open)은 사용자가 연 /usage 등도 같은 값이라 일하던 중에 뜬 것만 기다림.
+   끝남 = 앱이 꺼진 동안 작업 중 → 쉼으로 바뀐 것(앱이 켜지면 앱이 맡는다) */
+const SESS_DIR = process.env.GARDEN_CLAUDE_SESSIONS || path.join(os.homedir(), '.claude', 'sessions');
+const OFF_TICK = Number(process.env.GARDEN_OFF_TICK_MS) || 3000;
+const WAIT_WHY = { 'permission prompt': '허락 기다림', 'input needed': '답 기다림', 'dialog open': '선택 기다림', 'goal proposal': '확인 기다림' };
+const WAIT_SAY = { '허락 기다림': '허락을 기다려요', '답 기다림': '답을 기다려요', '선택 기다림': '선택을 기다려요', '확인 기다림': '확인을 기다려요' };
+const WAIT_SHORT = { '허락 기다림': '허락', '답 기다림': '답', '선택 기다림': '선택', '확인 기다림': '확인' };
+const pidAlive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
+const offPrev = new Map(); // 세션 → 지난번 상태(busy·wait·idle)
+let offDone = {};          // 시스템 id → { n, detail } 앱이 꺼진 동안 끝난 일
+let offSig = '';
+function offTray() {
+  const sys = settings.systems().filter((s) => s.exists);
+  const sysOf = (cwd) => sys.filter((s) => cwd === s.cwd || cwd.startsWith(s.cwd + '/')).sort((a, b) => b.cwd.length - a.cwd.length)[0];
+  const ses = [], seen = new Set();
+  let files = [];
+  try { files = fs.readdirSync(SESS_DIR).filter((f) => /^\d+\.json$/.test(f)); } catch {}
+  for (const f of files) {
+    let j;
+    try { j = JSON.parse(fs.readFileSync(path.join(SESS_DIR, f), 'utf8')); } catch { continue; }
+    if (!j?.pid || !j.cwd || !pidAlive(j.pid)) continue;
+    const s = sysOf(j.cwd);
+    if (!s) continue; // Garden 시스템의 Claude만(메뉴 막대와 같은 사용자 결정)
+    const k = j.sessionId || 'pid:' + j.pid, prev = offPrev.get(k);
+    let st = j.status === 'busy' ? 'busy' : j.status === 'waiting' ? 'wait' : 'idle';
+    if (st === 'wait' && j.waitingFor === 'dialog open' && prev && prev !== 'busy' && prev !== 'wait') st = prev;
+    seen.add(k);
+    offPrev.set(k, st);
+    const detail = j.entrypoint === 'sdk-cli' ? '채팅' : j.kind === 'bg' ? `세션 · ${j.name || '이름 없음'}` : `터미널${j.nameSource !== 'derived' && j.name ? ' · ' + j.name : ''}`;
+    if (st === 'idle' && (prev === 'busy' || prev === 'wait')) offDone[s.id] = { n: (offDone[s.id]?.n || 0) + 1, detail };
+    if (st !== 'idle') ses.push({ id: s.id, st, why: WAIT_WHY[j.waitingFor] || '기다림', since: j.statusUpdatedAt || j.startedAt || Date.now(), detail });
+  }
+  for (const k of offPrev.keys()) if (!seen.has(k)) offPrev.delete(k);
+  const rows = [];
+  for (const s of sys) {
+    const w = ses.filter((o) => o.id === s.id && o.st === 'wait'), b = ses.filter((o) => o.id === s.id && o.st === 'busy').sort((x, y) => x.since - y.since);
+    if (w.length) rows.push({ id: s.id, st: 'wait', name: s.name, text: WAIT_SAY[w[0].why] || '기다려요', detail: w[0].detail, since: Math.min(...w.map((o) => o.since)), n: w.length });
+    if (b.length) rows.push({ id: s.id, st: 'busy', name: s.name, detail: b[0].detail, since: b[0].since, n: b.length });
+    if (offDone[s.id]) rows.push({ id: s.id, st: 'done', name: s.name, detail: offDone[s.id].detail, n: offDone[s.id].n });
+  }
+  rows.sort((x, y) => (x.since || 0) - (y.since || 0));
+  const w = ses.filter((o) => o.st === 'wait'), whys = new Set(w.map((o) => o.why));
+  const nb = ses.filter((o) => o.st === 'busy').length, nd = rows.filter((r) => r.st === 'done').reduce((a, r) => a + r.n, 0);
+  const title = [nb ? String(nb) : '', w.length ? `${whys.size === 1 ? WAIT_SHORT[[...whys][0]] || '기다림' : '기다림'} ${w.length}` : '', nd ? `✓${nd}` : ''].filter(Boolean).join(' · ');
+  return { title, wait: w.length > 0, rows, off: true };
+}
+function offTick() {
+  if (hasRole('app')) return;
+  let d;
+  try { d = offTray(); } catch (e) { log('Claude 현황을 읽지 못함', e.message); return; }
+  const sig = JSON.stringify(d);
+  if (sig === offSig) return;
+  offSig = sig;
+  trayData = d;
+  broadcast({ ev: 'tray', d }, 'gate');
+}
+setInterval(offTick, OFF_TICK).unref();
+// 앱이 꺼져 있을 때 Gate 패널의 줄을 누르면: 기억해 두었다가 켜진 앱이 가져간다(takeGo)
+let pendingGo = null;
 // Garden Gate 패널용: 시스템 이름·아이콘(파일 아이콘은 data: 주소로 바꿔 준다. 패널은 자기 폴더 밖 파일을 못 읽는다). 1분 기억
 let infoCache = { at: 0, list: [] };
 function systemsInfo() {
@@ -346,7 +411,12 @@ const methods = {
   },
   trayGet: () => trayData,
   // Gate → 앱: 메뉴의 줄을 누름(그 시스템으로), Gate 아이콘 위치(말풍선)
-  go(_c, id, st) { broadcast({ ev: 'go', d: { id, st } }, 'app'); return hasRole('app'); },
+  go(_c, id, st) {
+    if (hasRole('app')) { broadcast({ ev: 'go', d: { id, st } }, 'app'); return true; }
+    pendingGo = { id, st, at: Date.now() };
+    return false;
+  },
+  takeGo() { const g = pendingGo; pendingGo = null; return g && Date.now() - g.at < 60e3 ? { id: g.id, st: g.st } : null; },
   gateFrame(_c, f) { gateFrame = f || null; broadcast({ ev: 'gate', d: gateFrame }, 'app'); return true; },
   // 앱이 새 버전의 Gate를 띄우기 전에 옛 Gate를 끝낸다
   gateQuit() { broadcast({ ev: 'gate-quit' }, 'gate'); return true; },
@@ -395,7 +465,7 @@ const methods = {
   async phoneOn() { cfg.enabled = true; saveCfg(); door.log({ ev: 'enable' }); await upOnce(); return stateOf(); },
   async phoneOff() { cfg.enabled = false; saveCfg(); door.pairing.close(); door.log({ ev: 'disable' }); await upOnce(); return stateOf(); },
 };
-for (const k of ['state', 'sync', 'pairOpen', 'pairStop', 'phoneOn', 'phoneOff', 'trayGet', 'gateQuit', 'exit', 'systemsInfo', 'logRows', 'gateOpen', 'holders']) { const f = methods[k]; methods[k] = (_c, ...a) => f(...a); }
+for (const k of ['state', 'sync', 'pairOpen', 'pairStop', 'phoneOn', 'phoneOff', 'trayGet', 'gateQuit', 'exit', 'systemsInfo', 'logRows', 'gateOpen', 'holders', 'takeGo']) { const f = methods[k]; methods[k] = (_c, ...a) => f(...a); }
 
 const ctl = net.createServer((c) => {
   c.setEncoding('utf8');
@@ -417,7 +487,7 @@ const ctl = net.createServer((c) => {
   const gone = () => {
     if (!conns.delete(c)) return;
     for (const [id, set] of macUse) if (set.delete(c)) maybeStop(id); // 앱이 꺼지면 앱이 보던 것은 다 release
-    if ((c.role || 'app') === 'app' && !hasRole('app')) { trayData = null; broadcast({ ev: 'tray', d: null }, 'gate'); } // 앱이 꺼지면 메뉴 막대는 아이콘만
+    if ((c.role || 'app') === 'app' && !hasRole('app')) { offPrev.clear(); offDone = {}; offSig = ''; offTick(); } // 앱이 꺼지면 문이 현황을 만든다(위 '앱이 꺼져 있을 때')
     if (c.role === 'gate') broadcast({ ev: 'state' }, 'app');
   };
   c.on('close', gone);
