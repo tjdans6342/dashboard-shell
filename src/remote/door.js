@@ -167,6 +167,10 @@ function createDoor(o) {
       state.devices.push(dev);
       save();
       Object.assign(p, { status: 'approved', key });
+      // 하나 허락하면 연결 받기를 닫는다(2026-11-24 사용자 피드백: 허락한 뒤에도 QR·카운트다운이 남았다).
+      // 함께 기다리던 다른 요청도 닫는다(내 기기가 아닐 수 있다). 하나 더 하려면 '새 기기 연결'을 다시 누른다
+      pairUntil = 0;
+      for (const q of pairs.values()) if (q.status === 'pending') q.status = 'expired';
       log({ ev: 'pair-approve', pair: p.id, device: dev.id, name: dev.name });
       onChange('pairs', livePairs());
       onChange('devices', listDevices());

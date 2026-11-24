@@ -108,6 +108,7 @@ function send(doorPort, { host = HOST, port = null, method = 'GET', path: p = '/
   check('다른 계정으로 상태 묻기 → 404', (await send(dp, { path: `/garden/pair/${st.json.id}`, headers: { ...id, 'tailscale-user-login': 'other@example.com' } })).status === 404);
   const dev = door.pairing.approve(st.json.id);
   check('맥에서 허락 → 기기 생김', dev && door.devices.list().length === 1);
+  check('하나 허락하면 연결 받기를 닫음', door.pairing.until() === 0 && (await send(dp, { path: '/garden/pair/open', headers: id })).json?.open === false);
   const ok = await send(dp, { path: `/garden/pair/${st.json.id}`, headers: id });
   const setc = [].concat(ok.headers['set-cookie'] || [])[0] || '';
   check('허락 뒤 상태 → 열쇠 쿠키(HttpOnly·Secure·SameSite=Strict)', ok.json?.status === 'approved' && /^garden_key=[\w-]{40,};/.test(setc) && /HttpOnly/.test(setc) && /Secure/.test(setc) && /SameSite=Strict/.test(setc), setc);
