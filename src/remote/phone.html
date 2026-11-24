@@ -107,6 +107,32 @@ h2 .w{color:var(--wait)}h2 .b{color:var(--busy)}h2 .d{color:var(--ok)}
 .ask button{flex:1;min-height:46px;border-radius:12px;font-weight:600;font-size:16px;background:var(--press)}
 .ask button.danger{background:var(--wait);color:#fff}
 .ask button.go{background:var(--ink);color:var(--bg)}
+
+/* 터미널 화면(원격 접속 6-2a): 맥의 Garden 터미널을 본다. 맥이 쓰는 동안은 맥 크기 그대로 폭에 맞춰 작게,
+   '여기서 이어 하기'면 폰 크기로 바뀌고 아래에 키 줄·입력칸. 높이는 키보드를 뺀 보이는 영역(visualViewport) */
+#term{position:fixed;left:0;right:0;top:var(--vvt,0px);height:var(--vvh,100%);display:flex;flex-direction:column;background:var(--bg)}
+.tstate{flex:none;margin-right:10px;font-size:12px;font-weight:600;color:var(--ink-3);white-space:nowrap}
+.tstate.me{color:var(--ok)}
+.tview{flex:1;min-height:0;position:relative;overflow:auto;-webkit-overflow-scrolling:touch;padding:6px 6px 4px}
+.tview.fill{overflow:hidden}
+.tx{display:inline-block}
+.tview.fill .tx{display:block;width:100%;height:100%}
+.tview .loading{position:absolute}
+.tfoot{flex:none;border-top:1px solid var(--line);background:var(--surface);padding:8px 10px max(8px,env(safe-area-inset-bottom))}
+.tfoot .take{display:block;width:100%;min-height:48px;border-radius:12px;background:var(--ink);color:var(--bg);font-weight:600;font-size:16px}
+.tfoot small{display:block;margin-top:7px;text-align:center;font-size:12px;color:var(--ink-3)}
+.tfoot .tnote{margin:0 0 8px;font-size:13px;color:var(--wait);font-weight:600}
+.keys{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;margin:0 -10px 8px;padding:0 10px}
+.keys::-webkit-scrollbar{display:none}
+.keys button{flex:none;min-width:44px;height:38px;padding:0 10px;border-radius:9px;background:var(--press);font:600 14px/1 ui-monospace,Menlo,monospace;color:var(--ink)}
+.keys button:active{background:var(--line)}
+.tin{display:flex;gap:8px;align-items:flex-end}
+.tin textarea{flex:1;min-width:0;height:44px;max-height:132px;resize:none;padding:11px 12px;border-radius:12px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font:16px/1.4 -apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo",sans-serif}
+.tin button{flex:none;height:44px;padding:0 16px;border-radius:12px;background:var(--ink);color:var(--bg);font-weight:600}
+.row .t small.me{color:var(--ok)}
+/* xterm 기본 CSS는 스크롤 영역을 검게 칠한다(양옆 검은 띠) → 맥 앱처럼 투명, 스크롤바 없이 */
+.tx .xterm-viewport{background:transparent!important;scrollbar-width:none}
+.tx .xterm-viewport::-webkit-scrollbar{display:none}
 </style>
 </head>
 <body>
@@ -120,6 +146,15 @@ h2 .w{color:var(--wait)}h2 .b{color:var(--busy)}h2 .d{color:var(--ok)}
   </header>
   <div class="frame" id="frame"><div class="loading" id="loading"></div></div>
 </section>
+<section id="term" hidden>
+  <header class="bar">
+    <button id="tback" aria-label="첫 화면으로"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></button>
+    <div class="name" id="tname"></div>
+    <span class="tstate" id="tstate"></span>
+  </header>
+  <div class="tview" id="tview"><div class="tx" id="tx"></div><div class="loading" id="tload" hidden></div></div>
+  <div class="tfoot" id="tfoot"></div>
+</section>
 <script>
 'use strict';
 const $ = (id) => document.getElementById(id);
@@ -132,7 +167,7 @@ let D = null, lost = false, cur = null, note = '', infoOpen = false, infoAnim = 
 // 시스템 아이콘: 맥 Garden과 같은 규칙(직접 정한 글자 → 파비콘 → 이름 색 글자)
 function letterBg(name) { let h = 0; for (const c of name) h = (h * 31 + c.charCodeAt(0)) % 360; return `linear-gradient(135deg,hsl(${h} 52% 58%),hsl(${(h + 28) % 360} 52% 46%))`; }
 function icon(id, fallback) {
-  const s = D?.systems?.[id], name = (s?.name || fallback || id || '?').trim();
+  const s = D?.systems?.[id] || D?.others?.[id], name = (s?.name || fallback || id || '?').trim();
   if (s?.icon?.url) return `<span class="ico"><img src="${esc(s.icon.url)}" alt=""></span>`;
   if (s?.icon?.emoji) return `<span class="ico emoji">${esc(s.icon.emoji)}</span>`;
   return `<span class="ico" style="background:${letterBg(name)}">${esc(name.charAt(0).toUpperCase())}</span>`;
@@ -218,7 +253,6 @@ async function load() {
 
 /* ---------- 첫 화면 ---------- */
 function claudeHtml() {
-  if (!D.app) return '<h2><span>CLAUDE</span></h2><div class="list"><div class="empty">맥에서 Garden 앱이 꺼져 있어 Claude 현황은 보이지 않아요.</div></div>';
   const rows = D.claude || [], n = (st) => rows.filter((r) => r.st === st).length;
   const sum = [n('wait') && `<small class="w">기다림 ${n('wait')}</small>`, n('busy') && `<small class="b">작업 중 ${n('busy')}</small>`, n('done') && `<small class="d">끝남 ${n('done')}</small>`].filter(Boolean).join('<small>·</small>');
   const order = { wait: 0, busy: 1, done: 2 };
@@ -226,9 +260,22 @@ function claudeHtml() {
     const t = r.since || now();
     const chip = r.st === 'wait' ? `<span class="st wait" data-since="${t}" data-pre="${esc(r.text || '기다림')} ">${esc(r.text || '기다림')} ${clock(t)}</span>`
       : r.st === 'busy' ? `<span class="st busy" data-busy="${t}">${agoM(t)}</span>` : '<span class="st done">끝남</span>';
-    return `<button class="row" data-open="${esc(r.id)}">${icon(r.id, r.name)}<span class="t"><b>${esc(r.name)}${r.n > 1 ? ` <span>(${r.n})</span>` : ''}</b>${r.detail ? `<small>${esc(r.detail)}</small>` : ''}</span>${chip}</button>`;
+    return `<button class="row" data-claude="${esc(r.id)}">${icon(r.id, r.name)}<span class="t"><b>${esc(r.name)}${r.n > 1 ? ` <span>(${r.n})</span>` : ''}</b>${r.detail ? `<small>${esc(r.detail)}</small>` : ''}</span>${chip}</button>`;
   }).join('');
   return `<h2><span>CLAUDE</span>${sum}</h2><div class="list">${list || '<div class="empty">일하는 Claude가 없어요.</div>'}</div>`;
+}
+// 맥에서 켜 둔 Garden 터미널(원격 접속 6-2a). 누르면 터미널 화면
+const T_WAIT = { '허락 기다림': '허락을 기다려요', '답 기다림': '답을 기다려요', '선택 기다림': '선택을 기다려요', '확인 기다림': '확인을 기다려요' };
+function termsHtml() {
+  const ts = D.terms || [];
+  if (!ts.length) return '';
+  const rows = ts.map((t) => {
+    const name = D.systems?.[t.sys]?.name || D.others?.[t.sys]?.name || t.sys, c = t.claude;
+    const what = !c ? '셸' : c.st === 'wait' ? `Claude · ${T_WAIT[c.why] || '기다려요'}` : c.st === 'busy' ? 'Claude 작업 중' : 'Claude 쉬는 중';
+    const held = t.held === 'me' ? '<small class="me">여기서 쓰는 중</small>' : t.held && t.held !== 'mac' ? `<small>${esc(t.held)}에서 쓰는 중 · ${esc(what)}</small>` : `<small>${esc(what)}</small>`;
+    return `<button class="row" data-term="${esc(t.sys)}">${icon(t.sys, name)}<span class="t"><b>${esc(name)}</b>${held}</span><span class="chev">›</span></button>`;
+  }).join('');
+  return `<h2><span>터미널</span></h2><div class="list">${rows}</div>`;
 }
 function systemsHtml() {
   const secs = D.sections || [];
@@ -249,7 +296,7 @@ function render() {
     ${lost ? '<div class="banner off">맥에 닿지 않아요. 맥이 잠들었거나 인터넷이 끊겼을 수 있어요. 마지막으로 받은 내용이에요.</div>' : ''}
     ${D.guard ? `<div class="banner">${esc(guardText(D.guard))}</div>` : ''}
     ${note ? `<div class="banner off">${esc(note)}</div>` : ''}
-    ${claudeHtml()}${systemsHtml()}
+    ${claudeHtml()}${termsHtml()}${systemsHtml()}
     <p class="foot">${esc(D.device)}에서 보고 있어요</p>`;
 }
 
@@ -311,6 +358,7 @@ async function openSys(id) {
 function goHome() {
   history.replaceState(null, '', location.pathname);
   $('sys').hidden = true;
+  $('term').hidden = true;
   $('home').hidden = false;
   scrollTo(0, 0);
   load();
@@ -347,8 +395,207 @@ $('loading').addEventListener('click', (e) => {
 document.addEventListener('click', (e) => {
   const b = e.target.closest('[data-open]');
   if (b) return openSys(b.dataset.open);
+  const tb = e.target.closest('[data-term]');
+  if (tb) return openTerm(tb.dataset.term);
+  const cb = e.target.closest('[data-claude]');
+  if (cb) { const id = cb.dataset.claude; if (D?.terms?.some((t) => t.sys === id)) return openTerm(id); if (D?.systems?.[id]) return openSys(id); return; }
   if (e.target.closest('[data-act="macinfo"]')) { infoOpen = !infoOpen; infoAnim = true; render(); infoAnim = false; }
 });
+
+/* ---------- 터미널 화면(원격 접속 6-2a) ----------
+   맥의 Garden 터미널을 비춘다: 문이 지난 화면(init)과 이어지는 출력(d)을 흘려 준다(SSE). 이어 쓰는 곳은 한 번에 한 곳:
+   맥이 쓰는 동안은 맥 크기 그대로 폭에 맞춰 보이고, '여기서 이어 하기'면 터미널을 폰 크기로 바꾸고 아래에 키 줄·입력칸.
+   글은 입력칸에 써서 보낸다(한글 조합을 폰 키보드가 그대로 하게. 터미널을 눌러 바로 치지는 않는다) */
+const XV = '__XV__';
+let T = null, TF = null, tes = null, tcur = null, theld = 'mac', tended = false, tnote = '', tsizeT = null;
+let xtermP = null;
+function loadXterm() {
+  if (xtermP) return xtermP;
+  xtermP = new Promise((done, fail) => {
+    const st = document.createElement('style');
+    st.textContent = `@font-face{font-family:D2Coding;src:url(/garden/x/D2Coding.ttf?v=${XV}) format("truetype");font-display:swap}`;
+    document.head.append(st);
+    const css = document.createElement('link');
+    css.rel = 'stylesheet'; css.href = `/garden/x/xterm.css?v=${XV}`;
+    document.head.append(css);
+    const js = (src) => new Promise((ok, no) => { const e = document.createElement('script'); e.src = src; e.onload = ok; e.onerror = no; document.head.append(e); });
+    js(`/garden/x/xterm.js?v=${XV}`).then(() => js(`/garden/x/addon-fit.js?v=${XV}`))
+      .then(() => Promise.race([document.fonts.load('13px D2Coding'), new Promise((r) => setTimeout(r, 4000))])) // 글꼴(처음 한 번 4MB)이 늦으면 다른 글꼴로
+      .then(done, (e) => { xtermP = null; fail(e); });
+  });
+  return xtermP;
+}
+const dark = () => matchMedia('(prefers-color-scheme: dark)').matches;
+const tTheme = () => (dark() ? { background: '#18181b', foreground: '#ececea', cursor: '#ececea', selectionBackground: '#44444a' } : { background: '#f5f5f2', foreground: '#1d1d1b', cursor: '#1d1d1b', selectionBackground: '#d8d8d2' });
+// 글자 한 칸의 폭(글자 크기 1px당): 맥 크기 그대로 보일 때 폭에 맞추려고
+let cellRatio = 0;
+function ratio() {
+  if (cellRatio) return cellRatio;
+  const c = document.createElement('canvas').getContext('2d');
+  c.font = '100px D2Coding, ui-monospace, Menlo, monospace';
+  return (cellRatio = c.measureText('W').width / 100 || 0.6);
+}
+const TAKE_FONT = 12.5;
+function fitView(cols) {
+  const w = $('tview').clientWidth - 12;
+  return Math.max(4, Math.min(TAKE_FONT, Math.floor((w / (cols * ratio())) * 0.97 * 10) / 10));
+}
+function tsizeTo(cols, rows) { // 맥 크기 그대로(맥이 쓰는 중)
+  if (!T) return;
+  T.options.fontSize = fitView(cols);
+  T.resize(cols, rows);
+}
+async function openTerm(id) {
+  tcur = id; theld = 'mac'; tended = false; tnote = '';
+  history.replaceState(null, '', '#term:' + encodeURIComponent(id));
+  const name = D?.systems?.[id]?.name || D?.others?.[id]?.name || id;
+  $('tname').innerHTML = `${icon(id, name)}<span>${esc(name)}</span>`;
+  $('home').hidden = true; $('sys').hidden = true; $('term').hidden = false;
+  vv();
+  const l = $('tload');
+  l.innerHTML = '<span>터미널 여는 중…</span>'; l.hidden = false;
+  $('tfoot').innerHTML = '';
+  $('tstate').textContent = '';
+  try { await loadXterm(); } catch { l.innerHTML = '<span>터미널 화면을 불러오지 못했어요</span><small>맥에 닿지 않거나 Garden이 예전 버전일 수 있어요</small>'; return; }
+  if (tcur !== id) return;
+  tconnect();
+}
+function tconnect() {
+  if (!tcur || $('term').hidden) return;
+  tes?.close();
+  const id = tcur, es = new EventSource('/garden/term/stream?sys=' + encodeURIComponent(id));
+  tes = es;
+  let got = false;
+  es.addEventListener('init', (e) => { got = true; if (tes === es) tinit(JSON.parse(e.data)); });
+  es.addEventListener('d', (e) => { if (tes === es) T?.write(JSON.parse(e.data)); });
+  es.addEventListener('size', (e) => { const o = JSON.parse(e.data); if (tes === es && theld !== 'me') tsizeTo(o.cols, o.rows); });
+  es.addEventListener('held', (e) => { if (tes !== es) return; const was = theld; theld = JSON.parse(e.data); if (theld === 'me' && was !== 'me') fillTake(); tdraw(); });
+  es.addEventListener('exit', () => { if (tes === es) { tended = true; tdraw(); } });
+  es.onerror = () => {
+    if (tes !== es) return;
+    if (es.readyState === EventSource.CLOSED) { // 다시 잇지 않음(터미널이 없거나 들어갈 수 없음)
+      const l = $('tload');
+      l.innerHTML = got ? '<span>맥과 연결이 끊겼어요</span><button id="treconnect">다시 잇기</button>' : '<span>이 터미널이 없어요</span><small>맥에서 터미널을 닫았을 수 있어요</small>';
+      l.hidden = false;
+    } else $('tstate').textContent = '다시 잇는 중…';
+  };
+}
+function tinit(o) {
+  $('tload').hidden = true;
+  theld = o.held; tended = false;
+  if (!T) {
+    T = new Terminal({ fontFamily: 'D2Coding, ui-monospace, Menlo, "Apple SD Gothic Neo", monospace', fontSize: TAKE_FONT, lineHeight: 1.15, cols: o.cols, rows: o.rows, scrollback: 3000, disableStdin: true, cursorBlink: false, minimumContrastRatio: 4.5, theme: tTheme() });
+    TF = new FitAddon.FitAddon();
+    T.loadAddon(TF);
+    T.open($('tx'));
+    matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { if (T) T.options.theme = tTheme(); });
+  }
+  T.reset();
+  if (theld === 'me') { $('tview').classList.add('fill'); T.options.fontSize = TAKE_FONT; T.resize(o.cols, o.rows); }
+  else { $('tview').classList.remove('fill'); tsizeTo(o.cols, o.rows); }
+  T.write(o.replay || '');
+  tdraw();
+  if (theld === 'me') setTimeout(retake, 50); // 키보드·화면 크기가 그 사이 바뀌었을 수 있다
+}
+function tdraw() {
+  const me = theld === 'me', who = theld === 'mac' ? '맥' : theld;
+  $('tstate').textContent = tended ? '끝남' : me ? '여기서 쓰는 중' : `${who}에서 쓰는 중`;
+  $('tstate').className = 'tstate' + (me && !tended ? ' me' : '');
+  $('tview').classList.toggle('fill', me);
+  const f = $('tfoot');
+  if (tended) { f.innerHTML = '<small>이 터미널은 끝났어요. 맥에서 다시 열 수 있어요</small>'; return; }
+  if (!me) {
+    if (f.querySelector('.take')) return;
+    f.innerHTML = `<button class="take" id="ttake">여기서 이어 하기</button><small>${theld === 'mac' ? '맥 터미널은 이 화면 크기로 바뀌어요' : `${esc(who)}에서 쓰던 것을 여기로 가져와요`}</small>`;
+    return;
+  }
+  if (f.querySelector('.tin')) { f.querySelector('.tnote')?.remove(); if (tnote) f.insertAdjacentHTML('afterbegin', `<p class="tnote">${esc(tnote)}</p>`); return; }
+  const K = [['esc', 'esc'], ['⌃C', 'cc'], ['tab', 'tab'], ['⇧tab', 'stab'], ['↑', 'up'], ['↓', 'down'], ['←', 'left'], ['→', 'right'], ['1', '1'], ['2', '2'], ['3', '3'], ['⏎', 'enter'], ['⌫', 'bs'], ['붙여넣기', 'paste']];
+  f.innerHTML = `${tnote ? `<p class="tnote">${esc(tnote)}</p>` : ''}<div class="keys" id="tkeys">${K.map(([l, k]) => `<button data-key="${k}" aria-label="${esc(l)}">${esc(l)}</button>`).join('')}</div>
+    <div class="tin"><textarea id="tinput" rows="1" placeholder="Claude에게 보낼 글" enterkeyhint="send" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false"></textarea><button id="tsend">보내기</button></div>`;
+}
+// 키 줄: 맥 터미널에 보내는 신호(화살표는 프로그램이 정한 방식대로)
+function keySeq(k) {
+  const app = T?.modes?.applicationCursorKeysMode, arrow = (c) => (app ? '\x1bO' : '\x1b[') + c;
+  return { esc: '\x1b', cc: '\x03', tab: '\t', stab: '\x1b[Z', up: arrow('A'), down: arrow('B'), right: arrow('C'), left: arrow('D'), enter: '\r', bs: '\x7f', 1: '1', 2: '2', 3: '3' }[k];
+}
+let tq = Promise.resolve();
+function tsend(data) { // 순서를 지켜 하나씩
+  const id = tcur;
+  tq = tq.then(async () => {
+    let r = null;
+    try { r = await (await fetch('/garden/term/input?sys=' + encodeURIComponent(id), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ data }) })).json(); } catch {}
+    if (!r?.ok) { tnote = r?.why || '맥에 닿지 못했어요'; tdraw(); setTimeout(() => { tnote = ''; tdraw(); }, 4000); }
+  });
+  return tq;
+}
+const paste = (text) => (T?.modes?.bracketedPasteMode ? `\x1b[200~${text}\x1b[201~` : text.replace(/\r?\n/g, '\r'));
+async function sendInput() {
+  const ta = $('tinput');
+  if (!ta) return;
+  const text = ta.value;
+  ta.value = ''; growTa();
+  if (text) { await tsend(paste(text)); await new Promise((r) => setTimeout(r, 120)); } // 붙여넣기와 ↩를 떼어 보낸다(한 덩어리면 ↩가 글로 들어갈 수 있다)
+  tsend('\r');
+}
+function growTa() { const ta = $('tinput'); if (!ta) return; ta.style.height = '44px'; ta.style.height = Math.min(ta.scrollHeight, 132) + 'px'; }
+// 여기서 이어 하기: 폰 화면에 맞는 크기를 재서 터미널을 그 크기로.
+// 글자 크기를 바꾼 뒤 xterm이 칸 크기를 다시 재기까지 두 프레임 기다린다(바로 재면 옛 칸 크기로 159칸처럼 나왔다)
+const frames = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+async function takeDims() {
+  $('tview').classList.add('fill');
+  if (T.options.fontSize !== TAKE_FONT) { T.options.fontSize = TAKE_FONT; await frames(); }
+  return TF.proposeDimensions();
+}
+async function fillTake() { if (!T) return; const d = await takeDims(); if (d?.cols && d?.rows) T.resize(d.cols, d.rows); }
+async function take(resize) {
+  if (!T || !tcur) return false;
+  const d = await takeDims();
+  if (!d?.cols || !d?.rows) return false;
+  let r = null;
+  try { r = await (await fetch('/garden/term/take?sys=' + encodeURIComponent(tcur), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cols: d.cols, rows: d.rows, resize: !!resize }) })).json(); } catch {}
+  if (!r?.ok) {
+    if (!resize) { $('tview').classList.remove('fill'); const sm = $('tfoot').querySelector('small'); if (sm) { sm.textContent = r?.why || '맥에 닿지 못했어요'; sm.style.color = 'var(--wait)'; } }
+    return false;
+  }
+  T.resize(d.cols, d.rows);
+  if (!resize) { theld = 'me'; tdraw(); }
+  return true;
+}
+// 키보드가 뜨고 지면 줄 수를 다시 맞춘다(잠시 모아서)
+function retake() {
+  clearTimeout(tsizeT);
+  tsizeT = setTimeout(async () => { if (theld === 'me' && !$('term').hidden && T) { const d = await takeDims(); if (d && (d.cols !== T.cols || d.rows !== T.rows)) take(true); } }, 250);
+}
+function vv() {
+  const v = window.visualViewport;
+  if (!v) return;
+  document.documentElement.style.setProperty('--vvh', v.height + 'px');
+  document.documentElement.style.setProperty('--vvt', v.offsetTop + 'px');
+  retake();
+}
+window.visualViewport?.addEventListener('resize', vv);
+window.visualViewport?.addEventListener('scroll', vv);
+function closeTerm() {
+  tes?.close(); tes = null; tcur = null;
+  $('term').hidden = true;
+  goHome();
+}
+$('tback').addEventListener('click', closeTerm);
+// 키 줄을 눌러도 입력칸의 키보드가 내려가지 않게(누르는 순간 포커스를 옮기지 않는다)
+$('tfoot').addEventListener('pointerdown', (e) => { if (e.target.closest('[data-key], #tsend')) e.preventDefault(); });
+$('tfoot').addEventListener('mousedown', (e) => { if (e.target.closest('[data-key], #tsend')) e.preventDefault(); });
+$('tfoot').addEventListener('click', async (e) => {
+  if (e.target.closest('#ttake')) return take(false);
+  if (e.target.closest('#tsend')) return sendInput();
+  const k = e.target.closest('[data-key]')?.dataset.key;
+  if (!k) return;
+  if (k === 'paste') { try { const t = await navigator.clipboard.readText(); if (t) tsend(paste(t)); } catch { tnote = '클립보드를 읽지 못했어요'; tdraw(); } return; }
+  tsend(keySeq(k));
+});
+$('tfoot').addEventListener('input', (e) => { if (e.target.id === 'tinput') growTa(); });
+$('tfoot').addEventListener('keydown', (e) => { if (e.target.id === 'tinput' && e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendInput(); } });
+$('tview').addEventListener('click', (e) => { if (e.target.id === 'treconnect') tconnect(); });
 
 // 시간 글자만 1초마다, 첫 화면이 보일 때만
 setInterval(() => {
@@ -358,12 +605,13 @@ setInterval(() => {
 }, 1000);
 // 첫 화면이 보이는 동안만 10초마다 다시 읽는다(시스템 화면·다른 앱일 때는 쉰다)
 setInterval(() => { if (!$('home').hidden && !document.hidden) load(); }, 10000);
-document.addEventListener('visibilitychange', () => { if (document.hidden) return; if (!$('home').hidden) load(); else seen(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) return; if (!$('home').hidden) load(); else if (!$('term').hidden) tconnect(); else seen(); });
 
 (async () => {
   await load();
   const id = decodeURIComponent(location.hash.slice(1));
-  if (id && D?.systems?.[id]) openSys(id); // 시스템 화면에서 다시 읽으면 그 시스템을 다시 연다
+  if (id.startsWith('term:')) openTerm(id.slice(5)); // 터미널 화면에서 다시 읽으면 그 터미널을 다시 연다
+  else if (id && D?.systems?.[id]) openSys(id); // 시스템 화면에서 다시 읽으면 그 시스템을 다시 연다
 })();
 </script>
 </body>

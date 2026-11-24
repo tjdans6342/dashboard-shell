@@ -74,7 +74,7 @@ const guardText = (g) => `${g.why}. ${g.level === 'stop' ? '식을 때까지 외
  * @param {(id: string, confirm: boolean) => Promise<{ok: boolean, ask?: string[], why?: string}>} [o.stop]  외부 기기에서 그 시스템 서버를 끔. 맥에서 보고 있거나 Claude가 일하는 중이면 confirm 없이는 ask(맥과 같은 규칙)
  */
 function createDoor(o) {
-  const { dataDir, host, systems, ensure, now = Date.now, onChange = () => {}, touchIcon, macState = () => ({ mac: null, guard: null }), homeInfo = () => null, phonePage = null, stop = async () => ({ ok: false, why: '끌 수 없어요' }), claim = () => ({ ok: true, changed: false }), holderOf = () => null } = o;
+  const { dataDir, host, systems, ensure, now = Date.now, onChange = () => {}, touchIcon, macState = () => ({ mac: null, guard: null }), homeInfo = () => null, phonePage = null, stop = async () => ({ ok: false, why: '끌 수 없어요' }), claim = () => ({ ok: true, changed: false }), holderOf = () => null, terms = null, termAssets = {} } = o;
   let iconBuf;
   const stateFile = path.join(dataDir, 'door.json');
   const logDir = path.join(dataDir, 'log');
@@ -273,7 +273,9 @@ ul{list-style:none;padding:0;margin:16px 0}li a{display:flex;min-height:48px;ali
       const shell = phoneHtml();
       if (shell) {
         // 폰 화면(3단계): 대시보드는 이 화면 안의 틀(iframe)에 띄운다(홈 화면 앱은 다른 포트로 넘어가면 앱 밖 브라우저로 열어서)
-        res.writeHead(200, { ...SEC, 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': SEC['Content-Security-Policy'].replace("default-src 'none';", `default-src 'none'; frame-src https://${host()}:*; manifest-src 'self';`) });
+        const csp = SEC['Content-Security-Policy'].replace("default-src 'none';", `default-src 'none'; frame-src https://${host()}:*; manifest-src 'self'; font-src 'self';`)
+          .replace("script-src 'unsafe-inline'", "script-src 'self' 'unsafe-inline'").replace("style-src 'unsafe-inline'", "style-src 'self' 'unsafe-inline'"); // 폰 터미널의 xterm·글꼴(/garden/x/)
+        res.writeHead(200, { ...SEC, 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': csp });
         return res.end(shell);
       }
       const items = systems().filter((s) => !hide.has(s.id)).map((s) => `<li><a href="${esc(originOf(s.port))}/">${esc(s.name)}</a></li>`).join('');
@@ -288,9 +290,15 @@ ul{list-style:none;padding:0;margin:16px 0}li a{display:flex;min-height:48px;ali
       const listed = new Set(sec.flatMap((x) => x.ids)), more = [...vis.keys()].filter((id) => !listed.has(id));
       if (more.length) sec.push({ name: null, ids: more });
       const icon = (id) => { const i = info.icons?.[id]; return i?.url && /^data:image\//.test(i.url) ? { url: i.url } : i?.emoji ? { emoji: String(i.emoji).slice(0, 4) } : null; };
+      // Claude 현황은 앱이 꺼져 있어도 문이 만든다. 터미널은 서버형이 아닌 시스템에도 있어서 숨긴 것만 뺀다(이름·아이콘은 others)
+      const claudeRows = (info.claude || []).filter((r) => !hide.has(r.id));
+      const termRows = terms ? (await terms.list().catch(() => [])).filter((t) => !hide.has(t.sys)) : [];
+      const others = {};
+      for (const x of [...claudeRows.map((r) => ({ id: r.id, name: r.name })), ...termRows.map((t) => ({ id: t.sys, name: t.name }))]) if (!vis.has(x.id)) others[x.id] = { name: x.name, icon: icon(x.id) };
       return json(res, 200, {
         device: dev.name, mac: st.mac || null, guard: st.guard || null, mode: st.mode || null, app: !!info.app,
-        claude: info.app ? (info.claude || []).filter((r) => vis.has(r.id)) : null,
+        claude: claudeRows, others,
+        terms: termRows.map((t) => ({ sys: t.sys, claude: t.claude, held: !t.hold ? 'mac' : t.hold.dev === dev.id ? 'me' : t.hold.name })),
         sections: sec,
         systems: Object.fromEntries([...vis.values()].map((s) => { const h = holderOf(s.id); return [s.id, { name: s.name, url: originOf(s.port) + '/', icon: icon(s.id), on: info.on?.[s.id] ?? null, held: !h ? null : h.who === 'ext:' + dev.id ? 'me' : h.who === 'mac' ? 'mac' : h.name }]; })),
       });
@@ -326,6 +334,57 @@ ul{list-style:none;padding:0;margin:16px 0}li a{display:flex;min-height:48px;ali
       if (r?.ok) { lastUse.delete(id); log({ ev: 'stop', sys: id, device: dev.id }); }
       return json(res, 200, r || { ok: false });
     }
+    // ---------- 폰 터미널(원격 접속 6-2a): 맥의 Garden 터미널을 보고, '여기서 이어 하기'로 이어 쓴다 ----------
+    if ((req.method === 'GET' || req.method === 'HEAD') && p.startsWith('/garden/x/')) {
+      if (!dev) return deny(req, res, ctx, 'device', 403, '등록하지 않은 기기예요');
+      const a = termAssets[p.slice('/garden/x/'.length)];
+      let buf = null;
+      if (a?.[0]) try { buf = await fsp.readFile(a[0]); } catch {}
+      if (!buf) return json(res, 404, { error: '없는 파일이에요' });
+      res.writeHead(200, { ...SEC, 'Content-Type': a[1], 'Cache-Control': 'private, max-age=2592000, immutable', 'Content-Length': buf.length });
+      return res.end(req.method === 'HEAD' ? undefined : buf);
+    }
+    if (p.startsWith('/garden/term/')) {
+      if (!dev) return deny(req, res, ctx, 'device', 403, '등록하지 않은 기기예요');
+      const tid = new URL(req.url, 'http://x').searchParams.get('sys');
+      if (!terms || !tid || state.hidden.includes(tid)) return json(res, 404, { error: '터미널이 없어요' });
+      const rel = (h) => (!h ? 'mac' : h.dev === dev.id ? 'me' : h.name);
+      // 지난 화면(init) 뒤로 이어지는 출력을 흘려 준다(SSE). 출력은 30ms씩 모아서(Claude Code는 진행 표시를 0.05초마다 다시 그린다)
+      if (req.method === 'GET' && p === '/garden/term/stream') {
+        let ready = false, pend = '', flushT = null;
+        const q = [];
+        const sendEv = (ev, d) => { if (!res.writableEnded && !res.destroyed) res.write(`event: ${ev}\ndata: ${JSON.stringify(d ?? null)}\n\n`); };
+        const flush = () => { flushT = null; if (pend) { const d = pend; pend = ''; sendEv('d', d); } };
+        const out = (ev, d) => {
+          if (ev === 'data') { pend += d; if (!flushT) flushT = setTimeout(flush, 30); return; }
+          flush();
+          sendEv(ev, ev === 'held' ? rel(d) : d);
+        };
+        const t = await terms.open(tid, (ev, d) => (ready ? out(ev, d) : q.push([ev, d])));
+        if (!t) return json(res, 404, { error: '터미널이 없어요' });
+        if (req.destroyed || res.destroyed) { t.off(); return; }
+        res.writeHead(200, { ...SEC, 'Content-Type': 'text/event-stream; charset=utf-8', 'X-Accel-Buffering': 'no' });
+        sendEv('init', { cols: t.cols, rows: t.rows, replay: t.replay, held: rel(t.hold) });
+        ready = true;
+        for (const [ev, d] of q) out(ev, d);
+        const ka = setInterval(() => { if (!res.destroyed) res.write(': k\n\n'); }, 20000); // 중간(Tailscale)에서 조용한 연결을 끊지 않게
+        log({ ev: 'term', sys: tid, device: dev.id });
+        let done = false;
+        const end = () => { if (done) return; done = true; clearInterval(ka); clearTimeout(flushT); t.off(); };
+        req.on('close', end);
+        res.on('close', end);
+        return;
+      }
+      if (req.method === 'POST' && (p === '/garden/term/take' || p === '/garden/term/input')) {
+        let body = null;
+        try { body = JSON.parse((await readBody(req, 80 * 1024)).toString('utf8') || '{}'); } catch { return json(res, 400, { ok: false, why: '읽지 못했어요' }); }
+        if (p === '/garden/term/input') return json(res, 200, await terms.write(tid, dev.id, typeof body.data === 'string' ? body.data : '').catch(() => ({ ok: false, why: '맥에 닿지 못했어요' })));
+        const r = await terms.take(tid, dev.id, dev.name, body.cols, body.rows).catch(() => ({ ok: false, why: '맥에 닿지 못했어요' }));
+        if (r.ok && !body.resize) log({ ev: 'term-take', sys: tid, device: dev.id });
+        return json(res, 200, r);
+      }
+      return json(res, 404, { error: '없는 요청이에요' });
+    }
     // 홈 화면 앱 정보(이름·아이콘·시작 주소). 열쇠 없이도 준다(그림과 이름뿐)
     if (req.method === 'GET' && p === '/manifest.webmanifest') {
       res.writeHead(200, { ...SEC, 'Content-Type': 'application/manifest+json; charset=utf-8' });
@@ -350,8 +409,17 @@ ul{list-style:none;padding:0;margin:16px 0}li a{display:flex;min-height:48px;ali
     try {
       const m = fs.statSync(phonePage).mtimeMs;
       if (m !== shellCache.at) shellCache = { at: m, html: fs.readFileSync(phonePage, 'utf8') };
-      return shellCache.html;
+      return shellCache.html.replaceAll('__XV__', assetVer());
     } catch { return null; }
+  }
+  // 폰 터미널 파일(xterm·글꼴)은 오래 기억하게 주고(글꼴 4MB), 주소에 버전(파일 시각)을 붙여 바뀌면 새로 받게 한다
+  let assetV = { at: 0, v: '0' };
+  function assetVer() {
+    if (now() - assetV.at < 60e3) return assetV.v;
+    let v = 0;
+    for (const [f] of Object.values(termAssets)) { try { v = Math.max(v, Math.floor(fs.statSync(f).mtimeMs)); } catch {} }
+    assetV = { at: now(), v: v.toString(36) };
+    return assetV.v;
   }
 
   // 폰 첫 화면의 맥 상태 한 줄(+ 안전장치가 걸렸으면 그 이유)

@@ -1026,19 +1026,29 @@ const termc = createTermClient({
   log: (...a) => console.log('[터미널]', ...a),
 });
 const termCall = (m, ...a) => termc.call(m, ...a).catch((e) => { console.error('[터미널]', m, e.message); return null; });
+// 폰이 이어 쓰는 터미널(원격 접속 6-2a): 터미널 id → 기기 이름. 그동안 맥은 크기 바꾸기·입력을 보내지 않고 '폰에서 쓰는 중'을 덮는다
+const termHeld = new Map();
+function setTermHeld(tid, by) {
+  if (by) termHeld.set(tid, by); else termHeld.delete(tid);
+  send('term:held', tid, by || null);
+}
+ipcMain.handle('term:holders', () => Object.fromEntries(termHeld));
+ipcMain.handle('term:back', (_e, tid) => agentCall('termBack', tid).catch(() => false)); // '맥에서 이어 하기'
 ipcMain.handle('pty:spawn', async (_e, id, cols, rows, tone) => {
   const cwd = cwdOf(id), env = gardenEnv(shellEnv(), id);
   // 터미널 바탕이 밝은지 어두운지 알려 준다 (Claude Code 테마 'Auto (match terminal)' 등이 읽는다. xterm은 OSC 11 질의에도 답한다)
   env.COLORFGBG = tone === 'dark' ? '15;0' : '0;15';
   // Dock 실행 시 .zshrc PATH를 못 받으므로 login shell로 실행
-  const r = await termCall('open', id, { cwd, env, cols: cols || 80, rows: rows || 24, file: '/bin/zsh', args: ['-l'] });
+  // 폰이 이어 쓰는 중이면 크기를 주지 않는다(주면 호스트가 맥 크기로 바꿔 폰 화면이 흐트러진다)
+  const size = termHeld.has(id) ? {} : { cols: cols || 80, rows: rows || 24 };
+  const r = await termCall('open', id, { cwd, env, ...size, file: '/bin/zsh', args: ['-l'] });
   if (!r) { send('pty:exit', id, -1); return false; }
   termPids.set(id, r.pid);
   if (r.replay) send('pty:replay', id, r.replay); // 앱을 다시 켜서 다시 붙음: 지난 화면
   return true;
 });
 
-ipcMain.on('pty:write', (_e, id, data) => { termCall('write', id, data); });
+ipcMain.on('pty:write', (_e, id, data) => { if (!termHeld.has(id)) termCall('write', id, data); });
 // 지금 터미널 맨 앞에서 돌고 있는 프로그램 이름 (셸 프롬프트면 zsh)
 // 터미널에서 돌고 있는 claude: 셸의 자손 프로세스 중 Claude Code가 ~/.claude/sessions/<pid>.json을 남긴 것
 // → { pid, sessionId, status('busy'|'idle') }. 대화를 터미널 ↔ 채팅으로 옮길 때 쓴다
@@ -1284,7 +1294,7 @@ ipcMain.handle('pty:exitClaude', async (_e, id, pid) => {
   return !alive(pid);
 });
 ipcMain.handle('pty:fg', (_e, id) => (termPids.has(id) ? termCall('fg', id) : null));
-ipcMain.on('pty:resize', (_e, id, cols, rows) => { if (cols > 0 && rows > 0 && termPids.has(id)) termCall('resize', id, cols, rows); });
+ipcMain.on('pty:resize', (_e, id, cols, rows) => { if (cols > 0 && rows > 0 && termPids.has(id) && !termHeld.has(id)) termCall('resize', id, cols, rows); });
 // 터미널 끄기(시스템 끄기·⌘W): 호스트의 셸을 끈다
 ipcMain.on('pty:kill', (_e, id) => { termPids.delete(id); termCall('kill', id); });
 
@@ -1902,6 +1912,10 @@ function agentConnect() {
       }
       agentState = await agentCall('state');
       trayOwner();
+      // 폰이 이어 쓰는 터미널(앱이 꺼진 동안 잡았을 수 있다)
+      const held = await agentCall('termHolders').catch(() => null);
+      for (const tid of termHeld.keys()) if (!held?.[tid]) setTermHeld(tid, null);
+      for (const [tid, by] of Object.entries(held || {})) setTermHeld(tid, by);
       gateCheck();
     } catch {}
   });
@@ -1919,6 +1933,7 @@ function agentConnect() {
       } else if (msg.ev) {
         if (msg.ev === 'go') { trayGo(msg.d?.id, msg.d?.st); continue; } // Gate 메뉴의 줄을 누름
         if (msg.ev === 'stopped') { send('server:stopped', msg.d); continue; }
+        if (msg.ev === 'term') { setTermHeld(msg.d?.tid, msg.d?.by); continue; } // 폰에서 이어 씀 / 맥으로 돌아옴
         if (msg.ev === 'taken') { send('server:taken', msg.d); continue; } // 외부 기기로 넘어감: 맥은 대시보드 칸만 닫는다 // 외부 기기에서 끔: 맥 화면에 '꺼졌어요 · 다시 켜기'
         agentCall('state').then((s) => { agentState = s; trayOwner(); gateCheck(); }).catch(() => {});
       }

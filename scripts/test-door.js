@@ -134,7 +134,8 @@ function send(doorPort, { host = HOST, port = null, method = 'GET', path: p = '/
   const hd = await send(dp, { path: '/garden/home', headers: kc });
   check('/garden/home: 독 순서·그룹, 폰 주소', hd.status === 200 && JSON.stringify(hd.json?.sections) === '[{"name":"그룹","ids":["b","a"]}]' && hd.json?.systems?.a?.url === self(47001) + '/', hd.json);
   check('/garden/home: 아이콘은 그림(data:)·글자만', hd.json?.systems?.a?.icon?.emoji === '💰' && hd.json?.systems?.b?.icon === null);
-  check('/garden/home: 켜짐·Claude 현황(보이는 시스템만)', hd.json?.systems?.a?.on === true && hd.json?.claude?.length === 1 && hd.json?.claude[0].id === 'a' && hd.json?.device === 'iPhone · Safari', hd.json?.claude);
+  // Claude 현황은 숨긴 시스템만 뺀다(터미널은 서버형이 아닌 시스템에도 있다, 6-2a). 폰 시스템 목록에 없는 것은 이름·아이콘을 others로
+  check('/garden/home: 켜짐·Claude 현황(서버형이 아닌 시스템도)', hd.json?.systems?.a?.on === true && hd.json?.claude?.length === 2 && hd.json?.claude[0].id === 'a' && hd.json?.others?.zzz?.name === '숨김' && hd.json?.device === 'iPhone · Safari', hd.json);
   check('/garden/home: 등록 안 된 기기 → 403', (await send(dp, { path: '/garden/home', headers: id })).status === 403);
   check('보는 중 신호 전에는 안 씀', !door.inUse('b', 60e3));
   check('보는 중 신호(폰 화면에서) → 아직 잡고 있음', (await send(dp, { method: 'POST', path: '/garden/seen?sys=b', headers: { ...kc, origin: self() } })).json?.held === true && door.inUse('b', 60e3));

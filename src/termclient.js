@@ -15,13 +15,13 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
  * @param {string} o.sockPath  userData/remote/term.sock
  * @param {string} [o.hostPath]  termhost.js 경로
  * @param {string} [o.execPath]  호스트를 띄울 실행 파일(Garden/Electron, ELECTRON_RUN_AS_NODE로 돈다)
- * @param {(tid: string, data: string) => void} o.onData
+ * @param {(tid: string, data: string, n: number) => void} o.onData  n = 이 연결에서 받은 출력 순번(callAt의 ev와 비교)
  * @param {(tid: string, code: number) => void} o.onExit
  * @param {(key: string, data: string, end: number) => void} [o.onPout]  파이프 프로세스 출력(end = 지금까지 글자 수)
  * @param {(key: string, code: number, err: string) => void} [o.onPexit]
  */
 function createTermClient({ sockPath, hostPath = path.join(__dirname, 'remote', 'termhost.js'), execPath = process.execPath, onData = () => {}, onExit = () => {}, onPout = () => {}, onPexit = () => {}, log = () => {} }) {
-  let sock = null, buf = '', seq = 0, dialing = null, info = null;
+  let sock = null, buf = '', seq = 0, dialing = null, info = null, evN = 0;
   const wait = new Map();
 
   function attach(s) {
@@ -35,8 +35,8 @@ function createTermClient({ sockPath, hostPath = path.join(__dirname, 'remote', 
         try { m = JSON.parse(buf.slice(0, i)); } catch { m = null; }
         buf = buf.slice(i + 1);
         if (!m) continue;
-        if (m.id && wait.has(m.id)) { const w = wait.get(m.id); wait.delete(m.id); m.e ? w.rej(new Error(m.e)) : w.res(m.r); }
-        else if (m.ev === 'data') onData(m.tid, m.data);
+        if (m.id && wait.has(m.id)) { const w = wait.get(m.id); wait.delete(m.id); m.e ? w.rej(new Error(m.e)) : w.res(w.at ? { r: m.r, ev: evN } : m.r); }
+        else if (m.ev === 'data') onData(m.tid, m.data, ++evN);
         else if (m.ev === 'exit') onExit(m.tid, m.code);
         else if (m.ev === 'pout') onPout(m.key, m.data, m.end);
         else if (m.ev === 'pexit') onPexit(m.key, m.code, m.err);
@@ -63,10 +63,11 @@ function createTermClient({ sockPath, hostPath = path.join(__dirname, 'remote', 
     p.unref();
     log('터미널 호스트를 띄움', p.pid);
   }
-  const raw = (m, ...a) => new Promise((res, rej) => {
+  const raw = (m, ...a) => rawAt(false, m, ...a);
+  const rawAt = (at, m, ...a) => new Promise((res, rej) => {
     if (!sock) return rej(new Error('터미널 호스트에 닿지 못했어요'));
     const id = ++seq;
-    wait.set(id, { res, rej });
+    wait.set(id, { res, rej, at });
     sock.write(JSON.stringify({ id, m, a }) + '\n');
   });
   async function connect() {
@@ -102,7 +103,20 @@ function createTermClient({ sockPath, hostPath = path.join(__dirname, 'remote', 
     if (!sock && !(await connect())) throw new Error('터미널 호스트에 닿지 못했어요');
     return raw(m, ...a);
   }
-  return { call, connect, ready: () => !!sock, info: () => info };
+  // 답과 함께 그 답 앞에 받은 출력 순번(ev): 지난 화면(open의 replay)과 이어지는 출력이 겹치지도 빠지지도 않게(폰 터미널)
+  async function callAt(m, ...a) {
+    if (!sock && !(await connect())) throw new Error('터미널 호스트에 닿지 못했어요');
+    return rawAt(true, m, ...a);
+  }
+  // 붙은 것을 끊는다(호스트와 그 안의 터미널은 그대로. 붙은 곳이 없으면 호스트가 쉴 수 있게)
+  function close() {
+    const s = sock;
+    sock = null;
+    for (const w of wait.values()) w.rej(new Error('터미널 호스트와 연결을 닫았어요'));
+    wait.clear();
+    s?.destroy();
+  }
+  return { call, callAt, connect, close, ready: () => !!sock, info: () => info };
 }
 
 module.exports = { createTermClient, HOST_VERSION };

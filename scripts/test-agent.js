@@ -35,6 +35,28 @@ function client(sock) {
     c.once('error', reject);
   });
 }
+// SSE(폰 터미널)를 읽는다: 받은 [이벤트, 값]을 모은다
+function sse(port, { host, path: p, headers }) {
+  const evs = [];
+  let status = null;
+  const r = http.request({ host: '127.0.0.1', port, path: p, headers: { host, ...headers } }, (res) => {
+    status = res.statusCode;
+    let buf = '';
+    res.setEncoding('utf8');
+    res.on('data', (d) => {
+      buf += d;
+      for (let i; (i = buf.indexOf('\n\n')) >= 0;) {
+        const blk = buf.slice(0, i); buf = buf.slice(i + 2);
+        let ev = 'message', data = '';
+        for (const l of blk.split('\n')) { if (l.startsWith('event: ')) ev = l.slice(7); else if (l.startsWith('data: ')) data += l.slice(6); }
+        if (data) evs.push([ev, JSON.parse(data)]);
+      }
+    });
+  });
+  r.on('error', () => {});
+  r.end();
+  return { evs, status: () => status, close: () => r.destroy() };
+}
 function req(port, { host, method = 'GET', path: p = '/', headers = {}, body }) {
   return new Promise((resolve, reject) => {
     const r = http.request({ host: '127.0.0.1', port, method, path: p, headers: { host, ...headers } }, (res) => {
@@ -249,6 +271,57 @@ function req(port, { host, method = 'GET', path: p = '/', headers = {}, body }) 
   check('안전장치가 풀리면 다시 켜서 넘김', (await page(sys.port)).status === 200 && (await listening(sys.port)));
 
   // '외부 기기 연결' 끄기 = 폰 입구만 닫힘. 문은 그대로 서버를 맡는다
+  // 폰 터미널(6-2a): 진짜 터미널 호스트(Electron으로)에 cat을 터미널로 띄우고, 폰처럼 보고·이어 쓴다
+  {
+    const { createTermClient } = require(path.join(ROOT, 'src/termclient.js'));
+    const tc = createTermClient({ sockPath: path.join(ud, 'remote', 'term.sock'), hostPath: path.join(ROOT, 'src/remote/termhost.js'), execPath: require(path.join(ROOT, 'node_modules/electron')) });
+    await tc.call('open', sys.id, { cwd: os.homedir(), env: process.env, cols: 100, rows: 30, file: '/bin/cat', args: [] });
+    await tc.call('write', sys.id, 'before-phone\n');
+    await sleep(300);
+    const H = { ...id, cookie: key }, P = { ...H, origin: `https://${host}`, 'content-type': 'application/json' };
+    const hm2 = (await req(st.doorPort, { host, path: '/garden/home', headers: H })).json;
+    check('폰 첫 화면에 터미널(맥이 쓰는 중)', hm2?.terms?.some((t) => t.sys === sys.id && t.held === 'mac'), hm2?.terms);
+    const es = sse(st.doorPort, { host, path: '/garden/term/stream?sys=' + sys.id, headers: H });
+    for (let i = 0; i < 40 && !es.evs.length; i++) await sleep(100);
+    const init = es.evs.find(([e]) => e === 'init')?.[1];
+    check('터미널 흐름: 지난 화면(맥 크기 그대로)', es.status() === 200 && init?.cols === 100 && init?.rows === 30 && init.replay.includes('before-phone') && init.held === 'mac', [es.status(), init && { ...init, replay: init.replay.slice(0, 80) }]);
+    const w0 = (await req(st.doorPort, { host, method: 'POST', path: '/garden/term/input?sys=' + sys.id, headers: P, body: JSON.stringify({ data: 'x' }) })).json;
+    check('이어 하기 전에는 폰에서 못 씀', w0?.ok === false, w0);
+    const tk = (await req(st.doorPort, { host, method: 'POST', path: '/garden/term/take?sys=' + sys.id, headers: P, body: JSON.stringify({ cols: 48, rows: 20 }) })).json;
+    await sleep(200);
+    check('여기서 이어 하기 → 터미널이 폰 크기로', tk?.ok && (await tc.call('list')).find((t) => t.tid === sys.id)?.cols === 48, [tk, await tc.call('list')]);
+    check('폰 흐름에 held=me', es.evs.some(([e, d]) => e === 'held' && d === 'me'), es.evs.map(([e]) => e));
+    check('맥 앱에 알림(term)·누가 잡았나', app.events.includes('term') && !!(await app.call('termHolders'))[sys.id], app.events.slice(-5));
+    const bad = (await req(st.doorPort, { host, method: 'POST', path: '/garden/term/take?sys=' + sys.id, headers: P, body: JSON.stringify({ cols: 3, rows: 2 }) })).json;
+    check('말이 안 되는 크기는 거절', bad?.ok === false, bad);
+    const w1 = (await req(st.doorPort, { host, method: 'POST', path: '/garden/term/input?sys=' + sys.id, headers: P, body: JSON.stringify({ data: 'from-phone\r' }) })).json;
+    for (let i = 0; i < 30 && !es.evs.some(([e, d]) => e === 'd' && d.includes('from-phone')); i++) await sleep(100);
+    check('폰에서 쓴 글이 터미널에 들어가고 흐름으로 돌아옴', w1?.ok && es.evs.some(([e, d]) => e === 'd' && d.includes('from-phone')), [w1, es.evs.slice(-3)]);
+    const ns = (await req(st.doorPort, { host, method: 'POST', path: '/garden/term/input?sys=' + sys.id, headers: { ...P, origin: 'https://evil.example' }, body: JSON.stringify({ data: 'x' }) })).status;
+    check('다른 화면에서 보낸 입력은 거절(origin)', ns === 403, ns);
+    check('맥에서 이어 하기', (await app.call('termBack', sys.id)) === true);
+    await sleep(200);
+    check('폰 흐름에 held=mac', es.evs.filter(([e]) => e === 'held').pop()?.[1] === 'mac', es.evs.filter(([e]) => e === 'held'));
+    const w2 = (await req(st.doorPort, { host, method: 'POST', path: '/garden/term/input?sys=' + sys.id, headers: P, body: JSON.stringify({ data: 'x' }) })).json;
+    check('맥으로 돌아오면 폰에서 못 씀', w2?.ok === false, w2);
+    await tc.call('resize', sys.id, 90, 25);
+    for (let i = 0; i < 30 && !es.evs.some(([e, d]) => e === 'size' && d.cols === 90); i++) await sleep(100);
+    check('맥에서 크기를 바꾸면 폰 화면도(size)', es.evs.some(([e, d]) => e === 'size' && d.cols === 90 && d.rows === 25), es.evs.filter(([e]) => e === 'size'));
+    const nx = sse(st.doorPort, { host, path: '/garden/term/stream?sys=nope', headers: H });
+    await sleep(300);
+    check('없는 터미널은 404', nx.status() === 404, nx.status());
+    nx.close();
+    const nk = sse(st.doorPort, { host, path: '/garden/term/stream?sys=' + sys.id, headers: id });
+    await sleep(300);
+    check('등록하지 않은 기기는 터미널을 못 봄', nk.status() === 403, nk.status());
+    nk.close();
+    es.close();
+    await tc.call('kill', sys.id);
+    await sleep(200);
+    await tc.call('quit').catch(() => {});
+    tc.close();
+  }
+
   const off = await app.call('phoneOff');
   check('폰 입구 닫기 → phone=false', off.phone === false && off.up === false, off);
   check('폰 입구 닫으면 문 HTTP가 닫힘', !(await listening(st.doorPort)));
