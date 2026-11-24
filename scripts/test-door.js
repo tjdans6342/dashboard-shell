@@ -68,7 +68,8 @@ function send(doorPort, { host = HOST, port = null, method = 'GET', path: p = '/
   const SYS = [{ id: 'a', name: 'Alpha', port: 47001 }, { id: 'b', name: 'Beta', port: 47002 }];
   const macPorts = { a: A.port, b: B.port };
   const events = [];
-  const door = createDoor({ dataDir, host: () => HOST, systems: () => SYS, ensure: async (id) => macPorts[id] || null, now: () => clock, onChange: (w, d) => events.push([w, d]), touchIcon: path.join(__dirname, '..', 'src', 'remote', 'touch-icon.png') });
+  let MAC = { mac: null, guard: null }, ENSURE_GUARD = null; // 5-2 맥 상태·열 안전장치
+  const door = createDoor({ dataDir, host: () => HOST, systems: () => SYS, ensure: async (id) => (ENSURE_GUARD ? { guard: ENSURE_GUARD } : macPorts[id] || null), macState: () => MAC, now: () => clock, onChange: (w, d) => events.push([w, d]), touchIcon: path.join(__dirname, '..', 'src', 'remote', 'touch-icon.png') });
   const dp = await door.listen(0);
   const id = { 'tailscale-user-login': ME, 'x-forwarded-for': '100.70.0.1' };
   const self = (port) => `https://${HOST}${port ? ':' + port : ''}`;
@@ -133,6 +134,21 @@ function send(doorPort, { host = HOST, port = null, method = 'GET', path: p = '/
   check('넘길 때 Host = localhost:맥 포트', h.host === `localhost:${A.port}`, h.host);
   check('열쇠 쿠키는 시스템에 안 넘김(다른 쿠키는 그대로)', h.cookie === 'other=1', h.cookie);
   check('Tailscale·X-Forwarded 헤더는 안 넘김', !Object.keys(h).some((k) => k.startsWith('tailscale-') || k.startsWith('x-forwarded-')), Object.keys(h));
+
+  // 맥 상태·열 안전장치(5-2)
+  check('맥 상태를 모르면 첫 화면에 안 보임', !home.body.includes('맥:'));
+  MAC = { mac: { lid: 'closed', thermal: 'serious', lowPower: false, battery: { pct: 54, charging: false, ac: false } }, guard: { level: 'hold', why: '맥이 뜨거워요' } };
+  const home2 = await send(dp, { headers: { ...kc, 'sec-fetch-dest': 'document' } });
+  check('첫 화면에 맥 상태 한 줄', home2.body.includes('맥: 덮개 닫힘 · 배터리 54% · 뜨거움'), home2.body.match(/맥:[^<]*/)?.[0]);
+  check('첫 화면에 안전장치 이유', home2.body.includes('맥이 뜨거워요. 꺼져 있는 시스템은 지금 새로 켜지 않아요'));
+  const stt = await send(dp, { path: '/garden/status', headers: kc });
+  check('/garden/status: 등록한 기기는 맥 상태', stt.status === 200 && stt.json?.mac?.battery?.pct === 54 && stt.json?.guard?.level === 'hold', stt.json);
+  check('/garden/status: 등록 안 된 기기 → 403', (await send(dp, { path: '/garden/status', headers: id })).status === 403);
+  ENSURE_GUARD = { level: 'stop', why: '맥이 아주 뜨거워요' };
+  const gd = await send(dp, { port: 47001, path: '/', headers: { ...kc, 'sec-fetch-dest': 'document' } });
+  check('안전장치가 막으면 → 503 안내 화면', gd.status === 503 && gd.body.includes('맥이 아주 뜨거워요. 식을 때까지'), gd.status);
+  check('안전장치가 막으면 시스템에 안 넘김', A.seen.at(-1).headers === h);
+  ENSURE_GUARD = null; MAC = { mac: null, guard: null };
 
   // ④ 출처·칸막이
   const before = A.seen.length;
@@ -216,7 +232,7 @@ function send(doorPort, { host = HOST, port = null, method = 'GET', path: p = '/
   await door.flushLog();
   const lines = fs.readdirSync(path.join(dataDir, 'log')).flatMap((f) => fs.readFileSync(path.join(dataDir, 'log', f), 'utf8').trim().split('\n')).map((l) => JSON.parse(l));
   const evs = new Set(lines.map((l) => l.ev + (l.reason ? ':' + l.reason : '')));
-  for (const e of ['deny:host', 'deny:no-identity', 'deny:account', 'deny:origin', 'deny:device', 'deny:hidden', 'pair-open', 'pair-start', 'pair-approve', 'pair-reject', 'pair-expire', 'open', 'save', 'expire', 'revoke']) check(`기록: ${e}`, evs.has(e), [...evs]);
+  for (const e of ['deny:guard', 'deny:host', 'deny:no-identity', 'deny:account', 'deny:origin', 'deny:device', 'deny:hidden', 'pair-open', 'pair-start', 'pair-approve', 'pair-reject', 'pair-expire', 'open', 'save', 'expire', 'revoke']) check(`기록: ${e}`, evs.has(e), [...evs]);
   check('기록에 열쇠가 남지 않음', !JSON.stringify(lines).includes(key));
   // 1년 지난 달 파일은 지움
   fs.writeFileSync(path.join(dataDir, 'log', '2000-01.jsonl'), '{}\n');

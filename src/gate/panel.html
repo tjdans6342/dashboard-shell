@@ -217,6 +217,16 @@ function pairHtml() {
   return `<div class="pair"><div class="top"><span>새 기기 연결 ·<time data-until="${S.pairUntil}">${left(S.pairUntil)}</time> 남음</span><button class="lnk" data-act="pairStop">그만</button></div>
     ${reqs || `<div class="in"><div class="qr">${qr.svg || ''}</div><ol><li>그 기기 카메라로 QR을 찍거나, 주소를 열기</li><li>그 기기에 뜬 숫자가 여기에도 뜨면 <b>허락</b></li></ol></div>`}</div>`;
 }
+// 맥 상태·열 안전장치(5-2, 문이 판단한다. 글은 문(door.js HEAT·guardText)과 같게)
+const HEAT = { nominal: '열 정상', fair: '조금 따뜻함', serious: '뜨거움', critical: '아주 뜨거움' };
+const guardText = (g) => `${g.why}. ${g.level === 'stop' ? '식을 때까지 외부 기기에서는 시스템을 열지 않아요' : '꺼져 있는 시스템은 지금 새로 켜지 않아요'}`;
+function macText(m) {
+  if (!m) return '알 수 없어요';
+  return [m.lid === 'closed' ? '덮개 닫힘' : m.lid === 'open' ? '덮개 열림' : '',
+    m.battery ? `배터리 ${m.battery.pct}%${m.battery.charging ? ' 충전 중' : m.battery.ac ? ' 전원 연결' : ''}` : '',
+    HEAT[m.thermal] || '', m.lowPower ? '저전력 모드' : ''].filter(Boolean).join(' · ');
+}
+const guardHtml = () => (S?.guard ? `<div class="state bad"><i></i><span>${esc(guardText(S.guard))}</span></div>` : '');
 const gateDown = () => `<div class="grp"><div class="gr">${MARK}<div class="t"><b>Garden Gate에 닿지 못했어요</b><small class="bad">잠시 뒤 저절로 다시 붙어요. 계속 안 되면 다시 켜 주세요.</small></div><button class="btn" data-act="restart">다시 켜기</button></div></div>`;
 
 /* ---------- 패널(메뉴 막대) ---------- */
@@ -249,7 +259,7 @@ function extHtml() {
   if (pairing()) body = pairHtml();
   else if (isOk()) body = `${devSummary()}<div class="acts"><button class="btn" data-act="pairOpen">＋ 새 기기 연결</button>${S.ts?.host ? '<button class="disc" data-act="copy">주소 복사</button>' : ''}</div>`;
   else if (!isOn()) body = '<div class="hint">켜면 지문·워치·맥 암호로 확인해요.</div>';
-  return `<div class="sec"><div class="ph">${DEVICES(18)}<b>외부 기기 연결</b>${switchBtn()}</div><div class="state ${cls}"><i></i><span>${esc(text)}</span></div>${body}${msgHtml()}</div>`;
+  return `<div class="sec"><div class="ph">${DEVICES(18)}<b>외부 기기 연결</b>${switchBtn()}</div><div class="state ${cls}"><i></i><span>${esc(text)}</span></div>${isOn() ? guardHtml() : ''}${body}${msgHtml()}</div>`;
 }
 function renderPanel() {
   const sub = !S ? 'Garden Gate에 닿지 못했어요' : `Garden Gate 켜짐 · ${S.app ? '' : '앱 꺼짐 · '}시스템 서버 ${S.servers || 0}개 켜짐`;
@@ -274,6 +284,7 @@ function paneDevices() {
   return `<div class="grp">
       <div class="gr">${DEVICES(20)}<div class="t"><b>외부 기기 연결</b><small class="${cls}">${esc(text)}</small></div>${switchBtn()}</div>
       ${isOn() && host ? `<div class="gr"><div class="t"><b>주소</b><span class="addr">https://${esc(host)}</span></div><button class="btn" data-act="copy">복사</button></div>` : ''}
+      ${S.guard ? `<div class="gr"><div class="t"><b>안전장치</b><small class="bad">${esc(guardText(S.guard))}</small></div></div>` : ''}
     </div>
     <p class="note">내 Tailscale 계정에 로그인된 기기(아이폰·아이패드·안드로이드·노트북) 중, 이 맥에서 허락한 브라우저에서만 열려요. 켜기와 새 기기 허락은 지문·워치·맥 암호로 확인해요.</p>
     ${msgHtml()}
@@ -290,15 +301,15 @@ function paneSystems() {
     <div class="grp">${rows || '<div class="empty">시스템이 없어요.</div>'}</div>
     <p class="note">끄면 외부 기기에서는 그 시스템이 목록에서 빠지고 주소로 열어도 막혀요. 맥에서는 그대로 써요.</p>`;
 }
-const EV = { open: '열기', save: '저장', deny: '막음', enable: '연결 켬', disable: '연결 끔', revoke: '끊기', expire: '열쇠 만료', 'pair-open': '연결 받기 시작', 'pair-start': '연결 요청', 'pair-approve': '허락', 'pair-reject': '거절함', 'pair-expire': '연결 요청 만료' };
-const WHY = { host: '주소가 다름', 'no-identity': 'Tailscale 표시 없음', account: '다른 계정', port: '없는 포트', origin: '다른 화면에서 보냄', preflight: '사전 요청', device: '등록 안 된 기기', hidden: '외부 기기에서 숨긴 시스템', server: '서버를 못 켬', upstream: '서버에 못 닿음', 'not-found': '없는 주소' };
+const EV = { open: '열기', save: '저장', deny: '막음', enable: '연결 켬', disable: '연결 끔', revoke: '끊기', expire: '열쇠 만료', 'pair-open': '연결 받기 시작', 'pair-start': '연결 요청', 'pair-approve': '허락', 'pair-reject': '거절함', 'pair-expire': '연결 요청 만료', guard: '안전장치 걸림', 'guard-off': '안전장치 풀림' };
+const WHY = { host: '주소가 다름', 'no-identity': 'Tailscale 표시 없음', account: '다른 계정', port: '없는 포트', origin: '다른 화면에서 보냄', preflight: '사전 요청', device: '등록 안 된 기기', hidden: '외부 기기에서 숨긴 시스템', server: '서버를 못 켬', guard: '맥 안전장치', upstream: '서버에 못 닿음', 'not-found': '없는 주소' };
 function paneLog() {
   const dev = new Map((S?.devices || []).map((d) => [d.id, d.name]));
   for (const r of logRows) if (r.device && r.name) dev.set(r.device, r.name);
   const list = logFilter === 'deny' ? logRows.filter((r) => r.ev === 'deny') : logRows;
   const trs = list.map((r) => {
     const t = new Date(r.t), when = `${t.getMonth() + 1}/${t.getDate()} ${String(t.getHours()).padStart(2, '0')}:${String(t.getMinutes()).padStart(2, '0')}`;
-    const what = [dev.get(r.device) || r.name || '', r.sys ? SYS[r.sys]?.name || r.sys : r.ev === 'open' ? '첫 화면' : '', r.method && r.method !== 'GET' ? `${r.method} ${r.path || ''}` : ''].filter(Boolean).join(' · ');
+    const what = [dev.get(r.device) || r.name || '', r.sys ? SYS[r.sys]?.name || r.sys : r.ev === 'open' ? '첫 화면' : '', r.method && r.method !== 'GET' ? `${r.method} ${r.path || ''}` : '', r.ev === 'guard' ? r.why || '' : ''].filter(Boolean).join(' · ');
     const why = r.reason ? `${WHY[r.reason] || r.reason}${r.ip ? ' · ' + r.ip : ''}` : '';
     return `<tr class="${r.ev === 'deny' ? 'deny' : ''}"><td class="tm">${when}</td><td class="ev">${esc(EV[r.ev] || r.ev)}</td><td class="d">${esc(what)}${why ? `<small>${esc(why)}</small>` : ''}</td></tr>`;
   }).join('');
@@ -311,11 +322,13 @@ function paneGate() {
   const built = BUILD && /^\d{12,}$/.test(BUILD) ? new Date(+BUILD).toLocaleString('ko-KR', { year: 'numeric', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : BUILD || '-';
   return `<div class="grp">
       <div class="gr">${MARK}<div class="t"><b>Garden Gate</b><small class="${cls}">${esc(st)}</small></div></div>
+      <div class="gr"><div class="t"><b>맥 상태</b><small class="${S?.guard ? 'bad' : ''}">${esc(macText(S?.mac))}${S?.guard ? ` · ${esc(guardText(S.guard))}` : ''}</small></div></div>
       <div class="gr"><div class="t"><b>버전</b><small>${esc(built)} 빌드</small></div></div>
       <div class="gr"><div class="t"><b>다시 켜기</b><small>Garden Gate를 새로 켜요. 외부 기기 연결과 시스템 서버가 잠깐 끊겨요.</small></div><button class="btn" data-act="restart">다시 켜기</button></div>
     </div>
     ${msgHtml()}
-    <p class="note">Garden Gate는 맥에 로그인하면 저절로 켜져 메뉴 막대에 있어요. Garden 앱을 꺼도 외부 기기에서 시스템을 열 수 있게 시스템 서버를 맡아요.</p>`;
+    <p class="note">Garden Gate는 맥에 로그인하면 저절로 켜져 메뉴 막대에 있어요. Garden 앱을 꺼도 외부 기기에서 시스템을 열 수 있게 시스템 서버를 맡아요.</p>
+    <p class="note">덮개를 닫고 가방에 넣어 둘 때를 위해, 맥이 뜨겁거나 배터리가 10% 이하면 외부 기기 때문에 서버를 새로 켜지 않고, 아주 뜨거우면 외부 기기 요청을 막아요. 외부 기기만 쓰는 서버는 저전력 코어로 돌려요. 맥에서 직접 쓰는 것은 그대로예요.</p>`;
 }
 const TAB_UI = { devices: ['외부 기기', DEVICES], systems: ['보일 시스템', GRID], log: ['접속 기록', LIST], gate: ['Garden Gate', () => MARK] };
 function renderSettings() {

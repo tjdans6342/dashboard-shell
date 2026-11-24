@@ -6,8 +6,11 @@
 //   3. 메뉴 막대 아이콘(앱이 켜져 있으면 앱이 보낸 Claude 현황 글)과 누르면 뜨는 Garden 모양 패널(panel.html): Claude 현황·외부 기기 연결(켜고 끄기·새 기기)·Garden 열기
 //      자주 안 쓰는 것(기기 관리·보일 시스템·접속 기록·Garden Gate)은 따로 뜨는 설정 창(같은 panel.html#settings)
 //   4. 아이콘 위치를 문을 거쳐 앱에 알린다(앱이 그 아래에 말풍선을 띄운다)
+//   5. 맥 상태(덮개·배터리·열·저전력 모드)를 문에 알린다(5-2: 문이 열 안전장치를 판단하고 외부 기기에 보여 준다)
 // 빌드: scripts/package.js(swiftc). 시험할 때는 GARDEN_GATE_USERDATA·GARDEN_GATE_EXE·GARDEN_GATE_AGENT·GARDEN_GATE_PANEL로 경로를 바꾼다
 import AppKit
+import IOKit
+import IOKit.ps
 import LocalAuthentication
 import WebKit
 
@@ -143,6 +146,66 @@ final class Link {
   }
 }
 
+// ---------- 5. 맥 상태 ----------
+// 열·저전력 모드·배터리는 macOS가 바뀔 때 알려 주고, 덮개는 알림이 없어 30초마다 본다. 바뀐 것만 넘긴다
+final class MacWatch {
+  var onChange: (([String: Any]) -> Void)?
+  private var last = ""
+  private var timer: Timer?
+  private var psSource: CFRunLoopSource?
+  func start() {
+    NotificationCenter.default.addObserver(forName: ProcessInfo.thermalStateDidChangeNotification, object: nil, queue: .main) { [weak self] _ in self?.check() }
+    NotificationCenter.default.addObserver(forName: .NSProcessInfoPowerStateDidChange, object: nil, queue: .main) { [weak self] _ in self?.check() }
+    let me = Unmanaged.passUnretained(self).toOpaque()
+    if let src = IOPSNotificationCreateRunLoopSource({ ctx in
+      guard let ctx = ctx else { return }
+      Unmanaged<MacWatch>.fromOpaque(ctx).takeUnretainedValue().check()
+    }, me)?.takeRetainedValue() {
+      CFRunLoopAddSource(CFRunLoopGetMain(), src, .defaultMode)
+      psSource = src
+    }
+    let t = Timer(timeInterval: 30, repeats: true) { [weak self] _ in self?.check() }
+    t.tolerance = 10
+    RunLoop.main.add(t, forMode: .common)
+    timer = t
+  }
+  func resend() { last = ""; check() }
+  func check() {
+    let d = MacWatch.snapshot()
+    let key = String(describing: d.sorted { $0.key < $1.key })
+    guard key != last else { return }
+    last = key
+    onChange?(d)
+  }
+  static func snapshot() -> [String: Any] {
+    var d: [String: Any] = [:]
+    switch ProcessInfo.processInfo.thermalState {
+    case .nominal: d["thermal"] = "nominal"
+    case .fair: d["thermal"] = "fair"
+    case .serious: d["thermal"] = "serious"
+    case .critical: d["thermal"] = "critical"
+    @unknown default: d["thermal"] = "nominal"
+    }
+    d["lowPower"] = ProcessInfo.processInfo.isLowPowerModeEnabled
+    let root = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPMrootDomain"))
+    if root != 0 {
+      if let v = IORegistryEntryCreateCFProperty(root, "AppleClamshellState" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? Bool { d["lid"] = v ? "closed" : "open" }
+      IOObjectRelease(root)
+    }
+    if let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(), let list = IOPSCopyPowerSourcesList(info)?.takeRetainedValue() as? [CFTypeRef] {
+      for ps in list {
+        guard let desc = IOPSGetPowerSourceDescription(info, ps)?.takeUnretainedValue() as? [String: Any],
+              desc[kIOPSTypeKey] as? String == kIOPSInternalBatteryType else { continue }
+        let cur = desc[kIOPSCurrentCapacityKey] as? Int ?? 0, mx = desc[kIOPSMaxCapacityKey] as? Int ?? 100
+        d["battery"] = ["pct": mx > 0 ? Int((Double(cur) * 100 / Double(mx)).rounded()) : cur,
+                        "charging": desc[kIOPSIsChargingKey] as? Bool ?? false,
+                        "ac": (desc[kIOPSPowerSourceStateKey] as? String) == kIOPSACPowerValue]
+      }
+    }
+    return d
+  }
+}
+
 // ---------- 3·4. 메뉴 막대 아이콘 + 패널 ----------
 // 아이콘을 누르면 macOS 기본 메뉴 대신 Garden 모양 패널(panel.html, WKWebView)이 뜬다(2026-11-24 사용자 요청: 기본 메뉴가 밋밋했다).
 // 패널은 열 때 만들고 닫은 뒤 30초가 지나면 내린다(평소 메모리를 늘리지 않게)
@@ -151,6 +214,7 @@ final class PanelWindow: NSPanel { override var canBecomeKey: Bool { true } }
 final class Gate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMessageHandlerWithReply {
   let door = Door()
   let link = Link()
+  let macWatch = MacWatch()
   var item: NSStatusItem!
   var tray: [String: Any]? = nil   // 앱이 보낸 Claude 현황(앱이 꺼지면 nil)
   var state: [String: Any] = [:]   // 문의 상태
@@ -182,6 +246,8 @@ final class Gate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
     }
     link.onEvent = { [weak self] ev, d in self?.event(ev, d) }
     makeMainMenu()
+    macWatch.onChange = { [weak self] d in if self?.link.connected == true { self?.link.call("mac", [d]) } }
+    macWatch.start()
     door.start()
     link.connect()
     // 아이콘 자리가 바뀌면(다른 메뉴 막대 아이콘이 생기거나 화면이 바뀌면) 앱에 알린다(말풍선)
@@ -197,6 +263,7 @@ final class Gate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
   }
   func connected() {
     link.call("hello", ["gate", build])
+    macWatch.resend() // 문이 새로 켜졌으면 맥 상태를 처음부터
     link.call("trayGet") { [weak self] r in self?.tray = r as? [String: Any]; self?.draw() }
     refresh()
     lastFrame = ""

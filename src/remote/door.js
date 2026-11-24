@@ -54,6 +54,10 @@ const isNav = (req) => {
   return d ? d === 'document' || d === 'iframe' : /text\/html/.test(req.headers.accept || '');
 };
 
+// 맥 열 단계(macOS ProcessInfo.thermalState)와 안전장치 글. Garden Gate 화면도 같은 말을 쓴다
+const HEAT = { nominal: '열 정상', fair: '조금 따뜻함', serious: '뜨거움', critical: '아주 뜨거움' };
+const guardText = (g) => `${g.why}. ${g.level === 'stop' ? '식을 때까지 외부 기기에서는 시스템을 열지 않아요' : '꺼져 있는 시스템은 지금 새로 켜지 않아요'}`;
+
 /**
  * @param {object} o
  * @param {string} o.dataDir  열쇠 해시·등록 계정·기록을 두는 곳(userData/remote). OneDrive에 두지 않는다
@@ -62,9 +66,10 @@ const isNav = (req) => {
  * @param {(id: string) => Promise<number|null>} o.ensure  서버를 켜고(꺼져 있으면) 맥 쪽 포트를 돌려준다
  * @param {(what: string, data: any) => void} [o.onChange]  등록 요청·기기 목록이 바뀌면 맥 화면에 알린다
  * @param {string} [o.touchIcon]  아이폰 홈 화면 아이콘(PNG 180px)
+ * @param {() => {mac: object|null, guard: {level: 'hold'|'stop', why: string}|null}} [o.macState]  맥 상태와 열 안전장치(5-2, Garden Gate가 알려 준다)
  */
 function createDoor(o) {
-  const { dataDir, host, systems, ensure, now = Date.now, onChange = () => {}, touchIcon } = o;
+  const { dataDir, host, systems, ensure, now = Date.now, onChange = () => {}, touchIcon, macState = () => ({ mac: null, guard: null }) } = o;
   let iconBuf;
   const stateFile = path.join(dataDir, 'door.json');
   const logDir = path.join(dataDir, 'log');
@@ -230,8 +235,9 @@ function createDoor(o) {
     res.end(`<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="light dark"><title>${esc(title)}</title>
 <meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Garden"><link rel="apple-touch-icon" href="/apple-touch-icon.png">
-<style>:root{--bg:#F5F6F8;--surface:#fff;--ink:#14171c;--ink-2:#4b5361;--line:#e3e6ea;--accent:#3B5BDB}
-@media (prefers-color-scheme: dark){:root{--bg:#101216;--surface:#181B21;--ink:#eef0f3;--ink-2:#a3aab5;--line:#2a2f37;--accent:#7b93f0}}
+<style>:root{--bg:#F5F6F8;--surface:#fff;--ink:#14171c;--ink-2:#4b5361;--line:#e3e6ea;--accent:#3B5BDB;--warn:#c4483b}
+@media (prefers-color-scheme: dark){:root{--bg:#101216;--surface:#181B21;--ink:#eef0f3;--ink-2:#a3aab5;--line:#2a2f37;--accent:#7b93f0;--warn:#ef8a7d}}
+.mac{font-size:14px}.warn{color:var(--warn);font-weight:600}
 *{box-sizing:border-box;margin:0}body{background:var(--bg);color:var(--ink-2);font:15px/1.6 -apple-system,BlinkMacSystemFont,sans-serif;padding:max(24px,env(safe-area-inset-top)) 20px 32px;word-break:keep-all}
 h1{color:var(--ink);font-size:22px;margin:8px 0 10px}p{margin:8px 0}a{color:var(--accent)}
 button{font:600 16px/1 inherit;min-height:48px;padding:0 20px;border-radius:12px;border:0;background:var(--accent);color:#fff;margin-top:14px}
@@ -271,7 +277,13 @@ ul{list-style:none;padding:0;margin:16px 0}li a{display:flex;min-height:48px;ali
       log({ ev: 'open', sys: null, path: p, device: dev.id });
       const hide = new Set(state.hidden);
       const items = systems().filter((s) => !hide.has(s.id)).map((s) => `<li><a href="${esc(originOf(s.port))}/">${esc(s.name)}</a></li>`).join('');
-      return page(res, 200, 'Garden', `<h1>Garden</h1><p>${esc(dev.name)}에서 보고 있어요.</p><ul>${items}</ul>`);
+      return page(res, 200, 'Garden', `<h1>Garden</h1><p>${esc(dev.name)}에서 보고 있어요.</p>${macLine()}<ul>${items}</ul>`);
+    }
+    // 맥 상태(덮개·배터리·열·안전장치). 등록한 기기만. 3단계 폰 화면이 쓴다
+    if (req.method === 'GET' && p === '/garden/status') {
+      if (!dev) return deny(req, res, ctx, 'device', 403, '등록하지 않은 기기예요');
+      const st = macState();
+      return json(res, 200, { mac: st.mac || null, guard: st.guard || null });
     }
     // 홈 화면에 추가할 때 아이폰이 찾는 아이콘(apple-touch-icon*.png). 열쇠 없이도 준다(그림 하나, 내 Tailscale 기기만 닿는다)
     if ((req.method === 'GET' || req.method === 'HEAD') && /^\/(apple-touch-icon[\w-]*\.png|favicon\.ico)$/.test(p)) {
@@ -285,11 +297,22 @@ ul{list-style:none;padding:0;margin:16px 0}li a{display:flex;min-height:48px;ali
     return deny(req, res, ctx, 'not-found', 404, '없는 주소예요');
   }
 
+  // 폰 첫 화면의 맥 상태 한 줄(+ 안전장치가 걸렸으면 그 이유)
+  function macLine() {
+    const { mac: m, guard: g } = macState();
+    if (!m) return '';
+    const parts = [m.lid === 'closed' ? '덮개 닫힘' : m.lid === 'open' ? '덮개 열림' : '',
+      m.battery ? `배터리 ${m.battery.pct}%${m.battery.charging ? ' 충전 중' : m.battery.ac ? ' 전원 연결' : ''}` : '',
+      HEAT[m.thermal] || '', m.lowPower ? '저전력 모드' : ''].filter(Boolean);
+    return `<p class="mac">맥: ${esc(parts.join(' · '))}</p>${g ? `<p class="mac warn">${esc(guardText(g))}</p>` : ''}`;
+  }
+
   // ---------- 시스템으로 넘기기 ----------
   const lastUse = new Map();
   async function proxy(req, res, ctx, sys, dev) {
     let macPort = null;
     try { macPort = await ensure(sys.id); } catch {}
+    if (macPort?.guard) return deny(req, res, ctx, 'guard', 503, guardText(macPort.guard)); // 열 안전장치(5-2)
     if (!macPort) return deny(req, res, ctx, 'server', 502, `${sys.name} 서버를 켜지 못했어요`);
     lastUse.set(sys.id, now());
     const pub = originOf(sys.port), local = `http://localhost:${macPort}`;
@@ -435,4 +458,4 @@ document.addEventListener('click', (e) => {
 tick();
 </script>`;
 
-module.exports = { createDoor, parseHost, deviceName };
+module.exports = { HEAT, guardText, createDoor, parseHost, deviceName };

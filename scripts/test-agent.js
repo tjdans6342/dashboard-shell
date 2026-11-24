@@ -2,7 +2,7 @@
 // 임시 userData로 문을 띄워 제어 소켓(앱 쪽)과 문(폰 쪽)을 함께 두드린다. Tailscale Serve는 건드리지 않는다(GARDEN_DOOR_NO_SERVE).
 // 실제 설정(OneDrive settings.json)은 읽기만 하는지도 본다. 지금 꺼져 있는 실제 서버형 시스템 하나를 켰다 끈다.
 'use strict';
-const { spawn } = require('child_process');
+const { spawn, execFileSync } = require('child_process');
 const fs = require('fs');
 const http = require('http');
 const net = require('net');
@@ -127,6 +127,16 @@ function req(port, { host, method = 'GET', path: p = '/', headers = {} }) {
   const g = await req(st.doorPort, { host: `${host}:${sys.port}`, path: '/', headers: { ...id, cookie: key, 'sec-fetch-dest': 'document' } });
   check('폰이 열면 문이 서버를 켜서 넘김', g.status === 200 && (await listening(sys.port)), g.status);
 
+  // 5-2: 외부 기기만 쓰는 서버는 저전력 코어(taskpolicy -b → ps 우선순위 4), 맥에서 보면 원래대로
+  const spid = () => Number(String(execFileSync('lsof', ['-nP', `-iTCP:${sys.port}`, '-sTCP:LISTEN', '-t'])).trim().split('\n')[0]);
+  const pri = () => Number(String(execFileSync('ps', ['-o', 'pri=', '-p', String(spid())])).trim());
+  await sleep(400);
+  check('외부 기기만 쓰는 서버 → 저전력 코어', pri() === 4, pri());
+  await app.call('start', sys.id); await sleep(400);
+  check('맥에서 보면 → 원래대로', pri() > 4, pri());
+  await app.call('release', sys.id); await sleep(400);
+  check('맥이 놓고 외부 기기만 남으면 → 다시 저전력 코어', pri() === 4, pri());
+
   // 앱이 보다가 꺼져도(소켓 끊김) 폰이 10분 안에 썼으면 둔다
   const app2 = await client(sock);
   await app2.call('start', sys.id);
@@ -134,7 +144,30 @@ function req(port, { host, method = 'GET', path: p = '/', headers = {} }) {
   await sleep(1500);
   check('앱이 끊겨도 폰이 쓰는 서버는 그대로', await listening(sys.port));
 
-  // '아이폰 연결' 끄기 = 폰 입구만 닫힘. 문은 그대로 서버를 맡는다
+  // 5-2: 열 안전장치(Garden Gate가 맥 상태를 알려 주면 문이 판단)
+  const page = (port) => req(st.doorPort, { host: `${host}:${port}`, path: '/', headers: { ...id, cookie: key, 'sec-fetch-dest': 'document' } });
+  const MAC = (o) => app.call('mac', { thermal: 'nominal', lid: 'closed', lowPower: false, battery: { pct: 80, charging: false, ac: false }, ...o });
+  await MAC({ thermal: 'serious' });
+  let gs = await app.call('state');
+  check('뜨거움 → 안전장치 hold', gs.guard?.level === 'hold' && gs.mac?.lid === 'closed', gs.guard);
+  check('hold: 켜져 있는 서버는 그대로 열림', (await page(sys.port)).status === 200);
+  let sys2 = null;
+  for (const sid of st.systems) { const p = cfg.phonePorts[sid]; if (sid !== sys.id && p && !(await listening(p))) { sys2 = { id: sid, port: p }; break; } }
+  if (sys2) { const r3 = await page(sys2.port); check('hold: 꺼진 시스템은 새로 켜지 않음 → 503', r3.status === 503 && !(await listening(sys2.port)), r3.status); }
+  await MAC({ thermal: 'critical' });
+  for (let i = 0; i < 30 && (await listening(sys.port)); i++) await sleep(150);
+  check('아주 뜨거움 → stop, 외부 기기만 쓰던 서버를 끔', (await app.call('state')).guard?.level === 'stop' && !(await listening(sys.port)));
+  check('stop: 외부 기기 요청 → 503', (await page(sys.port)).status === 503);
+  await MAC({ battery: { pct: 8, charging: false, ac: false } });
+  gs = await app.call('state');
+  check('전원 없이 배터리 8% → hold', gs.guard?.level === 'hold' && gs.guard.why.includes('8%'), gs.guard);
+  await MAC({ battery: { pct: 8, charging: true, ac: true } });
+  check('전원 연결 → 풀림', (await app.call('state')).guard === null);
+  const evs = (await app.call('logRows')).map((r) => r.ev + (r.reason ? ':' + r.reason : ''));
+  check('기록: 안전장치 걸림·풀림·막음', evs.includes('guard') && evs.includes('guard-off') && evs.includes('deny:guard'), evs.slice(0, 8));
+  check('안전장치가 풀리면 다시 켜서 넘김', (await page(sys.port)).status === 200 && (await listening(sys.port)));
+
+  // '외부 기기 연결' 끄기 = 폰 입구만 닫힘. 문은 그대로 서버를 맡는다
   const off = await app.call('phoneOff');
   check('폰 입구 닫기 → phone=false', off.phone === false && off.up === false, off);
   check('폰 입구 닫으면 문 HTTP가 닫힘', !(await listening(st.doorPort)));

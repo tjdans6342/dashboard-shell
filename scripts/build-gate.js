@@ -17,7 +17,7 @@ function buildGate(outDir, build = String(Date.now())) {
   fs.mkdirSync(path.join(contents, 'Resources'), { recursive: true });
   try {
     execFileSync('xcrun', ['swiftc', '-O', '-o', path.join(contents, 'MacOS', 'Garden Gate'), path.join(ROOT, 'src', 'gate', 'main.swift'),
-      '-framework', 'AppKit', '-framework', 'LocalAuthentication', '-framework', 'WebKit'], { stdio: ['ignore', 'ignore', 'inherit'] });
+      '-framework', 'AppKit', '-framework', 'IOKit', '-framework', 'LocalAuthentication', '-framework', 'WebKit'], { stdio: ['ignore', 'ignore', 'inherit'] });
   } catch (e) {
     fs.rmSync(app, { recursive: true, force: true });
     console.warn('Garden Gate를 만들지 못했습니다(swiftc):', e.message);
