@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>아이폰 연결 패널 시안</title>
+<!-- 원격 접속 2단계 시안(2026-11-24): 상단 바 왼쪽(Garden 공통 자리)의 폰 아이콘 → 아이폰 연결 패널.
+     색·카드 모양은 src/renderer/style.css의 토큰(--isl-*, .logp, .tool)을 그대로 옮겼다 -->
+<style>
+:root{
+  --bg:#f4f4f2;--panel:#fafaf9;--line:#d9d9d4;--ink:#1d1d1b;--ink-2:#55554f;--ink-3:#6e6e67;--hover:#e0e0dc;--focus:#3b6fd8;--danger:#c4483b;
+  --isl-bg:#ffffff;--isl-hover:#f6f6f3;--isl-wait:#d4502a;--isl-ok:#23845a;--isl-btn:#0000000f;--isl-shadow:0 12px 32px rgba(0,0,0,.14),0 0 0 .5px rgba(0,0,0,.08);
+  --sys-bg:#f3f5f8;
+}
+@media (prefers-color-scheme:dark){:root{
+  --bg:#1b1b1d;--panel:#1f1f22;--line:#36363a;--ink:#ececea;--ink-2:#b4b4ae;--ink-3:#8d8d87;--hover:#2b2b2f;--focus:#6d95e8;--danger:#e57a6d;
+  --isl-bg:#2b2b2f;--isl-hover:#333338;--isl-wait:#ff9d7a;--isl-ok:#6fd39a;--isl-btn:#ffffff1f;--isl-shadow:0 14px 36px rgba(0,0,0,.45),0 0 0 .5px rgba(255,255,255,.1);
+  --sys-bg:#16181c;
+}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:13px/1.4 -apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo",sans-serif}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+
+/* 시안 안내 */
+.guide{max-width:980px;margin:0 auto;padding:22px 20px 8px;color:var(--ink-2);font-size:12.5px;line-height:1.6}
+.guide h1{font-size:17px;color:var(--ink);margin:0 0 6px}
+.states{display:flex;gap:6px;flex-wrap:wrap;margin:12px 0 4px}
+.states button{height:28px;padding:0 12px;border-radius:14px;background:var(--isl-btn);color:var(--ink-2);font-weight:600;font-size:12px}
+.states button.on{background:var(--ink);color:var(--bg)}
+
+/* 창 */
+.win{max-width:980px;margin:12px auto 40px;height:640px;border-radius:12px;overflow:hidden;background:var(--sys-bg);box-shadow:0 20px 60px rgba(0,0,0,.18),0 0 0 .5px rgba(0,0,0,.15);position:relative}
+.titlebar{height:40px;display:flex;align-items:center;gap:6px;padding:0 8px 0 82px;background:color-mix(in srgb,var(--sys-bg) 97%,var(--ink));border-bottom:1px solid var(--line);position:relative}
+.lights{position:absolute;left:14px;top:14px;display:flex;gap:8px}
+.lights i{width:12px;height:12px;border-radius:50%;background:#ff5f57}.lights i:nth-child(2){background:#febc2e}.lights i:nth-child(3){background:#28c840}
+.tool{height:28px;width:30px;border-radius:7px;color:var(--ink-2);display:flex;align-items:center;justify-content:center;position:relative}
+.tool:hover{background:var(--hover);color:var(--ink)}
+.tool.pressed{background:var(--hover);color:var(--ink)}
+.tool.off{color:color-mix(in srgb,var(--ink-3) 70%,transparent)}
+.tool .pip{position:absolute;top:4px;right:5px;width:7px;height:7px;border-radius:50%;background:var(--isl-wait);box-shadow:0 0 0 2px color-mix(in srgb,var(--sys-bg) 97%,var(--ink))}
+.tool .pip.ok{background:var(--isl-ok)}
+.sp{flex:1}
+.dock{position:absolute;left:50%;transform:translateX(-50%);height:30px;padding:0 8px;border-radius:10px;display:flex;gap:6px;align-items:center;background:var(--isl-btn)}
+.dock i{width:20px;height:20px;border-radius:6px;background:color-mix(in srgb,var(--ink-3) 45%,transparent)}
+.dock i.on{background:#18a37b}
+.tip{position:absolute;top:calc(100% + 6px);left:0;white-space:nowrap;padding:4px 8px;border-radius:6px;background:var(--ink);color:var(--bg);font-size:11px;display:none}
+.tool:hover .tip{display:block}
+
+/* 패널: .logp를 왼쪽에 연다 */
+.logp{position:absolute;top:calc(100% + 6px);left:80px;width:344px;max-height:580px;display:flex;flex-direction:column;z-index:30;border-radius:16px;background:var(--isl-bg);color:var(--ink);box-shadow:var(--isl-shadow);font-size:12px;overflow:hidden}
+.lp-h{display:flex;align-items:center;gap:9px;padding:12px 14px 4px}
+.lp-h svg{flex:none;color:var(--ink-2)}
+.lp-h b{flex:1;font-size:13px;font-weight:600}
+.state{padding:0 14px 10px 43px;color:var(--ink-3);font-size:11.5px;display:flex;align-items:center;gap:6px}
+.state .d{width:6px;height:6px;border-radius:50%;background:var(--ink-3)}
+.state.ok .d{background:var(--isl-ok)}.state.ok{color:var(--isl-ok)}
+.state.bad .d{background:var(--isl-wait)}.state.bad{color:var(--isl-wait)}
+.sw{width:34px;height:20px;border-radius:10px;background:var(--isl-btn);position:relative;flex:none;transition:background .15s}
+.sw::after{content:"";position:absolute;left:2px;top:2px;width:16px;height:16px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.25);transition:transform .15s}
+.sw.on{background:var(--isl-ok)}.sw.on::after{transform:translateX(14px)}
+.body{overflow:auto;padding:0 10px 4px}
+.sec{border-top:1px solid var(--line);padding:10px 4px 10px}
+.sec h4{margin:0 0 8px;font-size:11px;font-weight:600;color:var(--ink-3)}
+.open{display:flex;gap:12px;align-items:center}
+.qr{width:76px;height:76px;flex:none;border-radius:8px;background:#fff;padding:6px;box-shadow:inset 0 0 0 1px var(--line)}
+.addr{font:12px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink);word-break:break-all}
+.hint{font-size:11px;color:var(--ink-3);margin-top:4px;line-height:1.5}
+.lnk{padding:0;font-size:11px;color:var(--ink-2);text-decoration:underline;text-underline-offset:2px;text-decoration-color:var(--line)}
+.btn{height:30px;padding:0 12px;border-radius:8px;background:var(--isl-btn);font-weight:600;font-size:12px;display:inline-flex;align-items:center;gap:6px}
+.btn:hover{background:var(--hover)}
+.btn.pri{background:var(--ink);color:var(--bg)}
+.btn:disabled{opacity:.45;cursor:default}
+.row{display:flex;align-items:center;gap:9px;padding:7px 6px;border-radius:10px}
+.row:hover{background:var(--isl-hover)}
+.row svg{flex:none;color:var(--ink-2)}
+.row .t{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
+.row .t b{font-size:12px;font-weight:500}
+.row .t small{font-size:11px;color:var(--ink-3)}
+.row .x{font-size:11px;color:var(--ink-3);padding:3px 7px;border-radius:6px;opacity:0}
+.row:hover .x{opacity:1}.row .x:hover{color:var(--danger);background:color-mix(in srgb,var(--danger) 10%,transparent)}
+.pairing{display:flex;align-items:center;gap:8px;font-size:11.5px;color:var(--ink-2)}
+.pairing time{font-variant-numeric:tabular-nums;font-weight:600;color:var(--ink)}
+.req{margin:8px 0 2px;padding:12px;border-radius:12px;background:color-mix(in srgb,var(--isl-wait) 7%,var(--isl-bg));box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--isl-wait) 45%,transparent)}
+.req .who{font-size:12px;font-weight:600}
+.req .who small{font-weight:400;color:var(--ink-3)}
+.req .code{font:700 30px/1 ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.18em;margin:10px 0 6px}
+.req .acts{display:flex;gap:6px;justify-content:flex-end;margin-top:10px}
+.sys{display:grid;grid-template-columns:1fr 1fr;gap:2px 8px}
+.sys label{display:flex;align-items:center;gap:7px;padding:4px 4px;border-radius:7px;font-size:12px;cursor:pointer}
+.sys label:hover{background:var(--isl-hover)}
+.sys i{width:16px;height:16px;border-radius:5px;flex:none}
+.sys input{margin:0 0 0 auto;accent-color:var(--isl-ok)}
+.sys label.offs{color:var(--ink-3)}.sys label.offs i{opacity:.4}
+.lp-f{padding:8px 14px 10px;font-size:10.5px;color:var(--ink-3);border-top:1px solid var(--line);display:flex;gap:10px;flex-wrap:wrap}
+.warnbox{margin:4px 0 2px;padding:10px 12px;border-radius:10px;background:color-mix(in srgb,var(--isl-wait) 8%,var(--isl-bg));color:var(--ink-2);font-size:11.5px;line-height:1.55}
+.warnbox b{color:var(--ink)}
+[hidden]{display:none!important}
+.note{max-width:980px;margin:-24px auto 40px;padding:0 20px;color:var(--ink-3);font-size:12px;line-height:1.7}
+</style>
+</head>
+<body>
+<div class="guide">
+  <h1>아이폰 연결 패널 시안</h1>
+  상단 바 왼쪽(신호등 다음, Garden 공통 자리)의 폰 아이콘을 누르면 열리는 패널이에요. 아래 버튼으로 상태를 바꿔 보세요. 라이트·다크는 맥 화면 모드를 따라요.
+  <div class="states" id="states">
+    <button data-s="off">꺼짐</button>
+    <button data-s="on" class="on">켜짐</button>
+    <button data-s="pair">새 기기 등록 중</button>
+    <button data-s="ts">Tailscale 꺼짐</button>
+  </div>
+</div>
+
+<div class="win">
+  <div class="titlebar">
+    <div class="lights"><i></i><i></i><i></i></div>
+    <button class="tool pressed" id="phoneBtn">
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="1.75" width="8" height="12.5" rx="2"/><path d="M7 11.75h2"/></svg>
+      <span class="pip" id="pip" hidden></span>
+      <span class="tip">아이폰 연결</span>
+    </button>
+    <div class="dock"><i></i><i></i><i></i><i class="on"></i><i></i><i></i></div>
+    <div class="sp"></div>
+    <button class="tool"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.4 2.6a2.1 2.1 0 0 1 3 3l-9 9a2 2 0 0 1-.85.5l-2.9.85.85-2.9a2 2 0 0 1 .5-.85z"/></svg></button>
+    <button class="tool"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="8" cy="8" r="6.25"/><path d="M8 4.75V8l2.25 1.5"/></svg></button>
+    <button class="tool"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h2.6l1.5 1.5h4.9A1.5 1.5 0 0 1 14 6v5.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5z"/></svg></button>
+    <button class="tool"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2"/><path d="M4.5 6.5l2 1.5-2 1.5M8.5 10h3"/></svg></button>
+
+    <div class="logp">
+      <div class="lp-h">
+        <svg width="20" height="20" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="1.75" width="8" height="12.5" rx="2"/><path d="M7 11.75h2"/></svg>
+        <b>아이폰 연결</b>
+        <button class="sw on" id="sw" aria-label="켜고 끄기"></button>
+      </div>
+      <div class="state ok" id="state"><span class="d"></span><span id="stateT">켜짐 · 내 Tailscale 기기에서만 열려요</span></div>
+
+      <div class="body">
+        <div class="warnbox" data-show="ts"><b>Tailscale이 꺼져 있어요.</b> 메뉴 막대의 Tailscale에서 연결을 켜 주세요. 켜질 때까지 폰에서 Garden이 열리지 않아요.</div>
+
+        <div class="sec" data-show="on pair">
+          <h4>폰에서 열기</h4>
+          <div class="open">
+            <svg class="qr" viewBox="0 0 29 29" shape-rendering="crispEdges" id="qr"></svg>
+            <div>
+              <div class="addr">garden-mac.tailbbd470.ts.net</div>
+              <div class="hint">폰 카메라로 찍어 Safari에서 열고, 공유 → '홈 화면에 추가'</div>
+              <button class="lnk" style="margin-top:4px">주소 복사</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="sec">
+          <h4>기기</h4>
+          <div data-show="on">
+            <button class="btn">＋ 새 기기 등록</button>
+            <div class="hint">누르면 5분 동안 등록을 받아요. 폰에서 '이 기기 등록'을 누르면 여기에 같은 숫자가 떠요.</div>
+          </div>
+          <div data-show="off ts"><div class="hint" style="margin:0 0 4px">연결을 켜야 새 기기를 등록할 수 있어요.</div></div>
+          <div data-show="pair">
+            <div class="pairing">등록 받는 중 · <time id="left">4:32</time> 남음<span class="sp"></span><button class="lnk">그만</button></div>
+            <div class="req">
+              <div class="who">iPhone · Safari <small>· 지금 요청</small></div>
+              <div class="code">4827</div>
+              <div class="hint" style="margin:0">폰 화면의 숫자와 같을 때만 허락하세요.</div>
+              <div class="acts">
+                <button class="btn">거절</button>
+                <button class="btn pri"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 11v3M8.5 6.5A5 5 0 0 1 17 10v3.5M7 10v2.5a5 5 0 0 0 1.2 3.3M12 7.5A2.5 2.5 0 0 1 14.5 10v2a7 7 0 0 1-1.5 4.4M9.5 10.5V12a5 5 0 0 0 .6 2.4"/></svg>허락</button>
+              </div>
+            </div>
+          </div>
+          <div style="margin-top:8px">
+            <div class="row">
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="1.75" width="8" height="12.5" rx="2"/><path d="M7 11.75h2"/></svg>
+              <div class="t"><b>iPhone · Safari</b><small>마지막 접속 3분 전 · 11월 24일 등록</small></div>
+              <button class="x">끊기</button>
+            </div>
+            <div class="row">
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="1.75" width="11" height="12.5" rx="2"/><path d="M7 11.75h2"/></svg>
+              <div class="t"><b>iPad · Safari</b><small>마지막 접속 12일 전 · 18일 뒤 만료</small></div>
+              <button class="x">끊기</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="sec">
+          <h4>폰에서 보일 시스템</h4>
+          <div class="sys" id="sys"></div>
+        </div>
+      </div>
+      <div class="lp-f"><button class="lnk">접속 기록 보기</button></div>
+    </div>
+  </div>
+</div>
+
+<div class="note">
+  · 아이콘: 꺼짐 = 흐리게, 켜짐 = 보통, 등록 요청이 허락을 기다리면 주황 점. 패널을 열어 둔 동안 아이콘은 눌린 모양(다른 패널과 같음).<br>
+  · 지문 확인이 뜨는 곳: 스위치를 켤 때, '허락'을 누를 때. 끄기·끊기·숨기기는 바로 돼요.<br>
+  · 연결이 꺼져 있어도 기기 목록과 끊기는 쓸 수 있어요. QR은 실제로는 폰 주소를 담은 진짜 QR이에요(시안은 모양만).
+</div>
+
+<script>
+const SYS = [['Job Manager', '#e0596a'], ['Health Manager', '#4a6fa5'], ['Self Care', '#4a6fa5'], ['Cashflow', '#7a7a72'], ['Asset Manager', '#3b4250'], ['Vocal Log', '#18a37b'], ['Life Compass', '#6b6f78'], ['Study Materials', '#8a5a2b'], ['Business OS', '#55606e']];
+document.getElementById('sys').innerHTML = SYS.map(([n, c], i) => `<label class="${i === 4 ? 'offs' : ''}"><i style="background:${c}"></i>${n}<input type="checkbox" ${i === 4 ? '' : 'checked'}></label>`).join('');
+document.getElementById('sys').addEventListener('change', (e) => e.target.closest('label').classList.toggle('offs', !e.target.checked));
+// QR 모양만(시안)
+let q = '';
+for (let y = 0; y < 29; y++) for (let x = 0; x < 29; x++) {
+  const f = (a, b) => x >= a && x < a + 7 && y >= b && y < b + 7;
+  const finder = f(0, 0) || f(22, 0) || f(0, 22);
+  const on = finder ? !(x % 22 === 1 || y % 22 === 1 || x % 22 === 5 || y % 22 === 5) || (x % 22 >= 2 && x % 22 <= 4 && y % 22 >= 2 && y % 22 <= 4) : ((x * 7 + y * 13 + x * y) % 5 < 2);
+  if (on && !(finder && ((x % 22 === 1 || x % 22 === 5) && y % 22 >= 1 && y % 22 <= 5 || (y % 22 === 1 || y % 22 === 5) && x % 22 >= 1 && x % 22 <= 5))) q += `<rect x="${x}" y="${y}" width="1" height="1" fill="#000"/>`;
+}
+document.getElementById('qr').innerHTML = q;
+const T = {
+  off: ['', '꺼짐 · 폰에서 Garden이 열리지 않아요'],
+  on: ['ok', '켜짐 · 내 Tailscale 기기에서만 열려요'],
+  pair: ['ok', '켜짐 · 내 Tailscale 기기에서만 열려요'],
+  ts: ['bad', '켜 두었지만 Tailscale이 꺼져 있어요'],
+};
+function show(s) {
+  document.querySelectorAll('#states button').forEach((b) => b.classList.toggle('on', b.dataset.s === s));
+  document.querySelectorAll('[data-show]').forEach((el) => { el.hidden = !el.dataset.show.split(' ').includes(s); });
+  document.getElementById('sw').classList.toggle('on', s !== 'off');
+  const st = document.getElementById('state');
+  st.className = 'state ' + T[s][0];
+  document.getElementById('stateT').textContent = T[s][1];
+  const btn = document.getElementById('phoneBtn');
+  btn.classList.toggle('off', s === 'off');
+  document.getElementById('pip').hidden = s !== 'pair';
+}
+document.getElementById('states').addEventListener('click', (e) => { if (e.target.dataset.s) show(e.target.dataset.s); });
+show('on');
+let left = 272;
+setInterval(() => { left = left > 0 ? left - 1 : 300; document.getElementById('left').textContent = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`; }, 1000);
+</script>
+</body>
+</html>

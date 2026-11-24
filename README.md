@@ -150,7 +150,8 @@ src/
   preload.js     렌더러에 노출하는 최소 API
   settings.js    설정 파일 읽기·쓰기, 루트 폴더 탐색
   system-template/  새 시스템의 시작 틀 (server.js·api.js·public/·CLAUDE.md)
-  remote/door.js  Garden 문: 아이폰(Tailscale)에서 온 요청을 확인하고 시스템으로 넘김 (만드는 중)
+  remote/door.js  Garden 문: 아이폰(Tailscale)에서 온 요청을 확인하고 시스템으로 넘김
+  remote/connect.js  Tailscale 상태·Serve 설정, 맥 주인 확인 (auth.swift = 지문·워치·암호 도우미)
   renderer/      탭·대시보드(<webview>)·터미널(xterm.js)·⌘K 팔레트
 design/
   mockup.html    확정된 레이아웃 목업
@@ -170,7 +171,7 @@ scripts/
 - [x] 터미널 토글·크기·위치 전환, 창 크기·위치 복원
 - [x] 루트 폴더 자동 탐색, 설정 저장·복원
 - [x] 서버형 대시보드(`.server.json`·고정 URL) 연결
-- [ ] 아이폰에서 접속 (설계: [`docs/remote-access.md`](docs/remote-access.md)). 1단계 폰 화면 끝, 2단계 Garden 문 만드는 중
+- [ ] 아이폰에서 접속 (설계: [`docs/remote-access.md`](docs/remote-access.md)). 1단계 폰 화면 끝, 2단계 Garden 문과 상단 바 왼쪽 '아이폰 연결' 패널 시험 중
 
 ## 기술
 
