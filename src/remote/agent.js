@@ -14,6 +14,7 @@ const path = require('path');
 const settings = require('../settings');
 const { createServers, probe } = require('../servers');
 const { createDoor } = require('./door');
+const { execFile } = require('child_process');
 const remote = require('./connect');
 const qrcode = (() => { try { return require('qrcode-generator'); } catch { return null; } })();
 
@@ -61,14 +62,43 @@ async function running(s) {
   if (known && (await probe(`http://localhost:${known}/`))) return known;
   return null;
 }
+// 폰(외부 기기)이 열 때. 열 안전장치가 걸렸으면 { guard }를 돌려준다(문이 503 안내 화면으로)
 async function ensure(id) {
   const s = systemOf(id);
   if (!s || s.kind !== 'server' || !s.exists) return null;
-  const p = await running(s);
-  if (p) return p;
-  const r = await servers.start(s);
-  if (!r.ok) { log('서버를 켜지 못함', id, r.out); return null; }
-  return running(s);
+  if (guard?.level === 'stop') return { guard };
+  let p = await running(s);
+  if (!p) {
+    if (guard) return { guard }; // 뜨겁거나 배터리가 거의 없으면 새로 켜지 않는다(켜져 있는 것은 그대로 쓴다)
+    const r = await servers.start(s);
+    if (!r.ok) { log('서버를 켜지 못함', id, r.out); return null; }
+    p = await running(s);
+  }
+  if (!usedByMac(id)) setBg(id, true);
+  return p;
+}
+
+// ---------- 맥 상태와 열 안전장치(5-2) ----------
+// Garden Gate가 덮개·배터리·열(macOS thermalState)·저전력 모드를 알려 준다(mac). 문은 그걸로 판단만 한다:
+//   hold = 외부 기기 때문에 서버를 새로 켜지 않음(뜨거움 serious, 또는 전원 없이 배터리 10% 이하)
+//   stop = 외부 기기 요청을 다 막고, 외부 기기만 쓰던 서버는 끔(아주 뜨거움 critical). 맥에서 직접 쓰는 것은 그대로
+let mac = null, guard = null;
+function guardOf(m) {
+  if (!m) return null;
+  if (m.thermal === 'critical') return { level: 'stop', why: '맥이 아주 뜨거워요' };
+  if (m.thermal === 'serious') return { level: 'hold', why: '맥이 뜨거워요' };
+  const b = m.battery;
+  if (b && !b.ac && b.pct <= 10) return { level: 'hold', why: `맥 배터리가 ${b.pct}% 남았어요` };
+  return null;
+}
+// 외부 기기만 쓰는 서버는 저전력 코어로(taskpolicy -b = PRIO_DARWIN_BG: E코어·디스크 뒤로). 맥에서 열면 되돌린다(-B)
+const bgPid = new Map(); // 시스템 id → 낮춰 둔 pid
+function setBg(id, on) {
+  const o = servers.owned.get(id), pid = o && o.proc.exitCode === null && !o.proc.killed ? o.proc.pid : null;
+  if (!pid) { bgPid.delete(id); return; } // 문이 켠 서버만(.server.json·고정 주소 서버는 남의 것)
+  if (on === (bgPid.get(id) === pid)) return;
+  if (on) bgPid.set(id, pid); else bgPid.delete(id);
+  execFile('/usr/sbin/taskpolicy', [on ? '-b' : '-B', '-p', String(pid)], (e) => { if (e) log('taskpolicy 실패', id, e.message); });
 }
 
 // ---------- 문 ----------
@@ -78,6 +108,7 @@ const door = createDoor({
   host: () => ts.host,
   systems: phoneSystems,
   ensure,
+  macState: () => ({ mac, guard }),
   onChange: (what, data) => broadcast({ ev: what, d: data }),
   touchIcon: path.join(__dirname, 'touch-icon.png'),
 });
@@ -146,7 +177,8 @@ const upOnce = () => (upP ||= up().catch((e) => { err = e.message; }).finally(()
 const macUse = new Map(); // 시스템 id → Set<제어 연결>
 const usedByMac = (id) => (macUse.get(id)?.size || 0) > 0;
 async function maybeStop(id) {
-  if (usedByMac(id) || door.inUse(id, PHONE_IDLE) || !servers.owned.has(id)) return;
+  if (!usedByMac(id) && servers.owned.has(id) && door.inUse(id, PHONE_IDLE) && guard?.level !== 'stop') { setBg(id, true); return; } // 이제 외부 기기만 씀
+  if (usedByMac(id) || (door.inUse(id, PHONE_IDLE) && guard?.level !== 'stop') || !servers.owned.has(id)) return;
   const s = systemOf(id);
   if (s) { log('서버 끔', id); await servers.stop(s); }
 }
@@ -201,7 +233,7 @@ function qrSvg(url) {
   try { const q = qrcode(0, 'M'); q.addData(url); q.make(); return q.createSvgTag({ cellSize: 2, margin: 2, scalable: true }); } catch { return null; }
 }
 function stateOf() {
-  return { phone: cfg.enabled, app: hasRole('app'), servers: servers.owned.size, gate: { running: hasRole('gate'), build: gateBuild, frame: gateFrame }, up: doorUp, err, ts, doorPort: cfg.doorPort, pairUntil: door.pairing.until(), pairs: door.pairing.list(), devices: door.devices.list(), hidden: door.hidden.list(), systems: serverSystems().map((s) => s.id) };
+  return { phone: cfg.enabled, app: hasRole('app'), servers: servers.owned.size, mac, guard, bg: [...bgPid.keys()], gate: { running: hasRole('gate'), build: gateBuild, frame: gateFrame }, up: doorUp, err, ts, doorPort: cfg.doorPort, pairUntil: door.pairing.until(), pairs: door.pairing.list(), devices: door.devices.list(), hidden: door.hidden.list(), systems: serverSystems().map((s) => s.id) };
 }
 const methods = {
   hello(c, role, build) {
@@ -211,6 +243,19 @@ const methods = {
   },
   // 앱 → Gate: Claude 현황(메뉴 막대 글·기다림·줄)
   tray(_c, d) { trayData = d || null; broadcast({ ev: 'tray', d: trayData }, 'gate'); return true; },
+  // Gate → 문: 맥 상태가 바뀜(5-2). 안전장치가 바뀌면 기록하고, 아주 뜨거우면 외부 기기만 쓰던 서버를 끈다
+  mac(_c, d) {
+    mac = d && typeof d === 'object' ? { ...d, ts: Date.now() } : null;
+    const g = guardOf(mac);
+    if (JSON.stringify(g) !== JSON.stringify(guard)) {
+      guard = g;
+      log('안전장치', g ? `${g.level} ${g.why}` : '풀림');
+      door.log({ ev: g ? 'guard' : 'guard-off', level: g?.level, why: g?.why, thermal: mac?.thermal, battery: mac?.battery?.pct });
+      if (g?.level === 'stop') for (const id of [...servers.owned.keys()]) maybeStop(id);
+    }
+    broadcast({ ev: 'mac' }, 'gate');
+    return true;
+  },
   trayGet: () => trayData,
   // Gate → 앱: 메뉴의 줄을 누름(그 시스템으로), Gate 아이콘 위치(말풍선)
   go(_c, id, st) { broadcast({ ev: 'go', d: { id, st } }, 'app'); return hasRole('app'); },
@@ -229,6 +274,7 @@ const methods = {
   async start(c, id) {
     if (!macUse.has(id)) macUse.set(id, new Set());
     macUse.get(id).add(c);
+    setBg(id, false); // 맥에서 보면 원래 속도로
     const s = systemOf(id);
     if (!s) return { ok: false, out: '없는 시스템이에요' };
     if (await running(s)) return { ok: true };

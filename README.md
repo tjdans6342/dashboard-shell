@@ -177,7 +177,7 @@ scripts/
 - [x] 터미널 토글·크기·위치 전환, 창 크기·위치 복원
 - [x] 루트 폴더 자동 탐색, 설정 저장·복원
 - [x] 서버형 대시보드(`.server.json`·고정 URL) 연결
-- [ ] 아이폰에서 접속 (설계: [`docs/remote-access.md`](docs/remote-access.md)). 1·2단계 끝, 5단계(덮개 닫고 쓰기) 중: Garden Gate가 늘 켜져 앱 없이도 폰에서 열림, 외부 기기 연결(아이폰·아이패드·노트북 등 내 Tailscale 기기)은 메뉴 막대 Garden 아이콘 패널에서
+- [ ] 아이폰에서 접속 (설계: [`docs/remote-access.md`](docs/remote-access.md)). 1·2단계 끝, 5단계(덮개 닫고 쓰기) 중: Garden Gate가 늘 켜져 앱 없이도 폰에서 열림, 맥이 뜨거우면 외부 기기 요청을 줄이는 안전장치, 외부 기기 연결(아이폰·아이패드·노트북 등 내 Tailscale 기기)은 메뉴 막대 Garden 아이콘 패널에서
 
 ## 기술
 
