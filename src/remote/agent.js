@@ -97,7 +97,11 @@ const holder = new Map(); // 시스템 id → { who: 'mac' | 'ext:<기기 id>', 
 const viewingNow = (id, who) => (who === 'mac' ? usedByMac(id) && Date.now() - (seenMac.get(id) || 0) < VIEW_NOW : door.inUse(id, VIEW_NOW));
 function claim(id, who, name, force) {
   const h = holder.get(id);
-  if (!h || h.who === who) { holder.set(id, { who, name }); return { ok: true, changed: false }; }
+  if (!h || h.who === who) {
+    holder.set(id, { who, name });
+    if (who === 'mac') seenMac.set(id, Date.now()); // 맥은 사람이 볼 때만 잡는다 → 잡는 순간 '보는 중'(1분마다 오는 seen을 기다리면 막 연 시스템을 폰이 묻지 않고 가져갔다)
+    return { ok: true, changed: false };
+  }
   if (!force && viewingNow(id, h.who)) return { ok: false, ask: `${h.name}에서 보고 있어요`, by: h.name };
   holder.set(id, { who, name });
   if (who === 'mac') seenMac.set(id, Date.now()); // 잡은 순간부터 '보는 중': 넘겨받자마자 반대편이 묻지도 않고 되가져가지 않게(폰 쪽은 문이 적는다)
