@@ -1054,8 +1054,10 @@ function dockItem(id, temp) {
     isl = `<span class="iw"><i></i>${tight ? '' : `<b>${esc(WAIT_SHORT[c.why] || '기다림')}</b>`}<time data-since="${c.since || Date.now()}">${clock(c.since || Date.now())}</time></span>`;
   } else if (cl === 'done') isl = `<span class="iw ok"><i></i><b>끝남${unseen[id]?.length > 1 ? ' ' + unseen[id].length : ''}</b></span>`;
   const grow = cl && Date.now() - (grown[id] || 0) < 900 ? 'grow' : '';
+  // 외부 기기에서 쓰는 중 = macOS Handoff처럼 아이콘 오른쪽 아래 작은 폰 배지(생길 때 한 번 톡)
+  const ho = heldBy[id] ? `<i class="ho${Date.now() - (heldAt[id] || 0) < 900 ? ' new' : ''}" title="${esc(heldBy[id])}에서 쓰는 중"><svg viewBox="0 0 10 14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="1.5" y="1" width="7" height="12" rx="1.8"/><path d="M4 10.5h2"/></svg></i>` : '';
   const big = isBig(id) ? 'big' : '';
-  return `<button class="d ${on ? 'on' : ''} ${temp ? 'temp' : ''} ${isOn(id) ? 'run' : 'off'} ${s.exists ? '' : 'missing'} ${cl ? 'cl-' + cl : ''} ${isl ? 'isl' : ''} ${flash} ${grow} ${big}" data-id="${id}" aria-label="${esc(s.name)}"><i class="ring"></i><span class="ibox"><span class="ib-in"></span></span>${iconHtml(s)}${isl}${badge}<i class="rd"></i></button>`;
+  return `<button class="d ${on ? 'on' : ''} ${temp ? 'temp' : ''} ${isOn(id) ? 'run' : 'off'} ${s.exists ? '' : 'missing'} ${cl ? 'cl-' + cl : ''} ${isl ? 'isl' : ''} ${flash} ${grow} ${big}" data-id="${id}" aria-label="${esc(s.name)}"><i class="ring"></i><span class="ibox"><span class="ib-in"></span></span>${iconHtml(s)}${isl}${badge}${ho}<i class="rd"></i></button>`;
 }
 // 이름은 renderSide 그대로 (여러 곳에서 부른다)
 function renderSide() {
@@ -1834,6 +1836,16 @@ async function checkServer(s) {
   const url = await window.shell.serverStatus(s.id, !!views[s.id]);
   if (st.active !== s.id || !byId[s.id]) return;
   if (url) {
+    // 한 시스템은 한 곳에서만(2026-11-24 사용자 결정): 사람이 맥에서 보고 있을 때 잡는다. 외부 기기가 안 보고 있으면 저절로 넘어오고,
+    // 보고 있으면 '○○에서 보고 있어요 · 여기서 열기'. 다른 곳에서 쓰다 넘어왔으면 새로 읽는다(옛 화면이 덮어쓰지 않게)
+    const away = serverStart[s.id]?.taken || serverStart[s.id]?.heldBy;
+    if (await window.shell.macSeen().catch(() => true)) {
+      const c = await window.shell.serverClaim(s.id, false).catch(() => null);
+      if (st.active !== s.id) return;
+      if (c && !c.ok) { dropView(s.id); serverStart[s.id] = { heldBy: c.by }; return handoffState(c.by, true); }
+      if (c?.changed) dropView(s.id);
+    } else if (away) return handoffState(away, false);
+    if (st.active !== s.id) return;
     delete serverStart[s.id];
     if (views[s.id] && views[s.id].dataset.url !== url) dropView(s.id); // 포트가 바뀜
     viewFor(s, url).classList.add('on');
@@ -1841,6 +1853,7 @@ async function checkServer(s) {
     return;
   }
   dropView(s.id);
+  if (serverStart[s.id]?.taken || serverStart[s.id]?.heldBy) delete serverStart[s.id]; // 서버가 꺼졌으면 아무도 안 잡고 있다
   if (serverStart[s.id]?.sleep && (await window.shell.macSeen().catch(() => true))) delete serverStart[s.id]; // 사람이 돌아왔다 → 다시 켠다
   if (st.active !== s.id) return;
   if (s.start && !serverStart[s.id]) startServer(s);
@@ -1875,6 +1888,18 @@ async function startServer(s) {
   if (up) delete serverStart[s.id];
   if (st.active === s.id) checkServer(s);
 }
+// 외부 기기로 넘어감: 대시보드 칸만 닫는다(서버·터미널·채팅은 그대로). 독에는 Handoff 배지
+const heldBy = {}, heldAt = {}; // 시스템 id → 잡고 있는 외부 기기 이름 · 배지가 처음 생긴 시각(한 번만 톡)
+window.shell.onServerTaken((d) => {
+  const id = d?.id;
+  if (!byId[id]) return;
+  serverStart[id] = { taken: d.by || '외부 기기' };
+  dropView(id);
+  if (!heldBy[id]) heldAt[id] = Date.now();
+  heldBy[id] = d.by || '외부 기기';
+  renderSide();
+  if (st.active === id) checkServer(byId[id]);
+});
 // 외부 기기에서 끔(확인을 받고): 맥 화면은 '외부 기기에서 껐어요 · 다시 켜기'. 저절로 다시 켜지 않는다
 window.shell.onServerStopped((d) => {
   const id = d?.id;
@@ -1891,6 +1916,17 @@ window.shell.onServerStopped((d) => {
 // 앱을 켤 때 이미 켜져 있던 서버는 '켜짐'으로 보지 않는다
 const serverUp = {};
 async function watchServers() {
+  const hb = await window.shell.serverHolders().catch(() => null);
+  if (hb) {
+    let changed = false;
+    for (const id of new Set([...Object.keys(heldBy), ...Object.keys(hb)])) {
+      if (heldBy[id] === hb[id]) continue;
+      if (hb[id] && !heldBy[id]) heldAt[id] = Date.now();
+      if (hb[id]) heldBy[id] = hb[id]; else delete heldBy[id];
+      changed = true;
+    }
+    if (changed) renderSide();
+  }
   for (const s of SYSTEMS.filter((x) => x.kind === 'server' && x.exists)) {
     const up = !!(await window.shell.serverStatus(s.id, true));
     const was = serverUp[s.id];
@@ -1908,7 +1944,14 @@ setInterval(() => {
   watchServers();
 }, 3000);
 
-function emptyState(html) { $('empty').innerHTML = html; $('empty').classList.add('on'); }
+// 같은 내용이면 다시 그리지 않는다(3초마다 불려서, 한 번만 도는 움직임이 다시 돌지 않게)
+let emptyHtml = '';
+function emptyState(html) { if (emptyHtml !== html || !$('empty').innerHTML) { $('empty').innerHTML = html; emptyHtml = html; } $('empty').classList.add('on'); }
+// 다른 곳(외부 기기)에서 쓰는 중: 대시보드 칸만 닫혀 있다(터미널·채팅은 그대로). 맥 → 폰으로 화면이 건너가는 움직임을 한 번
+function handoffState(by, asking) {
+  emptyState(`<div class="handoff"><div class="ho-art" aria-hidden="true"><svg width="38" height="30" viewBox="0 0 38 30" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="3" width="26" height="18" rx="2.5"/><path d="M2 26h34"/></svg><span class="ho-path"><i></i></span><svg width="20" height="30" viewBox="0 0 20 30" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="2" width="15" height="26" rx="3.5"/><path d="M8 24h4"/></svg></div>
+    <h2>${esc(by)}에서 ${asking ? '보고 있어요' : '쓰는 중이에요'}</h2><p>한 시스템은 한 곳에서만 열려요. 여기서 열면 ${esc(by)} 화면은 닫혀요.<br>터미널·채팅은 그대로예요.</p><button class="btn" data-act="takeover">여기서 열기</button></div>`);
+}
 
 // 새로고침해도 스크롤 위치 유지 (차트 등 늦게 그려지는 콘텐츠를 위해 몇 번 재시도)
 async function reloadView(id, toastHtml) {
@@ -4321,6 +4364,10 @@ $('empty').addEventListener('click', (e) => {
   if (e.target.closest('[data-act="openTerm"]')) setTerm(true);
   if (e.target.closest('[data-act="recheck"]') && byId[st.active]) checkServer(byId[st.active]);
   if (e.target.closest('[data-act="restart"]') && byId[st.active]) { delete serverStart[st.active]; checkServer(byId[st.active]); }
+  if (e.target.closest('[data-act="takeover"]') && byId[st.active]) { // 여기서 열기: 외부 기기에서 넘겨받는다(그쪽 화면은 닫힌다)
+    const id = st.active;
+    window.shell.serverClaim(id, true).then(() => { delete serverStart[id]; delete heldBy[id]; dropView(id); renderSide(); checkServer(byId[id]); });
+  }
 });
 $('toggleTerm').onclick = () => setTerm(!st.term);
 $('hideTerm').onclick = () => setTerm(false);

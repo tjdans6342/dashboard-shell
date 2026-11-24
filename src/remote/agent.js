@@ -86,6 +86,24 @@ async function ensure(id, nav) {
   return p;
 }
 const startedBy = new Map(); // 시스템 id → 누가 켰나('phone'·'mac'). 맥 앱이 폰이 켠 서버로 탭을 저절로 열지 않게
+
+// ---------- 한 시스템은 한 곳에서만(2026-11-24 사용자 결정) ----------
+// 맥과 외부 기기에서 같은 시스템 화면이 동시에 열려 있으면, 한쪽의 옛 화면이 다른 쪽에서 고친 것을 덮어쓸 수 있다.
+// 시스템마다 고치지 않고 Garden에서 막는다: 연 곳이 그 시스템을 잡고(holder), 다른 곳에서 열면 넘겨받는다.
+// 잡은 쪽이 지금 안 보고 있으면(5분) 묻지 않고 넘기고, 보고 있으면 한 번 묻는다. 넘겨준 쪽은 화면만 닫힌다(서버는 그대로)
+const holder = new Map(); // 시스템 id → { who: 'mac' | 'ext:<기기 id>', name }
+const viewingNow = (id, who) => (who === 'mac' ? usedByMac(id) && Date.now() - (seenMac.get(id) || 0) < VIEW_NOW : door.inUse(id, VIEW_NOW));
+function claim(id, who, name, force) {
+  const h = holder.get(id);
+  if (!h || h.who === who) { holder.set(id, { who, name }); return { ok: true, changed: false }; }
+  if (!force && viewingNow(id, h.who)) return { ok: false, ask: `${h.name}에서 보고 있어요`, by: h.name };
+  holder.set(id, { who, name });
+  log('넘겨받음', id, h.name, '→', name);
+  door.log({ ev: 'handover', sys: id, from: h.name, to: name });
+  if (h.who === 'mac') broadcast({ ev: 'taken', d: { id, by: name } }, 'app'); // 맥 화면: 대시보드 칸만 닫고 '○○로 넘어갔어요'
+  return { ok: true, changed: true }; // changed = 다른 곳에서 쓰다 넘어옴 → 새로 읽기
+}
+const unhold = (id) => holder.delete(id); // 서버가 꺼지면 아무도 안 잡음
 const offBy = new Map(); // 시스템 id → 누가 직접 껐나('맥'·'외부 기기'). 다시 여는 동작이 오면 지운다
 
 // ---------- 맥 상태·모드·열 안전장치(5-2) ----------
@@ -127,8 +145,10 @@ const door = createDoor({
   host: () => ts.host,
   systems: phoneSystems,
   ensure,
-  macState: () => ({ mac, guard }),
+  macState: () => ({ mac, guard, mode: saving() ? 'save' : 'normal' }),
   homeInfo: () => homeInfo(),
+  claim: (id, devId, name, force) => claim(id, 'ext:' + devId, name, force),
+  holderOf: (id) => holder.get(id) || null,
   // 외부 기기에서 끄기: 맥과 같은 규칙. 맥에서 보고 있거나 Claude가 일하는 중이면 먼저 묻고(confirm 없이 오면 ask), 끄면 맥 화면에 '꺼졌어요 · 다시 켜기'
   stop: async (id, confirm) => {
     const ask = [usedByMac(id) && Date.now() - (seenMac.get(id) || 0) < VIEW_NOW && '맥에서 보고 있어요 · 끄면 맥 화면도 꺼져요', claudeOn(id) && 'Claude가 이 시스템에서 일하는 중이에요 · 서버를 꺼도 Claude 일은 계속돼요'].filter(Boolean);
@@ -136,7 +156,7 @@ const door = createDoor({
     macUse.delete(id);
     offBy.set(id, '외부 기기');
     const s = systemOf(id);
-    if (s && servers.owned.has(id)) { log('서버 끔(외부 기기에서)', id); await servers.stop(s); }
+    if (s && servers.owned.has(id)) { log('서버 끔(외부 기기에서)', id); unhold(id); await servers.stop(s); }
     broadcast({ ev: 'stopped', d: { id, by: '외부 기기' } }, 'app');
     return { ok: true };
   },
@@ -213,7 +233,7 @@ async function maybeStop(id) {
   if (!servers.owned.has(id)) return;
   if ((usedByMac(id) || door.inUse(id, PHONE_IDLE) || claudeOn(id)) && guard?.level !== 'stop') { applyBg(id); return; }
   const s = systemOf(id);
-  if (s) { log('서버 끔', id); await servers.stop(s); }
+  if (s) { log('서버 끔', id); unhold(id); await servers.stop(s); }
 }
 setInterval(() => {
   for (const id of [...servers.owned.keys()]) maybeStop(id);
@@ -304,6 +324,10 @@ const methods = {
   seen(_c, id) { seenMac.set(id, Date.now()); return true; }, // 1분마다
   // 맥 앱이 끄기 전에 묻는다: 다른 곳(외부 기기)에서 보고 있나, Claude가 일하는 중인가
   stopInfo: (_c, id) => ({ phone: door.inUse(id, VIEW_NOW), claude: claudeOn(id) }),
+  // 맥 앱: 그 시스템을 맥에서 보려고 잡는다(사람이 맥에서 보고 있을 때만 부른다). force = '여기서 열기'
+  claim: (_c, id, force) => claim(id, 'mac', '맥', !!force),
+  // 맥 앱: 외부 기기가 잡고 있는 시스템(독의 Handoff 배지)
+  holders: () => Object.fromEntries([...holder].filter(([, h]) => h.who !== 'mac').map(([id, h]) => [id, h.name])),
   // 맥 앱: 이 서버를 누가 켰나(폰이 켠 서버로는 맥에 탭을 저절로 열지 않는다)
   by: (_c, id) => startedBy.get(id) || null,
   // Gate → 문: 맥 상태가 바뀜(5-2). 안전장치가 바뀌면 기록하고, 아주 뜨거우면 외부 기기만 쓰던 서버를 끈다
@@ -351,7 +375,7 @@ const methods = {
   async release(c, id, now) {
     macUse.get(id)?.delete(c);
     const s = systemOf(id);
-    if (now && s && !usedByMac(id) && servers.owned.has(id)) { log('서버 끔(맥에서 직접)', id); offBy.set(id, '맥'); await servers.stop(s); return { ok: true, held: false }; }
+    if (now && s && !usedByMac(id) && servers.owned.has(id)) { log('서버 끔(맥에서 직접)', id); offBy.set(id, '맥'); unhold(id); await servers.stop(s); return { ok: true, held: false }; }
     await maybeStop(id);
     return { ok: true, held: door.inUse(id, PHONE_IDLE) };
   },
@@ -373,7 +397,7 @@ const methods = {
   async phoneOn() { cfg.enabled = true; saveCfg(); door.log({ ev: 'enable' }); await upOnce(); return stateOf(); },
   async phoneOff() { cfg.enabled = false; saveCfg(); door.pairing.close(); door.log({ ev: 'disable' }); await upOnce(); return stateOf(); },
 };
-for (const k of ['state', 'sync', 'pairOpen', 'pairStop', 'phoneOn', 'phoneOff', 'trayGet', 'gateQuit', 'exit', 'systemsInfo', 'logRows', 'gateOpen']) { const f = methods[k]; methods[k] = (_c, ...a) => f(...a); }
+for (const k of ['state', 'sync', 'pairOpen', 'pairStop', 'phoneOn', 'phoneOff', 'trayGet', 'gateQuit', 'exit', 'systemsInfo', 'logRows', 'gateOpen', 'holders']) { const f = methods[k]; methods[k] = (_c, ...a) => f(...a); }
 
 const ctl = net.createServer((c) => {
   c.setEncoding('utf8');

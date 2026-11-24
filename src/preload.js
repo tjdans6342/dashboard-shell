@@ -33,6 +33,9 @@ contextBridge.exposeInMainWorld('shell', {
   serverStopInfo: (id) => ipcRenderer.invoke('server:stopInfo', id),
   serverBy: (id) => ipcRenderer.invoke('server:by', id),
   onServerStopped: on('server:stopped'),
+  serverClaim: (id, force) => ipcRenderer.invoke('server:claim', id, force),
+  serverHolders: () => ipcRenderer.invoke('server:holders'),
+  onServerTaken: on('server:taken'),
   gateOpen: () => ipcRenderer.invoke('gate:open'), // 메뉴 막대 Garden Gate 패널(아이폰 연결)
 
   ptySpawn: (id, cols, rows, tone) => ipcRenderer.invoke('pty:spawn', id, cols, rows, tone),

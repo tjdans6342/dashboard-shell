@@ -160,6 +160,26 @@ function req(port, { host, method = 'GET', path: p = '/', headers = {} }) {
     check('Claude가 끝나고 아무도 안 보면 끔', !(await listening(sys3.port)));
   }
   // 폰에서 끄기: 맥에서 보고 있으면 안 끄고, 아니면 끈다
+  // 한 시스템은 한 곳에서만: 폰이 잡고 보는 중이면 맥은 묻고, 넘겨받으면 폰의 남은 화면은 막힌다. 맥이 보는 중이면 폰도 묻는다
+  const ping = () => req(st.doorPort, { host: `${host}:${sys.port}`, path: '/api/ping', headers: { ...id, cookie: key } });
+  const claimP = (force) => req(st.doorPort, { host, method: 'POST', path: `/garden/claim?sys=${encodeURIComponent(sys.id)}${force ? '&force=1' : ''}`, headers: { ...id, cookie: key, origin: `https://${host}` } });
+  await ping();
+  const mc = await app.call('claim', sys.id, false);
+  check('폰이 잡고 보는 중 → 맥은 물음', mc.ok === false && /에서 보고 있어요/.test(mc.ask), mc);
+  const mf = await app.call('claim', sys.id, true);
+  check('맥에서 여기서 열기 → 넘겨받고 새로 읽기', mf.ok === true && mf.changed === true, mf);
+  check('맥이 넘겨받으면 폰의 남은 화면 요청은 막힘(409)', (await ping()).status === 409);
+  check('독 배지용: 외부 기기가 잡은 것 없음', Object.keys(await app.call('holders')).length === 0);
+  await app.call('start', sys.id); await app.call('seen', sys.id);
+  const pc = (await claimP(false)).json;
+  check('맥이 보고 있으면 폰도 물음', pc?.ok === false && pc?.ask === '맥에서 보고 있어요', pc);
+  const evH = app.events.length;
+  const pf = (await claimP(true)).json;
+  await sleep(100);
+  check('폰에서 여기서 열기 → 넘겨받고 맥에 알림(taken)', pf?.ok === true && pf?.changed === true && app.events.slice(evH).includes('taken'), { pf, ev: app.events.slice(evH) });
+  check('독 배지용: 외부 기기가 잡은 시스템', Object.keys(await app.call('holders')).includes(sys.id));
+  check('넘겨받은 폰은 그대로 열림', (await ping()).status !== 409);
+  await app.call('release', sys.id);
   // 끄기는 어디서 누르든 같은 규칙: 다른 곳에서 보고 있거나 Claude가 일하는 중이면 먼저 묻고, 끈 서버는 여는 동작으로만 다시 켠다
   const stopReq = (confirm) => req(st.doorPort, { host, method: 'POST', path: `/garden/stop?sys=${encodeURIComponent(sys.id)}${confirm ? '&confirm=1' : ''}`, headers: { ...id, cookie: key, origin: `https://${host}` } });
   const bg = () => req(st.doorPort, { host: `${host}:${sys.port}`, path: '/api/ping', headers: { ...id, cookie: key } });

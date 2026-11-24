@@ -43,6 +43,18 @@ button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:poin
 .stat svg{display:block;flex:none}
 .stat .ok{margin-left:-2px}
 .stat .warn{color:var(--wait)}.stat .amber{color:var(--amber)}.stat .ok{color:var(--ok)}
+button.stat{font:inherit;cursor:pointer}
+button.stat:active,button.stat.open{background:var(--press)}
+.macinfo{margin:10px 0 2px;padding:2px 14px;border-radius:14px;background:var(--surface);box-shadow:inset 0 0 0 .5px var(--line)}
+.macinfo.anim{animation:miIn .18s ease-out both}
+.mi{display:flex;gap:12px;align-items:flex-start;padding:11px 0}
+.mi+.mi{border-top:1px solid var(--line)}
+.mi .mic{flex:none;width:26px;display:flex;justify-content:center;padding-top:3px;color:var(--ink-2)}
+.mi.warn .mic,.mi.warn b{color:var(--wait)}.mi.amber .mic{color:var(--amber)}
+.mi b{display:block;font-size:15px;font-weight:600}
+.mi small{display:block;margin-top:2px;font-size:13px;line-height:1.5;color:var(--ink-3)}
+@keyframes miIn{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){.macinfo{animation:none}}
 .banner{margin:12px 0 0;padding:12px 14px;border-radius:12px;font-size:14px;line-height:1.5;background:var(--warn-bg);color:var(--wait);font-weight:600}
 .banner.off{background:var(--surface);color:var(--ink-2);font-weight:400;box-shadow:inset 0 0 0 1px var(--line)}
 h2{display:flex;align-items:baseline;gap:8px;margin:22px 4px 8px;font-size:13px;font-weight:600;color:var(--ink-3);letter-spacing:.02em}
@@ -61,6 +73,8 @@ h2 .w{color:var(--wait)}h2 .b{color:var(--busy)}h2 .d{color:var(--ok)}
 .row .t b span{font-weight:400;color:var(--ink-3)}
 .row .t small{display:block;font-size:13px;color:var(--ink-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:1px}
 .row .t small.on{color:var(--ok)}
+.row .t small.held{display:flex;align-items:center;gap:5px;color:var(--ink-2)}
+.row .t small.held svg{flex:none}
 .chev{flex:none;color:var(--ink-3);font-size:20px;line-height:1}
 .st{flex:none;font-size:13px;font-weight:600;font-variant-numeric:tabular-nums;padding:3px 9px;border-radius:999px}
 .st.wait{color:var(--wait);background:color-mix(in srgb,var(--wait) 13%,transparent)}
@@ -92,6 +106,7 @@ h2 .w{color:var(--wait)}h2 .b{color:var(--busy)}h2 .d{color:var(--ok)}
 .ask .btns{display:flex;gap:8px;margin-top:14px}
 .ask button{flex:1;min-height:46px;border-radius:12px;font-weight:600;font-size:16px;background:var(--press)}
 .ask button.danger{background:var(--wait);color:#fff}
+.ask button.go{background:var(--ink);color:var(--bg)}
 </style>
 </head>
 <body>
@@ -112,7 +127,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const MARK = '<svg viewBox="0 0 16 16"><rect width="16" height="16" rx="4" fill="#ecebe6"/><rect x="3" y="3" width="4.2" height="4.2" rx="1.1" fill="#2b2b28"/><rect x="8.8" y="3" width="4.2" height="4.2" rx="1.1" fill="#2b2b28"/><rect x="3" y="8.8" width="4.2" height="4.2" rx="1.1" fill="#2b2b28"/><path d="M10.9 13.3v-2.6M10.9 10.9c0-1.2.8-1.8 1.8-1.8 0 1.2-.8 1.8-1.8 1.8zm0 .5c0-1-.6-1.4-1.4-1.4 0 1 .6 1.4 1.4 1.4z" stroke="#3f8a52" stroke-width=".8" fill="#3f8a52"/></svg>';
 const HEAT = { nominal: '열 정상', fair: '조금 따뜻함', serious: '뜨거움', critical: '아주 뜨거움' };
 const guardText = (g) => `${g.why}. ${g.level === 'stop' ? '식을 때까지 시스템을 열지 않아요' : '꺼져 있는 시스템은 지금 새로 켜지 않아요'}`;
-let D = null, lost = false, cur = null, note = '';
+let D = null, lost = false, cur = null, note = '', infoOpen = false, infoAnim = false;
 
 // 시스템 아이콘: 맥 Garden과 같은 규칙(직접 정한 글자 → 파비콘 → 이름 색 글자)
 function letterBg(name) { let h = 0; for (const c of name) h = (h * 31 + c.charCodeAt(0)) % 360; return `linear-gradient(135deg,hsl(${h} 52% 58%),hsl(${(h + 28) % 360} 52% 46%))`; }
@@ -126,6 +141,7 @@ const now = () => Date.now();
 const clock = (t) => { const x = Math.max(0, Math.floor((now() - t) / 1000)); return x < 3600 ? `${Math.floor(x / 60)}:${String(x % 60).padStart(2, '0')}` : `${Math.floor(x / 3600)}시간+`; };
 const agoM = (t) => { const m = Math.max(0, Math.floor((now() - t) / 60000)); return m < 1 ? '방금' : m < 60 ? `${m}분` : `${Math.floor(m / 60)}시간 ${m % 60}분`; };
 // 맥 상태 아이콘(직접 그림, 16px 안팎·선 1.5px로 크기를 맞춤)
+const LAPTOP_S = '<svg width="15" height="11" viewBox="0 0 17 13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="1.5" width="11" height="7.6" rx="1.4"/><path d="M1 11.6h15"/></svg>';
 const LAPTOP = '<svg width="17" height="13" viewBox="0 0 17 13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="1.5" width="11" height="7.6" rx="1.4"/><path d="M1 11.6h15"/></svg>';
 function batteryIcon(b, low) {
   const w = Math.max(1.8, 15.5 * Math.min(100, Math.max(0, b.pct)) / 100);
@@ -153,7 +169,35 @@ function macChips(m) {
     const cls = m.thermal === 'serious' || m.thermal === 'critical' ? 'warn' : m.thermal === 'fair' ? 'amber' : '';
     out.push(seg(cls, thermoIcon(m.thermal), { fair: '따뜻', serious: '뜨거움', critical: '과열' }[m.thermal] || '', HEAT[m.thermal] || '')); // 정상이면 온도계만
   }
-  return out.length ? `<span class="stat" title="${esc(macText(m))}">${out.join('')}</span>` : '';
+  return out.length ? `<button class="stat${infoOpen ? ' open' : ''}" data-act="macinfo" aria-expanded="${infoOpen}" aria-label="맥 상태 자세히: ${esc(macText(m))}">${out.join('')}</button>` : '';
+}
+// 캡슐을 누르면 펼쳐지는 설명(2026-11-24 사용자 요청: 특히 온도는 몇 도인지와 그 뜻). 온도의 뜻은 macOS가 알려 주는 열 단계 기준
+const HEAT_DESC = {
+  nominal: 'macOS가 보기에 정상이에요.',
+  fair: '조금 따뜻해요. 맥이 일을 많이 하는 중이에요.',
+  serious: '뜨거워요. macOS가 속도를 줄이기 시작했어요. 아무도 맥을 안 쓰면 Garden이 시스템을 새로 켜지 않아요.',
+  critical: '아주 뜨거워요. 식을 때까지 Garden이 시스템을 꺼요. 가방에 있다면 꺼내 주세요.',
+};
+const GAUGE = '<svg width="18" height="14" viewBox="0 0 18 14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M2 12a7 7 0 0 1 14 0"/><path d="M9 12l3.2-4.6"/></svg>';
+function macInfo() {
+  const m = D?.mac;
+  if (!m || !infoOpen) return '';
+  const using = m.active !== false, rows = [];
+  const row = (ic, title, desc, cls = '') => rows.push(`<div class="mi ${cls}"><span class="mic">${ic}</span><div><b>${esc(title)}</b><small>${esc(desc)}</small></div></div>`);
+  row(LAPTOP, `덮개 ${m.lid === 'closed' ? '닫힘' : '열림'} · ${using ? '맥을 쓰는 중' : '아무도 안 씀'}`,
+    using ? (m.lid === 'closed' ? '덮개를 닫고 외부 모니터로 쓰고 있어요.' : '맥 앞에서 쓰고 있어요.') : '키보드·마우스 입력이 5분 넘게 없거나 화면이 잠겨 있어요.');
+  if (m.battery) {
+    const b = m.battery, low = !b.ac && b.pct <= 20;
+    row(batteryIcon(b, low), `배터리 ${b.pct}%`, (b.charging ? '충전 중이에요.' : b.ac ? '전원에 연결돼 있어요.' : low ? '배터리가 얼마 안 남았어요.' : '배터리로 돌고 있어요.') + (m.lowPower ? ' 저전력 모드가 켜져 있어요.' : ''), low ? 'warn' : m.lowPower ? 'amber' : '');
+  }
+  if (m.thermal) {
+    const hot = m.thermal === 'serious' || m.thermal === 'critical';
+    row(thermoIcon(m.thermal), `${m.batteryTemp != null ? `배터리 온도 ${m.batteryTemp}°C · ` : ''}${{ nominal: '정상', fair: '따뜻함', serious: '뜨거움', critical: '아주 뜨거움' }[m.thermal]}`,
+      HEAT_DESC[m.thermal] + (m.batteryTemp != null ? ' 온도는 배터리 온도예요(CPU 온도는 macOS가 알려 주지 않아요).' : ''), hot ? 'warn' : m.thermal === 'fair' ? 'amber' : '');
+  }
+  row(GAUGE, D.mode === 'save' ? '절약 모드' : '보통 모드', D.mode === 'save' ? '아무도 맥을 안 쓰고 배터리로 돌거나 저전력 모드라서, 시스템들을 저전력 코어로 천천히 돌려요.' : '시스템들을 보통 속도로 돌려요.');
+  if (D.guard) row(thermoIcon('serious'), '안전장치', guardText(D.guard), 'warn');
+  return `<div class="macinfo${infoAnim ? ' anim' : ''}">${rows.join('')}</div>`;
 }
 function macText(m) {
   if (!m) return '';
@@ -192,7 +236,8 @@ function systemsHtml() {
   return secs.map((sec, i) => {
     const rows = sec.ids.map((id) => {
       const s = D.systems[id];
-      const sub = s.on ? '<small class="on">켜져 있어요</small>' : D.guard && s.on === false ? `<small>${esc(D.guard.why)} · 지금은 켜지 않아요</small>` : '';
+      const sub = s.held && s.held !== 'me' ? `<small class="held">${s.held === 'mac' ? LAPTOP_S : ''}${esc(s.held === 'mac' ? '맥' : s.held)}에서 쓰는 중</small>`
+        : s.on ? '<small class="on">켜져 있어요</small>' : D.guard && s.on === false ? `<small>${esc(D.guard.why)} · 지금은 켜지 않아요</small>` : '';
       return `<button class="row" data-open="${esc(id)}">${icon(id)}<span class="t"><b>${esc(s.name)}</b>${sub}</span><span class="chev">›</span></button>`;
     }).join('');
     return `<h2><span>${esc(sec.name || (i === 0 ? '시스템' : ''))}</span></h2><div class="list">${rows}</div>`;
@@ -200,7 +245,7 @@ function systemsHtml() {
 }
 function render() {
   if (!D) { $('home').innerHTML = `<div class="top">${MARK}<h1>Garden</h1></div>${lost ? '<div class="banner off">맥에 닿지 않아요. 맥이 잠들었거나 인터넷이 끊겼을 수 있어요.</div>' : '<p class="mac">불러오는 중…</p>'}`; return; }
-  $('home').innerHTML = `<div class="top">${MARK}<h1>Garden</h1>${macChips(D.mac)}</div>
+  $('home').innerHTML = `<div class="top">${MARK}<h1>Garden</h1>${macChips(D.mac)}</div>${macInfo()}
     ${lost ? '<div class="banner off">맥에 닿지 않아요. 맥이 잠들었거나 인터넷이 끊겼을 수 있어요. 마지막으로 받은 내용이에요.</div>' : ''}
     ${D.guard ? `<div class="banner">${esc(guardText(D.guard))}</div>` : ''}
     ${note ? `<div class="banner off">${esc(note)}</div>` : ''}
@@ -225,17 +270,42 @@ function frameTo(s) {
   clearTimeout(loadTimer);
   loadTimer = setTimeout(() => { l.innerHTML = `<span>${esc(s.name)}이(가) 오래 걸려요</span><small>맥이 잠들었거나 인터넷이 느릴 수 있어요</small><button id="retry">다시 시도</button>`; }, 20000);
 }
-// 시스템을 열어 둔 동안 5분마다 "보는 중"을 알린다: 문은 마지막으로 본 뒤 30분 동안 그 서버를 켜 둔다(요청 없이 읽기만 해도)
-function seen() { if (cur && !$('sys').hidden && !document.hidden) fetch('/garden/seen?sys=' + encodeURIComponent(cur), { method: 'POST', keepalive: true }).catch(() => {}); }
-setInterval(seen, 5 * 60e3);
-function openSys(id) {
+// 시스템을 열어 둔 동안 1분마다 "보는 중"을 알린다: 문은 마지막으로 본 뒤 30분 동안 그 서버를 켜 둔다(요청 없이 읽기만 해도).
+// 답으로 아직 이 기기가 잡고 있는지 온다: 맥으로 넘어갔으면 화면을 닫는다(옛 화면이 맥에서 고친 것을 덮어쓰지 않게)
+async function seen() {
+  if (!cur || $('sys').hidden || document.hidden) return;
+  const id = cur;
+  let r = null;
+  try { r = await (await fetch('/garden/seen?sys=' + encodeURIComponent(id), { method: 'POST', keepalive: true })).json(); } catch {}
+  if (r && r.held === false && cur === id) taken(id, r.by || '다른 곳');
+}
+setInterval(seen, 60e3);
+// 다른 곳으로 넘어감: 틀을 내리고 '○○로 넘어갔어요 · 여기서 다시 열기'
+function taken(id, by) {
+  const s = D?.systems?.[id];
+  $('frame').querySelector('iframe')?.remove();
+  cur = null;
+  clearTimeout(loadTimer);
+  const l = $('loading');
+  l.innerHTML = `<span>${esc(by)}(으)로 넘어갔어요</span><small>한 시스템은 한 곳에서만 열려요</small><button id="retake" data-id="${esc(id)}">여기서 다시 열기</button>`;
+  l.hidden = false;
+  if (s) $('sysName').innerHTML = `${icon(id)}<span>${esc(s.name)}</span>`;
+}
+// 한 시스템은 한 곳에서만(2026-11-24 사용자 결정): 열기 전에 잡는다. 맥이 안 보고 있으면 저절로 넘어오고, 보고 있으면 한 번 묻는다
+async function claimSys(id, force) { try { return await (await fetch(`/garden/claim?sys=${encodeURIComponent(id)}${force ? '&force=1' : ''}`, { method: 'POST' })).json(); } catch { return null; } }
+async function openSys(id) {
   const s = D?.systems?.[id];
   if (!s) return;
+  let c = await claimSys(id, false);
+  if (c && !c.ok && c.ask) {
+    if (!(await askSheet(`${s.name} 여기서 열까요?`, [c.ask, `여기서 열면 ${c.by} 화면은 닫혀요`], '여기서 열기', false))) return;
+    c = await claimSys(id, true);
+  }
   history.replaceState(null, '', '#' + encodeURIComponent(id));
   $('sysName').innerHTML = `${icon(id)}<span>${esc(s.name)}</span>`;
   $('home').hidden = true;
   $('sys').hidden = false;
-  if (cur !== id) { cur = id; frameTo(s); } // 같은 시스템으로 돌아오면 그대로(다시 읽지 않는다)
+  if (cur !== id || c?.changed) { cur = id; frameTo(s); } // 같은 시스템으로 돌아오면 그대로, 다른 곳에서 쓰다 넘어왔으면 새로 읽기
   seen();
 }
 function goHome() {
@@ -248,11 +318,11 @@ function goHome() {
 $('back').addEventListener('click', goHome);
 // 끄기: 서버를 끄고 첫 화면으로(틀도 내린다: 시스템 화면이 1분마다 보내는 신호로 다시 켜지지 않게). 맥에서 보고 있으면 끄지 않는다
 let noteTimer = null;
-function askOff(name, why) {
+function askSheet(title, lines, ok, danger) {
   return new Promise((done) => {
     const el = document.createElement('div');
     el.className = 'ask';
-    el.innerHTML = `<div class="card" role="dialog" aria-label="${esc(name)} 끄기"><b>${esc(name)} 끌까요?</b>${why.map((w) => `<p>${esc(w)}</p>`).join('')}<div class="btns"><button data-v="0">취소</button><button class="danger" data-v="1">끄기</button></div></div>`;
+    el.innerHTML = `<div class="card" role="dialog" aria-label="${esc(title)}"><b>${esc(title)}</b>${lines.map((w) => `<p>${esc(w)}</p>`).join('')}<div class="btns"><button data-v="0">취소</button><button class="${danger ? 'danger' : 'go'}" data-v="1">${esc(ok)}</button></div></div>`;
     el.addEventListener('click', (e) => { const v = e.target.closest('[data-v]')?.dataset.v ?? (e.target === el ? '0' : null); if (v != null) { el.remove(); done(v === '1'); } });
     document.body.append(el);
   });
@@ -262,7 +332,7 @@ $('off').addEventListener('click', async () => {
   if (!s) return;
   const off = async (confirm) => { try { return await (await fetch(`/garden/stop?sys=${encodeURIComponent(id)}${confirm ? '&confirm=1' : ''}`, { method: 'POST' })).json(); } catch { return null; } };
   let r = await off(false);
-  if (r?.ask) { if (!(await askOff(s.name, r.ask))) return; r = await off(true); }
+  if (r?.ask) { if (!(await askSheet(`${s.name} 끌까요?`, r.ask, '끄기', true))) return; r = await off(true); }
   note = r?.ok ? `${s.name}을(를) 껐어요. 다시 열면 켜져요` : r?.why || '끄지 못했어요';
   clearTimeout(noteTimer);
   noteTimer = setTimeout(() => { note = ''; render(); }, 5000);
@@ -270,8 +340,15 @@ $('off').addEventListener('click', async () => {
   goHome();
 });
 $('reload').addEventListener('click', () => { const s = D?.systems?.[cur]; if (s) frameTo(s); });
-$('loading').addEventListener('click', (e) => { if (e.target.id === 'retry') { const s = D?.systems?.[cur]; if (s) frameTo(s); } });
-document.addEventListener('click', (e) => { const b = e.target.closest('[data-open]'); if (b) openSys(b.dataset.open); });
+$('loading').addEventListener('click', (e) => {
+  if (e.target.id === 'retry') { const s = D?.systems?.[cur]; if (s) frameTo(s); }
+  if (e.target.id === 'retake') openSys(e.target.dataset.id);
+});
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-open]');
+  if (b) return openSys(b.dataset.open);
+  if (e.target.closest('[data-act="macinfo"]')) { infoOpen = !infoOpen; infoAnim = true; render(); infoAnim = false; }
+});
 
 // 시간 글자만 1초마다, 첫 화면이 보일 때만
 setInterval(() => {

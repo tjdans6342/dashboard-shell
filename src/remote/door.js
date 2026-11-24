@@ -69,10 +69,12 @@ const guardText = (g) => `${g.why}. ${g.level === 'stop' ? '식을 때까지 외
  * @param {() => {mac: object|null, guard: {level: 'hold'|'stop', why: string}|null}} [o.macState]  맥 상태와 열 안전장치(5-2, Garden Gate가 알려 준다)
  * @param {() => {sections: {name: string|null, ids: string[]}[], icons: object, on: object, app: boolean, claude: object[]|null}} [o.homeInfo]  폰 첫 화면(3단계): 독 순서·그룹·아이콘·켜짐·Claude 현황
  * @param {string} [o.phonePage]  폰 화면 HTML(src/remote/phone.html). 없으면 예전 목록 화면
+ * @param {(id: string, devId: string, name: string, force: boolean) => {ok: boolean, changed?: boolean, ask?: string}} [o.claim]  한 시스템은 한 곳에서만: 이 기기가 잡는다(안 보는 쪽은 저절로 넘김)
+ * @param {(id: string) => {who: string, name: string}|null} [o.holderOf]  지금 그 시스템을 잡은 곳
  * @param {(id: string, confirm: boolean) => Promise<{ok: boolean, ask?: string[], why?: string}>} [o.stop]  외부 기기에서 그 시스템 서버를 끔. 맥에서 보고 있거나 Claude가 일하는 중이면 confirm 없이는 ask(맥과 같은 규칙)
  */
 function createDoor(o) {
-  const { dataDir, host, systems, ensure, now = Date.now, onChange = () => {}, touchIcon, macState = () => ({ mac: null, guard: null }), homeInfo = () => null, phonePage = null, stop = async () => ({ ok: false, why: '끌 수 없어요' }) } = o;
+  const { dataDir, host, systems, ensure, now = Date.now, onChange = () => {}, touchIcon, macState = () => ({ mac: null, guard: null }), homeInfo = () => null, phonePage = null, stop = async () => ({ ok: false, why: '끌 수 없어요' }), claim = () => ({ ok: true, changed: false }), holderOf = () => null } = o;
   let iconBuf;
   const stateFile = path.join(dataDir, 'door.json');
   const logDir = path.join(dataDir, 'log');
@@ -298,10 +300,10 @@ ul{list-style:none;padding:0;margin:16px 0}li a{display:flex;min-height:48px;ali
       if (more.length) sec.push({ name: null, ids: more });
       const icon = (id) => { const i = info.icons?.[id]; return i?.url && /^data:image\//.test(i.url) ? { url: i.url } : i?.emoji ? { emoji: String(i.emoji).slice(0, 4) } : null; };
       return json(res, 200, {
-        device: dev.name, mac: st.mac || null, guard: st.guard || null, app: !!info.app,
+        device: dev.name, mac: st.mac || null, guard: st.guard || null, mode: st.mode || null, app: !!info.app,
         claude: info.app ? (info.claude || []).filter((r) => vis.has(r.id)) : null,
         sections: sec,
-        systems: Object.fromEntries([...vis.values()].map((s) => [s.id, { name: s.name, url: originOf(s.port) + '/', icon: icon(s.id), on: info.on?.[s.id] ?? null }])),
+        systems: Object.fromEntries([...vis.values()].map((s) => { const h = holderOf(s.id); return [s.id, { name: s.name, url: originOf(s.port) + '/', icon: icon(s.id), on: info.on?.[s.id] ?? null, held: !h ? null : h.who === 'ext:' + dev.id ? 'me' : h.who === 'mac' ? 'mac' : h.name }]; })),
       });
     }
     // 맥 상태(덮개·배터리·열·안전장치). 등록한 기기만. 3단계 폰 화면이 쓴다
@@ -310,13 +312,21 @@ ul{list-style:none;padding:0;margin:16px 0}li a{display:flex;min-height:48px;ali
       const st = macState();
       return json(res, 200, { mac: st.mac || null, guard: st.guard || null });
     }
-    // 폰 화면이 시스템을 열어 둔 동안 5분마다 "보는 중"(요청 없이 읽기만 해도 서버를 켜 두게). 출처(443)는 위에서 확인했다
+    // 폰 화면이 시스템을 열어 둔 동안 1분마다 "보는 중"(요청 없이 읽기만 해도 서버를 켜 두게). 답 = 아직 이 기기가 잡고 있나(맥으로 넘어갔으면 폰 화면을 닫는다)
     if (req.method === 'POST' && p === '/garden/seen') {
       if (!dev) return deny(req, res, ctx, 'device', 403, '등록하지 않은 기기예요');
       const id = new URL(req.url, 'http://x').searchParams.get('sys');
-      if (id && systems().some((s) => s.id === id) && !state.hidden.includes(id)) lastUse.set(id, now());
-      res.writeHead(204, SEC);
-      return res.end();
+      if (!id || !systems().some((s) => s.id === id) || state.hidden.includes(id)) return json(res, 404, { held: false });
+      const h = holderOf(id);
+      if (!h || h.who === 'ext:' + dev.id) lastUse.set(id, now());
+      return json(res, 200, { held: !h || h.who === 'ext:' + dev.id, by: h && h.who !== 'ext:' + dev.id ? h.name : null });
+    }
+    // 폰에서 시스템을 열 때 먼저 잡는다(한 시스템은 한 곳에서만). force = '여기서 열기'
+    if (req.method === 'POST' && p === '/garden/claim') {
+      if (!dev) return deny(req, res, ctx, 'device', 403, '등록하지 않은 기기예요');
+      const q = new URL(req.url, 'http://x').searchParams, id = q.get('sys');
+      if (!id || !systems().some((s) => s.id === id) || state.hidden.includes(id)) return json(res, 404, { ok: false });
+      return json(res, 200, claim(id, dev.id, dev.name, q.get('force') === '1'));
     }
     // 폰에서 끄기(시스템 화면 위 바의 버튼). 출처(443)는 위에서 확인했다. 다시 열면 문이 다시 켠다
     if (req.method === 'POST' && p === '/garden/stop') {
@@ -368,6 +378,16 @@ ul{list-style:none;padding:0;margin:16px 0}li a{display:flex;min-height:48px;ali
   // ---------- 시스템으로 넘기기 ----------
   const lastUse = new Map();
   async function proxy(req, res, ctx, sys, dev) {
+    // 한 시스템은 한 곳에서만: 이 기기가 잡지 않았으면 여는 동작(nav)일 때 넘겨받기를 해 보고, 다른 곳이 보고 있으면 막는다.
+    // 넘어간 뒤 남은 화면의 요청(저장·신호)은 막는다: 옛 화면이 다른 곳에서 고친 것을 덮어쓰지 않게
+    const h0 = holderOf(sys.id); // 끊기거나 만료된 기기가 잡고 있던 것은 아무도 안 잡은 것으로
+    const h = h0 && h0.who.startsWith('ext:') && !devices.list().some((d) => d.id === h0.who.slice(4)) ? null : h0;
+    if (!h || h.who !== 'ext:' + dev.id) {
+      if (!h || isNav(req)) {
+        const c = claim(sys.id, dev.id, dev.name, false);
+        if (!c.ok) return deny(req, res, ctx, 'held', 409, `${c.ask}. Garden 첫 화면에서 '여기서 열기'로 열어 주세요`);
+      } else return deny(req, res, ctx, 'held', 409, `${h.name}(으)로 넘어갔어요. 여기서 다시 열어 주세요`);
+    }
     let macPort = null;
     try { macPort = await ensure(sys.id, isNav(req)); } catch {}
     if (macPort?.guard) return deny(req, res, ctx, 'guard', 503, guardText(macPort.guard)); // 열 안전장치(5-2)
