@@ -201,6 +201,12 @@ final class MacWatch {
       if let v = IORegistryEntryCreateCFProperty(root, "AppleClamshellState" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? Bool { d["lid"] = v ? "closed" : "open" }
       IOObjectRelease(root)
     }
+    // 배터리 온도(°C, AppleSmartBattery Temperature = 0.01°C 단위, 권한 없이 읽힌다). CPU 온도는 macOS가 공개로 알려 주지 않는다
+    let bat = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleSmartBattery"))
+    if bat != 0 {
+      if let t = IORegistryEntryCreateCFProperty(bat, "Temperature" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? NSNumber, t.doubleValue > 0 { d["batteryTemp"] = Int((t.doubleValue / 100).rounded()) }
+      IOObjectRelease(bat)
+    }
     if let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(), let list = IOPSCopyPowerSourcesList(info)?.takeRetainedValue() as? [CFTypeRef] {
       for ps in list {
         guard let desc = IOPSGetPowerSourceDescription(info, ps)?.takeUnretainedValue() as? [String: Any],
