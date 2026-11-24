@@ -25,7 +25,10 @@ fs.mkdirSync(rDir, { recursive: true, mode: 0o700 });
 const cfgFile = path.join(rDir, 'config.json');
 const sockFile = path.join(rDir, 'agent.sock');
 const NO_SERVE = process.env.GARDEN_DOOR_NO_SERVE === '1'; // 시험할 때: Tailscale 설정을 건드리지 않는다
-const PHONE_IDLE = 10 * 60e3;
+// 외부 기기가 마지막으로 본 뒤 이만큼 켜 둔다(2026-11-24 사용자 결정: 맥의 '30분 안 보면 내림'과 같게, 널널하게. 처음엔 마지막 요청 뒤 10분)
+const PHONE_IDLE = 30 * 60e3;
+// 그 시스템에서 Claude가 일하는 중(작업 중·기다림)이면 끄지 않는다: 일이 끝나자마자 폰에서 결과를 보게(앱이 보낸 현황)
+const claudeOn = (id) => !!trayData?.rows?.some((r) => r.id === id && (r.st === 'busy' || r.st === 'wait'));
 const log = (...a) => console.log(new Date().toISOString(), ...a);
 
 // 빌드 시각: 앱이 자기 것과 비교해 다르면 문을 새 코드로 다시 켠다
@@ -110,6 +113,13 @@ const door = createDoor({
   ensure,
   macState: () => ({ mac, guard }),
   homeInfo: () => homeInfo(),
+  // 폰에서 끄기: 맥에서 그 화면을 보고 있으면 끄지 않는다(맥 화면이 깨지지 않게). Claude가 일하는 중이어도 끈다(Claude 일은 서버와 상관없다)
+  stop: async (id) => {
+    if (usedByMac(id)) return { ok: false, why: '맥에서 보고 있어서 끄지 않았어요' };
+    const s = systemOf(id);
+    if (s && servers.owned.has(id)) { log('서버 끔(외부 기기에서)', id); await servers.stop(s); }
+    return { ok: true };
+  },
   phonePage: path.join(__dirname, 'phone.html'),
   onChange: (what, data) => broadcast({ ev: what, d: data }),
   touchIcon: path.join(__dirname, 'touch-icon.png'),
@@ -180,7 +190,7 @@ const macUse = new Map(); // 시스템 id → Set<제어 연결>
 const usedByMac = (id) => (macUse.get(id)?.size || 0) > 0;
 async function maybeStop(id) {
   if (!usedByMac(id) && servers.owned.has(id) && door.inUse(id, PHONE_IDLE) && guard?.level !== 'stop') { setBg(id, true); return; } // 이제 외부 기기만 씀
-  if (usedByMac(id) || (door.inUse(id, PHONE_IDLE) && guard?.level !== 'stop') || !servers.owned.has(id)) return;
+  if (usedByMac(id) || ((door.inUse(id, PHONE_IDLE) || claudeOn(id)) && guard?.level !== 'stop') || !servers.owned.has(id)) return;
   const s = systemOf(id);
   if (s) { log('서버 끔', id); await servers.stop(s); }
 }
