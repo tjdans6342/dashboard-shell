@@ -8,6 +8,7 @@ const os = require('os');
 const path = require('path');
 const { createDoor } = require('../src/remote/door');
 
+const fp = require('./lib/fake-passkey');
 const HOST = 'garden-mac.example.ts.net';
 const ME = 'me@example.com';
 let clock = Date.now();
@@ -72,7 +73,9 @@ function send(doorPort, { host = HOST, port = null, method = 'GET', path: p = '/
   let MAC = { mac: null, guard: null }, ENSURE_GUARD = null, ENSURE_OFF = null; // 5-2 맥 상태·열 안전장치
   const HOME_INFO = { sections: [{ name: '그룹', ids: ['b', 'a'] }], icons: { a: { emoji: '💰' }, b: { url: 'javascript:alert(1)' } }, on: { a: true, b: false }, app: true, claude: [{ st: 'busy', id: 'a', name: 'Alpha', since: 1 }, { st: 'wait', id: 'zzz', name: '숨김' }] }; // 3단계 폰 화면
   let STOPPED = null, HOLD = null; // 한 시스템은 한 곳에서만: 가짜 '잡은 곳'
-  const door = createDoor({ dataDir, host: () => HOST, systems: () => SYS, holderOf: (id) => (HOLD && HOLD.id === id ? HOLD : null), claim: (id, devId, name, force) => { if (HOLD && HOLD.id === id && HOLD.who !== 'ext:' + devId && HOLD.viewing && !force) return { ok: false, ask: `${HOLD.name}에서 보고 있어요`, by: HOLD.name }; const changed = !!HOLD && HOLD.id === id && HOLD.who !== 'ext:' + devId; HOLD = { id, who: 'ext:' + devId, name }; return { ok: true, changed }; }, stop: async (id, confirm) => { if (id === 'b' && !confirm) return { ok: false, ask: ['맥에서 보고 있어요'] }; STOPPED = id; return { ok: true }; }, ensure: async (id) => (ENSURE_GUARD ? { guard: ENSURE_GUARD } : ENSURE_OFF ? { off: ENSURE_OFF } : macPorts[id] || null), macState: () => MAC, homeInfo: () => HOME_INFO, phonePage: path.join(__dirname, '..', 'src', 'remote', 'phone.html'), now: () => clock, onChange: (w, d) => events.push([w, d]), touchIcon: path.join(__dirname, '..', 'src', 'remote', 'touch-icon.png') });
+  let TERM_HOLD = null; // 폰 터미널: 가짜 '이어 쓰는 기기'
+  const FAKE_TERMS = { list: async () => [], open: async () => null, write: async () => ({ ok: true }), take: async () => ({ ok: true }), start: async () => ({ ok: true, started: true }), holder: () => TERM_HOLD };
+  const door = createDoor({ dataDir, terms: FAKE_TERMS, host: () => HOST, systems: () => SYS, holderOf: (id) => (HOLD && HOLD.id === id ? HOLD : null), claim: (id, devId, name, force) => { if (HOLD && HOLD.id === id && HOLD.who !== 'ext:' + devId && HOLD.viewing && !force) return { ok: false, ask: `${HOLD.name}에서 보고 있어요`, by: HOLD.name }; const changed = !!HOLD && HOLD.id === id && HOLD.who !== 'ext:' + devId; HOLD = { id, who: 'ext:' + devId, name }; return { ok: true, changed }; }, stop: async (id, confirm) => { if (id === 'b' && !confirm) return { ok: false, ask: ['맥에서 보고 있어요'] }; STOPPED = id; return { ok: true }; }, ensure: async (id) => (ENSURE_GUARD ? { guard: ENSURE_GUARD } : ENSURE_OFF ? { off: ENSURE_OFF } : macPorts[id] || null), macState: () => MAC, homeInfo: () => HOME_INFO, phonePage: path.join(__dirname, '..', 'src', 'remote', 'phone.html'), now: () => clock, onChange: (w, d) => events.push([w, d]), touchIcon: path.join(__dirname, '..', 'src', 'remote', 'touch-icon.png') });
   const dp = await door.listen(0);
   const id = { 'tailscale-user-login': ME, 'x-forwarded-for': '100.70.0.1' };
   const self = (port) => `https://${HOST}${port ? ':' + port : ''}`;
@@ -86,6 +89,7 @@ function send(doorPort, { host = HOST, port = null, method = 'GET', path: p = '/
   // 등록 전
   const home0 = await send(dp, { headers: { ...id, 'sec-fetch-dest': 'document' } });
   check('등록 전 첫 화면 = 등록 화면', home0.status === 200 && home0.body.includes('Garden 연결') && home0.body.includes('/garden/pair/open'), home0.status);
+  check('연결하면 첫 화면으로 가며 Face ID 잠그기를 권함(/?lock=1)', home0.body.includes("location.replace('/?lock=1')"));
   check("'새 기기 연결' 전에는 열림 = false", (await send(dp, { path: '/garden/pair/open', headers: id })).json?.open === false);
   check('문 화면은 다른 사이트 틀에 못 넣음(frame-ancestors)', /frame-ancestors 'none'/.test(home0.headers['content-security-policy'] || ''));
   check('등록 전 시스템 → 401', (await send(dp, { port: 47001, headers: id })).status === 401);
@@ -131,6 +135,7 @@ function send(doorPort, { host = HOST, port = null, method = 'GET', path: p = '/
   // 첫 화면·넘기기
   const home = await send(dp, { headers: { ...kc, 'sec-fetch-dest': 'document' } });
   check('등록 뒤 첫 화면 = 폰 화면', home.status === 200 && home.body.includes('id="home"'));
+  check('연결 직후 주소(/?lock=1)도 폰 화면', (await send(dp, { path: '/?lock=1', headers: { ...kc, 'sec-fetch-dest': 'document' } })).body?.includes('id="home"'));
   check('폰 화면은 내 시스템 포트만 틀로 띄울 수 있음(CSP frame-src)', String(home.headers['content-security-policy']).includes(`frame-src https://${HOST}:*;`) && /frame-ancestors 'none'/.test(home.headers['content-security-policy']), home.headers['content-security-policy']);
   const hd = await send(dp, { path: '/garden/home', headers: kc });
   check('/garden/home: 독 순서·그룹, 폰 주소', hd.status === 200 && JSON.stringify(hd.json?.sections) === '[{"name":"그룹","ids":["b","a"]}]' && hd.json?.systems?.a?.url === self(47001) + '/', hd.json);
@@ -240,6 +245,49 @@ function send(doorPort, { host = HOST, port = null, method = 'GET', path: p = '/
   door.hidden.set('b', false);
   check('숨기기를 풀면 다시 열림', (await send(dp, { port: 47002, headers: kc })).status === 200);
 
+  // Face ID(패스키, 6-3): 맥에 일을 시키는 요청(터미널 입력·이어 쓰기·켜기)은 확인한 뒤에만, 마지막으로 쓴 때부터 10분
+  {
+    const P = { ...kc, origin: self(), 'content-type': 'application/json' }, origin = self();
+    const post = (p, body) => send(dp, { method: 'POST', path: p, headers: P, body: JSON.stringify(body || {}) });
+    const opts = async () => (await post('/garden/verify/options')).json;
+    const pk = fp.makePasskey(), devId = door.devices.list()[0].id;
+    const in0 = await post('/garden/term/input?sys=a', { data: 'x' });
+    check('확인 전에는 터미널 입력 → 401 verify', in0.status === 401 && in0.json?.verify === true, in0.json);
+    check('확인 전에는 이어 쓰기·켜기도 → 401', (await post('/garden/term/take?sys=a', { cols: 50, rows: 20 })).status === 401 && (await post('/garden/term/start?sys=a', { cols: 50, rows: 20 })).status === 401);
+    TERM_HOLD = { dev: devId };
+    check('이 기기가 쓰는 터미널의 크기만 맞추는 것은 묻지 않음(키보드)', (await post('/garden/term/take?sys=a', { cols: 50, rows: 12, resize: true })).json?.ok === true);
+    TERM_HOLD = { dev: 'other' };
+    check('남이 쓰는 터미널은 크기 맞추기도 확인 필요', (await post('/garden/term/take?sys=a', { cols: 50, rows: 12, resize: true })).status === 401);
+    TERM_HOLD = null;
+    const o1 = await opts();
+    check('패스키가 없으면 만들기 요청(rp = 문 주소, ES256, 사용자 확인 필수, 10분)', o1?.register === true && o1.publicKey.rp.id === HOST && o1.publicKey.pubKeyCredParams[0].alg === -7 && o1.publicKey.authenticatorSelection.userVerification === 'required' && o1.mins === 10, o1);
+    check('다른 주소에서 만든 패스키는 거절', (await post('/garden/passkey/register', fp.create(pk, o1, 'https://evil.example'))).status === 400);
+    check('Face ID(사용자 확인) 없이 만든 패스키는 거절', (await post('/garden/passkey/register', fp.create(pk, await opts(), origin, { uv: false }))).status === 400);
+    const o3 = await opts();
+    check('다른 주소(rp)용 패스키는 거절', (await post('/garden/passkey/register', fp.create(pk, o3, origin, { rpId: 'evil.example' }))).status === 400);
+    const reg = await post('/garden/passkey/register', fp.create(pk, await opts(), origin));
+    check('패스키 만들기 → 확인된 상태(10분)', reg.json?.ok === true && reg.json.left === 10 * 60e3 && door.devices.list()[0].passkey === true, reg.json);
+    check('기기 목록에는 공개키를 내보내지 않음', !JSON.stringify(door.devices.list()).includes(pk.jwk.x));
+    check('확인하면 터미널 입력이 됨', (await post('/garden/term/input?sys=a', { data: 'x' })).json?.ok === true);
+    clock += 6 * 60e3;
+    check('쓰는 동안은 이어짐(6분 뒤)', (await post('/garden/term/input?sys=a', { data: 'x' })).json?.ok === true);
+    clock += 6 * 60e3;
+    check('마지막으로 쓴 때부터 10분 안이면 그대로(또 6분 뒤)', (await post('/garden/term/input?sys=a', { data: 'x' })).json?.ok === true);
+    clock += 11 * 60e3;
+    check('10분 넘게 안 쓰면 다시 확인', (await post('/garden/term/take?sys=a', { cols: 50, rows: 20 })).status === 401);
+    const o4 = await opts();
+    check('패스키가 있으면 확인 요청(이 기기의 패스키만)', o4?.register === false && o4.publicKey.allowCredentials[0].id === pk.credId.toString('base64url') && o4.left === 0, o4);
+    check('같은 기기에 패스키를 또 만들 수 없음', (await post('/garden/passkey/register', fp.create(fp.makePasskey(), { publicKey: { ...o1.publicKey, challenge: o4.publicKey.challenge } }, origin))).status >= 400);
+    check('다른 키로 서명한 확인은 거절', (await post('/garden/verify', fp.get(pk, await opts(), origin, { other: fp.makePasskey() }))).status === 400);
+    check('Face ID 없이 한 확인은 거절', (await post('/garden/verify', fp.get(pk, await opts(), origin, { uv: false }))).status === 400);
+    const good = fp.get(pk, await opts(), origin);
+    const ok = await post('/garden/verify', good);
+    check('Face ID로 확인 → 다시 쓸 수 있음', ok.json?.ok === true && (await post('/garden/term/start?sys=a', { cols: 50, rows: 20 })).json?.ok === true, ok.json);
+    check('같은 확인을 다시 보내면 거절(한 번만)', (await post('/garden/verify', good)).status === 400);
+    check('확인 요청은 등록 기기만', (await send(dp, { method: 'POST', path: '/garden/verify/options', headers: { ...id, origin: self(), 'content-type': 'application/json' } })).status === 403);
+    check('다른 화면에서 보낸 확인은 거절(origin)', (await send(dp, { method: 'POST', path: '/garden/verify', headers: { ...P, origin: 'https://evil.example' }, body: '{}' })).status === 403);
+  }
+
   // 5번 틀리면 닫힘·시간 지남·다른 계정
   door.pairing.open();
   const c3 = door.pairing.info().code, w3 = c3 === '111111' ? '222222' : '111111';
@@ -288,6 +336,7 @@ function send(doorPort, { host = HOST, port = null, method = 'GET', path: p = '/
   const evs = new Set(lines.map((l) => l.ev + (l.reason ? ':' + l.reason : '')));
   for (const e of ['stop', 'deny:held', 'deny:off', 'deny:guard', 'deny:host', 'deny:no-identity', 'deny:account', 'deny:origin', 'deny:device', 'deny:hidden', 'pair-open', 'paired', 'pair-wrong', 'pair-close', 'open', 'save', 'expire', 'revoke']) check(`기록: ${e}`, evs.has(e), [...evs]);
   check('기록에 열쇠가 남지 않음', !JSON.stringify(lines).includes(key));
+  check('기록: 패스키 만들기·확인·실패', ['passkey', 'verify', 'verify-fail'].every((e) => evs.has(e)), [...evs]);
   // 1년 지난 달 파일은 지움
   fs.writeFileSync(path.join(dataDir, 'log', '2000-01.jsonl'), '{}\n');
   await door.close();

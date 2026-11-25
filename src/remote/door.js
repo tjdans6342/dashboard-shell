@@ -15,6 +15,7 @@ const fs = require('fs');
 const fsp = fs.promises;
 const path = require('path');
 const crypto = require('crypto');
+const webauthn = require('./webauthn');
 
 const KEY = 'garden_key';
 const IDLE_MS = 30 * 86400e3;       // 30일 안 쓰면 열쇠 만료(사용자 결정)
@@ -74,7 +75,7 @@ const guardText = (g) => `${g.why}. ${g.level === 'stop' ? '식을 때까지 외
  * @param {(id: string, confirm: boolean) => Promise<{ok: boolean, ask?: string[], why?: string}>} [o.stop]  외부 기기에서 그 시스템 서버를 끔. 맥에서 보고 있거나 Claude가 일하는 중이면 confirm 없이는 ask(맥과 같은 규칙)
  */
 function createDoor(o) {
-  const { dataDir, host, systems, ensure, now = Date.now, onChange = () => {}, touchIcon, macState = () => ({ mac: null, guard: null }), homeInfo = () => null, phonePage = null, stop = async () => ({ ok: false, why: '끌 수 없어요' }), claim = () => ({ ok: true, changed: false }), holderOf = () => null, terms = null, termAssets = {} } = o;
+  const { dataDir, host, systems, ensure, now = Date.now, onChange = () => {}, touchIcon, macState = () => ({ mac: null, guard: null }), homeInfo = () => null, phonePage = null, stop = async () => ({ ok: false, why: '끌 수 없어요' }), claim = () => ({ ok: true, changed: false }), holderOf = () => null, terms = null, termAssets = {}, verifyMs = () => 10 * 60e3 } = o;
   let iconBuf;
   const stateFile = path.join(dataDir, 'door.json');
   const logDir = path.join(dataDir, 'log');
@@ -127,7 +128,21 @@ function createDoor(o) {
     saveSeenSoon();
     return dev;
   }
-  const listDevices = () => state.devices.map(({ id, name, created, lastSeen }) => ({ id, name, created, lastSeen }));
+  const listDevices = () => state.devices.map(({ id, name, created, lastSeen, passkey }) => ({ id, name, created, lastSeen, passkey: !!passkey }));
+
+  // ---------- Face ID(패스키, 원격 접속 6-3): 맥에 일을 시키기 전에 ----------
+  // 보기는 그대로, 맥에 무언가를 하게 하는 것(터미널 이어 쓰기·켜기·입력, 나중엔 채팅 보내기·허락)만 확인한다.
+  // 한 번 확인하면 마지막으로 쓴 때부터 verifyMs(기본 10분, config.json의 verifyMinutes) 동안 다시 묻지 않는다(sudo처럼 쓰는 동안은 이어진다).
+  // 확인 상태는 문이 켜져 있는 동안만 기억한다(문을 다시 켜면 다시 확인). 패스키는 그 기기에 하나, 처음 확인할 때 만든다
+  const unlockedUntil = new Map(); // 기기 id → 시각
+  const challenges = new Map();    // 기기 id → { c, kind: 'create' | 'get', exp }
+  const want = (c) => ({ challenge: c, origin: originOf(null), rpId: String(host()).toLowerCase() });
+  const leftOf = (dev) => Math.max(0, (unlockedUntil.get(dev.id) || 0) - now());
+  function unlocked(dev) { // 확인한 상태면 이어 늘린다
+    if (!leftOf(dev)) return false;
+    unlockedUntil.set(dev.id, now() + verifyMs());
+    return true;
+  }
 
   // ---------- 기기 등록: 맥에서 '새 기기 연결'(맥 주인 확인)을 누르면 10분 동안 숫자 6자리를 보이고, 폰에서 그 숫자를 넣으면 등록 ----------
   // 2026-11-24 사용자 결정: 폰과 맥에 같은 숫자를 띄워 비교하고 맥에서 '허락'을 누르던 방식은, 습관처럼 누르면 그 10분 사이에 끼어든
@@ -337,6 +352,41 @@ ul{list-style:none;padding:0;margin:16px 0}li a{display:flex;min-height:48px;ali
       if (r?.ok) { lastUse.delete(id); log({ ev: 'stop', sys: id, device: dev.id }); }
       return json(res, 200, r || { ok: false });
     }
+    // ---------- Face ID(패스키) ----------
+    if (req.method === 'POST' && p === '/garden/verify/options') {
+      if (!dev) return deny(req, res, ctx, 'device', 403, '등록하지 않은 기기예요');
+      const c = crypto.randomBytes(32).toString('base64url'), w = want(c), mins = Math.round(verifyMs() / 60e3);
+      if (!dev.passkey) {
+        challenges.set(dev.id, { c, kind: 'create', exp: now() + 5 * 60e3 });
+        return json(res, 200, { register: true, left: leftOf(dev), mins, publicKey: {
+          challenge: c, rp: { name: 'Garden', id: w.rpId }, user: { id: Buffer.from(dev.id).toString('base64url'), name: dev.name, displayName: dev.name },
+          pubKeyCredParams: [{ type: 'public-key', alg: -7 }], authenticatorSelection: { userVerification: 'required', residentKey: 'preferred' }, attestation: 'none', timeout: 60000,
+        } });
+      }
+      challenges.set(dev.id, { c, kind: 'get', exp: now() + 5 * 60e3 });
+      return json(res, 200, { register: false, left: leftOf(dev), mins, publicKey: { challenge: c, rpId: w.rpId, allowCredentials: [{ type: 'public-key', id: dev.passkey.id }], userVerification: 'required', timeout: 60000 } });
+    }
+    if (req.method === 'POST' && (p === '/garden/passkey/register' || p === '/garden/verify')) {
+      if (!dev) return deny(req, res, ctx, 'device', 403, '등록하지 않은 기기예요');
+      const reg = p === '/garden/passkey/register', ch = challenges.get(dev.id);
+      challenges.delete(dev.id); // 한 번만 쓴다
+      let body = null;
+      try { body = JSON.parse((await readBody(req, 64 * 1024)).toString('utf8') || '{}'); } catch { return json(res, 400, { ok: false, why: '읽지 못했어요' }); }
+      if (!ch || ch.exp < now() || ch.kind !== (reg ? 'create' : 'get')) return json(res, 400, { ok: false, why: '확인 요청이 오래됐어요. 다시 해 주세요' });
+      if (reg && dev.passkey) return json(res, 409, { ok: false, why: '이미 패스키가 있어요' }); // 바꾸려면 맥에서 이 기기를 끊고 다시 연결
+      try {
+        if (reg) dev.passkey = webauthn.register(body, want(ch.c));
+        else dev.passkey.signCount = webauthn.assert(body, want(ch.c), dev.passkey);
+      } catch (e) {
+        log({ ev: 'verify-fail', device: dev.id, why: e.message });
+        return json(res, 400, { ok: false, why: 'Face ID 확인에 실패했어요' });
+      }
+      save();
+      unlockedUntil.set(dev.id, now() + verifyMs());
+      log({ ev: reg ? 'passkey' : 'verify', device: dev.id });
+      if (reg) onChange('devices', listDevices());
+      return json(res, 200, { ok: true, left: leftOf(dev) });
+    }
     // ---------- 폰 터미널(원격 접속 6-2a): 맥의 Garden 터미널을 보고, '여기서 이어 하기'로 이어 쓴다 ----------
     if ((req.method === 'GET' || req.method === 'HEAD') && p.startsWith('/garden/x/')) {
       if (!dev) return deny(req, res, ctx, 'device', 403, '등록하지 않은 기기예요');
@@ -381,6 +431,9 @@ ul{list-style:none;padding:0;margin:16px 0}li a{display:flex;min-height:48px;ali
       if (req.method === 'POST' && (p === '/garden/term/take' || p === '/garden/term/input' || p === '/garden/term/start')) {
         let body = null;
         try { body = JSON.parse((await readBody(req, 80 * 1024)).toString('utf8') || '{}'); } catch { return json(res, 400, { ok: false, why: '읽지 못했어요' }); }
+        // Face ID(6-3): 맥의 셸에 입력하게 되는 일이라 확인한 상태여야 한다. 이미 이 기기가 쓰는 터미널의 크기만 맞추는 것(키보드가 뜨고 질 때)은 묻지 않는다
+        const sizeOnly = p === '/garden/term/take' && body.resize && terms.holder?.(tid)?.dev === dev.id;
+        if (!sizeOnly && !unlocked(dev)) return json(res, 401, { ok: false, verify: true, why: 'Face ID로 확인해 주세요' });
         if (p === '/garden/term/input') return json(res, 200, await terms.write(tid, dev.id, typeof body.data === 'string' ? body.data : '').catch(() => ({ ok: false, why: '맥에 닿지 못했어요' })));
         if (p === '/garden/term/start') { // 꺼져 있으면 여기서 켠다(폰 크기로, 이 기기가 잡는다)
           const r = await (terms.start ? terms.start(tid, dev.id, dev.name, body.cols, body.rows, !!body.dark) : { ok: false, why: '이 Garden은 아직 터미널을 켤 수 없어요' }).catch(() => ({ ok: false, why: '맥에 닿지 못했어요' }));
@@ -601,7 +654,7 @@ async function send() {
   const r = await fetch('/garden/pair', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code }) }).catch(() => null);
   const j = r ? await r.json().catch(() => ({})) : { error: '맥에 닿지 못했어요' };
   sending = false;
-  if (r && r.ok) { location.replace('/'); return; }
+  if (r && r.ok) { location.replace('/?lock=1'); return; } // 첫 화면이 바로 'Face ID를 사용할까요?'를 묻는다
   $('msg').textContent = j.error || '연결하지 못했어요';
   if ($('pin')) { $('pin').value = ''; $('pin').focus(); }
   if (j.closed) last = '';

@@ -458,11 +458,11 @@ $('smenu').addEventListener('click', (e) => {
 });
 // 끄기: 서버를 끄고 첫 화면으로(틀도 내린다: 시스템 화면이 보내는 신호로 다시 켜지지 않게). 맥에서 보고 있거나 Claude가 일하면 먼저 묻는다
 let noteTimer = null;
-function askSheet(title, lines, ok, danger) {
+function askSheet(title, lines, ok, danger, cancel = '취소') {
   return new Promise((done) => {
     const el = document.createElement('div');
     el.className = 'ask';
-    el.innerHTML = `<div class="card" role="dialog" aria-label="${esc(title)}"><b>${esc(title)}</b>${lines.map((w) => `<p>${esc(w)}</p>`).join('')}<div class="btns"><button data-v="0">취소</button><button class="${danger ? 'danger' : 'go'}" data-v="1">${esc(ok)}</button></div></div>`;
+    el.innerHTML = `<div class="card" role="dialog" aria-label="${esc(title)}"><b>${esc(title)}</b>${lines.filter(Boolean).map((w) => `<p>${esc(w)}</p>`).join('')}<div class="btns"><button data-v="0">${esc(cancel)}</button><button class="${danger ? 'danger' : 'go'}" data-v="1">${esc(ok)}</button></div></div>`;
     el.addEventListener('click', (e) => { const v = e.target.closest('[data-v]')?.dataset.v ?? (e.target === el ? '0' : null); if (v != null) { el.remove(); done(v === '1'); } });
     document.body.append(el);
   });
@@ -488,6 +488,58 @@ document.addEventListener('click', (e) => {
   if (b) return openSys(b.dataset.open, { tab: b.dataset.tab || undefined });
   if (e.target.closest('[data-act="macinfo"]')) { infoOpen = !infoOpen; infoAnim = true; render(); infoAnim = false; }
 });
+
+/* ---------- Face ID(패스키, 원격 접속 6-3) ----------
+   맥에 일을 시키는 요청(터미널 이어 쓰기·켜기·입력, 나중엔 채팅 보내기·허락)이 '확인 필요'(verify)로 돌아오면
+   아래 시트로 묻고, 누르면 Face ID(패스키)를 받아 그 요청을 한 번 더 보낸다. 처음 한 번은 이 폰에 패스키를 만든다.
+   한 번 확인하면 문이 정한 시간(기본 10분) 동안 다시 묻지 않고, 쓰는 동안은 이어진다. 보기만 할 때는 묻지 않는다.
+   Safari는 사용자가 누른 직후에만 패스키를 부를 수 있어서, 확인 요청을 먼저 받아 두고 시트의 버튼을 누를 때 부른다 */
+const b64e = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const b64d = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (s.length % 4)) % 4)), (c) => c.charCodeAt(0));
+async function postJ(url, body) {
+  try { return await (await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) })).json(); } catch { return null; }
+}
+let vBusy = null;
+// first = 막 연결한 참(등록 화면에서 넘어옴): 패스키가 없을 때만 Face ID 사용을 묻고, '나중에'면 처음 쓸 때 다시 묻는다
+function ensureVerified(why, first = false) {
+  if (vBusy) return vBusy; // 여러 요청이 한꺼번에 확인을 부르면 한 번만 묻는다
+  vBusy = (async () => {
+    const o = await postJ('/garden/verify/options');
+    if (!o?.publicKey) return false;
+    if (first && !o.register) return true;
+    if (o.left > 0) return true;
+    if (!window.PublicKeyCredential) { await askSheet('Face ID를 쓸 수 없어요', ['이 브라우저는 패스키를 지원하지 않아요. iPhone의 Safari나 홈 화면 Garden에서 해 주세요'], '확인', false); return false; }
+    // 처음 한 번: 사용자가 하는 일(Garden에서 Face ID를 쓰기로 함)로 묻는다. 은행 앱의 'Face ID를 사용할까요? · 나중에/사용'처럼.
+    // 안에서 일어나는 일(패스키를 만들어 Face ID로 지킴)로 이름 붙이면 안 된다: 'Face ID 설정'은 Face ID를 새로 등록하는 것처럼,
+    // '이 폰을 Face ID로 잠그기'는 무엇을 잠그는지 몰랐다(2026-11-25 사용자 피드백). '패스키'는 iPhone이 띄우는 창의 말이라 그 창을 가리킬 때만 쓴다
+    const go = o.register
+      ? await askSheet('Face ID를 사용할까요?', [`맥에 일을 시킬 때(터미널 입력 등) 본인인지 Face ID로 확인해요. 한 번 확인하면 ${o.mins}분 동안은 다시 묻지 않아요`, '처음 한 번만 설정해요. iPhone이 "패스키를 저장할까요?"라고 물으면 계속을 눌러 주세요'], '사용', false, first ? '나중에' : '취소')
+      : await askSheet('Face ID로 확인', [why, `확인하면 ${o.mins}분 동안 다시 묻지 않아요. 쓰는 동안은 이어져요`], '확인', false);
+    if (!go) return false;
+    try {
+      const pk = o.publicKey;
+      pk.challenge = b64d(pk.challenge);
+      if (o.register) {
+        pk.user.id = b64d(pk.user.id);
+        const c = await navigator.credentials.create({ publicKey: pk });
+        return !!(await postJ('/garden/passkey/register', { id: b64e(c.rawId), clientDataJSON: b64e(c.response.clientDataJSON), attestationObject: b64e(c.response.attestationObject) }))?.ok;
+      }
+      pk.allowCredentials = pk.allowCredentials.map((x) => ({ ...x, id: b64d(x.id) }));
+      const a = await navigator.credentials.get({ publicKey: pk });
+      return !!(await postJ('/garden/verify', { id: b64e(a.rawId), clientDataJSON: b64e(a.response.clientDataJSON), authenticatorData: b64e(a.response.authenticatorData), signature: b64e(a.response.signature) }))?.ok;
+    } catch { return false; } // 취소했거나 Face ID가 안 맞음
+  })().finally(() => { vBusy = null; });
+  return vBusy;
+}
+// 맥에 일을 시키는 요청: '확인 필요'면 Face ID를 받고 한 번 더 보낸다
+async function guarded(url, body, why) {
+  let r = await postJ(url, body);
+  if (r?.verify) {
+    if (!(await ensureVerified(why))) return { ok: false, why: 'Face ID로 확인하지 않아 보내지 않았어요' };
+    r = await postJ(url, body);
+  }
+  return r;
+}
 
 /* ---------- 터미널 탭(원격 접속 6-2a) ----------
    맥의 Garden 터미널을 비춘다: 문이 지난 화면(init)과 이어지는 출력(d)을 흘려 준다(SSE). 이어 쓰는 곳은 한 번에 한 곳:
@@ -579,8 +631,7 @@ async function tstart() {
   l.innerHTML = '<span>터미널 켜는 중…</span>';
   ensureT(80, 24);
   const d = await takeDims();
-  let r = null;
-  try { r = await (await fetch('/garden/term/start?sys=' + encodeURIComponent(id), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cols: d?.cols, rows: d?.rows, dark: dark() }) })).json(); } catch {}
+  const r = await guarded('/garden/term/start?sys=' + encodeURIComponent(id), { cols: d?.cols, rows: d?.rows, dark: dark() }, '맥에서 터미널을 켜기 전에 확인해요');
   if (tcur !== id) return;
   if (!r?.ok) { l.innerHTML = `<span>터미널을 켜지 못했어요</span><small>${esc(r?.why || '맥에 닿지 못했어요')}</small><button id="tstart">다시 시도</button>`; return; }
   tconnect();
@@ -635,11 +686,11 @@ let tq = Promise.resolve();
 function tsend(data) { // 순서를 지켜 하나씩
   const id = tcur;
   tq = tq.then(async () => {
-    let r = null;
-    try { r = await (await fetch('/garden/term/input?sys=' + encodeURIComponent(id), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ data }) })).json(); } catch {}
+    const r = await guarded('/garden/term/input?sys=' + encodeURIComponent(id), { data }, '맥의 터미널에 입력하기 전에 확인해요');
     if (!r?.ok) { tnote = r?.why || '맥에 닿지 못했어요'; tdraw(); setTimeout(() => { tnote = ''; tdraw(); }, 4000); }
+    return !!r?.ok;
   });
-  return tq;
+  return tq; // 보냈으면 true
 }
 const paste = (text) => (T?.modes?.bracketedPasteMode ? `\x1b[200~${text}\x1b[201~` : text.replace(/\r?\n/g, '\r'));
 async function sendInput() {
@@ -647,7 +698,10 @@ async function sendInput() {
   if (!ta) return;
   const text = ta.value;
   ta.value = ''; growTa();
-  if (text) { await tsend(paste(text)); await new Promise((r) => setTimeout(r, 120)); } // 붙여넣기와 ↩를 떼어 보낸다(한 덩어리면 ↩가 글로 들어갈 수 있다)
+  if (text) {
+    if (!(await tsend(paste(text)))) { if (!ta.value) { ta.value = text; growTa(); } return; } // 못 보냈으면(Face ID 취소 등) 글을 되돌리고 ↩도 보내지 않는다
+    await new Promise((r) => setTimeout(r, 120)); // 붙여넣기와 ↩를 떼어 보낸다(한 덩어리면 ↩가 글로 들어갈 수 있다)
+  }
   tsend('\r');
 }
 function growTa() { const ta = $('tinput'); if (!ta) return; ta.style.height = '44px'; ta.style.height = Math.min(ta.scrollHeight, 132) + 'px'; }
@@ -664,8 +718,8 @@ async function take(resize) {
   if (!T || !tcur) return false;
   const d = await takeDims();
   if (!d?.cols || !d?.rows) return false;
-  let r = null;
-  try { r = await (await fetch('/garden/term/take?sys=' + encodeURIComponent(tcur), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cols: d.cols, rows: d.rows, resize: !!resize }) })).json(); } catch {}
+  const url = '/garden/term/take?sys=' + encodeURIComponent(tcur), body = { cols: d.cols, rows: d.rows, resize: !!resize };
+  const r = resize ? await postJ(url, body) : await guarded(url, body, '맥의 터미널을 여기서 이어 쓰기 전에 확인해요');
   if (!r?.ok) {
     if (!resize) { $('tview').classList.remove('fill'); const sm = $('tfoot').querySelector('small'); if (sm) { sm.textContent = r?.why || '맥에 닿지 못했어요'; sm.style.color = 'var(--wait)'; } }
     return false;
@@ -729,6 +783,11 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) retur
   // 시스템 화면에서 다시 읽으면 그 시스템(#시스템, 터미널 탭이면 #시스템:term)을 다시 연다
   const m = decodeURIComponent(location.hash.slice(1)).match(/^(.*?)(:term)?$/), id = m[1];
   if (id && (D?.systems?.[id] || hasTerm(id))) openSys(id, { tab: m[2] ? 'term' : undefined });
+  // 막 연결했으면(등록 화면 → /?lock=1) 그 자리에서 Face ID 사용을 묻는다: 처음 터미널을 쓸 때 따로 '설정'하는 단계가 없게
+  if (new URLSearchParams(location.search).has('lock')) {
+    history.replaceState(null, '', location.pathname + location.hash);
+    ensureVerified('', true);
+  }
 })();
 </script>
 </body>
