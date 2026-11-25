@@ -1853,7 +1853,7 @@ async function checkServer(s) {
     if (await window.shell.macSeen().catch(() => true)) {
       const c = await window.shell.serverClaim(s.id, false).catch(() => null);
       if (st.active !== s.id) return;
-      if (c && !c.ok) { dropView(s.id); serverStart[s.id] = { heldBy: c.by }; return handoffState(c.by, true); }
+      if (c && !c.ok) { dropView(s.id); serverStart[s.id] = { heldBy: c.by }; return handoffState(c.by, c.viewing !== false); } // 다른 곳이 잡고 있으면 늘 묻는다(안 보고 있으면 '쓰는 중이에요')
       if (c?.changed) dropView(s.id);
     } else if (away) return handoffState(away, false);
     if (st.active !== s.id) return;

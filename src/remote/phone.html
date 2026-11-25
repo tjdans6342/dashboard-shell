@@ -507,14 +507,14 @@ setInterval(seen, 3e3); // 3초마다: 맥이 가져가면 바로 넘겨받기 �
 // 들어갈 때 다른 곳에서 보고 있을 때(ask)와 다른 곳이 가져갔을 때(taken) 모두
 const PHONE_I = '<svg width="20" height="30" viewBox="0 0 20 30" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="2" width="15" height="26" rx="3.5"/><path d="M8 24h4"/></svg>';
 const LAPTOP_I = '<svg width="38" height="30" viewBox="0 0 38 30" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="3" width="26" height="18" rx="2.5"/><path d="M2 26h34"/></svg>';
-function taken(id, by) {
+function taken(id, by, viewing = true) {
   $('frame').querySelector('iframe')?.remove();
   cur = null;
   clearTimeout(loadTimer);
   $('sys').classList.remove('hide');
   const l = $('loading');
   l.innerHTML = `<div class="ho"><div class="ho-art" aria-hidden="true">${PHONE_I}<span class="ho-path"><i></i></span>${by === '맥' ? LAPTOP_I : PHONE_I}</div>
-    <b>${esc(by)}에서 보고 있어요</b><p>한 시스템은 한 곳에서만 열려요. 여기서 열면 ${esc(by)} 화면은 닫혀요.<br>터미널·채팅은 그대로예요.</p><button id="retake" data-id="${esc(id)}">여기서 열기</button></div>`;
+    <b>${esc(by)}에서 ${viewing ? '보고 있어요' : '쓰는 중이에요'}</b><p>한 시스템은 한 곳에서만 열려요. 여기서 열면 ${esc(by)} 화면은 닫혀요.<br>터미널·채팅은 그대로예요.</p><button id="retake" data-id="${esc(id)}">여기서 열기</button></div>`;
   l.hidden = false;
 }
 // 한 시스템은 한 곳에서만(2026-11-24 사용자 결정): 열기 전에 잡는다. 다른 곳이 안 보고 있으면 저절로 넘어오고, 보고 있으면 넘겨받기 화면
@@ -557,7 +557,7 @@ async function setTab(t, force, sid) {
   tclose(); cclose(); // 터미널·채팅 흐름은 그 탭에 있을 때만(돌아오면 지난 화면부터 다시 받는다)
   const c = await claimSys(id, !!force);
   if (sysId !== id || tab !== 'dash') return;
-  if (c && !c.ok && c.ask) return taken(id, c.by);
+  if (c && !c.ok && c.ask) return taken(id, c.by, c.viewing !== false);
   if (cur !== id || c?.changed) { cur = id; frameTo(s); } // 같은 시스템으로 돌아오면 그대로, 다른 곳에서 쓰다 넘어왔으면 새로 읽기
   seen();
 }

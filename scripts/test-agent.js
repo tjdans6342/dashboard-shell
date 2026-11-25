@@ -209,6 +209,12 @@ function req(port, { host, method = 'GET', path: p = '/', headers = {}, body }) 
   check('폰에서 여기서 열기 → 넘겨받고 맥에 알림(taken)', pf?.ok === true && pf?.changed === true && app.events.slice(evH).includes('taken'), { pf, ev: app.events.slice(evH) });
   check('독 배지용: 외부 기기가 잡은 시스템', Object.keys(await app.call('holders')).includes(sys.id));
   check('넘겨받은 폰은 그대로 열림', (await ping()).status !== 409);
+  // 다른 곳이 잡고 있으면 안 보고 있어도 묻는다(2026-11-25 사용자 피드백: 폰 목록엔 '맥에서 쓰는 중'인데 누르면 바로 가져왔다)
+  await app.call('claim', sys.id, true);
+  await app.call('release', sys.id);
+  const pn = (await claimP(false)).json;
+  check('맥이 잡았지만 안 보고 있음 → 폰은 그래도 물음(쓰는 중이에요)', pn?.ok === false && pn.ask === '맥에서 쓰는 중이에요' && pn.viewing === false, pn);
+  check('폰에서 여기서 열기 → 넘겨받음', (await claimP(true)).json?.ok === true);
   await app.call('release', sys.id);
   // 끄기는 어디서 누르든 같은 규칙: 다른 곳에서 보고 있거나 Claude가 일하는 중이면 먼저 묻고, 끈 서버는 여는 동작으로만 다시 켠다
   const stopReq = (confirm) => req(st.doorPort, { host, method: 'POST', path: `/garden/stop?sys=${encodeURIComponent(sys.id)}${confirm ? '&confirm=1' : ''}`, headers: { ...id, cookie: key, origin: `https://${host}` } });

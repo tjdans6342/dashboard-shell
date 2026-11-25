@@ -102,7 +102,10 @@ function claim(id, who, name, force) {
     if (who === 'mac') seenMac.set(id, Date.now()); // 맥은 사람이 볼 때만 잡는다 → 잡는 순간 '보는 중'(1분마다 오는 seen을 기다리면 막 연 시스템을 폰이 묻지 않고 가져갔다)
     return { ok: true, changed: false };
   }
-  if (!force && viewingNow(id, h.who)) return { ok: false, ask: `${h.name}에서 보고 있어요`, by: h.name };
+  // 다른 곳이 잡고 있으면 늘 묻는다('여기서 열기'). 처음엔 잡은 쪽이 5분 안에 안 봤으면 묻지 않고 넘겨받았는데, 폰 목록에 '맥에서 쓰는 중'인데
+  // 누르면 바로 가져왔다(2026-11-25 사용자 피드백: 맥과 같은 넘겨받기 화면이 나와야). 잡은 것은 아무도 30분 안 보면 서버가 꺼지며 풀린다.
+  // viewing = 지금 보고 있나(말만 다르다: '보고 있어요' / '쓰는 중이에요')
+  if (!force) { const viewing = viewingNow(id, h.who); return { ok: false, ask: `${h.name}에서 ${viewing ? '보고 있어요' : '쓰는 중이에요'}`, by: h.name, viewing }; }
   holder.set(id, { who, name });
   if (who === 'mac') seenMac.set(id, Date.now()); // 잡은 순간부터 '보는 중': 넘겨받자마자 반대편이 묻지도 않고 되가져가지 않게(폰 쪽은 문이 적는다)
   log('넘겨받음', id, h.name, '→', name);
