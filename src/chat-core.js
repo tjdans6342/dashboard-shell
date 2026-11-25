@@ -4,6 +4,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { logDirs, logAsk } = require('./claude-log');
 
 const CHAT_PERMS = ['auto', 'manual', 'acceptEdits', 'plan', 'bypassPermissions'];
 const CHAT_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
@@ -124,5 +125,66 @@ function historyOf(sessionId, o = {}) {
   if (lastModel) res.push({ role: 'model', model: lastModel }); // 채팅 하단에 이 대화의 모델을 보여준다
   return res;
 }
+// 첫 요청: 이름이 없는 대화의 목록 이름(기록 앞 256KB)
+async function firstAsk(f) {
+  let fh;
+  try {
+    fh = await fs.promises.open(f, 'r');
+    const buf = Buffer.alloc(256 * 1024), { bytesRead } = await fh.read(buf, 0, buf.length, 0);
+    for (const l of buf.subarray(0, bytesRead).toString('utf8').split('\n')) {
+      if (!l.startsWith('{"') || !l.includes('"type":"user"')) continue;
+      let o;
+      try { o = JSON.parse(l); } catch { continue; }
+      if (o.isMeta || o.isSidechain) continue;
+      const a = logAsk(o.message?.content);
+      if (a) return a;
+    }
+  } catch {} finally { await fh?.close().catch(() => {}); }
+  return '';
+}
+/** 그 폴더(cwd, 하위 폴더에서 켠 것 포함)의 최근 대화: 기록 파일 최근 limit개 + keep(맥 채팅 목록에 있던 대화)은 그 밖이어도.
+ *  폰 채팅 목록(문)과 맥 채팅 목록(앱)이 같은 것을 본다(2026-11-25 사용자와 정함: 폰·터미널에서 시작한 대화도 맥 목록에).
+ *  이름은 /rename·Garden 이름 바꾸기(named) → 첫 요청. 이름은 파일 시각이 그대로면 다시 읽지 않는다 */
+const titleMemo = new Map(); // 파일 → { m, title, named }
+async function recentConvs(cwd, { limit = 30, keep = [] } = {}) {
+  const want = new Set(keep), files = [];
+  for (const dir of logDirs(cwd)) {
+    let names = [];
+    try { names = await fs.promises.readdir(dir); } catch {}
+    for (const n of names) {
+      const sid = n.slice(0, -6);
+      if (!n.endsWith('.jsonl') || !SID_RE.test(sid)) continue;
+      try { files.push({ sid, f: path.join(dir, n), at: (await fs.promises.stat(path.join(dir, n))).mtimeMs }); } catch {}
+    }
+  }
+  files.sort((a, b) => b.at - a.at);
+  const out = [];
+  for (let i = 0; i < files.length; i++) {
+    const x = files[i];
+    if (i >= limit && !want.has(x.sid)) continue;
+    let t = titleMemo.get(x.f);
+    if (!t || t.m !== x.at) {
+      const named = await tailTitle(x.f);
+      t = { m: x.at, title: named || (await firstAsk(x.f)) || '', named: !!named };
+      titleMemo.set(x.f, t);
+    }
+    out.push({ ...x, title: t.title, named: t.named });
+  }
+  return out;
+}
+// 터미널(어디든, 채팅 claude 빼고)에서 열려 있는 대화: ~/.claude/sessions/<pid>.json
+const SESS_DIR = () => process.env.GARDEN_CLAUDE_SESSIONS || path.join(os.homedir(), '.claude', 'sessions'); // 시험: 임시 폴더
+const pidAlive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
+function termSids() {
+  const out = new Set();
+  let files = [];
+  try { files = fs.readdirSync(SESS_DIR()).filter((f) => /^\d+\.json$/.test(f)); } catch {}
+  for (const f of files) {
+    let j;
+    try { j = JSON.parse(fs.readFileSync(path.join(SESS_DIR(), f), 'utf8')); } catch { continue; }
+    if (j?.sessionId && j.entrypoint !== 'sdk-cli' && pidAlive(j.pid)) out.add(j.sessionId);
+  }
+  return out;
+}
 
-module.exports = { CHAT_PERMS, CHAT_EFFORTS, SID_RE, chatCommand, stripTags, sessionFile, cleanupDays, tailTitle, historyOf };
+module.exports = { CHAT_PERMS, CHAT_EFFORTS, SID_RE, chatCommand, stripTags, sessionFile, cleanupDays, tailTitle, historyOf, recentConvs, termSids };
