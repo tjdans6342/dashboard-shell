@@ -82,7 +82,7 @@ function req(port, { host, method = 'GET', path: p = '/', headers = {}, body }) 
   fs.mkdirSync(sesDir);
   const projDir = path.join(ud, 'projects'); // 폰 채팅 시험의 대화 기록(진짜 ~/.claude/projects를 건드리지 않게)
   const sysCwdOf = (sid) => JSON.parse(fs.readFileSync(SETTINGS, 'utf8')).systems.map((x) => x.path.replace(/^~/, os.homedir())).find((x) => path.basename(x) === sid);
-  const agent = spawn(process.execPath, [path.join(ROOT, 'src/remote/agent.js'), ud], { env: { ...process.env, GARDEN_DOOR_NO_SERVE: '1', GARDEN_CLAUDE_SESSIONS: sesDir, GARDEN_OFF_TICK_MS: '200', GARDEN_CLAUDE_PROJECTS: projDir, GARDEN_TEST_CLAUDE: path.join(ROOT, 'scripts/lib/fake-claude.js') }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const agent = spawn(process.execPath, [path.join(ROOT, 'src/remote/agent.js'), ud], { env: { ...process.env, GARDEN_DOOR_NO_SERVE: '1', GARDEN_CLAUDE_SESSIONS: sesDir, GARDEN_OFF_TICK_MS: '200', GARDEN_CLAUDE_PROJECTS: projDir, GARDEN_TEST_CLAUDE: path.join(ROOT, 'scripts/lib/fake-claude.js'), GARDEN_TEST_PUSH: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
   process.on('exit', () => { try { agent.kill('SIGKILL'); } catch {} fs.rmSync(ud, { recursive: true, force: true }); }); // 시험이 중간에 실패해도 문을 남기지 않는다(2026-11-24: 남은 시험용 문이 몇 시간 돌았다)
   let out = '';
   agent.stdout.on('data', (d) => { out += d; });
@@ -510,6 +510,73 @@ function req(port, { host, method = 'GET', path: p = '/', headers = {}, body }) 
   check('가져가면 비워짐', (await appB.call('takeGo')) === null);
   appB.close();
   gate2.close();
+
+  // 알림(웹 푸시, 6-4): 가짜 푸시 서버(이 맥 안, 시험에서만 허용)로 받아 폰처럼 풀어 본다
+  {
+    const crypto = require('crypto');
+    const got = [];
+    let gone = false;
+    const ps = http.createServer((rq, rs) => { const b = []; rq.on('data', (d) => b.push(d)); rq.on('end', () => { got.push({ h: rq.headers, body: Buffer.concat(b) }); rs.writeHead(gone ? 410 : 201); rs.end(); }); }).listen(0, '127.0.0.1');
+    await new Promise((r) => ps.once('listening', r));
+    const ecdh = crypto.createECDH('prime256v1'), uaPub = ecdh.generateKeys(), uaAuth = crypto.randomBytes(16);
+    const hk = (salt, ikm, info, n) => Buffer.from(crypto.hkdfSync('sha256', ikm, salt, info, n));
+    const open = (body) => { // RFC 8291 받는 쪽
+      try {
+        const salt = body.subarray(0, 16), asPub = body.subarray(21, 21 + body[20]), ct = body.subarray(21 + body[20]);
+        const ikm = hk(uaAuth, ecdh.computeSecret(asPub), Buffer.concat([Buffer.from('WebPush: info\0'), uaPub, asPub]), 32);
+        const d = crypto.createDecipheriv('aes-128-gcm', hk(salt, ikm, Buffer.from('Content-Encoding: aes128gcm\0'), 16), hk(salt, ikm, Buffer.from('Content-Encoding: nonce\0'), 12));
+        d.setAuthTag(ct.subarray(ct.length - 16));
+        const pt = Buffer.concat([d.update(ct.subarray(0, ct.length - 16)), d.final()]);
+        return JSON.parse(pt.subarray(0, pt.lastIndexOf(2)).toString('utf8'));
+      } catch (e) { return { err: e.message }; }
+    };
+    const until = async (f, ms = 4000) => { for (let i = 0; i < ms / 100 && !f(); i++) await sleep(100); return f(); };
+    const H = { ...id, cookie: key }, P = { ...H, origin: `https://${host}`, 'content-type': 'application/json' };
+    const ctl = await client(sock);
+    await ctl.call('hello', 'gate', 'push-test');
+    const mac = (active) => ctl.call('mac', { thermal: 'nominal', lid: 'open', lowPower: false, active, battery: { pct: 80, charging: false, ac: true } });
+    await mac(false);
+    const kk = (await req(st.doorPort, { host, path: '/garden/push/key', headers: H })).json;
+    check('알림 열쇠(VAPID 공개키 65바이트), 아직 안 켬', Buffer.from(kk?.key || '', 'base64url').length === 65 && kk.on === false, kk);
+    const sb = await req(st.doorPort, { host, method: 'POST', path: '/garden/push/subscribe', headers: P, body: JSON.stringify({ endpoint: `http://127.0.0.1:${ps.address().port}/p`, keys: { p256dh: uaPub.toString('base64url'), auth: uaAuth.toString('base64url') } }) });
+    await until(() => got.length >= 1);
+    const first = got[0] && open(got[0].body);
+    check('알림 켜기 → 켰다는 알림이 바로(aes128gcm 암호화·VAPID 서명)', sb.json?.ok === true && first?.body?.includes('알림을 켰어요') && /^vapid t=[^.]+\.[^.]+\.[^,]+, k=/.test(got[0].h.authorization || '') && got[0].h['content-encoding'] === 'aes128gcm', [sb.json, first]);
+    // 맥에서 시킨 일(터미널), 맥 앞에 아무도 없음: 작업 중 → 허락 기다림
+    const sf2 = path.join(sesDir, '535353.json');
+    const put2 = (o) => fs.writeFileSync(sf2, JSON.stringify({ pid: process.pid, sessionId: 'push-ses', cwd: sysCwd, kind: 'interactive', entrypoint: 'cli', ...o }));
+    put2({ status: 'busy' });
+    await sleep(700);
+    put2({ status: 'waiting', waitingFor: 'permission prompt' });
+    await until(() => got.length >= 2);
+    const w = got[1] && open(got[1].body);
+    check('맥 앞에 아무도 없을 때 맥에서 시킨 일이 허락을 기다림 → 알림(시스템 이름·상태만, 누르면 그 터미널)', !!w?.title && w.body === '허락을 기다려요' && w.url === `/#${encodeURIComponent(sys.id)}:term` && !/push-ses|cli/.test(JSON.stringify({ title: w.title, body: w.body })), w);
+    // 폰이 그 시스템의 Claude 화면을 보는 중이면 안 보냄
+    await req(st.doorPort, { host, method: 'POST', path: '/garden/look?sys=' + encodeURIComponent(sys.id), headers: P });
+    put2({ status: 'idle' });
+    await sleep(900);
+    check('폰이 그 Claude 화면을 보는 중이면 알림 안 보냄', got.length === 2, got.length);
+    // 맥 앞에 사람이 있으면 맥에서 시킨 일은 안 보냄(맥의 섬·말풍선이 알린다)
+    const oth = st.systems.find((x) => x !== sys.id), sf3 = path.join(sesDir, '545454.json');
+    const put3 = (o) => fs.writeFileSync(sf3, JSON.stringify({ pid: process.pid, sessionId: 'push-ses2', cwd: sysCwdOf(oth), kind: 'interactive', entrypoint: 'cli', ...o }));
+    await mac(true);
+    put3({ status: 'busy' }); await sleep(700); put3({ status: 'idle' }); await sleep(900);
+    check('맥 앞에 사람이 있으면 맥에서 시킨 일은 알림 안 보냄', got.length === 2, got.length);
+    await mac(false);
+    put3({ status: 'busy' }); await sleep(700); put3({ status: 'idle' });
+    await until(() => got.length >= 3);
+    const dn = got[2] && open(got[2].body);
+    check('맥 앞에 아무도 없으면 끝남 알림', dn?.body?.startsWith('끝났어요') && dn.url === `/#${encodeURIComponent(oth)}:term`, dn);
+    // 구독이 없어짐(폰에서 알림 끔·앱 지움: 푸시 서버가 410) → 정리
+    gone = true;
+    put3({ status: 'busy' }); await sleep(700); put3({ status: 'idle' });
+    await until(() => got.length >= 4);
+    await sleep(300);
+    check('푸시 서버가 410이면 그 구독을 지움', (await req(st.doorPort, { host, path: '/garden/push/key', headers: H })).json?.on === false);
+    fs.rmSync(sf2, { force: true }); fs.rmSync(sf3, { force: true });
+    ctl.close();
+    ps.close();
+  }
 
   // 문 끝내기(로그아웃·다시 켜기 때의 SIGTERM): 문이 켠 서버를 끄고 소켓을 지운다. 폰 입구 설정은 남긴다(다시 켜지면 이어서)
   const exited = new Promise((r) => agent.once('exit', (code) => r(code)));

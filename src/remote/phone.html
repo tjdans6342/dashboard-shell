@@ -34,8 +34,8 @@ button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:poin
 .top>svg{width:30px;height:30px;flex:none}
 .top h1{margin:0;font-size:24px;font-weight:700;letter-spacing:-.01em}
 .mac{margin:6px 4px 0;font-size:13px;color:var(--ink-3)}
-/* 맥 상태는 제목 오른쪽 캡슐 하나에 직접 그린 아이콘으로(2026-11-24 사용자 요청: 한 줄 글 → 이모지 칩이 어색해서 → 아이콘).
-   색은 알릴 때만: 충전 초록, 저전력 노랑(아이폰과 같은 약속), 배터리 부족·뜨거움 주황. 넓으면 제목 아래로 내려간다 */
+/* 맥 상태는 캡슐 하나에 직접 그린 아이콘으로(2026-11-24 사용자 요청: 한 줄 글 → 이모지 칩이 어색해서 → 아이콘).
+   색은 알릴 때만: 충전 초록, 저전력 노랑(아이폰과 같은 약속), 배터리 부족·뜨거움 주황. 제목 오른쪽 한 줄(2026-11-25 사용자 결정: 두 줄 말고), 넓으면 제목 아래로 내려간다 */
 .top{flex-wrap:wrap;row-gap:8px}
 .stat{margin-left:auto;display:inline-flex;align-items:center;height:30px;border-radius:999px;background:var(--surface);box-shadow:inset 0 0 0 1px var(--line);color:var(--ink-2);flex:none}
 .stat>span{position:relative;display:inline-flex;align-items:center;gap:5px;height:100%;padding:0 9px;font-size:13px;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
@@ -58,7 +58,7 @@ button.stat:active,button.stat.open{background:var(--press)}
 .banner{margin:12px 0 0;padding:12px 14px;border-radius:12px;font-size:14px;line-height:1.5;background:var(--warn-bg);color:var(--wait);font-weight:600}
 .banner.off{background:var(--surface);color:var(--ink-2);font-weight:400;box-shadow:inset 0 0 0 1px var(--line)}
 h2{display:flex;align-items:baseline;gap:8px;margin:22px 4px 8px;font-size:13px;font-weight:600;color:var(--ink-3);letter-spacing:.02em}
-h2 span{flex:1}
+h2>span{flex:1}
 h2 small{font-size:12px;font-weight:600;font-variant-numeric:tabular-nums}
 h2 .w{color:var(--wait)}h2 .b{color:var(--busy)}h2 .d{color:var(--ok)}
 .list{background:var(--surface);border-radius:14px;overflow:hidden;box-shadow:inset 0 0 0 .5px var(--line)}
@@ -81,7 +81,35 @@ h2 .w{color:var(--wait)}h2 .b{color:var(--busy)}h2 .d{color:var(--ok)}
 .st.busy{color:var(--busy);background:color-mix(in srgb,var(--busy) 13%,transparent)}
 .st.done{color:var(--ok);background:color-mix(in srgb,var(--ok) 13%,transparent)}
 .empty{padding:16px 14px;font-size:14px;color:var(--ink-3)}
+/* Claude 현황(2026-11-25 사용자 피드백: 아래 시스템 목록과 구분이 1도 없었다): 묶음 목록이 아니라 줄마다 상태 색이 옅게 깔린 카드,
+   아이콘 둘레 고리는 맥 독과 같은 말(작업 중 = 도는 파란 호, 기다림 = 주황 고리, 끝남 = 초록 고리). 없으면 점선 빈 칸 */
+.ch{align-items:center;margin-bottom:6px}
+.cl{display:flex;flex-direction:column;gap:8px}
+.cl .row{--c:var(--busy);min-height:64px;border-radius:16px;background:color-mix(in srgb,var(--c) 7%,var(--surface));box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--c) 24%,transparent)}
+.cl .row.wait{--c:var(--wait)}.cl .row.done{--c:var(--ok)}
+.cl .row+.row{border-top:0}
+.cl .row:active{background:color-mix(in srgb,var(--c) 14%,var(--surface))}
+.cl .st{padding:0;background:none}
+.cl .empty{border-radius:16px;border:1.5px dashed var(--line);text-align:center}
+.ring{position:relative;flex:none;display:flex;padding:5px;border-radius:14px}
+.ring>i{position:absolute;inset:0;border-radius:inherit;padding:2px;overflow:hidden;-webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude}
+.ring>i::before{content:"";position:absolute;inset:0;background:var(--c)}
+.row.busy .ring>i::before{inset:-35%;background:conic-gradient(transparent 0 35%,var(--c));animation:ringspin 1.6s linear infinite}
+@keyframes ringspin{to{transform:rotate(1turn)}}
+@media (prefers-reduced-motion:reduce){.row.busy .ring>i::before{animation:none}}
+/* 알림 스위치(Claude 머리 오른쪽) */
+.ntog{display:flex;align-items:center;gap:7px;min-height:32px;font-size:13px;font-weight:600;color:var(--ink-3)}
+.ntog:disabled .sw{opacity:.5}
+.sw.sm{width:38px;height:23px;border-radius:12px}
+.sw.sm::after{width:19px;height:19px}
+.sw.sm.on::after{transform:translateX(15px)}
+.pnote{margin:0 4px 8px;font-size:12px;color:var(--wait)}
 .foot{margin:24px 4px 0;font-size:12px;color:var(--ink-3);text-align:center}
+.sw{position:relative;flex:none;width:51px;height:31px;border-radius:16px;background:var(--line);transition:background .2s}
+.sw::after{content:"";position:absolute;top:2px;left:2px;width:27px;height:27px;border-radius:50%;background:#fff;box-shadow:0 2px 5px rgba(0,0,0,.2);transition:transform .2s}
+.sw.on{background:var(--ok)}
+.sw.on::after{transform:translateX(20px)}
+@media (prefers-reduced-motion:reduce){.sw,.sw::after{transition:none}}
 
 /* 시스템 화면: 위 바(뒤로 · 이름 · 화면|터미널 · ⋯) + 대시보드 틀 / 터미널. 맥처럼 시스템 > 화면·터미널(채팅은 6-2b).
    대시보드를 내리면 바가 숨고 올리면 나타난다(Safari처럼, 2026-11-25 사용자 요청). 틀은 늘 화면 높이라 바가 숨을 때 다시 배치되지 않는다 */
@@ -420,16 +448,15 @@ async function load() {
 /* ---------- 첫 화면 ---------- */
 function claudeHtml() {
   const rows = D.claude || [], n = (st) => rows.filter((r) => r.st === st).length;
-  const sum = [n('wait') && `<small class="w">기다림 ${n('wait')}</small>`, n('busy') && `<small class="b">작업 중 ${n('busy')}</small>`, n('done') && `<small class="d">끝남 ${n('done')}</small>`].filter(Boolean).join('<small>·</small>');
   const order = { wait: 0, busy: 1, done: 2 };
   const list = [...rows].sort((a, b) => order[a.st] - order[b.st]).map((r) => {
     const t = r.since || now();
     const chip = r.st === 'wait' ? `<span class="st wait" data-since="${t}" data-pre="${esc(r.text || '기다림')} ">${esc(r.text || '기다림')} ${clock(t)}</span>`
       : r.st === 'busy' ? `<span class="st busy" data-busy="${t}">${agoM(t)}</span>` : '<span class="st done">끝남</span>';
     const tb = /^터미널/.test(r.detail || '') && hasTerm(r.id) ? 'term' : /^채팅/.test(r.detail || '') || !D.systems?.[r.id] ? 'chat' : 'dash';
-    return `<button class="row" data-open="${esc(r.id)}" data-tab="${tb}">${icon(r.id, r.name)}<span class="t"><b>${esc(r.name)}${r.n > 1 ? ` <span>(${r.n})</span>` : ''}</b>${r.detail ? `<small>${esc(r.detail)}</small>` : ''}</span>${chip}</button>`;
+    return `<button class="row ${r.st}" data-open="${esc(r.id)}" data-tab="${tb}"><span class="ring">${icon(r.id, r.name)}<i></i></span><span class="t"><b>${esc(r.name)}${r.n > 1 ? ` <span>(${r.n})</span>` : ''}</b>${r.detail ? `<small>${esc(r.detail)}</small>` : ''}</span>${chip}</button>`;
   }).join('');
-  return `<h2><span>CLAUDE</span>${sum}</h2><div class="list">${list || '<div class="empty">일하는 Claude가 없어요.</div>'}</div>`;
+  return `<h2 class="ch"><span>CLAUDE</span>${pushHtml()}</h2>${push.note ? `<p class="pnote">${esc(push.note)}</p>` : ''}<div class="cl">${list || '<div class="empty">일하는 Claude가 없어요.</div>'}</div>`;
 }
 // 시스템 줄 오른쪽의 작은 터미널 표시: 맥에서 그 시스템의 Garden 터미널이 켜져 있음(Claude가 일하면 파랑)
 const TERM_S = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="18" height="15" rx="3"/><path d="M7.5 9.5l3 2.5-3 2.5M12.5 15h4"/></svg>';
@@ -467,6 +494,60 @@ function render() {
     ${claudeHtml()}${systemsHtml()}
     <p class="foot">${esc(D.device)}에서 보고 있어요</p>`;
 }
+
+/* ---------- 알림(웹 푸시, 원격 접속 6-4) ----------
+   Claude가 허락을 기다리거나 일을 끝내면 알림(폰에서 시킨 일은 늘, 맥에서 시킨 일은 맥 앞에 아무도 없을 때). 홈 화면 Garden 앱에서만 된다(iOS 16.4+).
+   켜기: 누른 그 순간 알림 허용을 묻고(Safari는 누른 직후에만 물을 수 있다) → 구독을 문에 맡긴다. 문이 '켰어요' 알림을 하나 보낸다.
+   알림을 누르면 서비스 워커(/sw.js)가 이 화면을 앞으로 가져와 그 대화로 */
+const pushOk = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+const standalone = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+let push = { key: null, on: false, busy: false, note: '' };
+async function pushInit() {
+  if (!pushOk) return;
+  navigator.serviceWorker.register('/sw.js').catch(() => {}); // 알림을 누르면 그 대화로(알림만, 페이지는 저장하지 않는다)
+  const k = await getJ('/garden/push/key');
+  if (k) { push.key = k.key; push.on = !!k.on && Notification.permission === 'granted'; render(); }
+}
+// 첫 화면 Claude 머리 오른쪽의 작은 스위치(알림은 Claude가 기다리거나 끝날 때 오므로 Claude 자리에)
+function pushHtml() {
+  const can = pushOk ? !!push.key : /iPhone|iPad/.test(navigator.userAgent);
+  if (!can) return '';
+  return `<button class="ntog" id="pushBtn" role="switch" aria-checked="${push.on}" aria-label="알림: Claude가 허락을 기다리거나 일을 끝내면 알려요"${push.busy ? ' disabled' : ''}><span>알림</span><span class="sw sm${push.on ? ' on' : ''}"></span></button>`;
+}
+async function pushToggle() {
+  if (!pushOk) { push.note = standalone ? '이 기기에서는 알림을 받을 수 없어요' : '홈 화면에 추가한 Garden 앱에서 켤 수 있어요'; return render(); }
+  if (push.busy || !push.key) return;
+  if (push.on) {
+    push.busy = true; render();
+    try { const reg = await navigator.serviceWorker.ready; await (await reg.pushManager.getSubscription())?.unsubscribe(); } catch {}
+    await postJ('/garden/push/unsubscribe');
+    Object.assign(push, { on: false, busy: false, note: '' });
+    return render();
+  }
+  const perm = Notification.requestPermission(); // 누른 그 순간에(첫 await 전)
+  push.busy = true; render();
+  try {
+    if ((await perm) !== 'granted') throw new Error('설정 → 알림에서 Garden을 허용해 주세요');
+    const reg = await navigator.serviceWorker.ready;
+    const sub = (await reg.pushManager.getSubscription()) || (await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64d(push.key) }));
+    const r = await postJ('/garden/push/subscribe', sub.toJSON());
+    if (!r?.ok) throw new Error(r?.why || '맥에 닿지 못했어요');
+    Object.assign(push, { on: true, note: '' });
+  } catch (e) { push.note = e.message || '알림을 켜지 못했어요'; }
+  push.busy = false;
+  render();
+}
+document.addEventListener('click', (e) => { if (e.target.closest('#pushBtn')) pushToggle(); });
+// 알림을 누름: 서비스 워커가 이 화면을 앞으로 가져와 주소를 알려 준다(#시스템:chat:대화 또는 #시스템:term)
+function openHash(h) {
+  const m = decodeURIComponent(String(h || '').replace(/^#/, '')).match(/^(.*?)(?::(term|chat)(?::([0-9a-f-]{36}))?)?$/), id = m?.[1];
+  if (id && (D?.systems?.[id] || hasTerm(id) || D?.claude?.some((r) => r.id === id) || D?.others?.[id])) openSys(id, { tab: m[2] || undefined, sid: m[3] });
+  return !!id;
+}
+navigator.serviceWorker?.addEventListener('message', (e) => { if (e.data?.garden === 'open') { const u = new URL(e.data.url, location.origin); load().then(() => openHash(u.hash)); } });
+// 그 시스템의 Claude 화면(채팅·터미널)을 보고 있음: 5초마다 문에 알린다(보는 동안은 그 시스템 알림을 보내지 않는다)
+function look() { if (!document.hidden && !$('sys').hidden && tab === 'claude' && sysId) postJ('/garden/look?sys=' + encodeURIComponent(sysId)); }
+setInterval(look, 5000);
 
 /* ---------- 시스템 화면 ----------
    위 바 = 뒤로 · 이름 · [화면 | Claude] · ⋯(새로고침·끄기). Claude 안에서 [채팅 | 터미널](2026-11-25 사용자 결정: 맥도 시스템 > 화면 · 터미널/채팅이라
@@ -530,7 +611,7 @@ async function openSys(id, o = {}) {
   $('seg').querySelector('[data-tab=dash]').hidden = !s; // 폰에 화면이 없는 시스템은 Claude만
   $('home').hidden = true;
   $('sys').hidden = false;
-  return setTab(o.tab || (s ? 'dash' : 'claude'), o.force);
+  return setTab(o.tab || (s ? 'dash' : 'claude'), o.force, o.sid);
 }
 // t = 'dash' | 'claude' | 'chat' | 'term'(Claude 안의 채팅·터미널로 바로)
 async function setTab(t, force, sid) {
@@ -552,7 +633,7 @@ async function setTab(t, force, sid) {
   $('cconv').hidden = !inChat();
   closeMenu();
   measureBar();
-  if (t === 'claude') prepVerify(); // 누르는 순간 바로 Face ID를 부를 수 있게 미리
+  if (t === 'claude') { prepVerify(); look(); } // 누르는 순간 바로 Face ID를 부를 수 있게 미리 · 보고 있음(알림 안 보냄)
   if (inTerm()) { cclose(); $('cmove').hidden = true; csubTerm(); return openTerm(id); }
   if (inChat()) { tclose(); $('cmove').hidden = true; return openChat(id, sid); }
   tclose(); cclose(); // 터미널·채팅 흐름은 그 탭에 있을 때만(돌아오면 지난 화면부터 다시 받는다)
@@ -1458,9 +1539,9 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) retur
 
 (async () => {
   await load();
-  // 시스템 화면에서 다시 읽으면 그 시스템(#시스템, Claude면 #시스템:chat·#시스템:term)을 다시 연다
-  const m = decodeURIComponent(location.hash.slice(1)).match(/^(.*?)(?::(term|chat))?$/), id = m[1];
-  if (id && (D?.systems?.[id] || hasTerm(id) || D?.claude?.some((r) => r.id === id))) openSys(id, { tab: m[2] || undefined });
+  // 시스템 화면에서 다시 읽으면 그 시스템(#시스템, Claude면 #시스템:chat·#시스템:term, 알림으로 열면 #시스템:chat:대화)을 다시 연다
+  openHash(location.hash);
+  pushInit();
   // 막 연결했으면(등록 화면 → /?lock=1) 그 자리에서 Face ID 사용을 묻는다: 처음 터미널을 쓸 때 따로 '설정'하는 단계가 없게
   if (new URLSearchParams(location.search).has('lock')) {
     history.replaceState(null, '', location.pathname + location.hash);

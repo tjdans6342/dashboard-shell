@@ -77,7 +77,8 @@ function send(doorPort, { host = HOST, port = null, method = 'GET', path: p = '/
   let CHAT_CALLS = [];
   const FAKE_CHAT = { list: async () => ({ convs: [], term: null, hasTerm: false }), history: () => [], open: async () => ({ procs: [], events: [], off() {} }), send: async (sys, sid, text) => (CHAT_CALLS.push(['send', sys, text]), { ok: true, hk: 'h1' }), reply: async () => ({ ok: true, tool: 'Bash' }), stop: async (sys, hk) => (CHAT_CALLS.push(['stop', hk]), { ok: true }), procOf: (sys, hk) => (hk === 'mine' ? { dev: door.devices.list()[0].id } : hk === 'mac' ? { dev: null } : null), fromTerm: async () => ({ ok: true, sid: 'x' }), toTerm: async () => ({ ok: true }) };
   const FAKE_TERMS = { list: async () => [], open: async () => null, write: async () => ({ ok: true }), take: async () => ({ ok: true }), start: async () => ({ ok: true, started: true }), holder: () => TERM_HOLD };
-  const door = createDoor({ dataDir, terms: FAKE_TERMS, chat: FAKE_CHAT, host: () => HOST, systems: () => SYS, holderOf: (id) => (HOLD && HOLD.id === id ? HOLD : null), claim: (id, devId, name, force) => { if (HOLD && HOLD.id === id && HOLD.who !== 'ext:' + devId && HOLD.viewing && !force) return { ok: false, ask: `${HOLD.name}에서 보고 있어요`, by: HOLD.name }; const changed = !!HOLD && HOLD.id === id && HOLD.who !== 'ext:' + devId; HOLD = { id, who: 'ext:' + devId, name }; return { ok: true, changed }; }, stop: async (id, confirm) => { if (id === 'b' && !confirm) return { ok: false, ask: ['맥에서 보고 있어요'] }; STOPPED = id; return { ok: true }; }, ensure: async (id) => (ENSURE_GUARD ? { guard: ENSURE_GUARD } : ENSURE_OFF ? { off: ENSURE_OFF } : macPorts[id] || null), macState: () => MAC, homeInfo: () => HOME_INFO, phonePage: path.join(__dirname, '..', 'src', 'remote', 'phone.html'), now: () => clock, onChange: (w, d) => events.push([w, d]), touchIcon: path.join(__dirname, '..', 'src', 'remote', 'touch-icon.png') });
+  let PUSH_ON = null;
+  const door = createDoor({ dataDir, terms: FAKE_TERMS, chat: FAKE_CHAT, pushKey: () => 'BPUBKEY', onPushOn: (t) => { PUSH_ON = t; }, host: () => HOST, systems: () => SYS, holderOf: (id) => (HOLD && HOLD.id === id ? HOLD : null), claim: (id, devId, name, force) => { if (HOLD && HOLD.id === id && HOLD.who !== 'ext:' + devId && HOLD.viewing && !force) return { ok: false, ask: `${HOLD.name}에서 보고 있어요`, by: HOLD.name }; const changed = !!HOLD && HOLD.id === id && HOLD.who !== 'ext:' + devId; HOLD = { id, who: 'ext:' + devId, name }; return { ok: true, changed }; }, stop: async (id, confirm) => { if (id === 'b' && !confirm) return { ok: false, ask: ['맥에서 보고 있어요'] }; STOPPED = id; return { ok: true }; }, ensure: async (id) => (ENSURE_GUARD ? { guard: ENSURE_GUARD } : ENSURE_OFF ? { off: ENSURE_OFF } : macPorts[id] || null), macState: () => MAC, homeInfo: () => HOME_INFO, phonePage: path.join(__dirname, '..', 'src', 'remote', 'phone.html'), now: () => clock, onChange: (w, d) => events.push([w, d]), touchIcon: path.join(__dirname, '..', 'src', 'remote', 'touch-icon.png') });
   const dp = await door.listen(0);
   const id = { 'tailscale-user-login': ME, 'x-forwarded-for': '100.70.0.1' };
   const self = (port) => `https://${HOST}${port ? ':' + port : ''}`;
@@ -246,6 +247,25 @@ function send(doorPort, { host = HOST, port = null, method = 'GET', path: p = '/
   check('숨긴 시스템은 첫 화면 목록에서 빠짐', !(await send(dp, { headers: kc })).body.includes('Beta'));
   door.hidden.set('b', false);
   check('숨기기를 풀면 다시 열림', (await send(dp, { port: 47002, headers: kc })).status === 200);
+
+  // 알림(6-4): 서비스 워커·구독은 등록 기기만, 받는 곳은 알려진 푸시 서버만
+  {
+    const P = { ...kc, origin: self(), 'content-type': 'application/json' };
+    const sw = await send(dp, { path: '/sw.js', headers: kc });
+    check('서비스 워커(/sw.js): 등록 기기에 JS로', sw.status === 200 && /javascript/.test(sw.headers['content-type']) && sw.body.includes('notificationclick') && !sw.body.includes("addEventListener('fetch'"), sw.status);
+    check('서비스 워커·알림 열쇠는 등록 기기만', (await send(dp, { path: '/sw.js', headers: id })).status === 403 && (await send(dp, { path: '/garden/push/key', headers: id })).status === 403);
+    check('알림 열쇠·켜짐', (await send(dp, { path: '/garden/push/key', headers: kc })).json?.key === 'BPUBKEY');
+    const k65 = Buffer.alloc(65, 4).toString('base64url'), a16 = Buffer.alloc(16, 1).toString('base64url');
+    const sub = (endpoint, keys = { p256dh: k65, auth: a16 }) => send(dp, { method: 'POST', path: '/garden/push/subscribe', headers: P, body: JSON.stringify({ endpoint, keys }) });
+    check('알려진 푸시 서버가 아니면 구독 거절(문이 아무 주소로나 보내지 않게)', (await sub('https://evil.example/p')).status === 400 && (await sub('http://127.0.0.1:9/p')).status === 400 && !PUSH_ON);
+    check('구독 열쇠가 이상하면 거절', (await sub('https://web.push.apple.com/x', { p256dh: 'AAAA', auth: a16 })).status === 400);
+    const ok = await sub('https://web.push.apple.com/QGabc');
+    check('Apple 푸시 서버 구독 → 저장·켰다는 알림 요청·기기 목록에 표시', ok.json?.ok === true && PUSH_ON?.sub?.endpoint === 'https://web.push.apple.com/QGabc' && door.pushTargets().length === 1 && door.devices.list()[0].push === true);
+    check('구독은 다른 화면에서 못 함(origin)', (await send(dp, { method: 'POST', path: '/garden/push/subscribe', headers: { ...P, origin: 'https://evil.example' }, body: '{}' })).status === 403);
+    const devId0 = door.devices.list()[0].id;
+    check('보는 중(look)이면 lookingAt', (await send(dp, { method: 'POST', path: '/garden/look?sys=a', headers: P })).json?.ok === true && door.lookingAt(devId0, 'a', 15e3) && !door.lookingAt(devId0, 'b', 15e3));
+    check('알림 끄기 → 구독 지움', (await send(dp, { method: 'POST', path: '/garden/push/unsubscribe', headers: P, body: '{}' })).json?.ok === true && door.pushTargets().length === 0);
+  }
 
   // Face ID(패스키, 6-3): 맥에 일을 시키는 요청(터미널 입력·이어 쓰기·켜기)은 확인한 뒤에만, 마지막으로 쓴 때부터 10분
   {

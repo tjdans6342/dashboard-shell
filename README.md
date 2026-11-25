@@ -158,6 +158,7 @@ src/
   remote/phone.html  외부 기기(폰)의 Garden 화면: 첫 화면(맥 상태·Claude 현황·터미널·시스템 목록) + 시스템 [화면 | Claude] + Claude 안 채팅·터미널(보기·이어 쓰기·옮기기)
   chat-core.js  채팅 claude를 띄우는 명령·대화 기록 읽기(맥 앱과 Garden Gate가 함께 씀)
   remote/webauthn.js  폰의 Face ID(패스키) 확인: 맥에 일을 시키기 전에
+  remote/webpush.js  폰 알림(웹 푸시) 보내기: aes128gcm 암호화 + VAPID 서명, 의존성 없이
   remote/termhost.js  터미널 호스트: 터미널(pty)과 채팅 claude를 드는 작은 프로세스. 앱을 다시 켜도 끊기지 않게(tmux처럼)
   termclient.js  터미널 호스트에 붙는 쪽(맥 앱·Garden Gate 공용)
   remote/connect.js  Tailscale 상태·Serve 설정
@@ -171,6 +172,7 @@ scripts/
   measure-energy.py  Garden·WindowServer CPU·GPU 측정
   test-door.js   문 자동 시험 (`node scripts/test-door.js`)
   test-agent.js  늘 켜진 문(Garden Gate) 통합 시험 (`node scripts/test-agent.js`)
+  test-push.js   폰 알림 암호화·서명 시험 (`node scripts/test-push.js`)
   build-gate.js  Garden Gate.app 만들기(swiftc, package.js가 씀)
 ```
 
