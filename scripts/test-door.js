@@ -89,6 +89,7 @@ function send(doorPort, { host = HOST, port = null, method = 'GET', path: p = '/
   // 등록 전
   const home0 = await send(dp, { headers: { ...id, 'sec-fetch-dest': 'document' } });
   check('등록 전 첫 화면 = 등록 화면', home0.status === 200 && home0.body.includes('Garden 연결') && home0.body.includes('/garden/pair/open'), home0.status);
+  check('연결하면 첫 화면으로 가며 Face ID 잠그기를 권함(/?lock=1)', home0.body.includes("location.replace('/?lock=1')"));
   check("'새 기기 연결' 전에는 열림 = false", (await send(dp, { path: '/garden/pair/open', headers: id })).json?.open === false);
   check('문 화면은 다른 사이트 틀에 못 넣음(frame-ancestors)', /frame-ancestors 'none'/.test(home0.headers['content-security-policy'] || ''));
   check('등록 전 시스템 → 401', (await send(dp, { port: 47001, headers: id })).status === 401);
@@ -134,6 +135,7 @@ function send(doorPort, { host = HOST, port = null, method = 'GET', path: p = '/
   // 첫 화면·넘기기
   const home = await send(dp, { headers: { ...kc, 'sec-fetch-dest': 'document' } });
   check('등록 뒤 첫 화면 = 폰 화면', home.status === 200 && home.body.includes('id="home"'));
+  check('연결 직후 주소(/?lock=1)도 폰 화면', (await send(dp, { path: '/?lock=1', headers: { ...kc, 'sec-fetch-dest': 'document' } })).body?.includes('id="home"'));
   check('폰 화면은 내 시스템 포트만 틀로 띄울 수 있음(CSP frame-src)', String(home.headers['content-security-policy']).includes(`frame-src https://${HOST}:*;`) && /frame-ancestors 'none'/.test(home.headers['content-security-policy']), home.headers['content-security-policy']);
   const hd = await send(dp, { path: '/garden/home', headers: kc });
   check('/garden/home: 독 순서·그룹, 폰 주소', hd.status === 200 && JSON.stringify(hd.json?.sections) === '[{"name":"그룹","ids":["b","a"]}]' && hd.json?.systems?.a?.url === self(47001) + '/', hd.json);

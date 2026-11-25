@@ -654,7 +654,7 @@ async function send() {
   const r = await fetch('/garden/pair', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code }) }).catch(() => null);
   const j = r ? await r.json().catch(() => ({})) : { error: '맥에 닿지 못했어요' };
   sending = false;
-  if (r && r.ok) { location.replace('/'); return; }
+  if (r && r.ok) { location.replace('/?lock=1'); return; } // 첫 화면이 바로 'Face ID로 잠그기'를 권한다
   $('msg').textContent = j.error || '연결하지 못했어요';
   if ($('pin')) { $('pin').value = ''; $('pin').focus(); }
   if (j.closed) last = '';

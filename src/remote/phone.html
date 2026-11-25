@@ -458,11 +458,11 @@ $('smenu').addEventListener('click', (e) => {
 });
 // 끄기: 서버를 끄고 첫 화면으로(틀도 내린다: 시스템 화면이 보내는 신호로 다시 켜지지 않게). 맥에서 보고 있거나 Claude가 일하면 먼저 묻는다
 let noteTimer = null;
-function askSheet(title, lines, ok, danger) {
+function askSheet(title, lines, ok, danger, cancel = '취소') {
   return new Promise((done) => {
     const el = document.createElement('div');
     el.className = 'ask';
-    el.innerHTML = `<div class="card" role="dialog" aria-label="${esc(title)}"><b>${esc(title)}</b>${lines.map((w) => `<p>${esc(w)}</p>`).join('')}<div class="btns"><button data-v="0">취소</button><button class="${danger ? 'danger' : 'go'}" data-v="1">${esc(ok)}</button></div></div>`;
+    el.innerHTML = `<div class="card" role="dialog" aria-label="${esc(title)}"><b>${esc(title)}</b>${lines.filter(Boolean).map((w) => `<p>${esc(w)}</p>`).join('')}<div class="btns"><button data-v="0">${esc(cancel)}</button><button class="${danger ? 'danger' : 'go'}" data-v="1">${esc(ok)}</button></div></div>`;
     el.addEventListener('click', (e) => { const v = e.target.closest('[data-v]')?.dataset.v ?? (e.target === el ? '0' : null); if (v != null) { el.remove(); done(v === '1'); } });
     document.body.append(el);
   });
@@ -500,14 +500,19 @@ async function postJ(url, body) {
   try { return await (await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) })).json(); } catch { return null; }
 }
 let vBusy = null;
-function ensureVerified(why) {
+// first = 막 연결한 참(등록 화면에서 넘어옴): 패스키가 없을 때만 '잠그기'를 권하고, '나중에'면 처음 쓸 때 다시 묻는다
+function ensureVerified(why, first = false) {
   if (vBusy) return vBusy; // 여러 요청이 한꺼번에 확인을 부르면 한 번만 묻는다
   vBusy = (async () => {
     const o = await postJ('/garden/verify/options');
     if (!o?.publicKey) return false;
+    if (first && !o.register) return true;
     if (o.left > 0) return true;
     if (!window.PublicKeyCredential) { await askSheet('Face ID를 쓸 수 없어요', ['이 브라우저는 패스키를 지원하지 않아요. iPhone의 Safari나 홈 화면 Garden에서 해 주세요'], '확인', false); return false; }
-    const go = await askSheet(o.register ? 'Face ID 설정' : 'Face ID로 확인', [why, o.register ? `이 폰에 Garden 패스키를 만들어요. 처음 한 번만 해요. 확인하면 ${o.mins}분 동안 다시 묻지 않아요` : `확인하면 ${o.mins}분 동안 다시 묻지 않아요. 쓰는 동안은 이어져요`], o.register ? '만들기' : '확인', false);
+    // 처음 한 번: Face ID를 새로 등록하는 게 아니라, 이 폰에 Garden 열쇠를 만들고 그 열쇠를 Face ID로 잠근다(2026-11-25 사용자와 정한 이름)
+    const go = o.register
+      ? await askSheet('이 폰을 Face ID로 잠그기 · 처음 한 번', [why, 'iPhone의 Face ID를 그대로 써요. 처음 한 번, 이 폰에 Garden 열쇠(패스키)를 만들어요. "패스키를 저장할까요?"가 뜨면 계속을 눌러 주세요', `그다음부터는 Face ID만 하면 돼요. 한 번 확인하면 ${o.mins}분 동안 다시 묻지 않아요`], '잠그기', false, first ? '나중에' : '취소')
+      : await askSheet('Face ID로 확인', [why, `확인하면 ${o.mins}분 동안 다시 묻지 않아요. 쓰는 동안은 이어져요`], '확인', false);
     if (!go) return false;
     try {
       const pk = o.publicKey;
@@ -776,6 +781,11 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) retur
   // 시스템 화면에서 다시 읽으면 그 시스템(#시스템, 터미널 탭이면 #시스템:term)을 다시 연다
   const m = decodeURIComponent(location.hash.slice(1)).match(/^(.*?)(:term)?$/), id = m[1];
   if (id && (D?.systems?.[id] || hasTerm(id))) openSys(id, { tab: m[2] ? 'term' : undefined });
+  // 막 연결했으면(등록 화면 → /?lock=1) 그 자리에서 Face ID 잠그기를 권한다: 처음 터미널을 쓸 때 따로 '설정'하는 단계가 없게
+  if (new URLSearchParams(location.search).has('lock')) {
+    history.replaceState(null, '', location.pathname + location.hash);
+    ensureVerified('연결했어요. 맥에 일을 시킬 때(터미널 입력 등)는 Face ID로 확인해요', true);
+  }
 })();
 </script>
 </body>
