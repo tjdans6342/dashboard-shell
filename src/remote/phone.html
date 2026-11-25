@@ -246,6 +246,15 @@ h2 .w{color:var(--wait)}h2 .b{color:var(--busy)}h2 .d{color:var(--ok)}
 .cin button:disabled{opacity:.35}
 .cin button.stop{padding:0;width:44px;display:flex;align-items:center;justify-content:center;background:var(--press);color:var(--ink)}
 .chpane.view .ccard .cbtns{display:none}
+/* 기다림: ego lite의 쓰는 중 카드처럼 대화 칸을 두꺼운 옅은 테두리로 감싼다 */
+.chpane::before{content:"";position:absolute;inset:4px 4px 0;border-radius:16px;border:3px solid color-mix(in srgb,var(--ink) 16%,transparent);pointer-events:none;opacity:0;transition:opacity .25s;z-index:3}
+.chpane.view::before{opacity:1}
+@media (prefers-reduced-motion:reduce){.chpane::before{transition:none}}
+.cwait{display:flex;align-items:center;gap:12px;min-height:48px;padding:2px 4px;color:var(--ink-3)}
+.cwait svg{flex:none}
+.cwait span{font-size:15px;color:var(--ink-2);line-height:1.35}
+.cwait b{color:var(--ink);font-weight:600}
+.cwait small{display:block;font-size:13px;color:var(--ink-3)}
 .cmode{display:flex;margin-top:6px}
 .cmode button{height:30px;display:flex;align-items:center;gap:3px;padding:0 6px 0 8px;border-radius:8px;font-size:13px;font-weight:600;color:var(--ink-2)}
 .cmode button:active{background:var(--press)}
@@ -915,6 +924,8 @@ setInterval(() => {
 let CH = null, ces = null, markedP = null, mdR = null;
 const liveLog = new Map(); // hk → 그 요청의 이벤트(대화를 바꿔 볼 때 다시 그린다)
 const cprocs = new Map();  // hk → { sid, busy, wait, by }
+const LAPTOP_W = '<svg width="30" height="24" viewBox="0 0 38 30" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="3" width="26" height="18" rx="2.5"/><path d="M2 26h34"/></svg>';
+const PHONE_W = '<svg width="18" height="26" viewBox="0 0 20 30" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="2" width="15" height="26" rx="3.5"/><path d="M8 24h4"/></svg>';
 const TERM_MI = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="18" height="15" rx="3"/><path d="M7.5 9.5l3 2.5-3 2.5M12.5 15h4"/></svg>';
 const STOP_I = '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6.5" y="6.5" width="11" height="11" rx="2.5"/></svg>';
 const PLUS_I = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>';
@@ -1171,13 +1182,13 @@ function cfootDraw() {
     f.innerHTML = `<p class="cban">이 대화는 <b>${here ? 'Garden 터미널' : '다른 터미널'}</b>에서 열려 있어요. ${here ? '채팅으로 옮기면 여기서 이어 쓸 수 있어요' : '그 터미널에서 Claude를 끝내면 여기서 이어 쓸 수 있어요'}</p>${here ? '<button class="cbig" id="cfromterm">채팅으로 옮기기</button>' : ''}`;
     return setCfh();
   }
-  // 보기 모드(점유권, 2026-11-25 사용자 결정: 한쪽이 쓰는 중이면 다른 쪽은 티 나게 보기만): 입력칸·허락 버튼 대신 한 줄 + '여기서 이어 쓰기'
-  // (답하는 중이어도 넘겨받는다: 밖에서 맥 Claude의 허락에 답하려면)
-  const view = !!live && live.by !== 'me';
+  // 기다림(차례, 2026-11-25 사용자 결정: 한 차례가 진행 중이면 다른 쪽은 ego lite의 쓰는 중 카드처럼 점유된 느낌으로 기다리기만, 넘겨받는 버튼 없이):
+  // 대화를 두꺼운 옅은 테두리로 감싸고, 입력칸·허락 버튼 대신 한 줄. 끝나면 풀리고 여기서 보내면 이어 쓴다
+  const view = !!live?.busy && live.by !== 'me';
   $('chpane').classList.toggle('view', view);
   if (view) {
     const who = live.by === 'mac' ? '맥' : live.by;
-    f.innerHTML = `<p class="cban"><b>${esc(who)}</b>에서 ${live.wait ? '허락을 기다리는 중이에요' : live.busy ? '답하는 중이에요' : '쓰는 중이에요'} · 보기만 할 수 있어요</p><button class="cbig" id="ctake">여기서 이어 쓰기</button>`;
+    f.innerHTML = `<div class="cwait">${live.by === 'mac' ? LAPTOP_W : PHONE_W}<span><b>${esc(who)}</b>에서 진행 중이에요<small>끝나면 이어서 쓸 수 있어요</small></span></div>`;
     return setCfh();
   }
   const mine = live?.busy && live.by === 'me', perm = permOf(CH.sys), pn = PERMS.find(([k]) => k === perm)[1];
@@ -1208,7 +1219,7 @@ async function csend() {
     const t = $('cinput'); if (t && !t.value) { t.value = text; growC(); }
     add(esc(r?.why || '맥에 닿지 못했어요'), 'cnote warn');
     if (r?.term) { const c = convOf(CH.sid); if (c) c.term = true; cfootDraw(); }
-    if (r?.take && !CH.live) { CH.live = { busy: false, by: r.by === '맥' ? 'mac' : r.by }; cfootDraw(); } // 다른 곳이 가진 대화였다: 보기 모드로
+    if (r?.busy) { CH.live = { ...(CH.live || {}), busy: true, by: r.by === '맥' ? 'mac' : r.by }; cfootDraw(); } // 다른 곳의 차례가 진행 중이었다: 기다림으로
     return;
   }
   CH.hk = r.hk;
@@ -1216,16 +1227,6 @@ async function csend() {
   CH.live = { ...(cprocs.get(r.hk) || {}), hk: r.hk, sid: CH.sid, busy: true, by: 'me' };
   think(true);
   cfootDraw();
-}
-// 여기서 이어 쓰기: 다른 곳이 가진 대화를 이 폰으로(Face ID). 답하는 중이어도 끊지 않는다
-async function ctake() {
-  if (!CH) return;
-  const r = await guarded('/garden/chat/take?sys=' + enc(CH.sys), { sid: CH.sid }, '다른 곳에서 쓰던 대화를 여기서 이어 쓰기 전에 확인해요');
-  if (!CH) return;
-  if (!r?.ok) { add(esc(r?.why || '넘겨받지 못했어요'), 'cnote warn'); return; }
-  if (CH.live) CH.live = { ...CH.live, by: 'me' };
-  cfootDraw();
-  $('cinput')?.focus();
 }
 function permSheet() {
   if (!CH) return;
@@ -1325,7 +1326,6 @@ $('cfoot').addEventListener('click', (e) => {
   if (e.target.closest('#cstop')) return cstop();
   if (e.target.closest('#ckbd')) return $('cinput')?.blur();
   if (e.target.closest('#cfromterm')) return fromTerm();
-  if (e.target.closest('#ctake')) return ctake();
   if (e.target.closest('#cperm')) return permSheet();
   if (e.target.closest('#creconnect')) { cconnect(); cfootDraw(); }
 });

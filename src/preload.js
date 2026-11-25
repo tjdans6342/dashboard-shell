@@ -82,8 +82,6 @@ contextBridge.exposeInMainWorld('shell', {
   chatReplay: (key) => ipcRenderer.invoke('chat:replay', key), // 그 대화의 이번 답을 다시 그린다
   chatFollow: (key, sid) => ipcRenderer.invoke('chat:follow', key, sid), // 폰이 쓰는 대화를 따라 보기(6-2b)
   chatFollowReplay: (key, replay) => ipcRenderer.invoke('chat:followReplay', key, replay),
-  chatTake: (key) => ipcRenderer.invoke('chat:take', key), // 여기서 이어 쓰기(폰이 가진 대화를 맥으로)
-  onChatTaken: on('chat:taken'),
   onChatFollowEnd: on('chat:followEnd'),
   onChatPhone: on('chat:phone'),
   chatReply: (id, requestId, allow, input, message) => ipcRenderer.send('chat:reply', id, requestId, allow, input, message),

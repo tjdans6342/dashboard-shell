@@ -432,13 +432,17 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 .cthumbs img{max-width:160px;max-height:120px;border-radius:8px;display:block}
 .cempty kbd{font:11px ui-monospace,Menlo,monospace;padding:0 4px;border-radius:4px;box-shadow:0 0 0 1px var(--card-line)}
 .cbox{position:relative;flex:none;margin:2px 12px 12px}
-/* 보기 모드(점유권, 6-2b): 폰이 가진 대화는 입력칸·허락 버튼 대신 한 줄 + '여기서 이어 쓰기' */
-.cviewbar{display:none;align-items:center;gap:10px;padding:8px 8px 8px 13px;border-radius:12px;background:var(--seg-on);box-shadow:0 0 0 1px var(--card-line);font-size:12.5px;color:var(--term-dim)}
+/* 기다림(차례, 6-2b): 폰의 차례가 진행 중이면 ego lite의 쓰는 중 카드처럼 채팅 전체를 두꺼운 옅은 테두리로 감싸고(점유된 느낌),
+   입력칸·대기 메시지·허락 버튼 대신 한 줄. 넘겨받는 버튼은 없다(같은 날 사용자 결정: 끝날 때까지 기다리는 느낌) */
+.chost::before{content:"";position:absolute;inset:3px;border-radius:14px;border:3px solid color-mix(in srgb,var(--term-ink) 16%,transparent);pointer-events:none;opacity:0;transition:opacity .25s;z-index:2}
+.chost.cview::before{opacity:1}
+.cviewbar{display:none;align-items:center;gap:9px;min-height:42px;padding:0 14px;border-radius:12px;background:color-mix(in srgb,var(--seg-on) 60%,transparent);font-size:12.5px;color:var(--term-dim)}
+.cviewbar .cvi{flex:none;color:var(--term-dim)}
 .cviewbar .cvt{flex:1;min-width:0}
 .cviewbar .cvt b{color:var(--term-ink);font-weight:600}
-.cviewbar button{flex:none;height:28px;padding:0 13px;border-radius:8px;background:var(--term-ink);color:var(--dash-bg);font-size:12px;font-weight:600}
 .chost.cview .cviewbar{display:flex}
 .chost.cview .cform,.chost.cview .cqueue,.chost.cview .cperm .cbtns{display:none}
+@media (prefers-reduced-motion:reduce){.chost::before{transition:none}}
 .cpop{position:absolute;left:0;right:0;bottom:calc(100% + 6px);display:none;max-height:260px;overflow-y:auto;padding:4px;border-radius:10px;
   background:var(--dash-bg);box-shadow:0 0 0 1px var(--card-line),0 8px 28px rgba(0,0,0,.18);z-index:3;animation:cin .14s ease-out}
 .cpop.on{display:block}

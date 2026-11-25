@@ -401,29 +401,25 @@ function req(port, { host, method = 'GET', path: p = '/', headers = {}, body }) 
     check('답한 허락은 두 흐름 모두에 answered', es.evs.some(([e, d]) => e === 'answered' && d.rq === ask.rq) && es2.evs.some(([e, d]) => e === 'answered' && d.rq === ask.rq));
     check('같은 허락에 또 답 → 거절', (await post('/garden/chat/reply', { hk: s1.hk, rq: ask.rq, allow: false }))?.ok === false);
     es2.close();
-    // 점유권: 맥이 가진 대화는 폰에서 보기만(쉬는 중이어도). '여기서 이어 쓰기'(take)로 넘겨받으면 같은 claude에 이어 보낸다
+    // 차례: 맥의 차례가 진행 중이면 폰은 기다리기만(보내기·멈추기 안 됨), 끝나 쉬는 중이면 폰에서 보내 이어 쓴다(맥 claude를 끄고 폰 쪽에서 --resume)
     check('내가 띄운 대화 멈추기(묻지 않음)', (await post('/garden/chat/stop', { hk: s1.hk }))?.ok === true);
     await until(() => es.evs.some(([e, d]) => e === 'state' && d.hk === s1.hk && d.gone));
     const macHk = `${sys.id}~c1#test`;
     await cc.call('popen', macHk, { file: path.join(ROOT, 'scripts/lib/fake-claude.js'), args: ['--resume', sid], cwd: sysCwdOf(sys.id), env: { ...process.env, GARDEN_CLAUDE_PROJECTS: projDir }, meta: { key: `${sys.id}~c1`, sys: sys.id, sessionId: sid, busy: true, perm: 'acceptEdits' } });
     const s3 = await post('/garden/chat/send', { sid, text: '맥이 답하는 중' });
-    check('맥이 가진 대화(답하는 중) → 폰은 보기만', s3?.ok === false && s3.take === true && /맥에서 쓰는 중/.test(s3.why), s3);
-    check('보기 모드에서는 멈추기도 못 함', (await post('/garden/chat/stop', { hk: macHk }))?.ok === false);
+    check('맥의 차례가 진행 중 → 폰은 기다림(보내지 않음)', s3?.ok === false && s3.busy === true && /맥에서 진행 중/.test(s3.why), s3);
+    check('남의 차례는 멈추지 못함', (await post('/garden/chat/stop', { hk: macHk }))?.ok === false);
     await cc.call('pmeta', macHk, { busy: false });
     await sleep(300);
-    check('맥이 가진 대화(쉬는 중)도 폰은 보기만', (await post('/garden/chat/send', { sid, text: '쉬는 중' }))?.take === true);
-    const evT = app.events.length;
-    const tk = await post('/garden/chat/take', { sid });
-    await sleep(150);
-    check('여기서 이어 쓰기 → 맥 claude를 끊지 않고 주인만 폰으로, 맥 앱에 알림(chat-taken)', tk?.ok === true && tk.hk === macHk && app.events.slice(evT).includes('chat-taken') && (await cc.call('plist')).find((x) => x.key === macHk)?.meta.by === 'phone', [tk, app.events.slice(evT)]);
     const s4 = await post('/garden/chat/send', { sid, text: '이제 폰에서', perm: 'acceptEdits' });
-    check('넘겨받은 claude에 그대로 이어 보냄', s4?.ok && s4.hk === macHk, s4);
-    await until(() => es.evs.some(([e, d]) => e === 'e' && d.hk === macHk && d.o.type === 'result'));
-    check('폰 쪽에서 같은 대화 기록에 이어 씀', ((await req(st.doorPort, { host, path: `/garden/chat/history?sys=${sys.id}&sid=${sid}`, headers: H })).json?.items || []).filter((x) => x.role === 'user').length === 3); // 첫 말 · perm · 이제 폰에서(보기 모드에서 보낸 것은 거절)
+    const pl4 = await cc.call('plist');
+    check('맥의 차례가 끝나 쉬는 중 → 폰에서 보내면 맥 claude를 끄고 폰 쪽에서 이어 씀', s4?.ok && s4.hk !== macHk && !pl4.some((x) => x.key === macHk) && pl4.some((x) => x.key === s4.hk && x.meta.by === 'phone' && x.meta.sessionId === sid), [s4, pl4.map((x) => [x.key, x.meta.by])]);
+    await until(() => es.evs.some(([e, d]) => e === 'e' && d.hk === s4.hk && d.o.type === 'result'));
+    check('폰 쪽에서 같은 대화 기록에 이어 씀', ((await req(st.doorPort, { host, path: `/garden/chat/history?sys=${sys.id}&sid=${sid}`, headers: H })).json?.items || []).filter((x) => x.role === 'user').length === 3); // 첫 말 · perm · 이제 폰에서(맥의 차례 중에 보낸 것은 거절)
     check('폰에서 권한 무시 모드 → 거절', (await post('/garden/chat/send', { sid, text: 'x', perm: 'bypassPermissions' }))?.ok === false);
     const s5 = await post('/garden/chat/send', { sid, text: '계획부터', perm: 'plan' });
     await until(() => es.evs.some(([e, d]) => e === 'e' && d.hk === s5?.hk && d.o.type === 'result'));
-    check('모드를 바꾸면(쉬는 중) 새 모드로 다시 띄워 --resume', s5?.ok && s5.hk !== macHk && (await cc.call('plist')).find((x) => x.key === s5.hk)?.meta.perm === 'plan', s5);
+    check('모드를 바꾸면(쉬는 중) 새 모드로 다시 띄워 --resume', s5?.ok && s5.hk !== s4.hk && (await cc.call('plist')).find((x) => x.key === s5.hk)?.meta.perm === 'plan', s5);
     // 대화 옮기기: 터미널 → 채팅(쉬는 claude를 ⌃C로 끔), 채팅 → 터미널(claude --resume)
     const tc = createTermClient({ sockPath: path.join(ud, 'remote', 'term.sock'), hostPath: path.join(ROOT, 'src/remote/termhost.js'), execPath: electron });
     await tc.call('open', sys.id, { cwd: os.homedir(), env: { ...process.env, PATH: '/usr/bin:/bin' }, cols: 80, rows: 24, file: '/bin/zsh', args: ['-f'] });
@@ -447,7 +443,7 @@ function req(port, { host, method = 'GET', path: p = '/', headers = {}, body }) 
     const rep = (await tc.call('open', sys.id, {})).replay;
     check('채팅 → 터미널: 채팅 claude를 내리고 셸에 claude --resume', tt?.ok === true && rep.includes(`claude --resume ${sid}`) && !(await cc.call('plist')).some((x) => x.meta.sessionId === sid), [tt, rep.slice(-120)]);
     const rows = (await app.call('logRows')).map((r) => r.ev);
-    check('기록: 채팅 보기·보냄·허락·이어 씀·옮김', ['chat', 'chat-send', 'chat-reply', 'chat-take', 'chat-move'].every((e) => rows.includes(e)), rows.slice(0, 14));
+    check('기록: 채팅 보기·보냄·허락·옮김', ['chat', 'chat-send', 'chat-reply', 'chat-move'].every((e) => rows.includes(e)), rows.slice(0, 12));
     es.close();
     await tc.call('kill', sys.id);
     for (const x of await cc.call('plist')) await cc.call('pkill', x.key);

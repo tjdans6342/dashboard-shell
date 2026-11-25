@@ -1370,6 +1370,8 @@ function chatFeed(hk, data) {
     if (o.type === 'control_request' && L.skip?.has(o.request_id)) continue; // 다시 그릴 때: 앱이 꺼지기 전에 이미 답한 허락
     send('chat:event', key, o);
     const w = chats.get(key);
+    // 보내지 않았는데 일이 이어짐(Claude Code가 백그라운드 작업 알림으로 스스로 다음 차례를 시작함 등): 호스트에도 작업 중으로(2026-11-25: 일하는데 '쉼'이었다)
+    if (o.type === 'assistant' && o.message?.model !== '<synthetic>' && !o.parent_tool_use_id && !chatBusy.has(key) && w?.hk === hk) { chatBusy.add(key); w.call('pmeta', { busy: true }); }
     if (o.type === 'system' && o.subtype === 'init' && o.session_id && w?.hk === hk) w.call('pmeta', { sessionId: o.session_id });
     // 이 앱이 본 기록 파일 시각 (기록은 결과 뒤에 조금 늦게 써질 수 있어 잠시 뒤에 잰다)
     if (o.type === 'result' && o.session_id) setTimeout(() => markSeen(key, o.session_id), 1000);
@@ -1392,7 +1394,7 @@ function chatGone(hk, code, err) {
 }
 // content: 글자만이면 문자열, 이미지가 있으면 [{type:'image',…}, {type:'text',…}]
 const chatBusy = new Set(); // 답하는 중인 채팅 키 (보낸 뒤 result 전까지)
-// 폰이 가진 같은 대화(6-2b, 호스트 meta.by = 'phone')가 있으면 보내지 않는다(점유권: 그쪽 claude를 넘겨받은 뒤에, chat:take).
+// 폰이 가진 같은 대화(6-2b, 호스트 meta.by = 'phone'): 진행 중이면 보내지 않고, 쉬는 중이면 끄고 맥 쪽에서 잇는다.
 // 한 대화에 claude가 둘 뜨면 기록이 갈라진다
 const chatSendQ = new Map(); // 대화 키 → 앞 메시지 처리(순서 지키기)
 async function phoneOwned(sessionId) {
@@ -1404,9 +1406,13 @@ ipcMain.on('chat:send', (_e, key, content, sessionId, opts) => {
   const prev = chatSendQ.get(key) || Promise.resolve();
   const job = prev.then(async () => {
     if (!chats.has(key)) {
-      // 폰이 가진 대화(점유권, 2026-11-25 사용자 결정): 보내지 않고 화면을 보기 모드로. '여기서 이어 쓰기'(chat:take)를 먼저
+      // 폰이 가진 대화(차례, 2026-11-25 사용자 결정): 진행 중이면 보내지 않고(화면은 기다림으로), 쉬는 중이면 끄고 맥 쪽에서 --resume
       const ph = await phoneOwned(sessionId);
-      if (ph) { send('chat:exit', key, -1, `${ph.meta.devName || '폰'}에서 쓰는 중이에요. '여기서 이어 쓰기'를 누른 뒤에 보내 주세요`, true); send('chat:phone', sessionId); return; }
+      if (ph?.meta.busy) { send('chat:exit', key, -1, `${ph.meta.devName || '폰'}에서 진행 중이에요. 끝나면 이어서 쓸 수 있어요`, true); send('chat:phone', sessionId); return; }
+      if (ph) {
+        await chatc.call('pkill', ph.key).catch(() => {});
+        for (let i = 0; i < 30 && (await phoneOwned(sessionId)); i++) await new Promise((r) => setTimeout(r, 100));
+      }
     }
     const fresh = !chatBusy.has(key); // 새 요청의 시작: 여기부터 다시 붙을 때 줄 출력(호스트의 pmark)
     chatBusy.add(key);
@@ -1447,7 +1453,7 @@ ipcMain.handle('chat:live', async () => {
 /* 폰이 쓰는 대화를 맥에서 따라 보기(6-2b, 2026-11-25 사용자 결정: 보기는 여러 곳·쓰기는 한 번에 한 쪽, 맥 채팅도 폰처럼 실시간으로).
    그 대화의 claude가 폰이 띄운 것(호스트 meta.by = 'phone')이면 맥은 붙어서 보기만 한다: 앱을 다시 켰을 때 다시 붙는 것과 같은 길
    (화면이 기록을 그 요청 앞까지 되살리고 chat:followReplay로 그 요청의 출력을 다시 그린 뒤 이어지는 출력).
-   점유권(같은 날 사용자 결정): 따라 보는 동안 맥은 보기만(보내기·허락·멈추기 없음), '여기서 이어 쓰기'(chat:take)로 넘겨받는다 */
+   차례(같은 날 사용자 결정): 폰의 차례가 진행 중인 동안 맥은 기다리기만(보내기·허락·멈추기 없음, 점유된 테두리). 끝나면 맥에서 보내 이어 쓴다 */
 const chatFollow = new Map(); // 호스트 이름 → { key, sid, buf, hold, skip }
 function followFeed(hk, F, data) {
   F.buf += data;
@@ -1499,35 +1505,6 @@ async function followRelease(key, replay) {
 }
 ipcMain.handle('chat:followReplay', (_e, key, replay) => followRelease(key, !!replay));
 const followHk = (key) => [...chatFollow].find(([, f]) => f.key === key)?.[0] || null;
-// 맥에서 '여기서 이어 쓰기': 따라 보던 폰 쪽 claude를 맥 것으로(답하는 중이어도 끊지 않는다). 폰은 보기 모드로
-ipcMain.handle('chat:take', async (_e, key) => {
-  const hk = followHk(key), F = hk && chatFollow.get(hk);
-  if (!F) return { ok: true, busy: false }; // 도는 것이 없다: 보내면 맥에서 켠다
-  const ph = (await chatc.call('plist').catch(() => null))?.find((x) => x.key === hk);
-  if (!ph) { chatFollow.delete(hk); return { ok: true, busy: false }; }
-  chatFollow.delete(hk);
-  chatByHost.set(hk, key);
-  chatLine.set(hk, { buf: F.buf, hold: null, skip: F.skip });
-  const w = chatHandle(key, hk, { pid: ph.pid });
-  w.answered = [...F.skip];
-  chats.set(key, w);
-  if (ph.meta.busy) chatBusy.add(key);
-  w.call('pmeta', { by: 'mac', dev: null, devName: null, key });
-  if (agentReady()) agentCall('chatTaken', hk).catch(() => {});
-  return { ok: true, busy: !!ph.meta.busy };
-});
-// 폰에서 '여기서 이어 쓰기'(문이 알린다): 맥이 가진 claude를 따라 보기로 바꾼다(화면은 보기 모드)
-function chatTakenByPhone(hk, by) {
-  const key = chatByHost.get(hk), w = key && chats.get(key);
-  if (!w || w.hk !== hk) return;
-  const L = chatLine.get(hk);
-  chats.delete(key);
-  chatByHost.delete(hk);
-  chatLine.delete(hk);
-  const busy = chatBusy.delete(key);
-  chatFollow.set(hk, { key, sid: null, buf: L?.buf || '', hold: null, skip: new Set(w.answered || []) });
-  send('chat:taken', key, by || '폰', busy);
-}
 
 // 이어받은 대화의 그 답(마지막 요청 뒤)을 다시 그린다. 그사이 모은 출력은 replay에 든 만큼 빼고 잇는다
 async function chatRelease(key) {
@@ -1941,9 +1918,8 @@ function agentConnect() {
         if (msg.ev === 'go') { trayGo(msg.d?.id, msg.d?.st); continue; } // Gate 메뉴의 줄을 누름
         if (msg.ev === 'stopped') { send('server:stopped', msg.d); continue; }
         if (msg.ev === 'term') { setTermHeld(msg.d?.tid, msg.d?.by); continue; } // 폰에서 이어 씀 / 맥으로 돌아옴
-        if (msg.ev === 'chat-answered') { const key = chatByHost.get(msg.d?.hk) || chatFollow.get(msg.d?.hk)?.key; if (key) send('chat:answered', key, msg.d.rq, msg.d.by); continue; }
+        if (msg.ev === 'chat-answered') { const key = chatByHost.get(msg.d?.hk) || chatFollow.get(msg.d?.hk)?.key; if (key) send('chat:answered', key, msg.d.rq, msg.d.by); continue; } // 폰에서 허락에 답함: 맥의 그 카드를 닫는다
         if (msg.ev === 'chat-phone') { send('chat:phone', msg.d?.sid); continue; } // 폰이 대화에 보냄: 맥에 열린 같은 대화면 따라 본다
-        if (msg.ev === 'chat-taken') { chatTakenByPhone(msg.d?.hk, msg.d?.by); continue; } // 폰이 맥의 대화를 넘겨받음 // 폰에서 허락에 답함: 맥의 그 카드를 닫는다
         if (msg.ev === 'taken') { send('server:taken', msg.d); continue; } // 외부 기기로 넘어감: 맥은 대시보드 칸만 닫는다 // 외부 기기에서 끔: 맥 화면에 '꺼졌어요 · 다시 켜기'
         agentCall('state').then((s) => { agentState = s; trayOwner(); gateCheck(); }).catch(() => {});
       }

@@ -2414,7 +2414,7 @@ function newConv(s, sid, o = {}) {
       이미지는 붙여넣거나 끌어다 놓고, <kbd>@</kbd> 로 파일, <kbd>/</kbd> 로 스킬을 고릅니다.<br>파일 수정은 자동으로 허용되고, 명령 실행처럼 권한이 필요한 작업은 여기서 물어봅니다.</div></div>
     <div class="cbox"><button type="button" class="cdown" aria-label="맨 아래로">${DOWN_SVG}</button><div class="cpop"></div><div class="cqueue"></div>
       <div class="cform"><div class="cattach"></div><div class="cinput"><div class="chl"></div><textarea rows="1" placeholder="무엇을 할까요?  ↵ 보내기 · esc 숨기기"></textarea></div><button type="button">보내기</button></div>
-      <div class="cviewbar"><span class="cvt"></span><button type="button">여기서 이어 쓰기</button></div>
+      <div class="cviewbar"><svg class="cvi" width="14" height="20" viewBox="0 0 20 30" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="2" width="15" height="26" rx="3.5"/><path d="M8 24h4"/></svg><span class="cvt"></span></div>
       <div class="cfoot"><button type="button" class="cfb" data-cf="perm"></button><span class="sp"></span><button type="button" class="cfb" data-cf="model"></button><button type="button" class="cctx" data-cf="ctx" hidden></button><div class="cupop" data-pop="ctx"></div></div></div>`;
   $('termBody').appendChild(host);
   const c = {
@@ -2433,7 +2433,6 @@ function newConv(s, sid, o = {}) {
   c.cut = o.cut || 0;
   c.reattach = o.cut || 0;
   if (c.sessionId) c.loaded = loadHistory(c).then(() => followConv(c));
-  host.querySelector('.cviewbar button').addEventListener('click', () => takeConv(c));
   c.input.addEventListener('keydown', (e) => {
     if (e.isComposing) return;
     if (c.popItems.length) {
@@ -2996,8 +2995,8 @@ function setSending(c, v) {
 async function chatSend(x) {
   const c = x?.key ? x : chats[x], id = c?.id, text = c?.input.value.trim();
   if (!text || c.syncing) return;
-  if (!c.follow && !c.sending && c.sessionId) await followConv(c); // 보내기 직전에도: 폰이 가진 대화면 보기 모드로(놓친 알림이 있어도)
-  if (c.follow) return toast(`<b>${esc(c.follow.by)}</b>에서 쓰는 중이에요 · '여기서 이어 쓰기'를 누르면 이어 쓸 수 있어요`);
+  if (!c.follow && !c.sending && c.sessionId) await followConv(c); // 보내기 직전에도: 폰의 차례가 진행 중이면 기다림으로(놓친 알림이 있어도)
+  if (c.follow?.busy) return toast(`<b>${esc(c.follow.by)}</b>에서 진행 중이에요 · 끝나면 이어서 쓸 수 있어요`);
   if (c.sending) return chatQueue(c, text);
   // 같은 대화를 터미널 등에서 이어갔으면 최신 기록을 다시 불러온 뒤 보낸다 (예전 기억으로 이어 쓰면 대화가 갈라진다)
   if (c.sessionId) {
@@ -3038,6 +3037,7 @@ async function chatSend(x) {
   const content = chatContent(text, imgs);
   if (c.sessionId) touchSession(c, c.sessionId, text || '이미지');
   else c.pendingTitle = text || '이미지';
+  c.follow = null; // 폰의 차례가 끝나 쉬는 중이었으면 main이 그것을 끄고 맥 쪽에서 잇는다
   window.shell.chatSend(c.key, content, c.sessionId, chatOpts(id));
 }
 function chatStop(x) {
@@ -3365,6 +3365,13 @@ function onChatEvent(key, o) {
     }
     return;
   }
+  // 보내지 않았는데 일이 이어짐(Claude Code가 백그라운드 작업 알림으로 스스로 다음 차례를 시작함, 따라 보는 폰의 차례 등): 작업 중으로
+  // (2026-11-25 사용자 피드백: 진행 중인데 생각 중 표시·중지 버튼이 없었다)
+  if (!c.sending && (o.type === 'delta' || (o.type === 'assistant' && o.message?.model !== '<synthetic>' && !o.parent_tool_use_id))) {
+    if (c.follow) c.follow.busy = true;
+    setSending(c, true);
+    setView(c);
+  }
   if (o.type === 'system' && o.subtype === 'init') {
     // --resume으로 이어도 id가 바뀌면 목록의 같은 대화를 새 id로 옮긴다
     const e = c.sessionId && c.sessionId !== o.session_id && !c.resetPending && sessionsOf(id).find((x) => x.id === c.sessionId);
@@ -3481,7 +3488,7 @@ function onChatEvent(key, o) {
     drawCtx(c);
     // 끼어들 틈 없이 답이 끝났으면 대기 메시지는 다음 답이 된다 → 계속 진행 중
     flushQueue(c);
-    if (c.follow) c.follow.busy = false;
+    if (c.follow) { c.follow.busy = false; setView(c); }
     if (!c.queue.length) setSending(c, false);
     if (!c.sending && chats[c.id] !== c) window.shell.chatStop(c.key); // 뒤에서 돌던 대화가 끝남: 프로세스만 내린다(화면은 다시 볼 때까지 두고, 다음 메시지는 --resume)
     const denied = o.permission_denials || [];
@@ -3734,8 +3741,8 @@ setTimeout(loadUsage, 4000);
 /* 폰이 쓰는 대화를 따라 보기(6-2b, 2026-11-25 사용자 결정: 보기는 여러 곳·쓰기는 한 번에 한 쪽, 맥 채팅도 폰처럼 실시간으로).
    대화를 열 때와 폰이 그 대화에 보낼 때(chat:phone) 붙는다. 폰이 답하는 중이면 기록을 그 요청 앞까지 다시 그리고 그 요청의 출력부터
    (앱을 다시 켰을 때 다시 붙는 것과 같은 길, c.cut·c.reattach).
-   점유권(같은 날 사용자 결정: 한쪽이 쓰는 중이면 다른 쪽은 티 나게 보기만): 따라 보는 동안은 보기 모드(입력칸·허락 버튼 없이 '○○에서 쓰는 중이에요 ·
-   여기서 이어 쓰기'). 넘겨받으면 답하는 중이어도 끊지 않고 맥 것이 된다(chat:take). 폰이 맥의 대화를 넘겨받으면 맥이 보기 모드로(chat:taken) */
+   차례(같은 날 사용자 결정: 한 차례가 진행 중이면 다른 쪽은 ego lite의 쓰는 중 카드처럼 점유된 느낌으로 기다리기만, 넘겨받는 버튼 없이):
+   폰의 차례가 진행 중인 동안 맥은 테두리로 감싸고 입력칸·허락 버튼 대신 '폰에서 진행 중이에요'(.chost.cview). 끝나면 그대로 이어 쓴다 */
 async function followConv(c) {
   if (!c?.sessionId || c.follow || c.following || c.sending || !convs[c.key]) return;
   c.following = true;
@@ -3757,27 +3764,11 @@ async function followConv(c) {
   } finally { c.following = false; }
 }
 function drawFollow(c) { setView(c); }
-// 보기 모드: 입력칸·허락 버튼을 숨기고 '○○에서 쓰는 중이에요 · 보기만 할 수 있어요 · 여기서 이어 쓰기'
+// 기다림: 폰의 차례가 진행 중이면 테두리로 감싸고 입력칸·허락 버튼 대신 한 줄. 끝나면 풀린다
 function setView(c) {
-  c.host.classList.toggle('cview', !!c.follow);
-  if (c.follow) c.host.querySelector('.cvt').innerHTML = `<b>${esc(c.follow.by)}</b>에서 ${c.follow.busy ? '답하는 중이에요' : '쓰는 중이에요'} · 보기만 할 수 있어요`;
-}
-async function takeConv(c) {
-  if (!c.follow) return;
-  const r = await window.shell.chatTake(c.key).catch(() => null);
-  if (!r?.ok || !convs[c.key]) return toast('넘겨받지 못했어요');
-  c.follow = null;
-  setView(c);
-  if (r.busy && !c.sending) setSending(c, true);
-  c.input.focus();
-}
-// 폰이 맥의 대화를 넘겨받음(답하는 중이어도): 보기 모드로. 보내지 못한 대기 메시지는 입력창으로
-function onChatTaken(key, by, busy) {
-  const c = convs[key];
-  if (!c) return;
-  c.follow = { by, busy: !!busy };
-  unqueue(c);
-  setView(c);
+  const on = !!c.follow?.busy;
+  c.host.classList.toggle('cview', on);
+  if (on) c.host.querySelector('.cvt').innerHTML = `<b>${esc(c.follow.by)}</b>에서 진행 중이에요 · 끝나면 이어서 쓸 수 있어요`;
 }
 // 폰 쪽 claude가 끝남(폰에서 멈춤·쉬다 꺼짐·맥에서 보내며 넘겨받음)
 function onChatFollowEnd(key) {
@@ -4815,7 +4806,6 @@ window.shell.onChatExit(onChatExit);
 window.shell.onChatAnswered(onChatAnswered);
 window.shell.onChatFollowEnd(onChatFollowEnd);
 window.shell.onChatPhone(onChatPhone);
-window.shell.onChatTaken(onChatTaken);
 // 보고 있는 대화가 폰이 가진 것인지 3초마다(알림을 놓쳐도 보기 모드로)
 setInterval(() => {
   const c = chats[st.active];

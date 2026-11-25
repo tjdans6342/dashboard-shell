@@ -310,8 +310,8 @@ const TERM_ASSETS = (() => {
    한 대화에 claude는 하나: 폰에서 보낼 때 맥이 띄운 프로세스가 쉬는 중이면 끄고 폰 쪽에서 --resume, 답하는 중이면 보내지 않는다
    (맥도 같은 규칙, main.js chat:send). 터미널에서 열린 대화는 '채팅으로 옮기기'(⌃C 두 번) 뒤에만.
    폰이 띄운 프로세스는 호스트 meta.by = 'phone'(맥 앱이 다시 켜질 때 이어받지 않는다), 쉬는 채로 20분이면 끈다(다음 메시지에 --resume).
-   점유권(2026-11-25 사용자 결정: 한쪽이 쓰는 중이면 다른 쪽은 티 나게 보기만): 그 대화의 claude를 가진 쪽(meta.by·dev)만 보내고 허락하고 멈춘다.
-   다른 쪽은 '여기서 이어 쓰기'(take)로 넘겨받는다: 답하는 중이어도 프로세스는 그대로 두고 주인만 바꾼다(밖에서 맥 Claude의 허락을 받으려면).
+   차례(2026-11-25 사용자 결정: 한 차례(요청 → 답)가 진행 중이면 다른 쪽은 점유된 느낌으로 기다리기만, 넘겨받는 버튼 없이):
+   답하는 중인 claude는 가진 쪽(meta.by·dev)만 보내고 허락하고 멈춘다. 끝나 쉬는 중이면 먼저 보내는 쪽이 그것을 끄고 자기 쪽에서 --resume.
    모드는 폰에서 고른다(자동·수동·편집 자동 수락·계획, '권한 무시'는 안 된다. meta.perm), 허락에 답할 때 도구 입력은 문이 받은 원래 것만 쓴다(질문 카드의 답만 덧붙임) */
 const PHONE_PERMS = ['auto', 'manual', 'acceptEdits', 'plan'];
 const CHAT_SOCK = path.join(rDir, 'chat.sock');
@@ -557,9 +557,13 @@ const chat = {
     let hk = sid ? [...cProc].find(([, p]) => p.sid === sid && p.sys === sys)?.[0] || null : null;
     if (hk) {
       const q = cProc.get(hk);
-      // 다른 쪽이 가진 대화: 보기만. '여기서 이어 쓰기'(take)를 먼저
-      if (q.by !== 'phone' || q.dev !== dev.id) { const who = q.by === 'phone' ? q.devName || '다른 기기' : '맥'; return { ok: false, take: true, by: who, why: `${who}에서 쓰는 중이에요. '여기서 이어 쓰기'를 누르면 이어 쓸 수 있어요` }; }
-      if (q.perm !== perm) {
+      if (q.by !== 'phone' || q.dev !== dev.id) {
+        const who = q.by === 'phone' ? q.devName || '다른 기기' : '맥';
+        if (q.busy) return { ok: false, busy: true, by: who, why: `${who}에서 진행 중이에요. 끝나면 이어서 쓸 수 있어요` }; // 그 차례가 끝날 때까지 기다린다
+        await chatc.call('pkill', hk).catch(() => {}); // 쉬는 중: 끄고 여기서 이어 간다(맥은 그 대화를 따라 보며 다음 차례를 기다린다)
+        await waitGone(hk);
+        hk = null;
+      } else if (q.perm !== perm) {
         // 모드가 다르면: 쉬는 중이면 끄고 새 모드로 --resume, 답하는 중이면 끝난 뒤에(넘겨받은 맥 프로세스가 권한 무시일 수 있다)
         if (!q.busy) { await chatc.call('pkill', hk).catch(() => {}); await waitGone(hk); hk = null; }
         else if (!PHONE_PERMS.includes(q.perm)) return { ok: false, why: '다른 모드로 답하는 중이에요. 끝난 뒤에 보낼 수 있어요' };
@@ -589,7 +593,7 @@ const chat = {
   async reply(sys, hk, rq, allow, answers, message, dev) {
     const p = cProc.get(hk);
     if (!p || p.sys !== sys) return { ok: false, why: '이 대화는 이미 끝났어요' };
-    if (p.by !== 'phone' || p.dev !== dev.id) return { ok: false, take: true, why: "다른 곳에서 쓰는 중이에요. '여기서 이어 쓰기'를 누른 뒤에 답할 수 있어요" };
+    if (p.by !== 'phone' || p.dev !== dev.id) return { ok: false, why: '다른 곳에서 진행 중인 차례예요. 그쪽에서 답할 수 있어요' };
     const a = p.asks.get(rq);
     if (!a || p.answered.has(rq)) return { ok: false, why: '이미 답했거나 끝난 요청이에요' };
     let input = a.input;
@@ -613,33 +617,9 @@ const chat = {
   async stop(sys, hk, dev) {
     const p = cProc.get(hk);
     if (!p || p.sys !== sys) return { ok: false, why: '이미 끝났어요' };
-    if (p.by !== 'phone' || p.dev !== dev.id) return { ok: false, take: true, why: '다른 곳에서 쓰는 중이에요' };
+    if (p.by !== 'phone' || p.dev !== dev.id) return { ok: false, why: '다른 곳에서 진행 중인 차례예요' };
     await chatc.call('pkill', hk).catch(() => {});
     return { ok: true };
-  },
-  // 여기서 이어 쓰기: 그 대화의 claude 주인을 이 기기로(답하는 중이어도 끊지 않는다). 맥 화면은 보기 모드로 바뀐다
-  async take(sys, sid, dev) {
-    const s = systemOf(sys);
-    if (!s?.exists || (sid && !belongs(s, sid))) return { ok: false, why: '이 시스템의 대화가 아니에요' };
-    await chatPlist();
-    const hk = sid ? [...cProc].find(([, p]) => p.sid === sid && p.sys === sys)?.[0] : null;
-    if (!hk) return { ok: true }; // 도는 claude가 없다: 보내면 여기서 켠다
-    const p = cProc.get(hk);
-    if (p.by === 'phone' && p.dev === dev.id) return { ok: true };
-    const from = p.by === 'phone' ? p.devName || '다른 기기' : '맥';
-    Object.assign(p, { by: 'phone', dev: dev.id, devName: dev.name });
-    await chatc.call('pmeta', hk, { by: 'phone', dev: dev.id, devName: dev.name }).catch(() => {});
-    cEmit(sys, 'state', chatStateOf(hk, p));
-    broadcast({ ev: 'chat-taken', d: { hk, by: dev.name } }, 'app');
-    log('외부 기기에서 대화를 이어 씀', sys, from, '→', dev.name);
-    return { ok: true, hk };
-  },
-  // 맥에서 '여기서 이어 쓰기'(맥 앱이 알린다): 주인을 맥으로
-  takenByMac(hk) {
-    const p = cProc.get(hk);
-    if (!p) return;
-    Object.assign(p, { by: 'mac', dev: null, devName: null });
-    if (p.sys) cEmit(p.sys, 'state', chatStateOf(hk, p));
   },
   // 맥이 답했다(맥 앱이 알린다): 폰의 그 카드를 닫는다
   answeredElsewhere(hk, rq) { const p = cProc.get(hk); if (!p) return; p.answered.add(rq); if (p.sys) { cEmit(p.sys, 'answered', { hk, rq, by: '맥' }); cEmit(p.sys, 'state', chatStateOf(hk, p)); } },
@@ -959,7 +939,6 @@ const methods = {
   // 폰 터미널: 맥 앱이 켜질 때 누가 잡고 있는지, '맥에서 이어 하기'
   termHolders: () => Object.fromEntries([...tHold].map(([tid, h]) => [tid, h.name])),
   chatAnswered(_c, hk, rq) { chat.answeredElsewhere(String(hk), String(rq)); return true; }, // 맥 채팅에서 허락에 답함 → 폰의 같은 카드를 닫는다
-  chatTaken(_c, hk) { chat.takenByMac(String(hk)); return true; }, // 맥에서 '여기서 이어 쓰기' → 폰은 보기 모드
   termBack(_c, tid) { if (!tHold.delete(tid)) return false; log('맥에서 터미널을 이어 씀', tid); holdChanged(tid); return true; },
   // Gate → 앱: 메뉴의 줄을 누름(그 시스템으로), Gate 아이콘 위치(말풍선)
   go(_c, id, st) {
