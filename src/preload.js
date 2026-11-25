@@ -83,6 +83,7 @@ contextBridge.exposeInMainWorld('shell', {
   chatReply: (id, requestId, allow, input, message) => ipcRenderer.send('chat:reply', id, requestId, allow, input, message),
   onChatEvent: on('chat:event'),
   onChatExit: on('chat:exit'),
+  onChatAnswered: on('chat:answered'),
 
   watch: (id) => ipcRenderer.send('watch:start', id),
   unwatch: (id) => ipcRenderer.send('watch:stop', id),

@@ -3450,6 +3450,7 @@ function onChatEvent(key, o) {
       <div class="ccmd"><b>${esc(r.tool_name)}</b> ${esc(String(r.input?.command || r.input?.file_path || r.input?.url || JSON.stringify(r.input)).slice(0, 600))}</div>
       ${r.description ? `<div class="cdesc">${esc(r.description)}</div>` : ''}
       <div class="cbtns"><button data-allow="1">허용</button><button data-allow="0">거부</button></div>`);
+    el.dataset.rq = o.request_id;
     el.querySelector('.cbtns').onclick = (e) => {
       const b = e.target.closest('button');
       if (!b) return;
@@ -3577,6 +3578,7 @@ function askCard(c, o) {
       <input class="caq-x" placeholder="직접 입력" spellcheck="false">
     </div>`).join('')}
     <div class="cbtns">${quick ? '' : '<button data-allow="1" disabled>보내기</button>'}<button data-allow="0">채팅으로 답하기</button></div>`);
+  el.dataset.rq = o.request_id;
   const answer = (q, i) => {
     const v = [...pick[i]].sort((a, b) => a - b).map((j) => q.options[j].label);
     if (other[i].trim()) v.push(other[i].trim());
@@ -3631,6 +3633,7 @@ function planCard(c, o) {
   c.cur = null;
   const el = chatAdd(c, 'cperm cplan', `<div class="ctitle">이 계획대로 진행할까요?</div><div class="cplanbody">${md(String(r.input?.plan || ''))}</div>
     <div class="cbtns"><button data-allow="1">진행</button><button data-allow="0">계속 다듬기</button></div>`);
+  el.dataset.rq = o.request_id;
   el.querySelector('.cbtns').onclick = (e) => {
     const b = e.target.closest('button');
     if (!b) return;
@@ -3721,6 +3724,11 @@ drawUsageBtn();
 
 setTimeout(loadUsage, 4000);
 
+// 다른 곳(폰, 6-2b)에서 이 허락·질문·계획에 답함: 카드를 닫는다(답하지 않은 채 남아 '기다림'으로 보이지 않게)
+function onChatAnswered(key, rq, by) {
+  const b = convs[key]?.list.querySelector(`.cperm[data-rq="${CSS.escape(String(rq))}"] .cbtns`);
+  if (b) b.outerHTML = `<div class="cdesc">${esc(by || '폰')}에서 답했어요</div>`;
+}
 function onChatExit(key, code, err, current) {
   const c = convs[key];
   if (!c || current === false) return; // 화면에서 끈 것 (중지·바로 보내기·옵션 바꾸기)
@@ -4737,6 +4745,7 @@ window.shell.onPtyReplay((id, data) => {
 });
 window.shell.onChatEvent(onChatEvent);
 window.shell.onChatExit(onChatExit);
+window.shell.onChatAnswered(onChatAnswered);
 window.shell.onPtyExit((id, code) => {
   const t = terms[id];
   if (!t) return;

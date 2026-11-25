@@ -294,12 +294,357 @@ const TERM_ASSETS = (() => {
     'addon-fit.js': [r('@xterm/addon-fit/lib/addon-fit.js'), 'text/javascript'],
     'addon-unicode11.js': [r('@xterm/addon-unicode11/lib/addon-unicode11.js'), 'text/javascript'],
     'D2Coding.ttf': [path.join(__dirname, '..', 'renderer', 'fonts', 'D2Coding.ttf'), 'font/ttf'],
+    'marked.js': [r('marked/lib/marked.umd.js'), 'text/javascript'], // 폰 채팅의 답(맥 채팅과 같은 판)
   };
 })();
+
+/* ---------- 폰 채팅(원격 접속 6-2b) ----------
+   맥 채팅과 같은 대화를 폰에서 보고 이어 쓴다. 채팅 claude는 채팅 호스트(chat.sock, 맥 앱과 같은 것)가 들고 문도 거기에 붙는다.
+   호스트는 붙은 곳 모두에 출력을 보내서 맥 앱이 띄운 대화도 폰이 실시간으로 본다(여는 순간 그 요청의 지난 출력부터: preplay).
+   대화 목록은 Claude Code 기록(~/.claude/projects)에서: 맥의 채팅 목록은 앱 화면(localStorage)에만 있어 앱이 꺼져 있으면 읽을 수 없고,
+   폰에서는 터미널에서 하던 대화도 채팅으로 이어 보는 게 편하다(2026-11-25 사용자 요청: 대화 옮기기가 폰에서 특히 필요).
+   한 대화에 claude는 하나: 폰에서 보낼 때 맥이 띄운 프로세스가 쉬는 중이면 끄고 폰 쪽에서 --resume, 답하는 중이면 보내지 않는다
+   (맥도 같은 규칙, main.js chat:send). 터미널에서 열린 대화는 '채팅으로 옮기기'(⌃C 두 번) 뒤에만.
+   폰이 띄운 프로세스는 호스트 meta.by = 'phone'(맥 앱이 다시 켜질 때 이어받지 않는다), 쉬는 채로 20분이면 끈다(다음 메시지에 --resume).
+   모드는 늘 '편집 자동 수락'(폰에서는 '권한 무시'를 못 쓴다), 허락에 답할 때 도구 입력은 문이 받은 원래 것만 쓴다(질문 카드의 답만 덧붙임) */
+const CHAT_SOCK = path.join(rDir, 'chat.sock');
+const CLAUDE_BIN = process.env.GARDEN_TEST_CLAUDE || 'claude'; // 시험: 가짜 claude
+const PHONE_CHAT_IDLE = 20 * 60e3;
+const { chatCommand, SID_RE, sessionFile, tailTitle, historyOf, stripTags } = require('../chat-core');
+const { logDirs, logAsk, oneLine } = require('../claude-log');
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const cSubs = new Map(); // 시스템 id → Set(fn(ev, d, end))
+const cProc = new Map(); // 호스트 이름(hk) → { sys, sid, busy, by, dev, devName, answered, asks, buf, known }
+let chatc = null, chatN = 0, cTick = null;
+function chatClient() {
+  if (!chatc) chatc = createTermClient({ sockPath: CHAT_SOCK, onPout: chatPout, onPexit: chatPexit, log });
+  chatTicker();
+  return chatc;
+}
+function cEmit(sys, ev, d, end) { for (const f of cSubs.get(sys) || []) { try { f(ev, d, end); } catch {} } }
+function procOf(hk, m = null) {
+  let p = cProc.get(hk);
+  if (!p) cProc.set(hk, (p = { sys: null, sid: null, busy: false, by: 'mac', dev: null, devName: null, answered: new Set(), asks: new Map(), buf: '', known: false }));
+  if (m?.sys) {
+    Object.assign(p, { sys: m.sys, by: m.by === 'phone' ? 'phone' : 'mac', dev: m.dev || null, devName: m.devName || null, known: true });
+    p.sid ||= m.sessionId || null;
+    if (!p.seenBusy) p.busy = !!m.busy;
+    for (const a of m.answered || []) p.answered.add(a);
+  }
+  return p;
+}
+const chatStateOf = (hk, p) => ({ hk, sid: p.sid, busy: p.busy, by: p.by, dev: p.dev, devName: p.devName, wait: [...p.asks.keys()].some((rq) => !p.answered.has(rq)) });
+// 호스트의 채팅 프로세스(소켓이 없으면 빈 목록: 문이 호스트를 새로 띄우지 않게)
+async function chatPlist() {
+  if (!fs.existsSync(CHAT_SOCK)) return [];
+  const l = (await chatClient().call('plist').catch(() => null)) || [];
+  for (const x of l) procOf(x.key, x.meta);
+  for (const hk of [...cProc.keys()]) if (!l.some((x) => x.key === hk)) cProc.delete(hk);
+  return l;
+}
+// 폰에 보낼 만큼만: 글자 조각·답·도구·도구 결과(4000자)·허락 요청·끝. 보조 에이전트 안의 말은 뺀다(기록도 뺀다)
+const SMALL = ['command', 'description', 'file_path', 'notebook_path', 'path', 'pattern', 'glob', 'url', 'query', 'prompt', 'skill', 'subagent_type', 'old_string', 'new_string'];
+function slimInput(name, input) {
+  if (!input || typeof input !== 'object') return {};
+  if (name === 'AskUserQuestion' || name === 'ExitPlanMode' || name === 'TodoWrite') return input;
+  const o = {};
+  for (const k of SMALL) if (typeof input[k] === 'string') o[k] = input[k].length > 600 ? input[k].slice(0, 600) + '…' : input[k];
+  if (typeof input.content === 'string') o.content = input.content.slice(0, 300) + (input.content.length > 300 ? '…' : '');
+  return o;
+}
+function slim(o) {
+  if (o.type === 'stream_event') {
+    const d = o.event?.delta;
+    return !o.parent_tool_use_id && o.event?.type === 'content_block_delta' && d?.type === 'text_delta' ? { type: 'delta', text: d.text } : null;
+  }
+  if (o.type === 'assistant') {
+    if (o.parent_tool_use_id) return null;
+    return { type: 'assistant', uuid: o.uuid || null, model: o.message?.model || null, content: (o.message?.content || []).map((b) => (b.type === 'text' ? { type: 'text', text: b.text } : b.type === 'tool_use' ? { type: 'tool_use', id: b.id, name: b.name, input: slimInput(b.name, b.input) } : { type: 'other' })) };
+  }
+  if (o.type === 'user') {
+    if (o.parent_tool_use_id) return null;
+    const c = o.message?.content;
+    if (Array.isArray(c) && c.some((b) => b.type === 'tool_result')) {
+      return { type: 'results', results: c.filter((b) => b.type === 'tool_result').map((b) => ({ id: b.tool_use_id, err: !!b.is_error, out: (Array.isArray(b.content) ? b.content.map((x) => x.text || '').join('\n') : String(b.content ?? '')).slice(0, 4000) })) };
+    }
+    const text = typeof c === 'string' ? c : (c || []).filter((b) => b.type === 'text').map((b) => b.text).join('');
+    return { type: 'user', uuid: o.uuid || null, replay: !!o.isReplay, text: stripTags(text).slice(0, 20000), pics: Array.isArray(c) ? c.filter((b) => b.type === 'image').length : 0 };
+  }
+  if (o.type === 'control_request') return o.request?.subtype === 'can_use_tool' ? { type: 'ask', rq: o.request_id, tool: o.request.tool_name, input: slimInput(o.request.tool_name, o.request.input), desc: o.request.description || '' } : null;
+  if (o.type === 'control_cancel_request') return { type: 'cancel', rq: o.request_id };
+  if (o.type === 'result') return { type: 'result', err: !!o.is_error, sub: o.subtype || null, sid: o.session_id || null, text: o.is_error ? String(o.result || '').slice(0, 500) : '' };
+  if (o.type === 'system' && o.subtype === 'init') return { type: 'init', sid: o.session_id || null, model: o.model || null };
+  if (o.type === 'system' && o.subtype === 'compact_boundary') return { type: 'note', text: '대화를 요약했습니다' };
+  return null;
+}
+// 답하는 중인지는 출력으로 안다(맥이 띄운 것도). 폰이 띄운 것은 호스트 meta에도 적는다(맥 앱이 켜질 때 본다)
+function chatTrack(hk, p, raw, ev) {
+  if (ev.type === 'ask') p.asks.set(ev.rq, { tool: ev.tool, input: raw.request?.input || {} });
+  if (ev.type === 'cancel') p.asks.delete(ev.rq);
+  if ((ev.type === 'init' || ev.type === 'result') && ev.sid && p.sid !== ev.sid) { p.sid = ev.sid; if (p.by === 'phone') chatc?.call('pmeta', hk, { sessionId: ev.sid }).catch(() => {}); }
+  const busy = ev.type === 'result' ? false : ['delta', 'assistant', 'results', 'ask'].includes(ev.type) || (ev.type === 'user' && ev.replay) ? true : p.busy;
+  if (busy !== p.busy || ev.type === 'ask' || ev.type === 'cancel') {
+    p.busy = busy; p.seenBusy = true;
+    if (!busy) p.asks.clear();
+    if (p.by === 'phone') chatc?.call('pmeta', hk, { busy }).catch(() => {});
+    if (p.sys) cEmit(p.sys, 'state', chatStateOf(hk, p));
+  }
+}
+function chatPout(hk, data, end) {
+  const p = procOf(hk);
+  if (p.known) return chatFeed(hk, p, data, end);
+  (p.pend ||= []).push([data, end]); // 맥 앱이 막 띄운 프로세스: 어느 시스템인지 목록을 읽은 뒤에
+  if (p.asking) return;
+  p.asking = true;
+  chatPlist().finally(() => { p.asking = false; const q = p.pend || []; p.pend = null; if (p.known) for (const [d, e] of q) chatFeed(hk, p, d, e); });
+}
+function chatFeed(hk, p, data, end) {
+  p.buf += data;
+  for (let i; (i = p.buf.indexOf('\n')) >= 0;) {
+    const line = p.buf.slice(0, i);
+    p.buf = p.buf.slice(i + 1);
+    const lineEnd = end - p.buf.length; // 이 줄 끝까지의 글자 수(여는 순간 받은 지난 출력과 겹치지 않게)
+    let o;
+    try { o = JSON.parse(line); } catch { continue; }
+    const ev = slim(o);
+    if (!ev) continue;
+    chatTrack(hk, p, o, ev);
+    cEmit(p.sys, 'e', { hk, sid: p.sid, o: ev }, lineEnd);
+  }
+  if (p.buf.length > 4 * 1024 * 1024) p.buf = '';
+}
+function chatPexit(hk, code, err) {
+  const p = cProc.get(hk);
+  cProc.delete(hk);
+  if (p?.sys) cEmit(p.sys, 'state', { hk, sid: p.sid, gone: true, code, err: String(err || '').trim().slice(-300) });
+}
+// 폰이 띄운 것 중 쉬는 채로 오래된 것은 끄고, 폰이 다 떠났고 폰이 띄운 것도 없으면 호스트에서 떨어진다(호스트가 쉴 수 있게)
+function chatTicker() {
+  if (cTick) return;
+  cTick = setInterval(async () => {
+    if (!chatc) { clearInterval(cTick); cTick = null; return; }
+    const list = await chatPlist();
+    for (const x of list) if (x.meta?.by === 'phone' && !cProc.get(x.key)?.busy && x.idleMs > PHONE_CHAT_IDLE) chatc.call('pkill', x.key).catch(() => {});
+    if (!cSubs.size && !list.some((x) => x.meta?.by === 'phone')) { chatc.close(); chatc = null; cProc.clear(); clearInterval(cTick); cTick = null; }
+  }, 60e3);
+  cTick.unref?.();
+}
+const psRows = () => new Promise((res) => execFile('ps', ['-A', '-o', 'pid=,ppid='], (e, out) => res(e ? [] : String(out).trim().split('\n').map((l) => l.trim().split(/\s+/).map(Number)))));
+const sessInfo = (pid) => { try { return JSON.parse(fs.readFileSync(path.join(SESS_DIR, `${pid}.json`), 'utf8')); } catch { return null; } };
+// 그 시스템의 Garden 터미널에서 도는 claude(셸의 자손 중 세션 파일이 있는 것, main.js ptyClaude와 같게) → { pid, sid, status }
+async function termClaudeIn(tid) {
+  if (!fs.existsSync(TERM_SOCK)) return null;
+  const t = ((await termCall('list').catch(() => null)) || []).find((x) => x.tid === tid);
+  if (!t?.pid) return null;
+  const kids = new Map();
+  for (const [pid, ppid] of await psRows()) kids.set(ppid, [...(kids.get(ppid) || []), pid]);
+  const todo = [...(kids.get(t.pid) || [])];
+  while (todo.length) {
+    const pid = todo.shift(), j = sessInfo(pid);
+    if (j?.sessionId) return { pid, sid: j.sessionId, status: j.status || 'idle' };
+    todo.push(...(kids.get(pid) || []));
+  }
+  return null;
+}
+// 터미널(어디든, 채팅 claude 빼고)에서 열려 있는 대화
+function termSids() {
+  const out = new Set();
+  let files = [];
+  try { files = fs.readdirSync(SESS_DIR).filter((f) => /^\d+\.json$/.test(f)); } catch {}
+  for (const f of files) { const j = sessInfo(f.slice(0, -5)); if (j?.sessionId && j.entrypoint !== 'sdk-cli' && pidAlive(j.pid)) out.add(j.sessionId); }
+  return out;
+}
+const belongs = (s, sid) => { const f = SID_RE.test(sid || '') && sessionFile(sid); return !!f && logDirs(s.cwd).includes(path.dirname(f)); };
+// 대화 이름: /rename·Garden 이름 바꾸기 → 첫 요청
+async function firstAsk(f) {
+  let fh;
+  try {
+    fh = await fs.promises.open(f, 'r');
+    const buf = Buffer.alloc(256 * 1024), { bytesRead } = await fh.read(buf, 0, buf.length, 0);
+    for (const l of buf.subarray(0, bytesRead).toString('utf8').split('\n')) {
+      if (!l.startsWith('{"') || !l.includes('"type":"user"')) continue;
+      let o;
+      try { o = JSON.parse(l); } catch { continue; }
+      if (o.isMeta || o.isSidechain) continue;
+      const a = logAsk(o.message?.content);
+      if (a) return a;
+    }
+  } catch {} finally { await fh?.close().catch(() => {}); }
+  return '';
+}
+async function waitGone(hk) { for (let i = 0; i < 30 && cProc.has(hk); i++) { await sleep(100); if (i % 5 === 4) await chatPlist(); } }
+const chat = {
+  // 그 시스템의 최근 대화(기록 파일, 최근 30개) + 지금 도는 것 + 그 시스템 터미널의 claude
+  async list(sys) {
+    const s = systemOf(sys);
+    if (!s?.exists) return null;
+    await chatPlist();
+    const live = new Map();
+    for (const [hk, p] of cProc) if (p.sys === sys && p.sid) live.set(p.sid, chatStateOf(hk, p));
+    const inTerm = termSids(), files = [];
+    for (const dir of logDirs(s.cwd)) {
+      let names = [];
+      try { names = fs.readdirSync(dir); } catch {}
+      for (const n of names) if (n.endsWith('.jsonl') && SID_RE.test(n.slice(0, -6))) { try { files.push({ sid: n.slice(0, -6), f: path.join(dir, n), at: fs.statSync(path.join(dir, n)).mtimeMs }); } catch {} }
+    }
+    files.sort((a, b) => b.at - a.at);
+    const convs = [];
+    for (const x of files.slice(0, 30)) {
+      const title = (await tailTitle(x.f)) || (await firstAsk(x.f));
+      if (!title && !live.has(x.sid)) continue; // 요청이 없는 기록(/usage 확인 등)
+      convs.push({ sid: x.sid, title: oneLine(title || '새 대화', 80), at: x.at, live: live.get(x.sid) || null, term: inTerm.has(x.sid) });
+    }
+    const tc = await termClaudeIn(sys).catch(() => null);
+    return { convs, term: tc ? { sid: tc.sid, status: tc.status } : null, hasTerm: !!(await terms.list().catch(() => [])).some((t) => t.sys === sys) };
+  },
+  history(sys, sid) {
+    const s = systemOf(sys);
+    if (!s || !belongs(s, sid)) return null;
+    const h = historyOf(sid, { images: false });
+    return h && h.map((x) => (x.role === 'tool' ? { ...x, input: slimInput(x.name, x.input) } : x.role === 'result' ? { ...x, out: String(x.out || '').slice(0, 2000) } : x));
+  },
+  // 여는 순간: 도는 대화마다 그 요청의 지난 출력(preplay) + 이어지는 출력. 겹치지 않게 줄 끝 글자 수(end)로 거른다
+  async open(sys, fn) {
+    const early = [], tmp = (ev, d, end) => early.push([ev, d, end]);
+    const set = cSubs.get(sys) || cSubs.set(sys, new Set()).get(sys);
+    set.add(tmp);
+    const off = () => { set.delete(tmp); set.delete(fn); if (!set.size) cSubs.delete(sys); };
+    const procs = [], events = [], ends = new Map();
+    try {
+      for (const x of await chatPlist()) {
+        const p = cProc.get(x.key);
+        if (!p || p.sys !== sys) continue;
+        const r = await chatc.call('preplay', x.key).catch(() => null);
+        ends.set(x.key, r?.end || 0);
+        let lastDelta = null;
+        for (const line of (r?.data || '').split('\n')) {
+          let o;
+          try { o = JSON.parse(line); } catch { continue; }
+          const ev = slim(o);
+          if (!ev) continue;
+          if (ev.type === 'ask') p.asks.set(ev.rq, { tool: ev.tool, input: o.request?.input || {} });
+          if (ev.type === 'cancel') p.asks.delete(ev.rq);
+          if (ev.type === 'delta' && lastDelta) { lastDelta.text += ev.text; continue; } // 이어진 글자 조각은 하나로
+          lastDelta = ev.type === 'delta' ? ev : null;
+          events.push({ hk: x.key, sid: p.sid, o: ev });
+        }
+        procs.push(chatStateOf(x.key, p));
+      }
+    } catch (e) { log('폰 채팅을 열지 못함', sys, e.message); }
+    set.delete(tmp);
+    set.add(fn);
+    for (const [ev, d, end] of early) if (ev !== 'e' || end > (ends.get(d.hk) ?? -1)) fn(ev, d, end);
+    const answered = (hk, ev) => ev.type === 'ask' && cProc.get(hk)?.answered.has(ev.rq);
+    return { procs, events: events.filter((e) => !answered(e.hk, e.o)), off };
+  },
+  async send(sys, sid, text, dev) {
+    const s = systemOf(sys);
+    if (!s?.exists) return { ok: false, why: '없는 시스템이에요' };
+    text = String(text || '').slice(0, 32000);
+    if (!text.trim()) return { ok: false, why: '보낼 글이 없어요' };
+    if (sid && !belongs(s, sid)) return { ok: false, why: '이 시스템의 대화가 아니에요' };
+    // 터미널에서 열린 대화는 보내지 않는다(한 대화에 claude가 둘이면 기록이 갈라진다): 폰이 띄운 프로세스가 있어도
+    if (sid && termSids().has(sid)) return { ok: false, term: true, why: '이 대화는 터미널에서 열려 있어요. 채팅으로 옮긴 뒤에 보내 주세요' };
+    await chatPlist();
+    let hk = sid ? [...cProc].find(([, p]) => p.sid === sid && p.sys === sys)?.[0] || null : null;
+    if (hk && cProc.get(hk).by !== 'phone') {
+      if (cProc.get(hk).busy) return { ok: false, why: '맥에서 이 대화에 답하는 중이에요. 끝난 뒤에 보낼 수 있어요' };
+      await chatc.call('pkill', hk).catch(() => {}); // 맥이 띄워 둔 쉬는 프로세스: 끄고 여기서 이어 간다(맥은 다음에 보낼 때 기록을 다시 읽는다)
+      await waitGone(hk);
+      hk = null;
+    }
+    if (!hk) {
+      const key = `${sys}~p${++chatN}`;
+      hk = `${key}#${Date.now().toString(36)}`;
+      const meta = { key, sys, sessionId: sid || null, busy: false, by: 'phone', dev: dev.id, devName: dev.name };
+      procOf(hk, meta);
+      const r = await chatClient().call('popen', hk, { file: '/bin/zsh', args: ['-l', '-c', 'exec ' + chatCommand({}, sid, CLAUDE_BIN)], cwd: s.cwd, env: termEnv(sys, false), meta }).catch(() => null);
+      if (!r?.pid) { cProc.delete(hk); return { ok: false, why: 'Claude를 켜지 못했어요' }; }
+      log('외부 기기에서 채팅을 켬', sys, dev.name);
+    }
+    const p = cProc.get(hk);
+    if (!p.busy) {
+      p.busy = true; p.seenBusy = true;
+      await chatc.call('pmark', hk).catch(() => {});
+      await chatc.call('pmeta', hk, { busy: true, at: Date.now() }).catch(() => {});
+      cEmit(sys, 'state', chatStateOf(hk, p));
+    }
+    await chatc.call('pwrite', hk, JSON.stringify({ type: 'user', message: { role: 'user', content: text } }) + '\n');
+    return { ok: true, hk };
+  },
+  // 허락·질문·계획에 답한다. 도구 입력은 문이 받은 원래 것(폰이 바꿔 보내지 못하게), 질문 카드는 답만 덧붙인다
+  async reply(sys, hk, rq, allow, answers, message, dev) {
+    const p = cProc.get(hk);
+    if (!p || p.sys !== sys) return { ok: false, why: '이 대화는 이미 끝났어요' };
+    const a = p.asks.get(rq);
+    if (!a || p.answered.has(rq)) return { ok: false, why: '이미 답했거나 끝난 요청이에요' };
+    let input = a.input;
+    if (allow && a.tool === 'AskUserQuestion') {
+      const ans = {};
+      for (const [k, v] of Object.entries(answers && typeof answers === 'object' ? answers : {}).slice(0, 10)) if (typeof v === 'string') ans[String(k).slice(0, 2000)] = v.slice(0, 4000);
+      input = { ...a.input, answers: ans };
+    }
+    const response = allow ? { behavior: 'allow', updatedInput: input } : { behavior: 'deny', message: String(message || '사용자가 거부했습니다').slice(0, 1000) };
+    p.answered.add(rq);
+    await chatc.call('pwrite', hk, JSON.stringify({ type: 'control_response', response: { subtype: 'success', request_id: rq, response } }) + '\n');
+    await chatc.call('pmeta', hk, { answered: [...p.answered].slice(-50) }).catch(() => {});
+    cEmit(sys, 'answered', { hk, rq, by: dev.name });
+    cEmit(sys, 'state', chatStateOf(hk, p));
+    broadcast({ ev: 'chat-answered', d: { hk, rq, by: dev.name } }, 'app'); // 맥 화면의 같은 카드를 닫는다
+    return { ok: true, tool: a.tool };
+  },
+  procOf: (sys, hk) => { const p = cProc.get(hk); return p && p.sys === sys ? chatStateOf(hk, p) : null; },
+  async stop(sys, hk) {
+    const p = cProc.get(hk);
+    if (!p || p.sys !== sys) return { ok: false, why: '이미 끝났어요' };
+    await chatc.call('pkill', hk).catch(() => {});
+    return { ok: true };
+  },
+  // 맥이 답했다(맥 앱이 알린다): 폰의 그 카드를 닫는다
+  answeredElsewhere(hk, rq) { const p = cProc.get(hk); if (!p) return; p.answered.add(rq); if (p.sys) { cEmit(p.sys, 'answered', { hk, rq, by: '맥' }); cEmit(p.sys, 'state', chatStateOf(hk, p)); } },
+  // 터미널 → 채팅: 터미널의 claude가 쉬는 중이면 ⌃C 두 번으로 끄고(대화는 기록에 남는다) 그 대화를 채팅으로 연다(맥 '채팅으로 옮기기'와 같다)
+  async fromTerm(sys, dev) {
+    const c = await termClaudeIn(sys);
+    if (!c) return { ok: false, why: '터미널에서 도는 Claude가 없어요' };
+    if (c.status !== 'idle') return { ok: false, why: c.status === 'busy' ? 'Claude가 작업 중이에요. 끝난 뒤에 옮길 수 있어요' : 'Claude가 답을 기다리고 있어요. 터미널에서 답한 뒤에 옮겨 주세요' };
+    for (let round = 0; round < 3 && pidAlive(c.pid); round++) {
+      await termCall('write', sys, '\x03');
+      await sleep(150);
+      await termCall('write', sys, '\x03');
+      for (let i = 0; i < 15 && pidAlive(c.pid); i++) await sleep(100);
+    }
+    if (pidAlive(c.pid)) return { ok: false, why: '터미널의 Claude를 끄지 못했어요' };
+    log('외부 기기에서 대화를 채팅으로 옮김', sys, dev.name);
+    return { ok: true, sid: c.sid };
+  },
+  // 채팅 → 터미널: 채팅 claude를 내리고 터미널 셸에 claude --resume. 터미널이 없으면 폰 크기로 켠다
+  async toTerm(sys, sid, dev, cols, rows, dark) {
+    const s = systemOf(sys);
+    if (!s?.exists || !belongs(s, sid)) return { ok: false, why: '이 시스템의 대화가 아니에요' };
+    await chatPlist();
+    const hk = [...cProc].find(([, p]) => p.sid === sid && p.sys === sys)?.[0];
+    if (hk && cProc.get(hk).busy) return { ok: false, why: 'Claude가 답하는 중이에요. 끝난 뒤에 옮길 수 있어요' };
+    if (termSids().has(sid)) return { ok: true, already: true };
+    const has = fs.existsSync(TERM_SOCK) && ((await termCall('list').catch(() => null)) || []).some((t) => t.tid === sys);
+    if (has) {
+      const fg = await termCall('fg', sys).catch(() => null);
+      if (fg && !/^-?(zsh|bash|sh|fish)$/.test(fg)) return { ok: false, why: `터미널에서 ${fg}이(가) 돌고 있어요. 끝낸 뒤에 옮겨 주세요` };
+    }
+    if (hk) { await chatc.call('pkill', hk).catch(() => {}); await waitGone(hk); }
+    if (!has) {
+      const r = await terms.start(sys, dev.id, dev.name, cols, rows, dark);
+      if (!r.ok) return r;
+    }
+    await termCall('write', sys, `claude --resume ${sid}\r`);
+    log('외부 기기에서 대화를 터미널로 옮김', sys, dev.name);
+    return { ok: true };
+  },
+};
 
 const door = createDoor({
   dataDir: rDir,
   terms,
+  chat,
   verifyMs: () => (Number(cfg.verifyMinutes) > 0 ? Number(cfg.verifyMinutes) : 10) * 60e3, // Face ID 한 번으로 다시 묻지 않는 시간(마지막으로 쓴 때부터). config.json의 verifyMinutes
   termAssets: TERM_ASSETS,
   host: () => ts.host,
@@ -572,6 +917,7 @@ const methods = {
   trayGet: () => trayData,
   // 폰 터미널: 맥 앱이 켜질 때 누가 잡고 있는지, '맥에서 이어 하기'
   termHolders: () => Object.fromEntries([...tHold].map(([tid, h]) => [tid, h.name])),
+  chatAnswered(_c, hk, rq) { chat.answeredElsewhere(String(hk), String(rq)); return true; }, // 맥 채팅에서 허락에 답함 → 폰의 같은 카드를 닫는다
   termBack(_c, tid) { if (!tHold.delete(tid)) return false; log('맥에서 터미널을 이어 씀', tid); holdChanged(tid); return true; },
   // Gate → 앱: 메뉴의 줄을 누름(그 시스템으로), Gate 아이콘 위치(말풍선)
   go(_c, id, st) {

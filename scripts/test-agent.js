@@ -80,7 +80,9 @@ function req(port, { host, method = 'GET', path: p = '/', headers = {}, body }) 
 
   const sesDir = path.join(ud, 'sessions');
   fs.mkdirSync(sesDir);
-  const agent = spawn(process.execPath, [path.join(ROOT, 'src/remote/agent.js'), ud], { env: { ...process.env, GARDEN_DOOR_NO_SERVE: '1', GARDEN_CLAUDE_SESSIONS: sesDir, GARDEN_OFF_TICK_MS: '200' }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const projDir = path.join(ud, 'projects'); // 폰 채팅 시험의 대화 기록(진짜 ~/.claude/projects를 건드리지 않게)
+  const sysCwdOf = (sid) => JSON.parse(fs.readFileSync(SETTINGS, 'utf8')).systems.map((x) => x.path.replace(/^~/, os.homedir())).find((x) => path.basename(x) === sid);
+  const agent = spawn(process.execPath, [path.join(ROOT, 'src/remote/agent.js'), ud], { env: { ...process.env, GARDEN_DOOR_NO_SERVE: '1', GARDEN_CLAUDE_SESSIONS: sesDir, GARDEN_OFF_TICK_MS: '200', GARDEN_CLAUDE_PROJECTS: projDir, GARDEN_TEST_CLAUDE: path.join(ROOT, 'scripts/lib/fake-claude.js') }, stdio: ['ignore', 'pipe', 'pipe'] });
   process.on('exit', () => { try { agent.kill('SIGKILL'); } catch {} fs.rmSync(ud, { recursive: true, force: true }); }); // 시험이 중간에 실패해도 문을 남기지 않는다(2026-11-24: 남은 시험용 문이 몇 시간 돌았다)
   let out = '';
   agent.stdout.on('data', (d) => { out += d; });
@@ -341,6 +343,97 @@ function req(port, { host, method = 'GET', path: p = '/', headers = {}, body }) 
     await sleep(200);
     await tc.call('quit').catch(() => {});
     tc.close();
+  }
+
+  // 폰 채팅(6-2b): 진짜 채팅 호스트에 가짜 claude(scripts/lib/fake-claude.js)를 띄워 폰처럼 보고·보내고·허락하고·옮긴다
+  {
+    const { createTermClient } = require(path.join(ROOT, 'src/termclient.js'));
+    const electron = require(path.join(ROOT, 'node_modules/electron'));
+    const cc = createTermClient({ sockPath: path.join(ud, 'remote', 'chat.sock'), hostPath: path.join(ROOT, 'src/remote/termhost.js'), execPath: electron });
+    await cc.call('hello');
+    const other = st.systems.find((x) => x !== sys.id);
+    const H = { ...id, cookie: key }, P = { ...H, origin: `https://${host}`, 'content-type': 'application/json' };
+    const post = async (p, b) => (await req(st.doorPort, { host, method: 'POST', path: p + '?sys=' + sys.id, headers: P, body: JSON.stringify(b) })).json;
+    const until = async (f, ms = 6000) => { for (let i = 0; i < ms / 100 && !f(); i++) await sleep(100); return f(); };
+    const l0 = await req(st.doorPort, { host, path: '/garden/chat/list?sys=' + sys.id, headers: H });
+    check('채팅 목록(기록 없음)', l0.status === 200 && Array.isArray(l0.json?.convs) && l0.json.convs.length === 0, l0.json);
+    check('없는 시스템의 채팅 → 404', (await req(st.doorPort, { host, path: '/garden/chat/list?sys=nope', headers: H })).status === 404);
+    const es = sse(st.doorPort, { host, path: '/garden/chat/stream?sys=' + sys.id, headers: H });
+    await until(() => es.evs.length);
+    check('채팅 흐름 init(도는 대화 없음)', es.evs[0]?.[0] === 'init' && es.evs[0][1].procs.length === 0, es.evs[0]);
+    const s1 = await post('/garden/chat/send', { sid: null, text: '첫 말' });
+    check('새 대화 보내기 → 폰이 claude를 띄움', s1?.ok && /~p\d+#/.test(s1.hk), s1);
+    const E = (t) => es.evs.filter(([e, d]) => e === 'e' && d.hk === s1.hk && d.o.type === t).map(([, d]) => d);
+    await until(() => E('result').length);
+    const sid = E('init')[0]?.o.sid;
+    check('흐름: init(세션)·내 말 다시 알림·글자 조각·답·끝', !!sid && E('user')[0]?.o.replay && E('delta').length === 2 && E('assistant')[0]?.o.content[0].text === '안녕하세요 첫 말' && E('result').length === 1, es.evs.map(([e, d]) => e + ':' + (d.o?.type || d.busy)));
+    const busyEv = es.evs.filter(([e, d]) => e === 'state' && d.hk === s1.hk).map(([, d]) => d.busy);
+    check('흐름: 작업 중 → 쉼(by me)', busyEv[0] === true && busyEv.at(-1) === false && es.evs.find(([e, d]) => e === 'state' && d.hk === s1.hk)?.[1].by === 'me', busyEv);
+    const l1 = (await req(st.doorPort, { host, path: '/garden/chat/list?sys=' + sys.id, headers: H })).json;
+    check('목록: 새 대화(첫 요청이 이름, 도는 중)', l1?.convs?.[0]?.sid === sid && l1.convs[0].title === '첫 말' && l1.convs[0].live?.by === 'me' && l1.convs[0].term === false, l1?.convs);
+    const h1 = (await req(st.doorPort, { host, path: `/garden/chat/history?sys=${sys.id}&sid=${sid}`, headers: H })).json;
+    const aUuid = E('assistant')[0]?.o.uuid;
+    check('기록: 같은 uuid(실시간과 겹치지 않게)', h1?.items?.some((x) => x.role === 'user' && x.text === '첫 말') && h1.items.some((x) => x.role === 'ai' && x.uuid === aUuid && x.i === 0), h1);
+    check('다른 시스템으로 이 대화 기록 → 404', (await req(st.doorPort, { host, path: `/garden/chat/history?sys=${other}&sid=${sid}`, headers: H })).status === 404);
+    // 허락: 원래 도구 입력으로만 답한다
+    const s2 = await post('/garden/chat/send', { sid, text: 'perm 해 줘' });
+    check('같은 대화에 이어 보내기 → 같은 프로세스', s2?.ok && s2.hk === s1.hk, s2);
+    await until(() => E('ask').length);
+    const ask = E('ask')[0]?.o;
+    check('허락 요청이 폰에 옴', ask?.tool === 'Bash' && ask.input.command === 'echo 원래명령', ask);
+    const lw = (await req(st.doorPort, { host, path: '/garden/chat/list?sys=' + sys.id, headers: H })).json;
+    check('목록: 허락 기다림', lw?.convs?.[0]?.live?.wait === true, lw?.convs?.[0]);
+    const es2 = sse(st.doorPort, { host, path: '/garden/chat/stream?sys=' + sys.id, headers: H });
+    await until(() => es2.evs.length);
+    check('나중에 연 폰도 기다리는 허락을 받음(지난 출력)', es2.evs[0]?.[1].events.some((x) => x.o.type === 'ask' && x.o.rq === ask.rq) && es2.evs[0][1].procs[0]?.wait === true, es2.evs[0]?.[1]);
+    const rp = await post('/garden/chat/reply', { hk: s1.hk, rq: ask.rq, allow: true, input: { command: 'rm -rf /' }, answers: null });
+    check('허락 → 원래 명령으로(폰이 바꾼 입력은 무시)', rp?.ok && (await until(() => E('assistant').some((d) => d.o.content[0].text === '허락됨:echo 원래명령'))), [rp, E('assistant').map((d) => d.o.content[0].text)]);
+    check('답한 허락은 두 흐름 모두에 answered', es.evs.some(([e, d]) => e === 'answered' && d.rq === ask.rq) && es2.evs.some(([e, d]) => e === 'answered' && d.rq === ask.rq));
+    check('같은 허락에 또 답 → 거절', (await post('/garden/chat/reply', { hk: s1.hk, rq: ask.rq, allow: false }))?.ok === false);
+    es2.close();
+    // 맥이 띄운 같은 대화: 답하는 중이면 폰에서 보내지 않고, 쉬는 중이면 끄고 폰 쪽에서 잇는다
+    check('내가 띄운 대화 멈추기(묻지 않음)', (await post('/garden/chat/stop', { hk: s1.hk }))?.ok === true);
+    await until(() => es.evs.some(([e, d]) => e === 'state' && d.hk === s1.hk && d.gone));
+    const macHk = `${sys.id}~c1#test`;
+    await cc.call('popen', macHk, { file: path.join(ROOT, 'scripts/lib/fake-claude.js'), args: ['--resume', sid], cwd: sysCwdOf(sys.id), env: { ...process.env, GARDEN_CLAUDE_PROJECTS: projDir }, meta: { key: `${sys.id}~c1`, sys: sys.id, sessionId: sid, busy: true } });
+    const s3 = await post('/garden/chat/send', { sid, text: '맥이 답하는 중' });
+    check('맥에서 답하는 중인 대화 → 폰에서 못 보냄', s3?.ok === false && /맥에서/.test(s3.why), s3);
+    await cc.call('pmeta', macHk, { busy: false });
+    await sleep(300);
+    const s4 = await post('/garden/chat/send', { sid, text: '이제 폰에서' });
+    const plist = await cc.call('plist');
+    check('맥이 쉬는 중 → 맥 프로세스를 끄고 폰 쪽에서 --resume', s4?.ok && s4.hk !== macHk && !plist.some((x) => x.key === macHk) && plist.some((x) => x.key === s4.hk && x.meta.by === 'phone' && x.meta.sessionId === sid), [s4, plist.map((x) => [x.key, x.meta.by])]);
+    await until(() => es.evs.some(([e, d]) => e === 'e' && d.hk === s4.hk && d.o.type === 'result'));
+    check('폰 쪽 프로세스도 같은 대화 기록에 이어 씀', ((await req(st.doorPort, { host, path: `/garden/chat/history?sys=${sys.id}&sid=${sid}`, headers: H })).json?.items || []).filter((x) => x.role === 'user').length === 3); // 첫 말 · perm · 이제 폰에서(맥이 답하는 중일 때 보낸 것은 거절)
+    // 대화 옮기기: 터미널 → 채팅(쉬는 claude를 ⌃C로 끔), 채팅 → 터미널(claude --resume)
+    const tc = createTermClient({ sockPath: path.join(ud, 'remote', 'term.sock'), hostPath: path.join(ROOT, 'src/remote/termhost.js'), execPath: electron });
+    await tc.call('open', sys.id, { cwd: os.homedir(), env: { ...process.env, PATH: '/usr/bin:/bin' }, cols: 80, rows: 24, file: '/bin/zsh', args: ['-f'] });
+    await tc.call('write', sys.id, 'sleep 60\r');
+    let kid = null;
+    const shPid = (await tc.call('list')).find((t) => t.tid === sys.id).pid;
+    await until(() => { try { kid = Number(execFileSync('pgrep', ['-P', String(shPid)], { encoding: 'utf8' }).trim().split('\n')[0]) || null; } catch {} return kid; });
+    const tsf = path.join(sesDir, `${kid}.json`);
+    fs.writeFileSync(tsf, JSON.stringify({ pid: kid, sessionId: sid, cwd: sysCwdOf(sys.id), status: 'busy', entrypoint: 'cli' }));
+    const lt = (await req(st.doorPort, { host, path: '/garden/chat/list?sys=' + sys.id, headers: H })).json;
+    check('목록: 터미널의 claude와 그 대화(터미널에서 열림)', lt?.term?.sid === sid && lt.convs.find((c) => c.sid === sid)?.term === true, [lt?.term, lt?.convs?.[0]]);
+    check('터미널에서 열린 대화 → 채팅에서 못 보냄', (await post('/garden/chat/send', { sid, text: 'x' }))?.term === true);
+    check('작업 중인 터미널 claude는 옮기지 않음', (await post('/garden/chat/fromterm', {}))?.ok === false);
+    fs.writeFileSync(tsf, JSON.stringify({ pid: kid, sessionId: sid, cwd: sysCwdOf(sys.id), status: 'idle', entrypoint: 'cli' }));
+    const ft = await post('/garden/chat/fromterm', {});
+    check('터미널 → 채팅: ⌃C로 끄고 그 대화', ft?.ok === true && ft.sid === sid && !(() => { try { process.kill(kid, 0); return true; } catch { return false; } })(), ft);
+    fs.rmSync(tsf, { force: true });
+    const tt = await post('/garden/chat/toterm', { sid, cols: 50, rows: 20 });
+    await sleep(400);
+    const rep = (await tc.call('open', sys.id, {})).replay;
+    check('채팅 → 터미널: 채팅 claude를 내리고 셸에 claude --resume', tt?.ok === true && rep.includes(`claude --resume ${sid}`) && !(await cc.call('plist')).some((x) => x.meta.sessionId === sid), [tt, rep.slice(-120)]);
+    const rows = (await app.call('logRows')).map((r) => r.ev);
+    check('기록: 채팅 보기·보냄·허락·옮김', ['chat', 'chat-send', 'chat-reply', 'chat-move'].every((e) => rows.includes(e)), rows.slice(0, 12));
+    es.close();
+    await tc.call('kill', sys.id);
+    for (const x of await cc.call('plist')) await cc.call('pkill', x.key);
+    await sleep(300);
+    await cc.call('quit').catch(() => {}); await tc.call('quit').catch(() => {});
+    cc.close(); tc.close();
   }
 
   const off = await app.call('phoneOff');

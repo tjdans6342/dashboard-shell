@@ -164,6 +164,101 @@ h2 .w{color:var(--wait)}h2 .b{color:var(--busy)}h2 .d{color:var(--ok)}
 .ho b{display:block;margin:16px 0 6px;font-size:17px;font-weight:600;color:var(--ink)}
 .ho p{margin:0;font-size:14px;line-height:1.55;color:var(--ink-2)}
 .loading .ho button{margin-top:18px}
+/* Claude 탭(원격 접속 6-2b): 맥처럼 시스템 > 화면 · Claude, Claude 안에서 채팅 · 터미널(2026-11-25 사용자 결정).
+   채팅 = 맥 채팅과 같은 대화(기록 + 실시간), 터미널 = 6-2a. 대화 옮기기(터미널 ↔ 채팅)는 폰에서 특히 필요해(사용자 요청) 줄에 바로 */
+.cpane{flex:1;min-height:0;display:flex;flex-direction:column}
+.csub{flex:none;display:flex;align-items:center;gap:8px;padding:6px 10px 7px;background:var(--bg);box-shadow:inset 0 -.5px 0 var(--line)}
+.seg2{flex:none;display:flex;gap:2px;padding:2px;border-radius:10px;background:var(--press)}
+.seg2 button{position:relative;min-width:56px;height:32px;padding:0 10px;border-radius:8px;font-size:14px;font-weight:600;color:var(--ink-3)}
+.seg2 button.on{background:var(--surface);color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,.08),0 0 0 .5px var(--line)}
+.seg2 button.me::after{content:"";position:absolute;top:4px;right:5px;width:6px;height:6px;border-radius:50%;background:var(--ok)}
+.cconv{flex:1;min-width:0;height:36px;display:flex;align-items:center;gap:4px;padding:0 8px;border-radius:10px;font-size:15px;font-weight:600;color:var(--ink)}
+.cconv span{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cconv svg{flex:none;width:17px;height:17px;color:var(--ink-3)}
+.cconv:active,.cnew:active,.cmove:active{background:var(--press)}
+.cnew{flex:none;width:40px;height:36px;display:flex;align-items:center;justify-content:center;border-radius:10px;color:var(--ink-2)}
+.cnew svg{width:21px;height:21px}
+.cmove{flex:none;margin-left:auto;height:34px;padding:0 12px;border-radius:10px;background:var(--surface);box-shadow:inset 0 0 0 1px var(--line);font-size:14px;font-weight:600;color:var(--ink)}
+.chpane{flex:1;min-height:0;position:relative;display:flex;flex-direction:column}
+.cmsgs{flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:14px 12px 18px;font-size:15px;line-height:1.55}
+.cmsgs .cempty{margin:40px 16px;text-align:center;color:var(--ink-3);font-size:14px}
+.cu{display:flex;justify-content:flex-end;margin:14px 0 10px}
+.cu .b{max-width:86%;padding:9px 13px;border-radius:18px 18px 6px 18px;background:var(--press);white-space:pre-wrap;word-break:break-word}
+.cu.pending .b{opacity:.55}
+.cu small{display:block;margin-top:3px;font-size:12px;color:var(--ink-3);text-align:right}
+.ca{margin:6px 2px 10px;word-break:break-word}
+.ca.streaming{white-space:pre-wrap}
+.ca p{margin:0 0 .6em}.ca p:last-child{margin-bottom:0}
+.ca h1,.ca h2,.ca h3,.ca h4{display:block;margin:.9em 0 .4em;font-size:16px;font-weight:700;color:var(--ink);letter-spacing:0}
+.ca ul,.ca ol{margin:.3em 0 .6em;padding-left:1.4em}
+.ca li{margin:.15em 0}
+.ca code{font:13.5px/1.4 ui-monospace,Menlo,monospace;padding:1px 4px;border-radius:5px;background:var(--press)}
+.ca pre{margin:.5em 0;padding:10px 12px;border-radius:10px;background:var(--press);overflow-x:auto}
+.ca pre code{padding:0;background:none;font-size:12.5px}
+.ca table{display:block;overflow-x:auto;border-collapse:collapse;margin:.5em 0;font-size:13.5px}
+.ca th,.ca td{border:1px solid var(--line);padding:4px 8px;white-space:nowrap}
+.ca blockquote{margin:.5em 0;padding-left:10px;border-left:3px solid var(--line);color:var(--ink-2)}
+.ca a{color:var(--busy)}
+.ca hr{border:0;border-top:1px solid var(--line);margin:1em 0}
+.ct{margin:4px 2px;font-size:13.5px;color:var(--ink-2)}
+.ct summary{display:flex;align-items:center;gap:7px;min-height:30px;list-style:none;cursor:pointer}
+.ct summary::-webkit-details-marker{display:none}
+.ct summary::before{content:"";flex:none;width:7px;height:7px;border-radius:50%;background:var(--ink-3)}
+.ct.run summary::before{background:var(--busy);animation:cpulse 1.2s ease-in-out infinite}
+.ct.err summary::before{background:var(--wait)}
+@keyframes cpulse{50%{opacity:.3}}
+.ct summary span{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ct pre{margin:4px 0 8px 14px;padding:8px 10px;border-radius:8px;background:var(--press);font:12px/1.45 ui-monospace,Menlo,monospace;white-space:pre-wrap;word-break:break-all;max-height:260px;overflow:auto}
+.cnote{margin:10px 0;text-align:center;font-size:13px;color:var(--ink-3)}
+.cnote.warn{color:var(--wait)}
+.cthink{display:flex;gap:5px;margin:8px 4px 4px}
+.cthink i{width:6px;height:6px;border-radius:50%;background:var(--ink-3);animation:cpulse 1.2s ease-in-out infinite}
+.cthink i:nth-child(2){animation-delay:.2s}.cthink i:nth-child(3){animation-delay:.4s}
+@media (prefers-reduced-motion:reduce){.ct.run summary::before,.cthink i{animation:none}}
+.ccard{margin:12px 0;padding:14px;border-radius:14px;background:var(--surface);box-shadow:inset 0 0 0 1px var(--line)}
+.ccard.wait{box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--wait) 55%,transparent)}
+.ccard .ctit{font-weight:700;font-size:15px;margin-bottom:6px}
+.ccard .ccmd{font:13px/1.45 ui-monospace,Menlo,monospace;padding:8px 10px;border-radius:8px;background:var(--press);white-space:pre-wrap;word-break:break-all;max-height:200px;overflow:auto}
+.ccard .cdesc{margin-top:6px;font-size:13.5px;color:var(--ink-2)}
+.ccard .cbtns{display:flex;gap:8px;margin-top:12px}
+.ccard .cbtns button{flex:1;min-height:46px;border-radius:12px;font-weight:600;font-size:15px;background:var(--press)}
+.ccard .cbtns button.go{background:var(--ink);color:var(--bg)}
+.ccard .cbtns button:disabled{opacity:.4}
+.ccard .cplan{max-height:320px;overflow:auto;padding:4px 2px}
+.ccard .q{margin-top:10px}
+.ccard .q .qh{display:inline-block;font-size:12px;font-weight:700;color:var(--ink-3);margin-bottom:2px}
+.ccard .q .qt{font-size:15px;font-weight:600;margin-bottom:6px}
+.ccard .q .qo{display:block;width:100%;text-align:left;margin:6px 0;padding:10px 12px;border-radius:11px;box-shadow:inset 0 0 0 1px var(--line);background:var(--bg)}
+.ccard .q .qo.on{box-shadow:inset 0 0 0 2px var(--ink)}
+.ccard .q .qo b{display:block;font-size:15px}
+.ccard .q .qo span{display:block;font-size:13px;color:var(--ink-3);margin-top:1px}
+.ccard .q input{width:100%;height:44px;margin-top:4px;padding:0 12px;border-radius:11px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font-size:16px}
+.cdown{position:absolute;right:14px;bottom:calc(var(--cfh,70px) + 12px);z-index:2;width:40px;height:40px;display:flex;align-items:center;justify-content:center;border-radius:50%;background:var(--surface);box-shadow:0 4px 14px rgba(0,0,0,.14),0 0 0 .5px var(--line);color:var(--ink-2)}
+.cdown svg{width:20px;height:20px}
+.cfoot{flex:none;border-top:.5px solid var(--line);background:var(--surface);padding:8px 10px max(8px,env(safe-area-inset-bottom))}
+.cfoot .cban{margin:0 0 8px;font-size:13.5px;color:var(--ink-2)}
+.cfoot .cban b{color:var(--ink)}
+.cfoot .cban.warn{color:var(--wait)}
+.cfoot .cbig{display:block;width:100%;min-height:48px;border-radius:12px;background:var(--ink);color:var(--bg);font-weight:600;font-size:16px}
+.cin{display:flex;gap:8px;align-items:flex-end}
+.cin textarea{flex:1;min-width:0;height:44px;max-height:160px;resize:none;padding:11px 12px;border-radius:12px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font:16px/1.4 -apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo",sans-serif}
+.cin button{flex:none;height:44px;min-width:44px;padding:0 14px;border-radius:12px;background:var(--ink);color:var(--bg);font-weight:600}
+.cin button:disabled{opacity:.35}
+.cin button.stop{padding:0;width:44px;display:flex;align-items:center;justify-content:center;background:var(--press);color:var(--ink)}
+.cin button.kbd{padding:0;width:44px;display:flex;align-items:center;justify-content:center;background:var(--press);color:var(--ink-2)}
+.cin button svg{width:20px;height:20px}
+/* 대화 목록: 아래에서 올라오는 시트 */
+.sheet{position:fixed;inset:0;z-index:7;display:flex;align-items:flex-end;background:rgba(0,0,0,.28)}
+.sheet .sh{width:100%;max-height:78%;display:flex;flex-direction:column;border-radius:18px 18px 0 0;background:var(--bg);padding:8px 12px max(12px,env(safe-area-inset-bottom));animation:shIn .2s cubic-bezier(.3,.7,.2,1) both}
+@keyframes shIn{from{transform:translateY(30px);opacity:0}to{transform:none;opacity:1}}
+@media (prefers-reduced-motion:reduce){.sheet .sh{animation:none}}
+.sheet .grab{width:36px;height:5px;margin:2px auto 10px;border-radius:3px;background:var(--line)}
+.sheet h3{margin:0 4px 8px;font-size:15px}
+.sheet .list{overflow-y:auto}
+.sheet .row{min-height:54px}
+.sheet .row.on{background:var(--press)}
+.sheet .row .nw{width:28px;height:28px;flex:none;display:flex;align-items:center;justify-content:center;border-radius:8px;background:var(--press);color:var(--ink-2)}
+.sheet .row .nw svg{width:18px;height:18px}
 /* xterm 기본 CSS는 스크롤 영역을 검게 칠한다(양옆 검은 띠) → 맥 앱처럼 투명, 스크롤바 없이 */
 .tx .xterm-viewport{background:transparent!important;scrollbar-width:none}
 .tx .xterm-viewport::-webkit-scrollbar{display:none}
@@ -178,17 +273,31 @@ h2 .w{color:var(--wait)}h2 .b{color:var(--busy)}h2 .d{color:var(--ok)}
       <div class="name" id="sysName"></div>
       <div class="seg" id="seg" role="tablist">
         <button data-tab="dash" role="tab" aria-label="화면"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"><rect x="3.5" y="4" width="17" height="16" rx="3"/><path d="M3.5 9h17M9.5 9v11"/></svg></button>
-        <button data-tab="term" role="tab" aria-label="터미널"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="18" height="15" rx="3"/><path d="M7.5 9.5l3 2.5-3 2.5M12.5 15h4"/></svg></button>
+        <button data-tab="claude" role="tab" aria-label="Claude"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3.5v4.2M12 16.3v4.2M3.5 12h4.2M16.3 12h4.2M6 6l3 3M15 15l3 3M18 6l-3 3M9 15l-3 3"/></svg></button>
       </div>
       <button class="ib" id="more" aria-label="더 보기"><svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5.5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="18.5" cy="12" r="1.8"/></svg></button>
     </header>
     <div class="frame" id="frame"><div class="loading" id="loading"></div></div>
-    <div class="tpane" id="tpane" hidden>
-      <div class="tview" id="tview"><div class="tx" id="tx"></div><div class="loading" id="tload" hidden></div></div>
-      <div class="tfoot" id="tfoot"></div>
+    <div class="cpane" id="cpane" hidden>
+      <div class="csub" id="csub">
+        <div class="seg2" id="seg2" role="tablist"><button data-cm="chat" role="tab">채팅</button><button data-cm="term" role="tab">터미널</button></div>
+        <button class="cconv" id="cconv" aria-label="대화 목록"><span id="cconvName">대화</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 10l5 5 5-5"/></svg></button>
+        <button class="cnew" id="cnew" aria-label="새 대화"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>
+        <button class="cmove" id="cmove" hidden></button>
+      </div>
+      <div class="tpane" id="tpane" hidden>
+        <div class="tview" id="tview"><div class="tx" id="tx"></div><div class="loading" id="tload" hidden></div></div>
+        <div class="tfoot" id="tfoot"></div>
+      </div>
+      <div class="chpane" id="chpane" hidden>
+        <div class="cmsgs" id="cmsgs"></div>
+        <button class="cdown" id="cdown" aria-label="맨 아래로" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M6 13l6 6 6-6"/></svg></button>
+        <div class="cfoot" id="cfoot"></div>
+      </div>
     </div>
   </div>
   <div class="menu" id="smenu" hidden></div>
+  <div class="sheet" id="csheet" hidden></div>
 </section>
 <script>
 'use strict';
@@ -295,7 +404,7 @@ function claudeHtml() {
     const t = r.since || now();
     const chip = r.st === 'wait' ? `<span class="st wait" data-since="${t}" data-pre="${esc(r.text || '기다림')} ">${esc(r.text || '기다림')} ${clock(t)}</span>`
       : r.st === 'busy' ? `<span class="st busy" data-busy="${t}">${agoM(t)}</span>` : '<span class="st done">끝남</span>';
-    const tb = (/^터미널/.test(r.detail || '') && hasTerm(r.id)) || !D.systems?.[r.id] ? 'term' : 'dash';
+    const tb = /^터미널/.test(r.detail || '') && hasTerm(r.id) ? 'term' : /^채팅/.test(r.detail || '') || !D.systems?.[r.id] ? 'chat' : 'dash';
     return `<button class="row" data-open="${esc(r.id)}" data-tab="${tb}">${icon(r.id, r.name)}<span class="t"><b>${esc(r.name)}${r.n > 1 ? ` <span>(${r.n})</span>` : ''}</b>${r.detail ? `<small>${esc(r.detail)}</small>` : ''}</span>${chip}</button>`;
   }).join('');
   return `<h2><span>CLAUDE</span>${sum}</h2><div class="list">${list || '<div class="empty">일하는 Claude가 없어요.</div>'}</div>`;
@@ -338,12 +447,17 @@ function render() {
 }
 
 /* ---------- 시스템 화면 ----------
-   위 바 = 뒤로 · 이름 · [화면 | 터미널] · ⋯(새로고침·끄기). 맥처럼 시스템 > 화면·터미널(채팅은 6-2b)
-   (2026-11-25 사용자 결정: 첫 화면에 따로 둔 '터미널' 칸이 맥 구조와 달라 이상했다).
+   위 바 = 뒤로 · 이름 · [화면 | Claude] · ⋯(새로고침·끄기). Claude 안에서 [채팅 | 터미널](2026-11-25 사용자 결정: 맥도 시스템 > 화면 · 터미널/채팅이라
+   위 바는 둘로 나누고 Claude 쪽에서 바꾼다. 처음엔 첫 화면에 '터미널' 칸을 따로 뒀고, 그다음엔 위 바에 [화면 | 터미널]이었다).
    화면 탭의 틀은 시스템을 열 때마다 새로 만든다: 있는 틀의 주소를 바꾸면 방문 기록이 쌓여 '뒤로'가 틀 안에서 돌았다.
-   방문 기록에 칸을 넣지 않고(replaceState) 주소의 #만 바꾼다(#시스템, 터미널 탭이면 #시스템:term): 다시 읽어도 그 자리가 열리게.
+   방문 기록에 칸을 넣지 않고(replaceState) 주소의 #만 바꾼다(#시스템, Claude면 #시스템:chat·#시스템:term): 다시 읽어도 그 자리가 열리게.
    대시보드를 내리면 위 바가 숨고 올리면 나타난다: 문이 시스템 화면에 끼운 작은 코드가 스크롤 방향을 알린다(door frameJs) */
-let loadTimer = null, sysId = null, tab = 'dash';
+let loadTimer = null, sysId = null, tab = 'dash', cmode = 'chat';
+const inTerm = () => tab === 'claude' && cmode === 'term';
+const inChat = () => tab === 'claude' && cmode === 'chat';
+// Claude 안에서 마지막으로 본 쪽(채팅·터미널)을 시스템마다 기억한다
+const cmodeOf = (id) => { try { return JSON.parse(localStorage.getItem('garden-cmode') || '{}')[id] || null; } catch { return null; } };
+function cmodeSave(id, m) { try { const o = JSON.parse(localStorage.getItem('garden-cmode') || '{}'); o[id] = m; localStorage.setItem('garden-cmode', JSON.stringify(o)); } catch {} }
 function frameTo(s) {
   $('frame').querySelector('iframe')?.remove();
   const f = document.createElement('iframe');
@@ -387,29 +501,37 @@ function measureBar() { if (!$('sys').hidden) document.documentElement.style.set
 addEventListener('resize', measureBar);
 async function openSys(id, o = {}) {
   const s = D?.systems?.[id], name = s?.name || D?.others?.[id]?.name || id;
-  if (!s && !hasTerm(id)) return;
-  if (sysId !== id) { tclose(); tcur = null; }
+  if (!s && !hasTerm(id) && !D?.claude?.some((r) => r.id === id)) return;
+  if (sysId !== id) { tclose(); tcur = null; cclose(); }
   sysId = id;
   $('sysName').innerHTML = `${icon(id, name)}<span>${esc(name)}</span>`;
-  $('seg').querySelector('[data-tab=dash]').hidden = !s; // 폰에 화면이 없는 시스템은 터미널만
+  $('seg').querySelector('[data-tab=dash]').hidden = !s; // 폰에 화면이 없는 시스템은 Claude만
   $('home').hidden = true;
   $('sys').hidden = false;
-  return setTab(o.tab || (s ? 'dash' : 'term'), o.force);
+  return setTab(o.tab || (s ? 'dash' : 'claude'), o.force);
 }
-async function setTab(t, force) {
+// t = 'dash' | 'claude' | 'chat' | 'term'(Claude 안의 채팅·터미널로 바로)
+async function setTab(t, force, sid) {
   const id = sysId, s = D?.systems?.[id];
-  if (t === 'dash' && !s) t = 'term';
+  if (t === 'chat' || t === 'term') { cmode = t; t = 'claude'; } else if (t === 'claude') cmode = cmodeOf(id) || (hasTerm(id) && !s ? 'term' : 'chat');
+  if (t === 'dash' && !s) { t = 'claude'; cmode = cmodeOf(id) || 'chat'; }
   tab = t;
-  history.replaceState(null, '', '#' + encodeURIComponent(id) + (t === 'term' ? ':term' : ''));
+  if (t === 'claude') cmodeSave(id, cmode);
+  history.replaceState(null, '', '#' + encodeURIComponent(id) + (t === 'claude' ? ':' + cmode : ''));
   $('sys').classList.remove('hide');
-  $('sys').classList.toggle('tmode', t === 'term');
+  $('sys').classList.toggle('tmode', t === 'claude');
   $('seg').querySelectorAll('[data-tab]').forEach((b) => { b.classList.toggle('on', b.dataset.tab === t); b.setAttribute('aria-selected', String(b.dataset.tab === t)); });
+  $('seg2').querySelectorAll('[data-cm]').forEach((b) => { b.classList.toggle('on', b.dataset.cm === cmode); b.setAttribute('aria-selected', String(b.dataset.cm === cmode)); });
   $('frame').hidden = t !== 'dash';
-  $('tpane').hidden = t !== 'term';
+  $('cpane').hidden = t !== 'claude';
+  $('tpane').hidden = !inTerm();
+  $('chpane').hidden = !inChat();
+  $('cconv').hidden = $('cnew').hidden = !inChat();
   closeMenu();
   measureBar();
-  if (t === 'term') return openTerm(id);
-  tclose(); // 터미널 흐름은 터미널 탭에 있을 때만(돌아오면 지난 화면부터 다시 받는다)
+  if (inTerm()) { cclose(); csubTerm(); return openTerm(id); }
+  if (inChat()) { tclose(); $('cmove').hidden = true; return openChat(id, sid); }
+  tclose(); cclose(); // 터미널·채팅 흐름은 그 탭에 있을 때만(돌아오면 지난 화면부터 다시 받는다)
   const c = await claimSys(id, !!force);
   if (sysId !== id || tab !== 'dash') return;
   if (c && !c.ok && c.ask) return taken(id, c.by);
@@ -418,7 +540,7 @@ async function setTab(t, force) {
 }
 function goHome() {
   history.replaceState(null, '', location.pathname);
-  tclose(); tcur = null;
+  tclose(); tcur = null; cclose();
   closeMenu();
   sysId = null;
   $('sys').hidden = true;
@@ -429,6 +551,7 @@ function goHome() {
 }
 $('back').addEventListener('click', goHome);
 $('seg').addEventListener('click', (e) => { const b = e.target.closest('[data-tab]'); if (b && b.dataset.tab !== tab) setTab(b.dataset.tab); });
+$('seg2').addEventListener('click', (e) => { const b = e.target.closest('[data-cm]'); if (b && b.dataset.cm !== cmode) setTab(b.dataset.cm); });
 // 대시보드를 내리면 위 바를 숨기고, 올리거나 맨 위면 보인다(틀 안 시스템 화면이 알린다)
 addEventListener('message', (e) => {
   const f = $('frame').querySelector('iframe');
@@ -444,7 +567,8 @@ function closeMenu() { $('smenu').hidden = true; $('more').classList.remove('ope
 $('more').addEventListener('click', () => {
   if (!$('smenu').hidden) return closeMenu();
   const s = D?.systems?.[sysId];
-  $('smenu').innerHTML = `<button data-m="reload">${RELOAD_I}${tab === 'term' ? '다시 잇기' : '새로고침'}</button>${s ? `<button data-m="off" class="danger">${POWER_I}${esc(s.name)} 끄기</button>` : ''}`;
+  const move = inChat() && CH?.sid && !CH.live?.busy && !convOf(CH.sid)?.term ? `<button data-m="toterm">${TERM_MI}터미널로 옮기기</button>` : '';
+  $('smenu').innerHTML = `<button data-m="reload">${RELOAD_I}${tab === 'claude' ? '다시 잇기' : '새로고침'}</button>${move}${s ? `<button data-m="off" class="danger">${POWER_I}${esc(s.name)} 끄기</button>` : ''}`;
   $('smenu').hidden = false;
   $('more').classList.add('open');
 });
@@ -453,7 +577,8 @@ $('smenu').addEventListener('click', (e) => {
   const k = e.target.closest('[data-m]')?.dataset.m;
   if (!k) return;
   closeMenu();
-  if (k === 'reload') { if (tab === 'term') tconnect(); else { const s = D?.systems?.[cur]; if (s && cur === sysId) frameTo(s); else setTab('dash'); } }
+  if (k === 'reload') { if (inTerm()) tconnect(); else if (inChat()) openChat(sysId, CH?.sid); else { const s = D?.systems?.[cur]; if (s && cur === sysId) frameTo(s); else setTab('dash'); } }
+  if (k === 'toterm') toTerm();
   if (k === 'off') sysOff();
 });
 // 끄기: 서버를 끄고 첫 화면으로(틀도 내린다: 시스템 화면이 보내는 신호로 다시 켜지지 않게). 맥에서 보고 있거나 Claude가 일하면 먼저 묻는다
@@ -601,11 +726,11 @@ async function openTerm(id) {
   $('tfoot').innerHTML = '';
   segMark();
   try { await loadXterm(); } catch { l.innerHTML = '<span>터미널 화면을 불러오지 못했어요</span><small>맥에 닿지 않거나 Garden이 예전 버전일 수 있어요</small>'; return; }
-  if (tcur !== id || tab !== 'term') return;
+  if (tcur !== id || !inTerm()) return;
   tconnect();
 }
 function tconnect() {
-  if (!tcur || tab !== 'term' || $('sys').hidden) return;
+  if (!tcur || !inTerm() || $('sys').hidden) return;
   tes?.close();
   const id = tcur, es = new EventSource('/garden/term/stream?sys=' + encodeURIComponent(id));
   tes = es;
@@ -658,7 +783,7 @@ function tinit(o) {
   if (theld === 'me') setTimeout(retake, 50); // 키보드·화면 크기가 그 사이 바뀌었을 수 있다
 }
 // 위 바의 터미널 탭에 초록 점 = 여기서 쓰는 중
-function segMark() { $('seg').querySelector('[data-tab=term]').classList.toggle('me', theld === 'me' && !tended && tcur === sysId); }
+function segMark() { const me = theld === 'me' && !tended && tcur === sysId; $('seg').querySelector('[data-tab=claude]').classList.toggle('me', me); $('seg2').querySelector('[data-cm=term]').classList.toggle('me', me); }
 const KEYS_I = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="6" width="19" height="12" rx="2.5"/><path d="M6.5 10h.01M10 10h.01M13.5 10h.01M17 10h.01M8 14h8"/></svg>';
 const DOWN_I = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9.5l6 6 6-6"/></svg>';
 function tdraw() {
@@ -731,7 +856,7 @@ async function take(resize) {
 // 키보드가 뜨고 지거나 키 줄을 펴고 접으면 줄 수를 다시 맞춘다(잠시 모아서)
 function retake() {
   clearTimeout(tsizeT);
-  tsizeT = setTimeout(async () => { if (theld === 'me' && tab === 'term' && !$('sys').hidden && T) { const d = await takeDims(); if (d && (d.cols !== T.cols || d.rows !== T.rows)) take(true); } }, 250);
+  tsizeT = setTimeout(async () => { if (theld === 'me' && inTerm() && !$('sys').hidden && T) { const d = await takeDims(); if (d && (d.cols !== T.cols || d.rows !== T.rows)) take(true); } }, 250);
 }
 function vv() {
   const v = window.visualViewport;
@@ -774,15 +899,458 @@ setInterval(() => {
   document.querySelectorAll('[data-since]').forEach((e) => { e.textContent = e.dataset.pre + clock(+e.dataset.since); });
   document.querySelectorAll('[data-busy]').forEach((e) => { e.textContent = agoM(+e.dataset.busy); });
 }, 1000);
+/* ---------- Claude > 채팅(원격 접속 6-2b) ----------
+   맥 채팅과 같은 대화: 기록(/garden/chat/history) + 도는 대화의 실시간 출력(/garden/chat/stream, 시스템마다 하나).
+   기록과 실시간 출력은 같은 uuid라 겹쳐 그리지 않는다. 보내기·허락·옮기기는 Face ID(guarded), 보기는 그대로.
+   대화 목록 = 그 시스템의 Claude Code 기록(터미널에서 한 대화도). 터미널에서 열린 대화는 '채팅으로 옮기기' 뒤에 이어 쓴다 */
+let CH = null, ces = null, markedP = null, mdR = null;
+const liveLog = new Map(); // hk → 그 요청의 이벤트(대화를 바꿔 볼 때 다시 그린다)
+const cprocs = new Map();  // hk → { sid, busy, wait, by }
+const TERM_MI = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="18" height="15" rx="3"/><path d="M7.5 9.5l3 2.5-3 2.5M12.5 15h4"/></svg>';
+const STOP_I = '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6.5" y="6.5" width="11" height="11" rx="2.5"/></svg>';
+const PLUS_I = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>';
+const enc = encodeURIComponent;
+async function getJ(url) { try { const r = await fetch(url, { cache: 'no-store' }); return r.ok ? await r.json() : null; } catch { return null; } }
+const lastSidOf = (id) => { try { return JSON.parse(localStorage.getItem('garden-chat-sid') || '{}')[id]; } catch { return undefined; } };
+function lastSidSave(id, sid) { try { const o = JSON.parse(localStorage.getItem('garden-chat-sid') || '{}'); o[id] = sid; localStorage.setItem('garden-chat-sid', JSON.stringify(o)); } catch {} }
+const convOf = (sid) => CH?.convs.find((c) => c.sid === sid) || null;
+function loadMarked() {
+  if (markedP) return markedP;
+  markedP = new Promise((ok, no) => { const e = document.createElement('script'); e.src = `/garden/x/marked.js?v=${XV}`; e.onload = ok; e.onerror = () => { markedP = null; no(); }; document.head.append(e); });
+  return markedP;
+}
+// 답 마크다운(맥 채팅과 같은 marked): 답 속 HTML은 글자 그대로, 웹 링크만 새 창, 그림은 이름만(맥 파일이라 폰에서 못 연다)
+function mdh(text) {
+  if (!mdR && window.marked) {
+    mdR = new marked.Marked({ gfm: true, breaks: true });
+    mdR.use({ renderer: {
+      html: ({ text }) => esc(text),
+      code: ({ text }) => `<pre><code>${esc(text)}</code></pre>`,
+      link({ href, tokens }) { const inner = this.parser.parseInline(tokens); return /^https?:\/\//i.test(href || '') ? `<a href="${esc(href)}" target="_blank" rel="noopener noreferrer">${inner}</a>` : inner; },
+      image: ({ text, href }) => `<span class="cnote">[그림: ${esc(text || href || '')}]</span>`,
+    } });
+  }
+  if (!mdR) return esc(text).replace(/\n/g, '<br>');
+  try { return mdR.parse(String(text || '')); } catch { return esc(text).replace(/\n/g, '<br>'); }
+}
+const base = (p) => String(p || '').split('/').pop();
+function toolLabel(n, i = {}) {
+  if (['Edit', 'Write', 'Read', 'MultiEdit', 'NotebookEdit'].includes(n)) return `${{ Edit: '고침', MultiEdit: '고침', Write: '만듦', Read: '읽음', NotebookEdit: '고침' }[n]} · ${base(i.file_path || i.notebook_path)}`;
+  if (n === 'Bash') return i.description || i.command || 'Bash';
+  if (n === 'Grep' || n === 'Glob') return `찾기 · ${i.pattern || ''}`;
+  if (n === 'Agent' || n === 'Task') return `에이전트 · ${i.description || ''}`;
+  if (n === 'Skill') return `스킬 · ${i.skill || ''}`;
+  if (n === 'TodoWrite') return '할 일 목록';
+  if (n === 'WebFetch' || n === 'WebSearch') return `${n === 'WebFetch' ? '웹 읽기' : '웹 찾기'} · ${i.url || i.query || ''}`;
+  const m = String(n).match(/^mcp__(.+?)__(.+)$/);
+  return m ? `${m[1].replace(/^claude_ai_|^claude-in-/, '')} · ${m[2].replace(/_/g, ' ')}` : n;
+}
+const toolBody = (n, i = {}) => (n === 'Bash' ? i.command : n === 'Edit' && i.old_string != null ? `${i.file_path}\n- ${i.old_string}\n+ ${i.new_string}` : i.file_path || i.pattern || i.url || i.query || i.prompt || i.content || '');
+const msgs = () => $('cmsgs');
+const nearBottom = () => { const m = msgs(); return m.scrollHeight - m.scrollTop - m.clientHeight < 80; };
+function toBottom(force) { const m = msgs(); if (force || CH?.stick) m.scrollTop = m.scrollHeight; }
+function add(html, cls) {
+  const el = document.createElement('div');
+  el.className = cls;
+  el.innerHTML = html;
+  const stick = nearBottom();
+  msgs().querySelector('.cempty')?.remove();
+  const think = msgs().querySelector('.cthink');
+  msgs().insertBefore(el, think || null);
+  if (stick) toBottom(true);
+  return el;
+}
+function think(on) {
+  const t = msgs().querySelector('.cthink');
+  if (on && !t) { const el = document.createElement('div'); el.className = 'cthink'; el.innerHTML = '<i></i><i></i><i></i>'; const st = nearBottom(); msgs().append(el); if (st) toBottom(true); }
+  if (!on) t?.remove();
+}
+function addUser(text, key, pics) {
+  if (key && CH.keys.has(key)) return null;
+  if (key) CH.keys.add(key);
+  return add(`<div class="b">${esc(text)}${pics ? `${text ? '\n' : ''}[그림 ${pics}개]` : ''}</div>`, 'cu');
+}
+function addAi(text, key) {
+  if (key && CH.keys.has(key)) return;
+  if (key) CH.keys.add(key);
+  if (CH.cur) { const el = CH.cur; CH.cur = null; el.classList.remove('streaming'); el.innerHTML = mdh(text); return; }
+  add(mdh(text), 'ca');
+}
+function addTool(id, name, input) {
+  if (CH.tools.has(id)) return;
+  CH.cur = null;
+  const el = add(`<details><summary><span>${esc(toolLabel(name, input))}</span></summary>${toolBody(name, input) ? `<pre>${esc(String(toolBody(name, input)).slice(0, 1500))}</pre>` : ''}</details>`, 'ct run');
+  CH.tools.set(id, el);
+}
+function addResult(id, out, err) {
+  const el = CH.tools.get(id);
+  if (!el || el.dataset.done) return;
+  el.dataset.done = '1';
+  el.classList.remove('run');
+  el.classList.toggle('err', !!err);
+  if (out) el.querySelector('details').insertAdjacentHTML('beforeend', `<pre>${esc(String(out).slice(0, 2000))}</pre>`);
+}
+function delta(text) {
+  if (!CH.cur) { CH.cur = add('', 'ca streaming'); CH.curText = ''; }
+  CH.curText += text;
+  if (!CH.raf) CH.raf = requestAnimationFrame(() => { CH.raf = 0; if (CH.cur) { const st = nearBottom(); CH.cur.textContent = CH.curText; if (st) toBottom(true); } });
+}
+// 기록 한 줄
+function renderHist(it) {
+  if (it.role === 'user') addUser(it.text, it.uuid && `${it.uuid}:u`, it.pics);
+  else if (it.role === 'ai') addAi(it.text, it.uuid && `${it.uuid}:${it.i}`);
+  else if (it.role === 'tool') { addTool(it.id, it.name, it.input); }
+  else if (it.role === 'result') addResult(it.id, it.out, it.err);
+  else if (it.role === 'note' || it.role === 'out') add(esc(it.text), 'cnote');
+  else if (it.role === 'title' && CH.sid) { const c = convOf(CH.sid); if (c) c.title = it.text; $('cconvName').textContent = it.text; }
+}
+// 실시간 출력 한 개(지금 보는 대화의 것만)
+function handleEv(o, hk) {
+  if (o.type === 'delta') { think(false); return delta(o.text); }
+  if (o.type === 'assistant') {
+    think(false);
+    o.content.forEach((b, i) => { if (b.type === 'text' && b.text.trim()) addAi(b.text, `${o.uuid}:${i}`); else if (b.type === 'tool_use') addTool(b.id, b.name, b.input); });
+    return;
+  }
+  if (o.type === 'results') { for (const r of o.results) addResult(r.id, r.out, r.err); if (CH.live?.busy) think(true); return; }
+  if (o.type === 'user') {
+    const key = o.uuid && `${o.uuid}:u`;
+    if (key && CH.keys.has(key)) return;
+    const p = CH.pending.findIndex((x) => x.text.trim() === o.text.trim());
+    if (p >= 0) { const [x] = CH.pending.splice(p, 1); x.el.classList.remove('pending'); x.el.querySelector('small')?.remove(); if (key) CH.keys.add(key); }
+    else addUser(o.text, key, o.pics);
+    think(true);
+    return;
+  }
+  if (o.type === 'ask') return askCard(o, hk);
+  if (o.type === 'cancel') { const el = msgs().querySelector(`.ccard[data-rq="${CSS.escape(o.rq)}"] .cbtns`); if (el) el.outerHTML = '<div class="cdesc">취소됐어요</div>'; return; }
+  if (o.type === 'result') {
+    think(false);
+    if (CH.cur) { const el = CH.cur; CH.cur = null; el.classList.remove('streaming'); el.innerHTML = mdh(CH.curText); }
+    if (o.err && o.text) add(esc(o.text), 'cnote warn');
+    return;
+  }
+  if (o.type === 'init' && o.sid && !CH.sid) {
+    CH.sid = o.sid;
+    lastSidSave(CH.sys, o.sid);
+    if (!convOf(o.sid)) CH.convs.unshift({ sid: o.sid, title: CH.title, at: Date.now(), live: null, term: false });
+    return;
+  }
+  if (o.type === 'note') add(esc(o.text), 'cnote');
+}
+const isMine = (x) => !!CH && (x.hk === CH.hk || (!!x.sid && x.sid === CH.sid));
+function logEv(x) {
+  const l = liveLog.get(x.hk) || liveLog.set(x.hk, []).get(x.hk);
+  const last = l[l.length - 1];
+  if (x.o.type === 'delta' && last?.o.type === 'delta') last.o = { type: 'delta', text: last.o.text + x.o.text };
+  else l.push({ ...x, o: { ...x.o } });
+  if (l.length > 3000) l.splice(0, l.length - 3000);
+  if (x.o.type === 'result') l.length = 0; // 끝난 요청은 기록 파일에 있다
+}
+function cclose() { ces?.close(); ces = null; if (CH) CH.closed = true; }
+async function openChat(id, want) {
+  if (CH && CH.sys === id && !CH.closed && want === undefined && ces) { cfootDraw(); return; } // 이미 보고 있다
+  cclose();
+  CH = { sys: id, sid: null, hk: null, live: null, convs: [], keys: new Set(), tools: new Map(), pending: [], cur: null, curText: '', stick: true, term: null };
+  $('cconvName').textContent = '대화';
+  msgs().innerHTML = '<div class="cempty">불러오는 중…</div>';
+  $('cfoot').innerHTML = '';
+  loadMarked().catch(() => {});
+  const L = await getJ('/garden/chat/list?sys=' + enc(id));
+  if (CH?.sys !== id || !inChat()) return;
+  CH.convs = L?.convs || [];
+  CH.term = L?.term || null;
+  if (!L) { msgs().innerHTML = '<div class="cempty">대화를 불러오지 못했어요<br>맥에 닿지 않거나 Garden이 예전 버전일 수 있어요</div>'; return; }
+  let sid = want !== undefined ? want : lastSidOf(id);
+  if (sid === undefined || (sid && !convOf(sid))) sid = CH.convs[0]?.sid || null;
+  await loadMarked().catch(() => {});
+  await showConv(sid);
+  cconnect();
+}
+async function showConv(sid) {
+  const id = CH.sys;
+  Object.assign(CH, { sid, hk: null, live: null, keys: new Set(), tools: new Map(), pending: [], cur: null, curText: '', stick: true });
+  lastSidSave(id, sid);
+  const c = convOf(sid);
+  CH.title = c?.title || '새 대화';
+  $('cconvName').textContent = CH.title;
+  for (const [hk, p] of cprocs) if (sid && p.sid === sid) { CH.hk = hk; CH.live = p; }
+  if (!CH.hk && c?.live) { CH.hk = c.live.hk; CH.live = c.live; }
+  msgs().innerHTML = sid ? '<div class="cempty">불러오는 중…</div>' : '<div class="cempty">새 대화예요. 아래에 쓰면 이 시스템 폴더에서 Claude가 시작해요</div>';
+  cfootDraw();
+  if (!sid) return;
+  const h = await getJ(`/garden/chat/history?sys=${enc(id)}&sid=${enc(sid)}`);
+  if (CH?.sid !== sid) return;
+  msgs().innerHTML = h?.items?.length ? '' : '<div class="cempty">아직 주고받은 말이 없어요</div>';
+  for (const it of h?.items || []) renderHist(it);
+  if (CH.hk) for (const x of liveLog.get(CH.hk) || []) handleEv(x.o, x.hk);
+  if (CH.live?.busy && !CH.cur && !msgs().querySelector('.ccard .cbtns')) think(true);
+  for (const el of CH.tools.values()) if (!el.dataset.done && !CH.live?.busy) el.classList.remove('run');
+  toBottom(true);
+  cfootDraw();
+}
+function cconnect() {
+  if (!CH || !inChat()) return;
+  ces?.close();
+  const id = CH.sys, es = new EventSource('/garden/chat/stream?sys=' + enc(id));
+  ces = es;
+  CH.closed = false;
+  es.addEventListener('init', (e) => {
+    if (ces !== es) return;
+    const d = JSON.parse(e.data);
+    liveLog.clear(); cprocs.clear();
+    for (const p of d.procs) cprocs.set(p.hk, p);
+    for (const x of d.events) logEv(x);
+    // 다시 이었을 때: 쓰던 글자 조각은 지우고 지난 출력으로 다시 그린다(겹침은 uuid로 거른다)
+    if (CH.cur) { CH.cur.remove(); CH.cur = null; }
+    syncLive();
+    if (CH.hk) for (const x of liveLog.get(CH.hk) || []) handleEv(x.o, x.hk);
+    cfootDraw();
+  });
+  es.addEventListener('e', (e) => {
+    if (ces !== es) return;
+    const x = JSON.parse(e.data);
+    logEv(x);
+    if (!CH.hk && x.sid && x.sid === CH.sid) CH.hk = x.hk;
+    if (isMine(x)) handleEv(x.o, x.hk);
+  });
+  es.addEventListener('state', (e) => {
+    if (ces !== es) return;
+    const d = JSON.parse(e.data);
+    if (d.gone) { cprocs.delete(d.hk); liveLog.delete(d.hk); } else cprocs.set(d.hk, d);
+    syncLive();
+    if (d.gone && d.hk === CH.hk) {
+      CH.hk = null; CH.live = null; think(false);
+      for (const el of CH.tools.values()) el.classList.remove('run');
+      msgs().querySelectorAll('.ccard .cbtns').forEach((b) => { b.outerHTML = '<div class="cdesc">대화가 끝나 답할 수 없어요</div>'; });
+      if (d.code && d.err) add(`Claude가 끝났어요${d.err ? `<br><small>${esc(d.err)}</small>` : ''}`, 'cnote warn');
+    }
+    cfootDraw();
+  });
+  es.addEventListener('answered', (e) => {
+    if (ces !== es) return;
+    const d = JSON.parse(e.data);
+    const b = msgs().querySelector(`.ccard[data-rq="${CSS.escape(d.rq)}"] .cbtns`);
+    if (b) { b.closest('.ccard').classList.remove('wait'); b.outerHTML = `<div class="cdesc">${esc(d.by || '다른 곳')}에서 답했어요</div>`; }
+  });
+  es.onerror = () => { if (ces === es && es.readyState === EventSource.CLOSED) { $('cfoot').innerHTML = '<div class="cban warn">맥과 연결이 끊겼어요</div><button class="cbig" id="creconnect">다시 잇기</button>'; } };
+}
+// 지금 대화의 도는 프로세스(있으면)와 목록의 '작업 중' 표시를 맞춘다
+function syncLive() {
+  if (!CH) return;
+  CH.live = null;
+  for (const [hk, p] of cprocs) if ((CH.sid && p.sid === CH.sid) || hk === CH.hk) { CH.hk = hk; CH.live = p; }
+  for (const c of CH.convs) { c.live = null; for (const p of cprocs.values()) if (p.sid === c.sid) c.live = p; }
+  if (!CH.live?.busy) think(false);
+}
+// 아래: 입력칸 · 멈춤 · 다른 곳에서 답하는 중 · 터미널에서 열린 대화
+const KB_DOWN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9.5l6 6 6-6"/></svg>';
+function cfootDraw() {
+  if (!CH) return;
+  const f = $('cfoot'), c = convOf(CH.sid), live = CH.live;
+  const keep = f.querySelector('#cinput');
+  const text = keep?.value || '', focus = document.activeElement === keep;
+  let top = '';
+  if (CH.sid && c?.term && !live) {
+    const here = CH.term?.sid === CH.sid;
+    f.innerHTML = `<p class="cban">이 대화는 <b>${here ? 'Garden 터미널' : '다른 터미널'}</b>에서 열려 있어요. ${here ? '채팅으로 옮기면 여기서 이어 쓸 수 있어요' : '그 터미널에서 Claude를 끝내면 여기서 이어 쓸 수 있어요'}</p>${here ? '<button class="cbig" id="cfromterm">채팅으로 옮기기</button>' : ''}`;
+    return setCfh();
+  }
+  if (live?.busy && live.by !== 'me') top = `<p class="cban">${esc(live.by === 'mac' ? '맥' : live.by)}에서 이 대화에 답하는 중이에요. 끝나면 여기서 이어 쓸 수 있어요</p>`;
+  const mine = live?.busy && live.by === 'me', blocked = live?.busy && live.by !== 'me';
+  f.innerHTML = `${top}<div class="cin"><textarea id="cinput" rows="1" placeholder="${mine ? '이어서 보낼 말' : 'Claude에게'}" enterkeyhint="send"${blocked ? ' disabled' : ''}></textarea><button class="kbd" id="ckbd" aria-label="키보드 내리기" hidden>${KB_DOWN}</button>${mine ? `<button class="stop" id="cstop" aria-label="멈추기">${STOP_I}</button>` : ''}<button id="csend"${blocked ? ' disabled' : ''}>보내기</button></div>`;
+  const ta = $('cinput');
+  ta.value = text; growC();
+  if (focus) ta.focus();
+  setCfh();
+}
+function setCfh() { document.documentElement.style.setProperty('--cfh', $('cfoot').offsetHeight + 'px'); }
+function growC() { const ta = $('cinput'); if (!ta) return; ta.style.height = '44px'; ta.style.height = Math.min(ta.scrollHeight, 160) + 'px'; setCfh(); }
+async function csend() {
+  const ta = $('cinput');
+  if (!ta || !CH) return;
+  const text = ta.value.trim();
+  if (!text) return;
+  ta.value = ''; growC();
+  const el = add(`<div class="b">${esc(text)}</div>${CH.live?.busy ? '<small>대기 중</small>' : ''}`, 'cu pending');
+  const p = { text, el };
+  CH.pending.push(p);
+  CH.stick = true; toBottom(true);
+  if (!CH.sid) CH.title = text.slice(0, 40);
+  const r = await guarded('/garden/chat/send?sys=' + enc(CH.sys), { sid: CH.sid, text }, '맥의 Claude에게 보내기 전에 확인해요');
+  if (!CH) return;
+  if (!r?.ok) {
+    el.remove(); CH.pending = CH.pending.filter((x) => x !== p);
+    const t = $('cinput'); if (t && !t.value) { t.value = text; growC(); }
+    add(esc(r?.why || '맥에 닿지 못했어요'), 'cnote warn');
+    if (r?.term) { const c = convOf(CH.sid); if (c) c.term = true; cfootDraw(); }
+    return;
+  }
+  CH.hk = r.hk;
+  if (!CH.sid) $('cconvName').textContent = CH.title;
+  CH.live = { ...(cprocs.get(r.hk) || {}), hk: r.hk, sid: CH.sid, busy: true, by: 'me' };
+  think(true);
+  cfootDraw();
+}
+async function cstop() {
+  if (!CH?.hk) return;
+  const r = await guarded('/garden/chat/stop?sys=' + enc(CH.sys), { hk: CH.hk }, '맥의 Claude를 멈추기 전에 확인해요');
+  if (!r?.ok) add(esc(r?.why || '멈추지 못했어요'), 'cnote warn');
+}
+// 허락·질문·계획 카드(맥 채팅과 같은 말)
+function askCard(o, hk) {
+  if (msgs().querySelector(`.ccard[data-rq="${CSS.escape(o.rq)}"]`)) return;
+  think(false);
+  CH.cur = null;
+  const i = o.input || {};
+  let html;
+  if (o.tool === 'ExitPlanMode') html = `<div class="ctit">이 계획대로 진행할까요?</div><div class="cplan ca">${mdh(i.plan || '')}</div><div class="cbtns"><button class="go" data-a="1">진행</button><button data-a="0" data-m="plan">계속 다듬기</button></div>`;
+  else if (o.tool === 'AskUserQuestion' && Array.isArray(i.questions) && i.questions.length) {
+    const quick = i.questions.length === 1 && !i.questions[0].multiSelect;
+    html = `<div class="ctit">Claude가 묻고 있어요</div>${i.questions.map((q, qi) => `<div class="q" data-q="${qi}">${q.header ? `<span class="qh">${esc(q.header)}</span>` : ''}<div class="qt">${esc(q.question || '')}${q.multiSelect ? ' <small>· 여러 개</small>' : ''}</div>
+      ${(q.options || []).map((op, j) => `<button class="qo" data-j="${j}"><b>${esc(op.label)}</b>${op.description ? `<span>${esc(op.description)}</span>` : ''}</button>`).join('')}<input placeholder="직접 입력" enterkeyhint="done"></div>`).join('')}
+      <div class="cbtns">${quick ? '' : '<button class="go" data-a="1" disabled>보내기</button>'}<button data-a="0" data-m="ask">채팅으로 답하기</button></div>`;
+  } else html = `<div class="ctit">이 작업을 허용할까요?</div><div class="ccmd"><b>${esc(o.tool)}</b> ${esc(String(i.command || i.file_path || i.url || i.pattern || JSON.stringify(i)).slice(0, 600))}</div>${o.desc || i.description ? `<div class="cdesc">${esc(o.desc || i.description)}</div>` : ''}<div class="cbtns"><button class="go" data-a="1">허용</button><button data-a="0">거부</button></div>`;
+  const el = add(html, 'ccard wait');
+  el.dataset.rq = o.rq; el.dataset.hk = hk; el.dataset.tool = o.tool;
+  if (o.tool === 'AskUserQuestion') askInputs.set(o.rq, i);
+  CH.stick = true; toBottom(true);
+}
+const ASK_DENY = { plan: '아직 진행하지 말고, 사용자의 다음 말을 듣고 계획을 다듬어 주세요', ask: '사용자가 선택지로 답하지 않고 채팅으로 직접 답하기로 했습니다. 짐작해서 진행하지 말고 사용자의 다음 메시지를 기다려 주세요' };
+function askAnswers(el) {
+  const out = {};
+  const qs = (convAskInput(el)?.questions) || [];
+  el.querySelectorAll('.q').forEach((qe) => {
+    const q = qs[+qe.dataset.q]; if (!q) return;
+    const picked = [...qe.querySelectorAll('.qo.on')].map((b) => q.options[+b.dataset.j]?.label).filter(Boolean);
+    const typed = qe.querySelector('input').value.trim();
+    if (typed) out[q.question] = typed; else if (picked.length) out[q.question] = picked.join(', ');
+  });
+  return out;
+}
+const askInputs = new Map(); // rq → 질문 입력(답 이름을 만들 때)
+const convAskInput = (el) => askInputs.get(el.dataset.rq);
+async function answer(el, allow, extra = {}) {
+  const b = el.querySelector('.cbtns');
+  if (!b || el.dataset.busy) return;
+  el.dataset.busy = '1';
+  const r = await guarded('/garden/chat/reply?sys=' + enc(CH.sys), { hk: el.dataset.hk, rq: el.dataset.rq, allow, ...extra }, '맥의 Claude에게 답하기 전에 확인해요');
+  delete el.dataset.busy;
+  if (!r?.ok) { b.insertAdjacentHTML('beforebegin', `<div class="cdesc" style="color:var(--wait)">${esc(r?.why || '맥에 닿지 못했어요')}</div>`); return; }
+  el.classList.remove('wait');
+  const t = el.dataset.tool;
+  b.outerHTML = `<div class="cdesc">${t === 'ExitPlanMode' ? (allow ? '진행함' : '계획을 더 다듬어요. 바꿀 점을 말해 주세요') : t === 'AskUserQuestion' ? (allow ? '답했어요' : '채팅으로 답해 주세요') : allow ? '허용함' : '거부함'}</div>`;
+  if (!allow && extra.message) $('cinput')?.focus();
+  think(true);
+}
+$('cmsgs').addEventListener('click', (e) => {
+  const card = e.target.closest('.ccard');
+  if (!card || !card.querySelector('.cbtns')) return;
+  const qo = e.target.closest('.qo');
+  if (qo) {
+    const qe = qo.closest('.q'), q = convAskInput(card)?.questions?.[+qe.dataset.q];
+    if (!q) return;
+    if (!q.multiSelect) qe.querySelectorAll('.qo').forEach((x) => x.classList.toggle('on', x === qo)); else qo.classList.toggle('on');
+    const quick = (convAskInput(card)?.questions || []).length === 1 && !q.multiSelect;
+    if (quick) return answer(card, true, { answers: askAnswers(card) });
+    const send = card.querySelector('[data-a="1"]');
+    if (send) send.disabled = !Object.keys(askAnswers(card)).length;
+    return;
+  }
+  const a = e.target.closest('[data-a]');
+  if (!a) return;
+  const allow = a.dataset.a === '1', m = a.dataset.m;
+  if (card.dataset.tool === 'AskUserQuestion' && allow) return answer(card, true, { answers: askAnswers(card) });
+  answer(card, allow, m ? { message: ASK_DENY[m] } : {});
+});
+$('cmsgs').addEventListener('input', (e) => {
+  const card = e.target.closest('.ccard');
+  if (!card || e.target.tagName !== 'INPUT') return;
+  const send = card.querySelector('[data-a="1"]');
+  if (send) send.disabled = !Object.keys(askAnswers(card)).length;
+});
+$('cmsgs').addEventListener('keydown', (e) => {
+  const card = e.target.closest('.ccard');
+  if (card && e.target.tagName === 'INPUT' && e.key === 'Enter' && !e.isComposing) { e.preventDefault(); if (Object.keys(askAnswers(card)).length) answer(card, true, { answers: askAnswers(card) }); }
+});
+$('cmsgs').addEventListener('scroll', () => { if (!CH) return; CH.stick = nearBottom(); $('cdown').hidden = CH.stick; }, { passive: true });
+$('cdown').addEventListener('click', () => { const m = msgs(); m.scrollTo({ top: m.scrollHeight, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); });
+const CKEEP = '#csend, #cstop, #ckbd';
+$('cfoot').addEventListener('pointerdown', (e) => { if (e.target.closest(CKEEP)) e.preventDefault(); });
+$('cfoot').addEventListener('mousedown', (e) => { if (e.target.closest(CKEEP)) e.preventDefault(); });
+$('cfoot').addEventListener('click', (e) => {
+  if (e.target.closest('#csend')) return csend();
+  if (e.target.closest('#cstop')) return cstop();
+  if (e.target.closest('#ckbd')) return $('cinput')?.blur();
+  if (e.target.closest('#cfromterm')) return fromTerm();
+  if (e.target.closest('#creconnect')) { cconnect(); cfootDraw(); }
+});
+$('cfoot').addEventListener('input', (e) => { if (e.target.id === 'cinput') growC(); });
+$('cfoot').addEventListener('keydown', (e) => { if (e.target.id === 'cinput' && e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); csend(); } });
+$('cfoot').addEventListener('focusin', (e) => { if (e.target.id === 'cinput' && $('ckbd')) $('ckbd').hidden = false; });
+$('cfoot').addEventListener('focusout', (e) => { if (e.target.id === 'cinput' && $('ckbd')) $('ckbd').hidden = true; });
+// 대화 목록(아래 시트): 새 대화 · 최근 대화(작업 중·기다림·터미널 표시)
+const agoT = (t) => { const m = Math.round((now() - t) / 60000); return m < 1 ? '방금' : m < 60 ? `${m}분 전` : m < 1440 ? `${Math.round(m / 60)}시간 전` : `${Math.round(m / 1440)}일 전`; };
+function convSheet() {
+  if (!CH) return;
+  const rows = CH.convs.map((c) => {
+    const tag = c.live?.wait ? '<span class="st wait">기다림</span>' : c.live?.busy ? '<span class="st busy">작업 중</span>' : c.term ? `<span class="tb" aria-label="터미널에서 열림">${TERM_S}</span>` : '';
+    return `<button class="row${c.sid === CH.sid ? ' on' : ''}" data-sid="${esc(c.sid)}"><span class="t"><b>${esc(c.title)}</b><small>${agoT(c.at)}${c.term ? ' · 터미널에서 열림' : ''}</small></span>${tag}</button>`;
+  }).join('');
+  $('csheet').innerHTML = `<div class="sh" role="dialog" aria-label="대화 목록"><div class="grab"></div><h3>대화</h3><div class="list"><button class="row" data-sid=""><span class="nw">${PLUS_I}</span><span class="t"><b>새 대화</b></span></button>${rows}</div></div>`;
+  $('csheet').hidden = false;
+}
+$('csheet').addEventListener('click', (e) => {
+  const r = e.target.closest('[data-sid]');
+  if (r) { $('csheet').hidden = true; if (r.dataset.sid !== (CH?.sid || '')) showConv(r.dataset.sid || null); return; }
+  if (e.target === $('csheet')) $('csheet').hidden = true;
+});
+$('cconv').addEventListener('click', async () => {
+  if (!CH) return;
+  const L = await getJ('/garden/chat/list?sys=' + enc(CH.sys)); // 열 때마다 새로(다른 곳에서 시작한 대화)
+  if (L && CH) { CH.convs = L.convs; CH.term = L.term; syncLive(); }
+  convSheet();
+});
+$('cnew').addEventListener('click', () => { if (CH) showConv(null); });
+// 대화 옮기기(맥의 '채팅으로 옮기기'·'터미널로 옮기기'와 같다): 터미널 → 채팅은 쉬는 claude를 끄고 그 대화를 채팅으로,
+// 채팅 → 터미널은 채팅 claude를 내리고 터미널에 claude --resume
+async function fromTerm() {
+  const id = sysId;
+  const r = await guarded('/garden/chat/fromterm?sys=' + enc(id), {}, '터미널의 Claude를 채팅으로 옮기기 전에 확인해요');
+  if (sysId !== id) return;
+  if (!r?.ok) { tnote = r?.why || '옮기지 못했어요'; if (inTerm()) { tdraw(); setTimeout(() => { tnote = ''; tdraw(); }, 4000); } else if (CH) add(esc(tnote), 'cnote warn'); return; }
+  setTab('chat', false, r.sid);
+}
+async function toTerm() {
+  if (!CH?.sid) return;
+  const id = CH.sys, sid = CH.sid;
+  const cols = Math.max(20, Math.floor((innerWidth - 12) / (TAKE_FONT * ratio()))), rows = Math.max(8, Math.floor(((window.visualViewport?.height || innerHeight) - 220) / (TAKE_FONT * 1.15)));
+  const r = await guarded('/garden/chat/toterm?sys=' + enc(id), { sid, cols, rows, dark: dark() }, '대화를 맥의 터미널로 옮기기 전에 확인해요');
+  if (sysId !== id) return;
+  if (!r?.ok) { add(esc(r?.why || '옮기지 못했어요'), 'cnote warn'); return; }
+  setTab('term');
+}
+// 터미널 쪽 줄: 터미널에서 Claude가 쉬고 있으면 '채팅으로 옮기기'
+async function csubTerm() {
+  const id = sysId, b = $('cmove');
+  b.hidden = true;
+  const L = await getJ('/garden/chat/list?sys=' + enc(id));
+  if (sysId !== id || !inTerm() || !L?.term) return;
+  b.textContent = '채팅으로 옮기기';
+  b.dataset.st = L.term.status;
+  b.hidden = false;
+}
+$('cmove').addEventListener('click', () => fromTerm());
+
 // 첫 화면이 보이는 동안만 10초마다 다시 읽는다(시스템 화면·다른 앱일 때는 쉰다)
 setInterval(() => { if (!$('home').hidden && !document.hidden) load(); }, 10000);
-document.addEventListener('visibilitychange', () => { if (document.hidden) return; if (!$('home').hidden) load(); else if (tab === 'term') tconnect(); else seen(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) return; if (!$('home').hidden) load(); else if (inTerm()) tconnect(); else if (inChat()) { if (!ces || ces.readyState === EventSource.CLOSED) cconnect(); } else seen(); });
 
 (async () => {
   await load();
-  // 시스템 화면에서 다시 읽으면 그 시스템(#시스템, 터미널 탭이면 #시스템:term)을 다시 연다
-  const m = decodeURIComponent(location.hash.slice(1)).match(/^(.*?)(:term)?$/), id = m[1];
-  if (id && (D?.systems?.[id] || hasTerm(id))) openSys(id, { tab: m[2] ? 'term' : undefined });
+  // 시스템 화면에서 다시 읽으면 그 시스템(#시스템, Claude면 #시스템:chat·#시스템:term)을 다시 연다
+  const m = decodeURIComponent(location.hash.slice(1)).match(/^(.*?)(?::(term|chat))?$/), id = m[1];
+  if (id && (D?.systems?.[id] || hasTerm(id) || D?.claude?.some((r) => r.id === id))) openSys(id, { tab: m[2] || undefined });
   // 막 연결했으면(등록 화면 → /?lock=1) 그 자리에서 Face ID 사용을 묻는다: 처음 터미널을 쓸 때 따로 '설정'하는 단계가 없게
   if (new URLSearchParams(location.search).has('lock')) {
     history.replaceState(null, '', location.pathname + location.hash);

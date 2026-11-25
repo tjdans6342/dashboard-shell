@@ -1304,8 +1304,8 @@ ipcMain.on('pty:kill', (_e, id) => { termPids.delete(id); termCall('kill', id); 
 // 키 = '<시스템 id>~c<번호>'(화면이 대화마다 붙인다). 2026-11-14 사용자 요청: 답하는 중에 다른 대화로 넘어가면 하던 일이 끊겼다(시스템마다 프로세스가 하나라서)
 // 모드(권한)·모델·노력은 채팅 하단에서 고른다(opts). 바꾸면 프로세스를 내렸다가 다음 메시지에 새 옵션 + --resume으로 이어간다
 // 허용 목록에 없는 도구는 --permission-prompt-tool stdio로 control_request(can_use_tool)가 오고, 화면의 허용·거부 카드가 control_response로 답한다
-const CHAT_PERMS = ['auto', 'manual', 'acceptEdits', 'plan', 'bypassPermissions'];
-const CHAT_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+// 띄우는 명령·기록 읽기는 Garden Gate의 문(폰 채팅)과 함께 쓴다(chat-core.js)
+const { chatCommand, sessionFile, cleanupDays, tailTitle, historyOf } = require('./chat-core');
 const sysOfKey = (key) => String(key).replace(/~c\d+$/, '');
 /* 채팅 claude도 호스트가 든다(6-1c, 2026-11-24 사용자 결정): userData/remote/chat.sock의 호스트(터미널과 같은 termhost.js, 따로 띄운다).
    앱을 끄거나 다시 켜도 답하는 중인 대화는 호스트에서 계속 돈다. 다시 켜면 화면이 chat:live로 그 대화를 찾아 붙고,
@@ -1331,17 +1331,11 @@ function chatHandle(key, hk, ready) {
 function chatProc(key, sessionId, opts = {}) {
   if (chats.has(key)) return chats.get(key);
   const id = sysOfKey(key);
-  const perm = CHAT_PERMS.includes(opts.perm) ? opts.perm : 'acceptEdits';
-  // --replay-user-messages: 답하는 중에 보낸 메시지가 실제로 전달될 때(다음 틈) 다시 알려 준다 → 화면의 '대기 중'을 푼다
-  let args = `claude -p --input-format stream-json --output-format stream-json --verbose --include-partial-messages --replay-user-messages --permission-mode ${perm} --permission-prompt-tool stdio`;
-  if (/^[\w.-]{1,40}$/.test(opts.model || '')) args += ` --model ${opts.model}`;
-  if (CHAT_EFFORTS.includes(opts.effort)) args += ` --effort ${opts.effort}`;
-  const resume = /^[0-9a-f-]{36}$/.test(sessionId || '') ? ` --resume ${sessionId}` : '';
   const hk = `${key}#${Date.now().toString(36)}${(++chatN).toString(36)}`;
   chatByHost.set(hk, key);
   chatLine.set(hk, { buf: '', hold: null });
   const ready = chatc.call('popen', hk, {
-    file: '/bin/zsh', args: ['-l', '-c', 'exec ' + args + resume], cwd: cwdOf(id), env: gardenEnv(shellEnv(), id),
+    file: '/bin/zsh', args: ['-l', '-c', 'exec ' + chatCommand(opts, sessionId)], cwd: cwdOf(id), env: gardenEnv(shellEnv(), id),
     meta: { key, sys: id, sessionId: sessionId || null, busy: false },
   }).catch((e) => { chatGone(hk, -1, e.message); return null; });
   const w = chatHandle(key, hk, ready);
@@ -1394,12 +1388,33 @@ function chatGone(hk, code, err) {
 }
 // content: 글자만이면 문자열, 이미지가 있으면 [{type:'image',…}, {type:'text',…}]
 const chatBusy = new Set(); // 답하는 중인 채팅 키 (보낸 뒤 result 전까지)
+// 폰에서 띄운 같은 대화(6-2b, 호스트 meta.by = 'phone')가 있으면: 쉬는 중이면 끄고 여기서 --resume으로 잇고, 답하는 중이면 보내지 않는다.
+// 한 대화에 claude가 둘 뜨면 기록이 갈라진다. 폰에서 이어 쓴 것은 보내기 전 기록 시각 검사(chat:stale)가 다시 읽어 온다
+const chatSendQ = new Map(); // 대화 키 → 앞 메시지 처리(순서 지키기)
+async function phoneOwned(sessionId) {
+  if (!sessionId || !fs.existsSync(CHAT_SOCK)) return null;
+  const list = (await chatc.call('plist').catch(() => null)) || [];
+  return list.find((x) => x.meta?.by === 'phone' && x.meta.sessionId === sessionId) || null;
+}
 ipcMain.on('chat:send', (_e, key, content, sessionId, opts) => {
-  const fresh = !chatBusy.has(key); // 새 요청의 시작: 여기부터 다시 붙을 때 줄 출력(호스트의 pmark)
-  chatBusy.add(key);
-  const w = chatProc(key, sessionId, opts || {});
-  if (fresh) { w.call('pmark'); w.call('pmeta', { busy: true, at: Date.now() }); }
-  w.write(JSON.stringify({ type: 'user', message: { role: 'user', content } }) + '\n');
+  const prev = chatSendQ.get(key) || Promise.resolve();
+  const job = prev.then(async () => {
+    if (!chats.has(key)) {
+      const ph = await phoneOwned(sessionId);
+      if (ph?.meta.busy) { send('chat:exit', key, -1, '폰에서 이 대화에 답하는 중이에요. 끝난 뒤에 다시 보내 주세요', true); return; }
+      if (ph) {
+        await chatc.call('pkill', ph.key).catch(() => {});
+        for (let i = 0; i < 30 && (await phoneOwned(sessionId)); i++) await new Promise((r) => setTimeout(r, 100));
+      }
+    }
+    const fresh = !chatBusy.has(key); // 새 요청의 시작: 여기부터 다시 붙을 때 줄 출력(호스트의 pmark)
+    chatBusy.add(key);
+    const w = chatProc(key, sessionId, opts || {});
+    if (fresh) { w.call('pmark'); w.call('pmeta', { busy: true, at: Date.now() }); }
+    w.write(JSON.stringify({ type: 'user', message: { role: 'user', content } }) + '\n');
+  }).catch(() => {});
+  chatSendQ.set(key, job);
+  job.finally(() => { if (chatSendQ.get(key) === job) chatSendQ.delete(key); });
 });
 // 앱을 다시 켰을 때: 호스트에서 답하는 중이던 대화를 이어받는다(쉬던 대화의 claude는 끈다: 다음 메시지 때 --resume으로 다시 띄운다)
 ipcMain.handle('chat:live', async () => {
@@ -1408,6 +1423,7 @@ ipcMain.handle('chat:live', async () => {
   for (const x of (await chatc.call('plist').catch(() => null)) || []) {
     if (chatByHost.has(x.key)) continue;
     const m = x.meta || {};
+    if (m.by === 'phone') continue; // 폰이 띄운 대화(6-2b): 문이 맡는다. 맥에서 그 대화에 보내면 chat:send가 정리한다
     if (!m.busy || !m.key || !m.sys || chats.has(m.key)) { chatc.call('pkill', x.key).catch(() => {}); continue; }
     chatByHost.set(x.key, m.key);
     chatLine.set(x.key, { buf: '', hold: [], skip: new Set(m.answered || []) });
@@ -1444,50 +1460,12 @@ async function chatRelease(key) {
 }
 ipcMain.handle('chat:replay', (_e, key) => chatRelease(key));
 
-// 저장된 대화 다시 보기: claude가 남긴 ~/.claude/projects/<폴더>/<세션id>.jsonl을 말풍선용으로 줄인다
-const stripTags = (s) => s.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, '').trim();
-function sessionFile(sessionId) {
-  if (!/^[0-9a-f-]{36}$/.test(sessionId || '')) return null;
-  const base = path.join(os.homedir(), '.claude', 'projects');
-  try {
-    for (const d of fs.readdirSync(base)) {
-      const f = path.join(base, d, sessionId + '.jsonl');
-      if (fs.existsSync(f)) return f;
-    }
-  } catch {}
-  return null;
-}
-// Claude Code는 마지막 대화 후 cleanupPeriodDays(기본 30일)가 지난 기록을 지운다.
-// 목록에는 기록이 남은 대화만, 남은 날짜와 함께 돌려준다
-function cleanupDays() {
-  try {
-    const n = JSON.parse(fs.readFileSync(path.join(os.homedir(), '.claude', 'settings.json'), 'utf8')).cleanupPeriodDays;
-    if (Number.isFinite(n) && n > 0) return n;
-  } catch {}
-  return 30;
-}
 // 대화 이름 바꾸기: Claude Code의 /rename과 같은 줄을 기록 끝에 붙인다 → 터미널 claude --resume 목록·작업 로그에도 같은 이름
 ipcMain.handle('chat:rename', async (_e, sessionId, title) => {
   const f = sessionFile(sessionId), t = String(title || '').replace(/\s+/g, ' ').trim().slice(0, 100);
   if (!f || !t) return false;
   try { await fs.promises.appendFile(f, JSON.stringify({ type: 'custom-title', customTitle: t, sessionId }) + '\n'); return true; } catch { return false; }
 });
-// 기록 끝부분(128KB)의 마지막 이름 줄: 대화 목록을 열 때 대화마다 읽는다(기록 전체는 수백 MB일 수 있다).
-// Claude Code는 이름을 대화 중에 계속 다시 적어서(한 기록에 같은 이름 911줄, 2026-11-25 확인) 끝부분에 거의 늘 있다
-async function tailTitle(f) {
-  let fh;
-  try {
-    fh = await fs.promises.open(f, 'r');
-    const { size } = await fh.stat(), n = Math.min(size, 128 * 1024), buf = Buffer.alloc(n);
-    await fh.read(buf, 0, n, size - n);
-    const lines = buf.toString('utf8').split('\n');
-    for (let i = lines.length - 1; i >= 0; i--) {
-      if (!lines[i].startsWith('{"type":"custom-title"')) continue;
-      try { const t = JSON.parse(lines[i]).customTitle; if (t) return t; } catch {}
-    }
-  } catch {} finally { await fh?.close().catch(() => {}); }
-  return null;
-}
 ipcMain.handle('chat:exists', async (_e, ids) => {
   const days = cleanupDays();
   const out = await Promise.all((ids || []).map(async (id) => {
@@ -1498,67 +1476,8 @@ ipcMain.handle('chat:exists', async (_e, ids) => {
   }));
   return out.filter(Boolean);
 });
-ipcMain.handle('chat:history', (_e, sessionId) => {
-  const file = sessionFile(sessionId);
-  if (!file) return null;
-  const out = [];
-  let lastModel = null, ctx = 0, title = null; // ctx: 마지막 답 때 컨텍스트에 든 토큰 · title: 마지막 이름(/rename·Garden 이름 바꾸기)
-  for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
-    let o;
-    try { o = JSON.parse(line); } catch { continue; }
-    if (o.type === 'custom-title') { if (o.customTitle) title = o.customTitle; continue; }
-    if (o.isMeta || o.isSidechain || o.isCompactSummary || o.isVisibleInTranscriptOnly) continue;
-    // /usage 같은 기본 명령의 결과, /compact의 경계
-    if (o.type === 'system') {
-      if (o.subtype === 'compact_boundary') out.push({ role: 'note', text: '대화를 요약했습니다' });
-      const m = o.subtype === 'local_command' && String(o.content || '').match(/<local-command-stdout>([\s\S]*?)<\/local-command-stdout>/);
-      if (m && m[1].trim()) out.push({ role: 'out', text: m[1].trim() });
-      continue;
-    }
-    if (o.type !== 'user' && o.type !== 'assistant') continue;
-    const content = o.message?.content;
-    if (typeof content === 'string') {
-      const stdout = content.match(/^<local-command-stdout>([\s\S]*?)<\/local-command-stdout>$/);
-      if (stdout) { if (stdout[1].trim() && stdout[1].trim() !== 'Compacted') out.push({ role: 'out', text: stdout[1].trim() }); continue; }
-      const cmd = content.match(/<command-name>(\/[^<]+)<\/command-name>/);
-      const args = content.match(/<command-args>([^<]*)<\/command-args>/);
-      const text = cmd ? `${cmd[1]} ${args ? args[1] : ''}`.trim() : stripTags(content);
-      if (!text || text.startsWith('<')) continue;
-      // 기록에는 /compact 명령이 요약 경계 뒤에 적히므로 앞으로 옮긴다
-      if (text === '/compact' && out.at(-1)?.role === 'note') out.splice(out.length - 1, 0, { role: 'user', text, images: [] });
-      else out.push({ role: 'user', text, images: [] });
-      continue;
-    }
-    if (!Array.isArray(content)) continue;
-    if (o.type === 'user') {
-      // 글 조각은 이미지 사이사이에 오므로 줄바꿈 없이 그대로 잇는다 ("이거 [Image #1]" + " 처럼")
-      const text = content.filter((b) => b.type === 'text').map((b) => stripTags(b.text)).join('').trim();
-      const images = content.filter((b) => b.type === 'image' && b.source?.data).map((b) => `data:${b.source.media_type};base64,${b.source.data}`);
-      if (text || images.length) out.push({ role: 'user', text, images });
-      for (const b of content) {
-        if (b.type !== 'tool_result') continue;
-        const r = Array.isArray(b.content) ? b.content.map((x) => x.text || '').join('\n') : String(b.content ?? '');
-        const images = Array.isArray(b.content) ? b.content.filter((x) => x.type === 'image' && x.source?.data).map((x) => `data:${x.source.media_type};base64,${x.source.data}`) : [];
-        out.push({ role: 'result', id: b.tool_use_id, out: r.slice(0, 4000), err: !!b.is_error, images });
-      }
-    } else {
-      if (o.message?.model && o.message.model !== '<synthetic>') {
-        lastModel = o.message.model;
-        const u = o.message.usage;
-        if (u) ctx = (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0);
-      }
-      for (const b of content) {
-        if (b.type === 'text' && b.text.trim()) out.push({ role: 'ai', text: b.text });
-        else if (b.type === 'tool_use') out.push({ role: 'tool', id: b.id, name: b.name, input: b.input });
-      }
-    }
-  }
-  const res = out.slice(-400);
-  if (title) res.push({ role: 'title', text: title }); // 채팅 목록·이름 칩도 터미널 /rename과 같은 이름으로
-  if (ctx) res.push({ role: 'ctx', tokens: ctx });
-  if (lastModel) res.push({ role: 'model', model: lastModel }); // 채팅 하단에 이 대화의 모델을 보여준다
-  return res;
-});
+// 저장된 대화 다시 보기: ~/.claude/projects/<폴더>/<세션id>.jsonl을 말풍선용으로(chat-core.js, 폰 채팅도 같은 것)
+ipcMain.handle('chat:history', (_e, sessionId) => historyOf(sessionId));
 
 // @ 자동완성용 파일 목록 (폴더는 끝에 /)
 const SKIP_DIRS = new Set(['node_modules', '.git', '__pycache__', '_trash', '.DS_Store']);
@@ -1608,6 +1527,7 @@ ipcMain.on('chat:reply', (_e, key, requestId, allow, input, message) => {
   // 답한 허락은 호스트에 적어 둔다: 앱을 다시 켜 그 답을 다시 그릴 때 이미 답한 카드를 띄우지 않게
   if (w) { (w.answered ||= []).push(requestId); w.call('pmeta', { answered: w.answered.slice(-50) }); }
   w?.write(JSON.stringify({ type: 'control_response', response: { subtype: 'success', request_id: requestId, response } }) + '\n');
+  if (w && agentReady()) agentCall('chatAnswered', w.hk, requestId).catch(() => {}); // 폰에 떠 있는 같은 카드를 닫는다(6-2b)
 });
 // 대화 완전히 지우기: 기록 파일(과 같은 이름의 하위 폴더)을 휴지통으로. 되살릴 수 있게 바로 지우지 않는다
 ipcMain.handle('chat:trash', async (_e, sid) => {
@@ -1934,6 +1854,7 @@ function agentConnect() {
         if (msg.ev === 'go') { trayGo(msg.d?.id, msg.d?.st); continue; } // Gate 메뉴의 줄을 누름
         if (msg.ev === 'stopped') { send('server:stopped', msg.d); continue; }
         if (msg.ev === 'term') { setTermHeld(msg.d?.tid, msg.d?.by); continue; } // 폰에서 이어 씀 / 맥으로 돌아옴
+        if (msg.ev === 'chat-answered') { const key = chatByHost.get(msg.d?.hk); if (key) send('chat:answered', key, msg.d.rq, msg.d.by); continue; } // 폰에서 허락에 답함: 맥의 그 카드를 닫는다
         if (msg.ev === 'taken') { send('server:taken', msg.d); continue; } // 외부 기기로 넘어감: 맥은 대시보드 칸만 닫는다 // 외부 기기에서 끔: 맥 화면에 '꺼졌어요 · 다시 켜기'
         agentCall('state').then((s) => { agentState = s; trayOwner(); gateCheck(); }).catch(() => {});
       }

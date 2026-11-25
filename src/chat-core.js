@@ -1,0 +1,128 @@
+// 채팅 claude(headless)를 띄우는 명령과 대화 기록 읽기: 맥 앱(main.js)과 Garden Gate의 문(remote/agent.js, 폰 채팅 6-2b)이 함께 쓴다.
+// 두 곳이 같은 대화를 이어 쓰므로 띄우는 방식·기록을 읽는 방식이 갈라지지 않게 한 곳에 둔다
+'use strict';
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+const CHAT_PERMS = ['auto', 'manual', 'acceptEdits', 'plan', 'bypassPermissions'];
+const CHAT_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+const SID_RE = /^[0-9a-f-]{36}$/;
+const PROJECTS = () => process.env.GARDEN_CLAUDE_PROJECTS || path.join(os.homedir(), '.claude', 'projects'); // 시험: 임시 폴더
+
+// 대화마다 띄워 두는 claude. --replay-user-messages: 답하는 중에 보낸 메시지가 실제로 전달될 때(다음 틈) 다시 알려 준다.
+// 허용 목록에 없는 도구는 --permission-prompt-tool stdio로 control_request(can_use_tool)가 오고, 화면이 control_response로 답한다
+function chatCommand(opts = {}, sessionId = null, bin = 'claude') {
+  const perm = CHAT_PERMS.includes(opts.perm) ? opts.perm : 'acceptEdits';
+  let args = `${bin} -p --input-format stream-json --output-format stream-json --verbose --include-partial-messages --replay-user-messages --permission-mode ${perm} --permission-prompt-tool stdio`;
+  if (/^[\w.-]{1,40}$/.test(opts.model || '')) args += ` --model ${opts.model}`;
+  if (CHAT_EFFORTS.includes(opts.effort)) args += ` --effort ${opts.effort}`;
+  return args + (SID_RE.test(sessionId || '') ? ` --resume ${sessionId}` : '');
+}
+
+const stripTags = (s) => s.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, '').trim();
+// claude가 남긴 ~/.claude/projects/<폴더>/<세션id>.jsonl
+function sessionFile(sessionId) {
+  if (!SID_RE.test(sessionId || '')) return null;
+  const base = PROJECTS();
+  try {
+    for (const d of fs.readdirSync(base)) {
+      const f = path.join(base, d, sessionId + '.jsonl');
+      if (fs.existsSync(f)) return f;
+    }
+  } catch {}
+  return null;
+}
+// Claude Code는 마지막 대화 후 cleanupPeriodDays(기본 30일)가 지난 기록을 지운다
+function cleanupDays() {
+  try {
+    const n = JSON.parse(fs.readFileSync(path.join(os.homedir(), '.claude', 'settings.json'), 'utf8')).cleanupPeriodDays;
+    if (Number.isFinite(n) && n > 0) return n;
+  } catch {}
+  return 30;
+}
+// 기록 끝부분(128KB)의 마지막 이름 줄: 대화 목록을 열 때 대화마다 읽는다(기록 전체는 수백 MB일 수 있다).
+// Claude Code는 이름을 대화 중에 계속 다시 적어서(한 기록에 같은 이름 911줄, 2026-11-25 확인) 끝부분에 거의 늘 있다
+async function tailTitle(f) {
+  let fh;
+  try {
+    fh = await fs.promises.open(f, 'r');
+    const { size } = await fh.stat(), n = Math.min(size, 128 * 1024), buf = Buffer.alloc(n);
+    await fh.read(buf, 0, n, size - n);
+    const lines = buf.toString('utf8').split('\n');
+    for (let i = lines.length - 1; i >= 0; i--) {
+      if (!lines[i].startsWith('{"type":"custom-title"')) continue;
+      try { const t = JSON.parse(lines[i]).customTitle; if (t) return t; } catch {}
+    }
+  } catch {} finally { await fh?.close().catch(() => {}); }
+  return null;
+}
+
+/** 저장된 대화를 말풍선용으로 줄인다. uuid = 기록 줄 id(실시간 출력의 uuid와 같다: 폰이 겹치지 않게 그린다)
+ *  @param {string} sessionId  @param {{images?: boolean}} [o]  images: false면 그림(data:)을 빼고 수만 남긴다(폰) */
+function historyOf(sessionId, o = {}) {
+  const file = sessionFile(sessionId);
+  if (!file) return null;
+  const pics = (arr) => (o.images === false ? [] : arr);
+  const out = [];
+  let lastModel = null, ctx = 0, title = null; // ctx: 마지막 답 때 컨텍스트에 든 토큰 · title: 마지막 이름(/rename·Garden 이름 바꾸기)
+  for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
+    let o2;
+    try { o2 = JSON.parse(line); } catch { continue; }
+    const uuid = o2.uuid || null;
+    if (o2.type === 'custom-title') { if (o2.customTitle) title = o2.customTitle; continue; }
+    if (o2.isMeta || o2.isSidechain || o2.isCompactSummary || o2.isVisibleInTranscriptOnly) continue;
+    // /usage 같은 기본 명령의 결과, /compact의 경계
+    if (o2.type === 'system') {
+      if (o2.subtype === 'compact_boundary') out.push({ role: 'note', text: '대화를 요약했습니다', uuid });
+      const m = o2.subtype === 'local_command' && String(o2.content || '').match(/<local-command-stdout>([\s\S]*?)<\/local-command-stdout>/);
+      if (m && m[1].trim()) out.push({ role: 'out', text: m[1].trim(), uuid });
+      continue;
+    }
+    if (o2.type !== 'user' && o2.type !== 'assistant') continue;
+    const content = o2.message?.content;
+    if (typeof content === 'string') {
+      const stdout = content.match(/^<local-command-stdout>([\s\S]*?)<\/local-command-stdout>$/);
+      if (stdout) { if (stdout[1].trim() && stdout[1].trim() !== 'Compacted') out.push({ role: 'out', text: stdout[1].trim(), uuid }); continue; }
+      const cmd = content.match(/<command-name>(\/[^<]+)<\/command-name>/);
+      const args = content.match(/<command-args>([^<]*)<\/command-args>/);
+      const text = cmd ? `${cmd[1]} ${args ? args[1] : ''}`.trim() : stripTags(content);
+      if (!text || text.startsWith('<')) continue;
+      // 기록에는 /compact 명령이 요약 경계 뒤에 적히므로 앞으로 옮긴다
+      if (text === '/compact' && out.at(-1)?.role === 'note') out.splice(out.length - 1, 0, { role: 'user', text, images: [], uuid });
+      else out.push({ role: 'user', text, images: [], uuid });
+      continue;
+    }
+    if (!Array.isArray(content)) continue;
+    if (o2.type === 'user') {
+      // 글 조각은 이미지 사이사이에 오므로 줄바꿈 없이 그대로 잇는다 ("이거 [Image #1]" + " 처럼")
+      const text = content.filter((b) => b.type === 'text').map((b) => stripTags(b.text)).join('').trim();
+      const imgs = content.filter((b) => b.type === 'image' && b.source?.data);
+      const images = pics(imgs.map((b) => `data:${b.source.media_type};base64,${b.source.data}`));
+      if (text || imgs.length) out.push({ role: 'user', text, images, pics: imgs.length, uuid });
+      for (const b of content) {
+        if (b.type !== 'tool_result') continue;
+        const r = Array.isArray(b.content) ? b.content.map((x) => x.text || '').join('\n') : String(b.content ?? '');
+        const images = pics(Array.isArray(b.content) ? b.content.filter((x) => x.type === 'image' && x.source?.data).map((x) => `data:${x.source.media_type};base64,${x.source.data}`) : []);
+        out.push({ role: 'result', id: b.tool_use_id, out: r.slice(0, 4000), err: !!b.is_error, images });
+      }
+    } else {
+      if (o2.message?.model && o2.message.model !== '<synthetic>') {
+        lastModel = o2.message.model;
+        const u = o2.message.usage;
+        if (u) ctx = (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0);
+      }
+      content.forEach((b, i) => {
+        if (b.type === 'text' && b.text.trim()) out.push({ role: 'ai', text: b.text, uuid, i });
+        else if (b.type === 'tool_use') out.push({ role: 'tool', id: b.id, name: b.name, input: b.input, uuid, i });
+      });
+    }
+  }
+  const res = out.slice(-400);
+  if (title) res.push({ role: 'title', text: title }); // 채팅 목록·이름 칩도 터미널 /rename과 같은 이름으로
+  if (ctx) res.push({ role: 'ctx', tokens: ctx });
+  if (lastModel) res.push({ role: 'model', model: lastModel }); // 채팅 하단에 이 대화의 모델을 보여준다
+  return res;
+}
+
+module.exports = { CHAT_PERMS, CHAT_EFFORTS, SID_RE, chatCommand, stripTags, sessionFile, cleanupDays, tailTitle, historyOf };
