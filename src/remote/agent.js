@@ -294,7 +294,8 @@ const TERM_ASSETS = (() => {
     'addon-fit.js': [r('@xterm/addon-fit/lib/addon-fit.js'), 'text/javascript'],
     'addon-unicode11.js': [r('@xterm/addon-unicode11/lib/addon-unicode11.js'), 'text/javascript'],
     'D2Coding.ttf': [path.join(__dirname, '..', 'renderer', 'fonts', 'D2Coding.ttf'), 'font/ttf'],
-    'marked.js': [r('marked/lib/marked.umd.js'), 'text/javascript'], // 폰 채팅의 답(맥 채팅과 같은 판)
+    // 폰 채팅의 답(맥 채팅과 같은 판). marked는 package.json exports에 lib/marked.umd.js를 열어 두지 않아 require.resolve가 실패한다(2026-11-25: 폰에서 표·굵은 글씨가 글자 그대로였다) → 패키지 폴더에서
+    'marked.js': [(() => { const p = r('marked/package.json'); return p && path.join(path.dirname(p), 'lib', 'marked.umd.js'); })(), 'text/javascript'],
   };
 })();
 
@@ -593,6 +594,8 @@ const chat = {
     broadcast({ ev: 'chat-answered', d: { hk, rq, by: dev.name } }, 'app'); // 맥 화면의 같은 카드를 닫는다
     return { ok: true, tool: a.tool };
   },
+  // 그 시스템 Garden 터미널의 claude만(가볍게, 폰 터미널 줄의 '채팅으로 옮기기'가 3초마다 묻는다)
+  async termOf(sys) { const c = await termClaudeIn(sys).catch(() => null); return c ? { sid: c.sid, status: c.status } : null; },
   procOf: (sys, hk) => { const p = cProc.get(hk); return p && p.sys === sys ? chatStateOf(hk, p) : null; },
   async stop(sys, hk) {
     const p = cProc.get(hk);

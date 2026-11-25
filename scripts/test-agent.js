@@ -355,6 +355,8 @@ function req(port, { host, method = 'GET', path: p = '/', headers = {}, body }) 
     const H = { ...id, cookie: key }, P = { ...H, origin: `https://${host}`, 'content-type': 'application/json' };
     const post = async (p, b) => (await req(st.doorPort, { host, method: 'POST', path: p + '?sys=' + sys.id, headers: P, body: JSON.stringify(b) })).json;
     const until = async (f, ms = 6000) => { for (let i = 0; i < ms / 100 && !f(); i++) await sleep(100); return f(); };
+    const mk = await req(st.doorPort, { host, path: '/garden/x/marked.js?v=1', headers: H });
+    check('폰 채팅 답 그리기(marked)를 줌', mk.status === 200 && /javascript/.test(mk.headers['content-type']), mk.status);
     const l0 = await req(st.doorPort, { host, path: '/garden/chat/list?sys=' + sys.id, headers: H });
     check('채팅 목록(기록 없음)', l0.status === 200 && Array.isArray(l0.json?.convs) && l0.json.convs.length === 0, l0.json);
     check('없는 시스템의 채팅 → 404', (await req(st.doorPort, { host, path: '/garden/chat/list?sys=nope', headers: H })).status === 404);
@@ -415,6 +417,7 @@ function req(port, { host, method = 'GET', path: p = '/', headers = {}, body }) 
     const tsf = path.join(sesDir, `${kid}.json`);
     fs.writeFileSync(tsf, JSON.stringify({ pid: kid, sessionId: sid, cwd: sysCwdOf(sys.id), status: 'busy', entrypoint: 'cli' }));
     const lt = (await req(st.doorPort, { host, path: '/garden/chat/list?sys=' + sys.id, headers: H })).json;
+    check('터미널의 claude만 가볍게(/garden/chat/term)', (await req(st.doorPort, { host, path: '/garden/chat/term?sys=' + sys.id, headers: H })).json?.term?.sid === sid);
     check('목록: 터미널의 claude와 그 대화(터미널에서 열림)', lt?.term?.sid === sid && lt.convs.find((c) => c.sid === sid)?.term === true, [lt?.term, lt?.convs?.[0]]);
     check('터미널에서 열린 대화 → 채팅에서 못 보냄', (await post('/garden/chat/send', { sid, text: 'x' }))?.term === true);
     check('작업 중인 터미널 claude는 옮기지 않음', (await post('/garden/chat/fromterm', {}))?.ok === false);

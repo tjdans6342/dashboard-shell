@@ -458,6 +458,7 @@ ul{list-style:none;padding:0;margin:16px 0}li a{display:flex;min-height:48px;ali
         if (!r) return json(res, 404, { ok: false, why: '없는 시스템이에요' });
         return json(res, 200, { ...r, convs: r.convs.map((c) => ({ ...c, live: c.live ? st(c.live) : null })) });
       }
+      if (req.method === 'GET' && p === '/garden/chat/term') return json(res, 200, { term: await chat.termOf(sid).catch(() => null) });
       if (req.method === 'GET' && p === '/garden/chat/history') {
         const h = chat.history(sid, q.get('sid'));
         return h ? json(res, 200, { items: h }) : json(res, 404, { ok: false, why: '대화 기록이 없어요' });

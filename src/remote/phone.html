@@ -529,7 +529,7 @@ async function setTab(t, force, sid) {
   $('cconv').hidden = $('cnew').hidden = !inChat();
   closeMenu();
   measureBar();
-  if (inTerm()) { cclose(); csubTerm(); return openTerm(id); }
+  if (inTerm()) { cclose(); $('cmove').hidden = true; csubTerm(); return openTerm(id); }
   if (inChat()) { tclose(); $('cmove').hidden = true; return openChat(id, sid); }
   tclose(); cclose(); // 터미널·채팅 흐름은 그 탭에 있을 때만(돌아오면 지난 화면부터 다시 받는다)
   const c = await claimSys(id, !!force);
@@ -568,7 +568,7 @@ $('more').addEventListener('click', () => {
   if (!$('smenu').hidden) return closeMenu();
   const s = D?.systems?.[sysId];
   const move = inChat() && CH?.sid && !CH.live?.busy && !convOf(CH.sid)?.term ? `<button data-m="toterm">${TERM_MI}터미널로 옮기기</button>` : '';
-  $('smenu').innerHTML = `<button data-m="reload">${RELOAD_I}${tab === 'claude' ? '다시 잇기' : '새로고침'}</button>${move}${s ? `<button data-m="off" class="danger">${POWER_I}${esc(s.name)} 끄기</button>` : ''}`;
+  $('smenu').innerHTML = `<button data-m="reload">${RELOAD_I}새로고침</button>${move}${s ? `<button data-m="off" class="danger">${POWER_I}${esc(s.name)} 끄기</button>` : ''}`;
   $('smenu').hidden = false;
   $('more').classList.add('open');
 });
@@ -1330,21 +1330,24 @@ async function toTerm() {
   if (!r?.ok) { add(esc(r?.why || '옮기지 못했어요'), 'cnote warn'); return; }
   setTab('term');
 }
-// 터미널 쪽 줄: 터미널에서 Claude가 쉬고 있으면 '채팅으로 옮기기'
+// 터미널 쪽 줄: 그 터미널에서 Claude가 돌면 '채팅으로 옮기기'(작업 중이면 누를 때 이유를 알린다).
+// 터미널을 보는 동안 3초마다 다시 본다: '터미널로 옮기기' 직후엔 claude가 아직 켜지는 중이라 처음엔 없었다(2026-11-25 사용자 피드백: 탭을 오가야 떴다)
+let csubT = null;
 async function csubTerm() {
+  clearTimeout(csubT);
   const id = sysId, b = $('cmove');
-  b.hidden = true;
-  const L = await getJ('/garden/chat/list?sys=' + enc(id));
-  if (sysId !== id || !inTerm() || !L?.term) return;
+  if (!inTerm() || $('sys').hidden || document.hidden) { b.hidden = true; return; }
+  const r = await getJ('/garden/chat/term?sys=' + enc(id));
+  if (sysId !== id || !inTerm()) { b.hidden = true; return; }
   b.textContent = '채팅으로 옮기기';
-  b.dataset.st = L.term.status;
-  b.hidden = false;
+  b.hidden = !r?.term;
+  csubT = setTimeout(csubTerm, 3000);
 }
 $('cmove').addEventListener('click', () => fromTerm());
 
 // 첫 화면이 보이는 동안만 10초마다 다시 읽는다(시스템 화면·다른 앱일 때는 쉰다)
 setInterval(() => { if (!$('home').hidden && !document.hidden) load(); }, 10000);
-document.addEventListener('visibilitychange', () => { if (document.hidden) return; if (!$('home').hidden) load(); else if (inTerm()) tconnect(); else if (inChat()) { if (!ces || ces.readyState === EventSource.CLOSED) cconnect(); } else seen(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) return; if (!$('home').hidden) load(); else if (inTerm()) { tconnect(); csubTerm(); } else if (inChat()) { if (!ces || ces.readyState === EventSource.CLOSED) cconnect(); } else seen(); });
 
 (async () => {
   await load();
