@@ -1344,6 +1344,8 @@ function chatProc(key, sessionId, opts = {}) {
 }
 // 호스트가 보낸 출력 → 줄마다 JSON. 다시 붙은 대화는 replay 전까지 모은다(hold)
 function chatOut(hk, data, end) {
+  const F = chatFollow.get(hk);
+  if (F) { if (F.hold) F.hold.push([data, end]); else followFeed(hk, F, data); return; }
   const L = chatLine.get(hk);
   if (!L) return; // 이 앱이 띄우거나 이어받은 대화가 아님
   if (L.hold) { L.hold.push([data, end]); return; }
@@ -1378,6 +1380,8 @@ function chatFeed(hk, data) {
   }
 }
 function chatGone(hk, code, err) {
+  const F = chatFollow.get(hk);
+  if (F) { chatFollow.delete(hk); send('chat:followEnd', F.key); return; } // 폰 쪽 claude가 끝남(멈춤·쉬다 꺼짐·맥에서 보내며 넘겨받음)
   const key = chatByHost.get(hk);
   chatByHost.delete(hk);
   chatLine.delete(hk);
@@ -1443,6 +1447,64 @@ ipcMain.handle('chat:live', async () => {
   }
   return out;
 });
+/* 폰이 쓰는 대화를 맥에서 따라 보기(6-2b, 2026-11-25 사용자 결정: 보기는 여러 곳·쓰기는 한 번에 한 쪽, 맥 채팅도 폰처럼 실시간으로).
+   그 대화의 claude가 폰이 띄운 것(호스트 meta.by = 'phone')이면 맥은 붙어서 보기만 한다: 앱을 다시 켰을 때 다시 붙는 것과 같은 길
+   (화면이 기록을 그 요청 앞까지 되살리고 chat:followReplay로 그 요청의 출력을 다시 그린 뒤 이어지는 출력).
+   맥에서도 허락에 답하고 멈출 수 있다. 폰이 답하는 중이면 맥은 보내지 않고, 쉬는 중에 보내면 chat:send가 그것을 끄고 맥 쪽에서 잇는다 */
+const chatFollow = new Map(); // 호스트 이름 → { key, sid, buf, hold, skip }
+function followFeed(hk, F, data) {
+  F.buf += data;
+  for (let i; (i = F.buf.indexOf('\n')) >= 0;) {
+    const line = F.buf.slice(0, i);
+    F.buf = F.buf.slice(i + 1);
+    let o;
+    try { o = JSON.parse(line); } catch { continue; }
+    if (o.type === 'stream_event') {
+      const d = o.event?.delta;
+      if (o.event?.type === 'content_block_delta' && d?.type === 'text_delta' && !o.parent_tool_use_id) send('chat:event', F.key, { type: 'delta', text: d.text });
+      continue;
+    }
+    if (o.type === 'control_request' && F.skip.has(o.request_id)) continue;
+    send('chat:event', F.key, o);
+  }
+}
+ipcMain.handle('chat:follow', async (_e, key, sid) => {
+  if (!sid || chats.has(key)) return null;
+  const ph = await phoneOwned(sid);
+  if (!ph) return null;
+  if (chatFollow.get(ph.key)?.key === key) return { already: true };
+  for (const [hk, f] of chatFollow) if (f.key === key) chatFollow.delete(hk);
+  const r = await chatc.call('preplay', ph.key).catch(() => null);
+  let users = 0; // 그 요청에서 보낸 메시지 수: 화면은 기록을 그 앞까지만 되살린다(chat:live와 같다)
+  for (const l of (r?.data || '').split('\n')) {
+    if (!l.includes('"isReplay":true') || !l.startsWith('{"type":"user"')) continue;
+    try { const o = JSON.parse(l); if (o.isReplay && !(o.message?.content || []).some?.((b) => b.type === 'tool_result')) users++; } catch {}
+  }
+  chatFollow.set(ph.key, { key, sid, buf: '', hold: [], skip: new Set(ph.meta.answered || []) });
+  setTimeout(() => followRelease(key, false), 30000); // 화면이 끝내 부르지 않으면 모은 것을 풀어 준다
+  return { users, busy: !!ph.meta.busy, by: ph.meta.devName || '폰' };
+});
+// replay = 그 요청의 지난 출력을 다시 그린다(폰이 답하는 중일 때). 아니면 모은 것 중 새 것만
+async function followRelease(key, replay) {
+  const e = [...chatFollow].find(([, f]) => f.key === key && f.hold);
+  if (!e) return false;
+  const [hk, F] = e;
+  const r = await chatc.call('preplay', hk).catch(() => null);
+  const held = F.hold || [];
+  F.hold = null;
+  if (r && replay) followFeed(hk, F, r.data);
+  for (const [d, end] of held) {
+    if (r && end <= r.end) continue;
+    const start = end - d.length;
+    followFeed(hk, F, r && start < r.end ? d.slice(r.end - start) : d);
+  }
+  return true;
+}
+ipcMain.handle('chat:followReplay', (_e, key, replay) => followRelease(key, !!replay));
+// 맥에서 멈추기: 폰 쪽 claude를 끈다(맥이 주인인 기기라 묻지 않는다)
+ipcMain.on('chat:followStop', (_e, key) => { for (const [hk, f] of chatFollow) if (f.key === key) chatc.call('pkill', hk).catch(() => {}); });
+const followHk = (key) => [...chatFollow].find(([, f]) => f.key === key)?.[0] || null;
+
 // 이어받은 대화의 그 답(마지막 요청 뒤)을 다시 그린다. 그사이 모은 출력은 replay에 든 만큼 빼고 잇는다
 async function chatRelease(key) {
   const w = chats.get(key), L = w && chatLine.get(w.hk);
@@ -1523,6 +1585,13 @@ ipcMain.handle('chat:commands', (_e, id) => {
 });
 ipcMain.on('chat:reply', (_e, key, requestId, allow, input, message) => {
   const response = allow ? { behavior: 'allow', updatedInput: input } : { behavior: 'deny', message: message || '사용자가 거부했습니다' };
+  const fh = !chats.has(key) && followHk(key);
+  if (fh) { // 폰이 띄운 대화를 따라 보는 중: 그 claude에 답하고, 폰 카드는 문이 닫는다
+    chatc.call('pwrite', fh, JSON.stringify({ type: 'control_response', response: { subtype: 'success', request_id: requestId, response } }) + '\n').catch(() => {});
+    chatFollow.get(fh)?.skip.add(requestId);
+    if (agentReady()) agentCall('chatAnswered', fh, requestId).catch(() => {});
+    return;
+  }
   const w = chats.get(key);
   // 답한 허락은 호스트에 적어 둔다: 앱을 다시 켜 그 답을 다시 그릴 때 이미 답한 카드를 띄우지 않게
   if (w) { (w.answered ||= []).push(requestId); w.call('pmeta', { answered: w.answered.slice(-50) }); }
@@ -1581,6 +1650,7 @@ ipcMain.handle('chat:context', (_e, id, sessionId, model) => new Promise((resolv
   });
 }));
 ipcMain.on('chat:stop', (_e, key) => {
+  for (const [hk, f] of chatFollow) if (f.key === key) chatFollow.delete(hk); // 따라 보던 것은 떨어지기만(폰 쪽 claude는 그대로)
   const p = chats.get(key);
   if (!p) return;
   chats.delete(key);
@@ -1854,7 +1924,8 @@ function agentConnect() {
         if (msg.ev === 'go') { trayGo(msg.d?.id, msg.d?.st); continue; } // Gate 메뉴의 줄을 누름
         if (msg.ev === 'stopped') { send('server:stopped', msg.d); continue; }
         if (msg.ev === 'term') { setTermHeld(msg.d?.tid, msg.d?.by); continue; } // 폰에서 이어 씀 / 맥으로 돌아옴
-        if (msg.ev === 'chat-answered') { const key = chatByHost.get(msg.d?.hk); if (key) send('chat:answered', key, msg.d.rq, msg.d.by); continue; } // 폰에서 허락에 답함: 맥의 그 카드를 닫는다
+        if (msg.ev === 'chat-answered') { const key = chatByHost.get(msg.d?.hk) || chatFollow.get(msg.d?.hk)?.key; if (key) send('chat:answered', key, msg.d.rq, msg.d.by); continue; }
+        if (msg.ev === 'chat-phone') { send('chat:phone', msg.d?.sid); continue; } // 폰이 대화에 보냄: 맥에 열린 같은 대화면 따라 본다 // 폰에서 허락에 답함: 맥의 그 카드를 닫는다
         if (msg.ev === 'taken') { send('server:taken', msg.d); continue; } // 외부 기기로 넘어감: 맥은 대시보드 칸만 닫는다 // 외부 기기에서 끔: 맥 화면에 '꺼졌어요 · 다시 켜기'
         agentCall('state').then((s) => { agentState = s; trayOwner(); gateCheck(); }).catch(() => {});
       }

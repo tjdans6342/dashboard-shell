@@ -2431,7 +2431,7 @@ function newConv(s, sid, o = {}) {
   c.down.addEventListener('click', () => c.list.scrollTo({ top: c.list.scrollHeight, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }));
   c.cut = o.cut || 0;
   c.reattach = o.cut || 0;
-  if (c.sessionId) c.loaded = loadHistory(c);
+  if (c.sessionId) c.loaded = loadHistory(c).then(() => followConv(c));
   c.input.addEventListener('keydown', (e) => {
     if (e.isComposing) return;
     if (c.popItems.length) {
@@ -2994,6 +2994,7 @@ function setSending(c, v) {
 async function chatSend(x) {
   const c = x?.key ? x : chats[x], id = c?.id, text = c?.input.value.trim();
   if (!text || c.syncing) return;
+  if (c.follow?.busy) return toast(`<b>${esc(c.follow.by)}</b>에서 이 대화에 답하는 중이에요 · 끝난 뒤에 보낼 수 있어요`);
   if (c.sending) return chatQueue(c, text);
   // 같은 대화를 터미널 등에서 이어갔으면 최신 기록을 다시 불러온 뒤 보낸다 (예전 기억으로 이어 쓰면 대화가 갈라진다)
   if (c.sessionId) {
@@ -3034,12 +3035,14 @@ async function chatSend(x) {
   const content = chatContent(text, imgs);
   if (c.sessionId) touchSession(c, c.sessionId, text || '이미지');
   else c.pendingTitle = text || '이미지';
+  c.follow = null; // 폰 쪽 claude가 쉬는 중이었으면 main이 끄고 맥 쪽에서 잇는다
   window.shell.chatSend(c.key, content, c.sessionId, chatOpts(id));
 }
 function chatStop(x) {
   const c = x?.key ? x : chats[x];
   if (!c) return;
-  window.shell.chatStop(c.key);
+  if (c.follow) { window.shell.chatFollowStop(c.key); c.follow.busy = false; } // 폰이 띄운 claude를 멈춘다(맥이 주인인 기기)
+  else window.shell.chatStop(c.key);
   endPerms(c);
   c.cur = null;
   setSending(c, false);
@@ -3346,8 +3349,10 @@ function onChatEvent(key, o) {
     const i = o.type === 'user' ? c.queue.findIndex((q) => q.key === contentText(o.message?.content)) : -1;
     if (i >= 0) placeQueued(c, c.queue.splice(i, 1)[0]);
     // 다시 붙은 대화: 앱을 끄기 전에 보낸 이번 요청의 메시지를 말풍선으로 (기록은 그 앞까지만 되살렸다)
-    else if (o.type === 'user' && c.reattach > 0 && !(o.message?.content || []).some?.((b) => b.type === 'tool_result')) {
-      c.reattach--;
+    // 폰이 쓰는 대화를 따라 보는 중(6-2b): 폰에서 보낸 메시지도 말풍선으로, 그때부터 '폰에서 답하는 중'
+    else if (o.type === 'user' && (c.reattach > 0 || c.follow) && !(o.message?.content || []).some?.((b) => b.type === 'tool_result')) {
+      if (c.reattach > 0) c.reattach--;
+      else if (!c.follow.busy) { c.follow.busy = true; setSending(c, true); drawFollow(c); }
       const ct = o.message?.content, text = contentText(ct);
       const imgs = Array.isArray(ct) ? ct.filter((b) => b.type === 'image' && b.source?.data).map((b) => `data:${b.source.media_type};base64,${b.source.data}`) : [];
       let k = 0;
@@ -3475,6 +3480,7 @@ function onChatEvent(key, o) {
     drawCtx(c);
     // 끼어들 틈 없이 답이 끝났으면 대기 메시지는 다음 답이 된다 → 계속 진행 중
     flushQueue(c);
+    if (c.follow) c.follow.busy = false;
     if (!c.queue.length) setSending(c, false);
     if (!c.sending && chats[c.id] !== c) window.shell.chatStop(c.key); // 뒤에서 돌던 대화가 끝남: 프로세스만 내린다(화면은 다시 볼 때까지 두고, 다음 메시지는 --resume)
     const denied = o.permission_denials || [];
@@ -3724,6 +3730,42 @@ drawUsageBtn();
 
 setTimeout(loadUsage, 4000);
 
+/* 폰이 쓰는 대화를 따라 보기(6-2b, 2026-11-25 사용자 결정: 보기는 여러 곳·쓰기는 한 번에 한 쪽, 맥 채팅도 폰처럼 실시간으로).
+   대화를 열 때와 폰이 그 대화에 보낼 때(chat:phone) 붙는다. 폰이 답하는 중이면 기록을 그 요청 앞까지 다시 그리고 그 요청의 출력부터
+   (앱을 다시 켰을 때 다시 붙는 것과 같은 길, c.cut·c.reattach). 따라 보는 동안 허락 카드는 맥에서도 답하고 '중지'는 폰 쪽 claude를 멈춘다 */
+async function followConv(c) {
+  if (!c?.sessionId || c.follow || c.following || c.sending || !convs[c.key]) return;
+  c.following = true;
+  try {
+    const f = await window.shell.chatFollow(c.key, c.sessionId).catch(() => null);
+    if (!f || f.already || !convs[c.key] || c.sending) return;
+    c.follow = { by: f.by, busy: f.busy };
+    if (f.busy) {
+      c.list.innerHTML = '';
+      c.cut = Math.max(1, f.users || 0);
+      c.reattach = c.cut;
+      await loadHistory(c);
+      setSending(c, true);
+      await window.shell.chatFollowReplay(c.key, true).catch(() => {});
+      c.reattach = 0;
+      drawFollow(c);
+    } else await window.shell.chatFollowReplay(c.key, false).catch(() => {});
+  } finally { c.following = false; }
+}
+function drawFollow(c) {
+  if (c.follow?.busy) c.input.placeholder = `${c.follow.by}에서 답하는 중이에요 · 끝나면 여기서 이어 쓸 수 있어요`;
+}
+// 폰 쪽 claude가 끝남(폰에서 멈춤·쉬다 꺼짐·맥에서 보내며 넘겨받음)
+function onChatFollowEnd(key) {
+  const c = convs[key];
+  if (!c?.follow) return;
+  const was = c.follow.busy;
+  c.follow = null;
+  if (was && c.sending) { c.cur = null; setSending(c, false); unqueue(c); }
+  c.list.querySelectorAll('.cperm .cbtns').forEach((b) => { b.outerHTML = '<div class="cdesc">대화가 끝나 답할 수 없습니다</div>'; });
+}
+// 폰이 대화에 보냄: 맥에 열린 같은 대화면 따라 본다
+function onChatPhone(sid) { for (const c of Object.values(convs)) if (sid && c.sessionId === sid) followConv(c); }
 // 다른 곳(폰, 6-2b)에서 이 허락·질문·계획에 답함: 카드를 닫는다(답하지 않은 채 남아 '기다림'으로 보이지 않게)
 function onChatAnswered(key, rq, by) {
   const b = convs[key]?.list.querySelector(`.cperm[data-rq="${CSS.escape(String(rq))}"] .cbtns`);
@@ -4746,6 +4788,8 @@ window.shell.onPtyReplay((id, data) => {
 window.shell.onChatEvent(onChatEvent);
 window.shell.onChatExit(onChatExit);
 window.shell.onChatAnswered(onChatAnswered);
+window.shell.onChatFollowEnd(onChatFollowEnd);
+window.shell.onChatPhone(onChatPhone);
 window.shell.onPtyExit((id, code) => {
   const t = terms[id];
   if (!t) return;

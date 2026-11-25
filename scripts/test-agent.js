@@ -380,6 +380,8 @@ function req(port, { host, method = 'GET', path: p = '/', headers = {}, body }) 
     // 허락: 원래 도구 입력으로만 답한다
     const s2 = await post('/garden/chat/send', { sid, text: 'perm 해 줘' });
     check('같은 대화에 이어 보내기 → 같은 프로세스', s2?.ok && s2.hk === s1.hk, s2);
+    await sleep(100);
+    check('폰이 보내면 맥 앱에 알림(chat-phone: 열린 같은 대화를 따라 보게)', app.events.includes('chat-phone'), app.events.slice(-5));
     await until(() => E('ask').length);
     const ask = E('ask')[0]?.o;
     check('허락 요청이 폰에 옴', ask?.tool === 'Bash' && ask.input.command === 'echo 원래명령', ask);

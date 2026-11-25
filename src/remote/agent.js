@@ -571,6 +571,7 @@ const chat = {
       cEmit(sys, 'state', chatStateOf(hk, p));
     }
     await chatc.call('pwrite', hk, JSON.stringify({ type: 'user', message: { role: 'user', content: text } }) + '\n');
+    if (p.sid) broadcast({ ev: 'chat-phone', d: { sid: p.sid } }, 'app'); // 맥에 같은 대화가 열려 있으면 따라 보게
     return { ok: true, hk };
   },
   // 허락·질문·계획에 답한다. 도구 입력은 문이 받은 원래 것(폰이 바꿔 보내지 못하게), 질문 카드는 답만 덧붙인다
