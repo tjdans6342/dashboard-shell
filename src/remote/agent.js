@@ -345,7 +345,12 @@ const chatStateOf = (hk, p) => ({ hk, sid: p.sid, busy: p.busy, by: p.by, dev: p
 async function chatPlist() {
   if (!fs.existsSync(CHAT_SOCK)) return [];
   const l = (await chatClient().call('plist').catch(() => null)) || [];
-  for (const x of l) procOf(x.key, x.meta);
+  for (const x of l) {
+    const was = cProc.get(x.key)?.known, p = procOf(x.key, x.meta);
+    // 처음 알게 된 claude는 상태를 한 번 알린다: 맥이 보낼 때 이미 '작업 중'으로 적어 두어 바뀐 것이 없다고 보고 알리지 않아,
+    // 폰은 출력은 받으면서도 '맥에서 진행 중'으로 바뀌지 않았다(2026-11-25 사용자 피드백)
+    if (!was && p.known && p.sys) cEmit(p.sys, 'state', chatStateOf(x.key, p));
+  }
   for (const hk of [...cProc.keys()]) if (!l.some((x) => x.key === hk)) cProc.delete(hk);
   return l;
 }

@@ -406,16 +406,22 @@ function req(port, { host, method = 'GET', path: p = '/', headers = {}, body }) 
     await until(() => es.evs.some(([e, d]) => e === 'state' && d.hk === s1.hk && d.gone));
     const macHk = `${sys.id}~c1#test`;
     await cc.call('popen', macHk, { file: path.join(ROOT, 'scripts/lib/fake-claude.js'), args: ['--resume', sid], cwd: sysCwdOf(sys.id), env: { ...process.env, GARDEN_CLAUDE_PROJECTS: projDir }, meta: { key: `${sys.id}~c1`, sys: sys.id, sessionId: sid, busy: true, perm: 'acceptEdits' } });
+    const evM = es.evs.length;
+    await cc.call('pwrite', macHk, JSON.stringify({ type: 'user', message: { role: 'user', content: 'slow 맥에서 보냄' } }) + '\n'); // 맥 앱처럼(이미 작업 중으로 적어 두고 보낸다)
+    await until(() => es.evs.slice(evM).some(([e, d]) => e === 'state' && d.hk === macHk));
+    const stM = es.evs.slice(evM).find(([e, d]) => e === 'state' && d.hk === macHk)?.[1];
+    check('맥이 시작한 차례 → 보고 있던 폰에 바로 알림(진행 중, by mac)', stM?.busy === true && stM.by === 'mac' && stM.sid === sid, stM);
     const s3 = await post('/garden/chat/send', { sid, text: '맥이 답하는 중' });
     check('맥의 차례가 진행 중 → 폰은 기다림(보내지 않음)', s3?.ok === false && s3.busy === true && /맥에서 진행 중/.test(s3.why), s3);
     check('남의 차례는 멈추지 못함', (await post('/garden/chat/stop', { hk: macHk }))?.ok === false);
+    await until(() => es.evs.some(([e, d]) => e === 'e' && d.hk === macHk && d.o.type === 'result'));
     await cc.call('pmeta', macHk, { busy: false });
     await sleep(300);
     const s4 = await post('/garden/chat/send', { sid, text: '이제 폰에서', perm: 'acceptEdits' });
     const pl4 = await cc.call('plist');
     check('맥의 차례가 끝나 쉬는 중 → 폰에서 보내면 맥 claude를 끄고 폰 쪽에서 이어 씀', s4?.ok && s4.hk !== macHk && !pl4.some((x) => x.key === macHk) && pl4.some((x) => x.key === s4.hk && x.meta.by === 'phone' && x.meta.sessionId === sid), [s4, pl4.map((x) => [x.key, x.meta.by])]);
     await until(() => es.evs.some(([e, d]) => e === 'e' && d.hk === s4.hk && d.o.type === 'result'));
-    check('폰 쪽에서 같은 대화 기록에 이어 씀', ((await req(st.doorPort, { host, path: `/garden/chat/history?sys=${sys.id}&sid=${sid}`, headers: H })).json?.items || []).filter((x) => x.role === 'user').length === 3); // 첫 말 · perm · 이제 폰에서(맥의 차례 중에 보낸 것은 거절)
+    check('폰 쪽에서 같은 대화 기록에 이어 씀', ((await req(st.doorPort, { host, path: `/garden/chat/history?sys=${sys.id}&sid=${sid}`, headers: H })).json?.items || []).filter((x) => x.role === 'user').length === 4); // 첫 말 · perm · 맥에서 보냄 · 이제 폰에서(맥의 차례 중에 보낸 것은 거절)
     check('폰에서 권한 무시 모드 → 거절', (await post('/garden/chat/send', { sid, text: 'x', perm: 'bypassPermissions' }))?.ok === false);
     const s5 = await post('/garden/chat/send', { sid, text: '계획부터', perm: 'plan' });
     await until(() => es.evs.some(([e, d]) => e === 'e' && d.hk === s5?.hk && d.o.type === 'result'));
