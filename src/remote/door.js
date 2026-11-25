@@ -483,7 +483,7 @@ ul{list-style:none;padding:0;margin:16px 0}li a{display:flex;min-height:48px;ali
         res.on('close', end);
         return;
       }
-      if (req.method === 'POST' && ['/garden/chat/send', '/garden/chat/reply', '/garden/chat/stop', '/garden/chat/fromterm', '/garden/chat/toterm'].includes(p)) {
+      if (req.method === 'POST' && ['/garden/chat/send', '/garden/chat/reply', '/garden/chat/stop', '/garden/chat/take', '/garden/chat/fromterm', '/garden/chat/toterm'].includes(p)) {
         let body = null;
         try { body = JSON.parse((await readBody(req, 64 * 1024)).toString('utf8') || '{}'); } catch { return json(res, 400, { ok: false, why: '읽지 못했어요' }); }
         // 내가 띄운 대화를 멈추는 것만 묻지 않는다(급할 때). 나머지는 맥에 일을 시키는 것이라 Face ID
@@ -491,7 +491,8 @@ ul{list-style:none;padding:0;margin:16px 0}li a{display:flex;min-height:48px;ali
         if (!own && !unlocked(dev)) return json(res, 401, { ok: false, verify: true, why: 'Face ID로 확인해 주세요' });
         const fail = () => ({ ok: false, why: '맥에 닿지 못했어요' });
         if (p === '/garden/chat/send') {
-          const r = await chat.send(sid, body.sid ? String(body.sid) : null, body.text, dev).catch(fail);
+          if (body.perm === 'bypassPermissions') return json(res, 400, { ok: false, why: '폰에서는 권한 무시 모드를 쓸 수 없어요' });
+          const r = await chat.send(sid, body.sid ? String(body.sid) : null, body.text, dev, body.perm ? String(body.perm) : 'acceptEdits').catch(fail);
           if (r.ok) log({ ev: 'chat-send', sys: sid, device: dev.id });
           return json(res, 200, r);
         }
@@ -500,7 +501,12 @@ ul{list-style:none;padding:0;margin:16px 0}li a{display:flex;min-height:48px;ali
           if (r.ok) log({ ev: 'chat-reply', sys: sid, device: dev.id, tool: r.tool, allow: !!body.allow });
           return json(res, 200, r);
         }
-        if (p === '/garden/chat/stop') return json(res, 200, await chat.stop(sid, String(body.hk || '')).catch(fail));
+        if (p === '/garden/chat/stop') return json(res, 200, await chat.stop(sid, String(body.hk || ''), dev).catch(fail));
+        if (p === '/garden/chat/take') {
+          const r = await chat.take(sid, body.sid ? String(body.sid) : null, dev).catch(fail);
+          if (r.ok && r.hk) log({ ev: 'chat-take', sys: sid, device: dev.id });
+          return json(res, 200, r);
+        }
         if (p === '/garden/chat/fromterm') {
           const r = await chat.fromTerm(sid, dev).catch(fail);
           if (r.ok) log({ ev: 'chat-move', sys: sid, device: dev.id, to: 'chat' });

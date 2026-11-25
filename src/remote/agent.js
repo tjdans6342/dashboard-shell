@@ -310,7 +310,10 @@ const TERM_ASSETS = (() => {
    한 대화에 claude는 하나: 폰에서 보낼 때 맥이 띄운 프로세스가 쉬는 중이면 끄고 폰 쪽에서 --resume, 답하는 중이면 보내지 않는다
    (맥도 같은 규칙, main.js chat:send). 터미널에서 열린 대화는 '채팅으로 옮기기'(⌃C 두 번) 뒤에만.
    폰이 띄운 프로세스는 호스트 meta.by = 'phone'(맥 앱이 다시 켜질 때 이어받지 않는다), 쉬는 채로 20분이면 끈다(다음 메시지에 --resume).
-   모드는 늘 '편집 자동 수락'(폰에서는 '권한 무시'를 못 쓴다), 허락에 답할 때 도구 입력은 문이 받은 원래 것만 쓴다(질문 카드의 답만 덧붙임) */
+   점유권(2026-11-25 사용자 결정: 한쪽이 쓰는 중이면 다른 쪽은 티 나게 보기만): 그 대화의 claude를 가진 쪽(meta.by·dev)만 보내고 허락하고 멈춘다.
+   다른 쪽은 '여기서 이어 쓰기'(take)로 넘겨받는다: 답하는 중이어도 프로세스는 그대로 두고 주인만 바꾼다(밖에서 맥 Claude의 허락을 받으려면).
+   모드는 폰에서 고른다(자동·수동·편집 자동 수락·계획, '권한 무시'는 안 된다. meta.perm), 허락에 답할 때 도구 입력은 문이 받은 원래 것만 쓴다(질문 카드의 답만 덧붙임) */
+const PHONE_PERMS = ['auto', 'manual', 'acceptEdits', 'plan'];
 const CHAT_SOCK = path.join(rDir, 'chat.sock');
 const CLAUDE_BIN = process.env.GARDEN_TEST_CLAUDE || 'claude'; // 시험: 가짜 claude
 const PHONE_CHAT_IDLE = 20 * 60e3;
@@ -328,9 +331,9 @@ function chatClient() {
 function cEmit(sys, ev, d, end) { for (const f of cSubs.get(sys) || []) { try { f(ev, d, end); } catch {} } }
 function procOf(hk, m = null) {
   let p = cProc.get(hk);
-  if (!p) cProc.set(hk, (p = { sys: null, sid: null, busy: false, by: 'mac', dev: null, devName: null, answered: new Set(), asks: new Map(), buf: '', known: false }));
+  if (!p) cProc.set(hk, (p = { sys: null, sid: null, busy: false, by: 'mac', dev: null, devName: null, perm: null, answered: new Set(), asks: new Map(), buf: '', known: false }));
   if (m?.sys) {
-    Object.assign(p, { sys: m.sys, by: m.by === 'phone' ? 'phone' : 'mac', dev: m.dev || null, devName: m.devName || null, known: true });
+    Object.assign(p, { sys: m.sys, by: m.by === 'phone' ? 'phone' : 'mac', dev: m.dev || null, devName: m.devName || null, perm: m.perm || null, known: true });
     p.sid ||= m.sessionId || null;
     if (!p.seenBusy) p.busy = !!m.busy;
     for (const a of m.answered || []) p.answered.add(a);
@@ -541,7 +544,8 @@ const chat = {
     const answered = (hk, ev) => ev.type === 'ask' && cProc.get(hk)?.answered.has(ev.rq);
     return { procs, events: events.filter((e) => !answered(e.hk, e.o)), off };
   },
-  async send(sys, sid, text, dev) {
+  async send(sys, sid, text, dev, perm = 'acceptEdits') {
+    if (!PHONE_PERMS.includes(perm)) return { ok: false, why: '폰에서는 이 모드를 쓸 수 없어요' };
     const s = systemOf(sys);
     if (!s?.exists) return { ok: false, why: '없는 시스템이에요' };
     text = String(text || '').slice(0, 32000);
@@ -551,18 +555,22 @@ const chat = {
     if (sid && termSids().has(sid)) return { ok: false, term: true, why: '이 대화는 터미널에서 열려 있어요. 채팅으로 옮긴 뒤에 보내 주세요' };
     await chatPlist();
     let hk = sid ? [...cProc].find(([, p]) => p.sid === sid && p.sys === sys)?.[0] || null : null;
-    if (hk && cProc.get(hk).by !== 'phone') {
-      if (cProc.get(hk).busy) return { ok: false, why: '맥에서 이 대화에 답하는 중이에요. 끝난 뒤에 보낼 수 있어요' };
-      await chatc.call('pkill', hk).catch(() => {}); // 맥이 띄워 둔 쉬는 프로세스: 끄고 여기서 이어 간다(맥은 다음에 보낼 때 기록을 다시 읽는다)
-      await waitGone(hk);
-      hk = null;
+    if (hk) {
+      const q = cProc.get(hk);
+      // 다른 쪽이 가진 대화: 보기만. '여기서 이어 쓰기'(take)를 먼저
+      if (q.by !== 'phone' || q.dev !== dev.id) { const who = q.by === 'phone' ? q.devName || '다른 기기' : '맥'; return { ok: false, take: true, by: who, why: `${who}에서 쓰는 중이에요. '여기서 이어 쓰기'를 누르면 이어 쓸 수 있어요` }; }
+      if (q.perm !== perm) {
+        // 모드가 다르면: 쉬는 중이면 끄고 새 모드로 --resume, 답하는 중이면 끝난 뒤에(넘겨받은 맥 프로세스가 권한 무시일 수 있다)
+        if (!q.busy) { await chatc.call('pkill', hk).catch(() => {}); await waitGone(hk); hk = null; }
+        else if (!PHONE_PERMS.includes(q.perm)) return { ok: false, why: '다른 모드로 답하는 중이에요. 끝난 뒤에 보낼 수 있어요' };
+      }
     }
     if (!hk) {
       const key = `${sys}~p${++chatN}`;
       hk = `${key}#${Date.now().toString(36)}`;
-      const meta = { key, sys, sessionId: sid || null, busy: false, by: 'phone', dev: dev.id, devName: dev.name };
+      const meta = { key, sys, sessionId: sid || null, busy: false, by: 'phone', dev: dev.id, devName: dev.name, perm };
       procOf(hk, meta);
-      const r = await chatClient().call('popen', hk, { file: '/bin/zsh', args: ['-l', '-c', 'exec ' + chatCommand({}, sid, CLAUDE_BIN)], cwd: s.cwd, env: termEnv(sys, false), meta }).catch(() => null);
+      const r = await chatClient().call('popen', hk, { file: '/bin/zsh', args: ['-l', '-c', 'exec ' + chatCommand({ perm }, sid, CLAUDE_BIN)], cwd: s.cwd, env: termEnv(sys, false), meta }).catch(() => null);
       if (!r?.pid) { cProc.delete(hk); return { ok: false, why: 'Claude를 켜지 못했어요' }; }
       log('외부 기기에서 채팅을 켬', sys, dev.name);
     }
@@ -581,6 +589,7 @@ const chat = {
   async reply(sys, hk, rq, allow, answers, message, dev) {
     const p = cProc.get(hk);
     if (!p || p.sys !== sys) return { ok: false, why: '이 대화는 이미 끝났어요' };
+    if (p.by !== 'phone' || p.dev !== dev.id) return { ok: false, take: true, why: "다른 곳에서 쓰는 중이에요. '여기서 이어 쓰기'를 누른 뒤에 답할 수 있어요" };
     const a = p.asks.get(rq);
     if (!a || p.answered.has(rq)) return { ok: false, why: '이미 답했거나 끝난 요청이에요' };
     let input = a.input;
@@ -601,11 +610,36 @@ const chat = {
   // 그 시스템 Garden 터미널의 claude만(가볍게, 폰 터미널 줄의 '채팅으로 옮기기'가 3초마다 묻는다)
   async termOf(sys) { const c = await termClaudeIn(sys).catch(() => null); return c ? { sid: c.sid, status: c.status } : null; },
   procOf: (sys, hk) => { const p = cProc.get(hk); return p && p.sys === sys ? chatStateOf(hk, p) : null; },
-  async stop(sys, hk) {
+  async stop(sys, hk, dev) {
     const p = cProc.get(hk);
     if (!p || p.sys !== sys) return { ok: false, why: '이미 끝났어요' };
+    if (p.by !== 'phone' || p.dev !== dev.id) return { ok: false, take: true, why: '다른 곳에서 쓰는 중이에요' };
     await chatc.call('pkill', hk).catch(() => {});
     return { ok: true };
+  },
+  // 여기서 이어 쓰기: 그 대화의 claude 주인을 이 기기로(답하는 중이어도 끊지 않는다). 맥 화면은 보기 모드로 바뀐다
+  async take(sys, sid, dev) {
+    const s = systemOf(sys);
+    if (!s?.exists || (sid && !belongs(s, sid))) return { ok: false, why: '이 시스템의 대화가 아니에요' };
+    await chatPlist();
+    const hk = sid ? [...cProc].find(([, p]) => p.sid === sid && p.sys === sys)?.[0] : null;
+    if (!hk) return { ok: true }; // 도는 claude가 없다: 보내면 여기서 켠다
+    const p = cProc.get(hk);
+    if (p.by === 'phone' && p.dev === dev.id) return { ok: true };
+    const from = p.by === 'phone' ? p.devName || '다른 기기' : '맥';
+    Object.assign(p, { by: 'phone', dev: dev.id, devName: dev.name });
+    await chatc.call('pmeta', hk, { by: 'phone', dev: dev.id, devName: dev.name }).catch(() => {});
+    cEmit(sys, 'state', chatStateOf(hk, p));
+    broadcast({ ev: 'chat-taken', d: { hk, by: dev.name } }, 'app');
+    log('외부 기기에서 대화를 이어 씀', sys, from, '→', dev.name);
+    return { ok: true, hk };
+  },
+  // 맥에서 '여기서 이어 쓰기'(맥 앱이 알린다): 주인을 맥으로
+  takenByMac(hk) {
+    const p = cProc.get(hk);
+    if (!p) return;
+    Object.assign(p, { by: 'mac', dev: null, devName: null });
+    if (p.sys) cEmit(p.sys, 'state', chatStateOf(hk, p));
   },
   // 맥이 답했다(맥 앱이 알린다): 폰의 그 카드를 닫는다
   answeredElsewhere(hk, rq) { const p = cProc.get(hk); if (!p) return; p.answered.add(rq); if (p.sys) { cEmit(p.sys, 'answered', { hk, rq, by: '맥' }); cEmit(p.sys, 'state', chatStateOf(hk, p)); } },
@@ -925,6 +959,7 @@ const methods = {
   // 폰 터미널: 맥 앱이 켜질 때 누가 잡고 있는지, '맥에서 이어 하기'
   termHolders: () => Object.fromEntries([...tHold].map(([tid, h]) => [tid, h.name])),
   chatAnswered(_c, hk, rq) { chat.answeredElsewhere(String(hk), String(rq)); return true; }, // 맥 채팅에서 허락에 답함 → 폰의 같은 카드를 닫는다
+  chatTaken(_c, hk) { chat.takenByMac(String(hk)); return true; }, // 맥에서 '여기서 이어 쓰기' → 폰은 보기 모드
   termBack(_c, tid) { if (!tHold.delete(tid)) return false; log('맥에서 터미널을 이어 씀', tid); holdChanged(tid); return true; },
   // Gate → 앱: 메뉴의 줄을 누름(그 시스템으로), Gate 아이콘 위치(말풍선)
   go(_c, id, st) {

@@ -2414,6 +2414,7 @@ function newConv(s, sid, o = {}) {
       이미지는 붙여넣거나 끌어다 놓고, <kbd>@</kbd> 로 파일, <kbd>/</kbd> 로 스킬을 고릅니다.<br>파일 수정은 자동으로 허용되고, 명령 실행처럼 권한이 필요한 작업은 여기서 물어봅니다.</div></div>
     <div class="cbox"><button type="button" class="cdown" aria-label="맨 아래로">${DOWN_SVG}</button><div class="cpop"></div><div class="cqueue"></div>
       <div class="cform"><div class="cattach"></div><div class="cinput"><div class="chl"></div><textarea rows="1" placeholder="무엇을 할까요?  ↵ 보내기 · esc 숨기기"></textarea></div><button type="button">보내기</button></div>
+      <div class="cviewbar"><span class="cvt"></span><button type="button">여기서 이어 쓰기</button></div>
       <div class="cfoot"><button type="button" class="cfb" data-cf="perm"></button><span class="sp"></span><button type="button" class="cfb" data-cf="model"></button><button type="button" class="cctx" data-cf="ctx" hidden></button><div class="cupop" data-pop="ctx"></div></div></div>`;
   $('termBody').appendChild(host);
   const c = {
@@ -2432,6 +2433,7 @@ function newConv(s, sid, o = {}) {
   c.cut = o.cut || 0;
   c.reattach = o.cut || 0;
   if (c.sessionId) c.loaded = loadHistory(c).then(() => followConv(c));
+  host.querySelector('.cviewbar button').addEventListener('click', () => takeConv(c));
   c.input.addEventListener('keydown', (e) => {
     if (e.isComposing) return;
     if (c.popItems.length) {
@@ -2994,7 +2996,8 @@ function setSending(c, v) {
 async function chatSend(x) {
   const c = x?.key ? x : chats[x], id = c?.id, text = c?.input.value.trim();
   if (!text || c.syncing) return;
-  if (c.follow?.busy) return toast(`<b>${esc(c.follow.by)}</b>에서 이 대화에 답하는 중이에요 · 끝난 뒤에 보낼 수 있어요`);
+  if (!c.follow && !c.sending && c.sessionId) await followConv(c); // 보내기 직전에도: 폰이 가진 대화면 보기 모드로(놓친 알림이 있어도)
+  if (c.follow) return toast(`<b>${esc(c.follow.by)}</b>에서 쓰는 중이에요 · '여기서 이어 쓰기'를 누르면 이어 쓸 수 있어요`);
   if (c.sending) return chatQueue(c, text);
   // 같은 대화를 터미널 등에서 이어갔으면 최신 기록을 다시 불러온 뒤 보낸다 (예전 기억으로 이어 쓰면 대화가 갈라진다)
   if (c.sessionId) {
@@ -3035,14 +3038,12 @@ async function chatSend(x) {
   const content = chatContent(text, imgs);
   if (c.sessionId) touchSession(c, c.sessionId, text || '이미지');
   else c.pendingTitle = text || '이미지';
-  c.follow = null; // 폰 쪽 claude가 쉬는 중이었으면 main이 끄고 맥 쪽에서 잇는다
   window.shell.chatSend(c.key, content, c.sessionId, chatOpts(id));
 }
 function chatStop(x) {
   const c = x?.key ? x : chats[x];
   if (!c) return;
-  if (c.follow) { window.shell.chatFollowStop(c.key); c.follow.busy = false; } // 폰이 띄운 claude를 멈춘다(맥이 주인인 기기)
-  else window.shell.chatStop(c.key);
+  window.shell.chatStop(c.key);
   endPerms(c);
   c.cur = null;
   setSending(c, false);
@@ -3732,7 +3733,9 @@ setTimeout(loadUsage, 4000);
 
 /* 폰이 쓰는 대화를 따라 보기(6-2b, 2026-11-25 사용자 결정: 보기는 여러 곳·쓰기는 한 번에 한 쪽, 맥 채팅도 폰처럼 실시간으로).
    대화를 열 때와 폰이 그 대화에 보낼 때(chat:phone) 붙는다. 폰이 답하는 중이면 기록을 그 요청 앞까지 다시 그리고 그 요청의 출력부터
-   (앱을 다시 켰을 때 다시 붙는 것과 같은 길, c.cut·c.reattach). 따라 보는 동안 허락 카드는 맥에서도 답하고 '중지'는 폰 쪽 claude를 멈춘다 */
+   (앱을 다시 켰을 때 다시 붙는 것과 같은 길, c.cut·c.reattach).
+   점유권(같은 날 사용자 결정: 한쪽이 쓰는 중이면 다른 쪽은 티 나게 보기만): 따라 보는 동안은 보기 모드(입력칸·허락 버튼 없이 '○○에서 쓰는 중이에요 ·
+   여기서 이어 쓰기'). 넘겨받으면 답하는 중이어도 끊지 않고 맥 것이 된다(chat:take). 폰이 맥의 대화를 넘겨받으면 맥이 보기 모드로(chat:taken) */
 async function followConv(c) {
   if (!c?.sessionId || c.follow || c.following || c.sending || !convs[c.key]) return;
   c.following = true;
@@ -3740,6 +3743,7 @@ async function followConv(c) {
     const f = await window.shell.chatFollow(c.key, c.sessionId).catch(() => null);
     if (!f || f.already || !convs[c.key] || c.sending) return;
     c.follow = { by: f.by, busy: f.busy };
+    setView(c);
     if (f.busy) {
       c.list.innerHTML = '';
       c.cut = Math.max(1, f.users || 0);
@@ -3752,8 +3756,28 @@ async function followConv(c) {
     } else await window.shell.chatFollowReplay(c.key, false).catch(() => {});
   } finally { c.following = false; }
 }
-function drawFollow(c) {
-  if (c.follow?.busy) c.input.placeholder = `${c.follow.by}에서 답하는 중이에요 · 끝나면 여기서 이어 쓸 수 있어요`;
+function drawFollow(c) { setView(c); }
+// 보기 모드: 입력칸·허락 버튼을 숨기고 '○○에서 쓰는 중이에요 · 보기만 할 수 있어요 · 여기서 이어 쓰기'
+function setView(c) {
+  c.host.classList.toggle('cview', !!c.follow);
+  if (c.follow) c.host.querySelector('.cvt').innerHTML = `<b>${esc(c.follow.by)}</b>에서 ${c.follow.busy ? '답하는 중이에요' : '쓰는 중이에요'} · 보기만 할 수 있어요`;
+}
+async function takeConv(c) {
+  if (!c.follow) return;
+  const r = await window.shell.chatTake(c.key).catch(() => null);
+  if (!r?.ok || !convs[c.key]) return toast('넘겨받지 못했어요');
+  c.follow = null;
+  setView(c);
+  if (r.busy && !c.sending) setSending(c, true);
+  c.input.focus();
+}
+// 폰이 맥의 대화를 넘겨받음(답하는 중이어도): 보기 모드로. 보내지 못한 대기 메시지는 입력창으로
+function onChatTaken(key, by, busy) {
+  const c = convs[key];
+  if (!c) return;
+  c.follow = { by, busy: !!busy };
+  unqueue(c);
+  setView(c);
 }
 // 폰 쪽 claude가 끝남(폰에서 멈춤·쉬다 꺼짐·맥에서 보내며 넘겨받음)
 function onChatFollowEnd(key) {
@@ -3761,6 +3785,7 @@ function onChatFollowEnd(key) {
   if (!c?.follow) return;
   const was = c.follow.busy;
   c.follow = null;
+  setView(c);
   if (was && c.sending) { c.cur = null; setSending(c, false); unqueue(c); }
   c.list.querySelectorAll('.cperm .cbtns').forEach((b) => { b.outerHTML = '<div class="cdesc">대화가 끝나 답할 수 없습니다</div>'; });
 }
@@ -4790,6 +4815,12 @@ window.shell.onChatExit(onChatExit);
 window.shell.onChatAnswered(onChatAnswered);
 window.shell.onChatFollowEnd(onChatFollowEnd);
 window.shell.onChatPhone(onChatPhone);
+window.shell.onChatTaken(onChatTaken);
+// 보고 있는 대화가 폰이 가진 것인지 3초마다(알림을 놓쳐도 보기 모드로)
+setInterval(() => {
+  const c = chats[st.active];
+  if (c && st.term && st.mode === 'chat' && !c.follow && !c.sending && c.sessionId && !document.hidden) followConv(c);
+}, 3000);
 window.shell.onPtyExit((id, code) => {
   const t = terms[id];
   if (!t) return;
