@@ -242,7 +242,27 @@ h2 .w{color:var(--wait)}h2 .b{color:var(--busy)}h2 .d{color:var(--ok)}
 .cthink{display:flex;gap:5px;margin:8px 4px 4px}
 .cthink i{width:6px;height:6px;border-radius:50%;background:var(--ink-3);animation:cpulse 1.2s ease-in-out infinite}
 .cthink i:nth-child(2){animation-delay:.2s}.cthink i:nth-child(3){animation-delay:.4s}
-@media (prefers-reduced-motion:reduce){.ct.run summary::before,.cthink i{animation:none}}
+/* 서브 에이전트 카드(6-2b 마무리): 무엇을 맡겼고 어디까지 했는지. 도는 동안 파란 테두리·점 */
+.ct.ag{margin:8px 0;padding:8px 12px;border-radius:12px;box-shadow:inset 0 0 0 1px var(--line)}
+.ct.ag.run{box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--busy) 45%,transparent);background:color-mix(in srgb,var(--busy) 6%,transparent)}
+.ct.ag.fail{box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--wait) 50%,transparent)}
+.ct.ag summary{flex-direction:column;align-items:stretch;gap:2px;min-height:0}
+.ct.ag summary::before{content:none}
+.ag .ah{display:flex;align-items:center;gap:7px;min-width:0;min-height:24px}
+.ag .ah::before{content:"";flex:none;width:7px;height:7px;border-radius:50%;background:var(--ink-3)}
+.ag.run .ah::before{background:var(--busy);animation:cpulse 1.2s ease-in-out infinite}
+.ag.done .ah::before{background:var(--ok)}
+.ag.fail .ah::before{background:var(--wait)}
+.ag .at{flex:1;color:var(--ink)}
+.ag .at b{font-weight:600}
+.ag .ak{flex:none;font-size:11.5px;padding:0 6px;border-radius:999px;box-shadow:inset 0 0 0 1px var(--line);color:var(--ink-3)}
+.ag time{flex:none;font-size:12.5px;font-variant-numeric:tabular-nums;color:var(--ink-3)}
+.ag .as{padding-left:14px;font-size:12.5px;color:var(--ink-3)}
+.ag.run .as{color:var(--ink-2)}
+.ag .al{margin:8px 0 2px 14px;font-size:12px;font-weight:600;color:var(--ink-2)}
+.ag ol{margin:0 0 0 14px;padding-left:18px;font-size:12.5px;color:var(--ink-2);max-height:180px;overflow:auto}
+.ag .ar{margin:0 0 4px 14px;font-size:14px;color:var(--ink);max-height:360px;overflow:auto}
+@media (prefers-reduced-motion:reduce){.ct.run summary::before,.cthink i,.ag.run .ah::before{animation:none}}
 .ccard{margin:12px 0;padding:14px;border-radius:14px;background:var(--surface);box-shadow:inset 0 0 0 1px var(--line)}
 .ccard.wait{box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--wait) 55%,transparent)}
 .ccard .ctit{font-weight:700;font-size:15px;margin-bottom:6px}
@@ -1131,14 +1151,51 @@ function addAi(text, key) {
   if (CH.cur) { const el = CH.cur; CH.cur = null; el.classList.remove('streaming'); el.innerHTML = mdh(text); return; }
   add(mdh(text), 'ca');
 }
-function addTool(id, name, input) {
+/* 서브 에이전트 카드(6-2b 마무리, 맥 채팅과 같은 말): 접으면 설명·종류·경과 시간 / 지금 하는 일·도구 수·토큰, 펼치면 맡긴 일·한 일·결과 */
+const AGENT_TOOLS = ['Agent', 'Task'];
+const tookMs = (ms) => { const x = Math.max(1, Math.round(ms / 1000)); return x < 60 ? `${x}초` : x < 3600 ? `${Math.floor(x / 60)}분 ${x % 60}초` : `${Math.floor(x / 3600)}시간 ${Math.floor((x % 3600) / 60)}분`; };
+const sinceTxt = (t) => { const x = Math.max(0, Math.floor((Date.now() - t) / 1000)); return x < 3600 ? `${Math.floor(x / 60)}:${String(x % 60).padStart(2, '0')}` : `${Math.floor(x / 3600)}시간+`; };
+const kTok = (n) => (n >= 1e6 ? +(n / 1e6).toFixed(1) + 'M' : Math.round(n / 1000) + 'k');
+function addAgent(id, input, live) {
+  const i = input || {}, kind = i.subagent_type && i.subagent_type !== 'general-purpose' ? `<span class="ak">${esc(i.subagent_type)}</span>` : '';
+  const el = add(`<details><summary><span class="ah"><span class="at"><b>에이전트</b> ${esc(String(i.description || '맡긴 일'))}</span>${kind}<time></time></span><span class="as"></span></summary>
+    ${i.prompt ? `<div class="al">맡긴 일</div><pre>${esc(String(i.prompt))}</pre>` : ''}<div class="al" data-k="steps" hidden>한 일</div><ol data-k="steps" hidden></ol><div class="al" data-k="rep" hidden>결과</div><div class="ar ca" data-k="rep" hidden></div></details>`, 'ct ag');
+  el.ag = { st: 'left', steps: [] };
+  CH.tools.set(id, el);
+  agentSet(id, live ? { st: 'run', since: Date.now() } : {});
+}
+function agentSet(id, patch) {
+  const el = CH.tools.get(id), t = el?.ag;
+  if (!t) return;
+  if (patch.step && patch.step !== t.steps.at(-1)) { t.steps.push(patch.step); if (t.steps.length > 40) t.steps.shift(); }
+  const newRep = !!patch.report && patch.report !== t.report;
+  for (const [k, v] of Object.entries(patch)) if (v != null && k !== 'step') t[k] = v;
+  t.step = t.st === 'run' ? patch.step || t.step : null;
+  el.classList.remove('run', 'done', 'fail', 'stop');
+  if (t.st !== 'left') el.classList.add(t.st);
+  el.dataset.done = t.st === 'run' || t.st === 'left' ? '' : '1';
+  const tm = el.querySelector('time');
+  if (t.st === 'run') { tm.dataset.since = t.since || Date.now(); tm.textContent = sinceTxt(+tm.dataset.since); }
+  else { delete tm.dataset.since; tm.textContent = t.ms ? tookMs(t.ms) : ''; }
+  const bits = [t.st === 'run' ? t.step || (t.bg ? '백그라운드에서 일하는 중' : '일하는 중') : t.st === 'left' ? (t.bg ? '백그라운드로 맡김' : '맡김') : { done: '끝남', fail: '실패', stop: '멈춤' }[t.st]];
+  if (t.tools) bits.push(`도구 ${t.tools}번`);
+  if (t.tokens) bits.push(`${kTok(t.tokens)} 토큰`);
+  el.querySelector('.as').textContent = bits.join(' · ');
+  if (t.steps.length) { el.querySelectorAll('[data-k="steps"]').forEach((x) => { x.hidden = false; }); el.querySelector('ol').innerHTML = t.steps.map((x) => `<li>${esc(x)}</li>`).join(''); }
+  if (newRep) { el.querySelectorAll('[data-k="rep"]').forEach((x) => { x.hidden = false; }); el.querySelector('.ar').innerHTML = mdh(t.report); }
+}
+setInterval(() => document.querySelectorAll('.ag time[data-since]').forEach((t) => { t.textContent = sinceTxt(+t.dataset.since); }), 1000);
+function addTool(id, name, input, live) {
   if (CH.tools.has(id)) return;
   CH.cur = null;
+  if (AGENT_TOOLS.includes(name)) return addAgent(id, input, live);
   const el = add(`<details><summary><span>${esc(toolLabel(name, input))}</span></summary>${toolBody(name, input) ? `<pre>${esc(String(toolBody(name, input)).slice(0, 1500))}</pre>` : ''}</details>`, 'ct run');
   CH.tools.set(id, el);
 }
-function addResult(id, out, err) {
+function addResult(id, out, err, agent) {
   const el = CH.tools.get(id);
+  // 에이전트 카드: 백그라운드로 띄움(결과는 나중에 task로) · 앞에서 돈 것의 보고
+  if (el?.ag) return agentSet(id, agent?.bg ? { bg: true } : { ...(agent || {}), st: err ? 'fail' : agent?.st || 'done', report: out || null });
   if (!el || el.dataset.done) return;
   el.dataset.done = '1';
   el.classList.remove('run');
@@ -1155,7 +1212,8 @@ function renderHist(it) {
   if (it.role === 'user') addUser(it.text, it.uuid && `${it.uuid}:u`, it.pics);
   else if (it.role === 'ai') addAi(it.text, it.uuid && `${it.uuid}:${it.i}`);
   else if (it.role === 'tool') { addTool(it.id, it.name, it.input); }
-  else if (it.role === 'result') addResult(it.id, it.out, it.err);
+  else if (it.role === 'result') addResult(it.id, it.out, it.err, it.agent);
+  else if (it.role === 'task') agentSet(it.id, { st: it.st, report: it.report, tokens: it.tokens, tools: it.tools, ms: it.ms });
   else if (it.role === 'note' || it.role === 'out') add(esc(it.text), 'cnote');
   else if (it.role === 'title' && CH.sid) { const c = convOf(CH.sid); if (c) c.title = it.text; $('cconvName').textContent = it.text; }
 }
@@ -1164,10 +1222,15 @@ function handleEv(o, hk) {
   if (o.type === 'delta') { think(false); return delta(o.text); }
   if (o.type === 'assistant') {
     think(false);
-    o.content.forEach((b, i) => { if (b.type === 'text' && b.text.trim()) addAi(b.text, `${o.uuid}:${i}`); else if (b.type === 'tool_use') addTool(b.id, b.name, b.input); });
+    o.content.forEach((b, i) => { if (b.type === 'text' && b.text.trim()) addAi(b.text, `${o.uuid}:${i}`); else if (b.type === 'tool_use') addTool(b.id, b.name, b.input, true); });
     return;
   }
-  if (o.type === 'results') { for (const r of o.results) addResult(r.id, r.out, r.err); if (CH.live?.busy) think(true); return; }
+  if (o.type === 'results') { for (const r of o.results) addResult(r.id, r.out, r.err, r.agent); if (CH.live?.busy) think(true); return; }
+  if (o.type === 'task') {
+    const t = CH.tools.get(o.id)?.ag;
+    return agentSet(o.id, { st: o.st, bg: o.bg, step: o.step, tools: o.tools, tokens: o.tokens, ms: o.st === 'run' ? null : o.ms, report: o.report,
+      since: o.st === 'run' ? (o.ms ? Date.now() - o.ms : t?.since || Date.now()) : null });
+  }
   if (o.type === 'user') {
     const key = o.uuid && `${o.uuid}:u`;
     if (key && CH.keys.has(key)) return;

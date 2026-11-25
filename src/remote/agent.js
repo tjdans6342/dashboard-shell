@@ -318,11 +318,11 @@ const PHONE_PERMS = ['auto', 'manual', 'acceptEdits', 'plan'];
 const CHAT_SOCK = path.join(rDir, 'chat.sock');
 const CLAUDE_BIN = process.env.GARDEN_TEST_CLAUDE || 'claude'; // 시험: 가짜 claude
 const PHONE_CHAT_IDLE = 20 * 60e3;
-const { chatCommand, SID_RE, sessionFile, historyOf, stripTags, recentConvs, termSids } = require('../chat-core');
+const { chatCommand, SID_RE, sessionFile, historyOf, stripTags, recentConvs, termSids, agentOut, taskSt } = require('../chat-core');
 const { logDirs, oneLine } = require('../claude-log');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const cSubs = new Map(); // 시스템 id → Set(fn(ev, d, end))
-const cProc = new Map(); // 호스트 이름(hk) → { sys, sid, busy, by, dev, devName, answered, asks, buf, known }
+const cProc = new Map(); // 호스트 이름(hk) → { sys, sid, busy(차례 진행 중 또는 서브 에이전트가 돎), turn(차례), tasks(도는 서브 에이전트), by, dev, devName, answered, asks, buf, known }
 let chatc = null, chatN = 0, cTick = null;
 function chatClient() {
   if (!chatc) chatc = createTermClient({ sockPath: CHAT_SOCK, onPout: chatPout, onPexit: chatPexit, log });
@@ -332,11 +332,11 @@ function chatClient() {
 function cEmit(sys, ev, d, end) { for (const f of cSubs.get(sys) || []) { try { f(ev, d, end); } catch {} } }
 function procOf(hk, m = null) {
   let p = cProc.get(hk);
-  if (!p) cProc.set(hk, (p = { sys: null, sid: null, busy: false, by: 'mac', dev: null, devName: null, perm: null, answered: new Set(), asks: new Map(), buf: '', known: false }));
+  if (!p) cProc.set(hk, (p = { sys: null, sid: null, busy: false, turn: false, tasks: new Set(), by: 'mac', dev: null, devName: null, perm: null, answered: new Set(), asks: new Map(), buf: '', known: false }));
   if (m?.sys) {
     Object.assign(p, { sys: m.sys, by: m.by === 'phone' ? 'phone' : 'mac', dev: m.dev || null, devName: m.devName || null, perm: m.perm || null, known: true });
     p.sid ||= m.sessionId || null;
-    if (!p.seenBusy) p.busy = !!m.busy;
+    if (!p.seenBusy) p.busy = p.turn = !!m.busy;
     for (const a of m.answered || []) p.answered.add(a);
   }
   return p;
@@ -355,7 +355,7 @@ async function chatPlist() {
   for (const hk of [...cProc.keys()]) if (!l.some((x) => x.key === hk)) cProc.delete(hk);
   return l;
 }
-// 폰에 보낼 만큼만: 글자 조각·답·도구·도구 결과(4000자)·허락 요청·끝. 보조 에이전트 안의 말은 뺀다(기록도 뺀다)
+// 폰에 보낼 만큼만: 글자 조각·답·도구·도구 결과(4000자)·허락 요청·끝. 서브 에이전트 안의 말은 빼고 카드용 소식(task)만(기록도 뺀다)
 const SMALL = ['command', 'description', 'file_path', 'notebook_path', 'path', 'pattern', 'glob', 'url', 'query', 'prompt', 'skill', 'subagent_type', 'old_string', 'new_string'];
 function slimInput(name, input) {
   if (!input || typeof input !== 'object') return {};
@@ -378,7 +378,13 @@ function slim(o) {
     if (o.parent_tool_use_id) return null;
     const c = o.message?.content;
     if (Array.isArray(c) && c.some((b) => b.type === 'tool_result')) {
-      return { type: 'results', results: c.filter((b) => b.type === 'tool_result').map((b) => ({ id: b.tool_use_id, err: !!b.is_error, out: (Array.isArray(b.content) ? b.content.map((x) => x.text || '').join('\n') : String(b.content ?? '')).slice(0, 4000) })) };
+      const rs = c.filter((b) => b.type === 'tool_result');
+      return { type: 'results', results: rs.map((b) => {
+        const out = Array.isArray(b.content) ? b.content.map((x) => x.text || '').join('\n') : String(b.content ?? '');
+        const a = agentOut(out, rs.length === 1 ? o.tool_use_result : null); // 에이전트 결과: 백그라운드로 띄움 · 보고(감싼 안내를 뗀다)
+        if (a) { const { report, ...agent } = a; return { id: b.tool_use_id, err: !!b.is_error, out: String(report || '').slice(0, 6000), agent }; }
+        return { id: b.tool_use_id, err: !!b.is_error, out: out.slice(0, 4000) };
+      }) };
     }
     const text = typeof c === 'string' ? c : (c || []).filter((b) => b.type === 'text').map((b) => b.text).join('');
     return { type: 'user', uuid: o.uuid || null, replay: !!o.isReplay, text: stripTags(text).slice(0, 20000), pics: Array.isArray(c) ? c.filter((b) => b.type === 'image').length : 0 };
@@ -388,6 +394,14 @@ function slim(o) {
   if (o.type === 'result') return { type: 'result', err: !!o.is_error, sub: o.subtype || null, sid: o.session_id || null, text: o.is_error ? String(o.result || '').slice(0, 500) : '' };
   if (o.type === 'system' && o.subtype === 'init') return { type: 'init', sid: o.session_id || null, model: o.model || null };
   if (o.type === 'system' && o.subtype === 'compact_boundary') return { type: 'note', text: '대화를 요약했습니다' };
+  // 서브 에이전트 카드(6-2b 마무리): 시작(백그라운드인지) · 지금 하는 일·도구 수·토큰 · 끝(보고)
+  // (서브 에이전트만: 백그라운드로 띄운 셸(개발 서버 등)도 task_started가 오는데 끝나지 않을 수 있다. 끝남 소식에는 종류가 없어 모두 보낸다)
+  if (o.type === 'system' && /^task_(started|progress|notification)$/.test(o.subtype || '') && o.tool_use_id && (o.subagent_type || o.subtype === 'task_notification')) {
+    const u = o.usage || {}, end = o.subtype === 'task_notification';
+    return { type: 'task', id: o.tool_use_id, st: end ? taskSt(o.status) : 'run', bg: o.subtype === 'task_started' ? !!o.is_backgrounded : undefined,
+      step: o.subtype === 'task_progress' ? String(o.description || '').slice(0, 200) : undefined, tools: u.tool_uses || null, tokens: u.total_tokens || null, ms: u.duration_ms || null,
+      report: end ? String(o.summary || '').slice(0, 6000) : undefined };
+  }
   return null;
 }
 // 답하는 중인지는 출력으로 안다(맥이 띄운 것도). 폰이 띄운 것은 호스트 meta에도 적는다(맥 앱이 켜질 때 본다)
@@ -395,7 +409,10 @@ function chatTrack(hk, p, raw, ev) {
   if (ev.type === 'ask') p.asks.set(ev.rq, { tool: ev.tool, input: raw.request?.input || {} });
   if (ev.type === 'cancel') p.asks.delete(ev.rq);
   if ((ev.type === 'init' || ev.type === 'result') && ev.sid && p.sid !== ev.sid) { p.sid = ev.sid; if (p.by === 'phone') chatc?.call('pmeta', hk, { sessionId: ev.sid }).catch(() => {}); }
-  const busy = ev.type === 'result' ? false : ['delta', 'assistant', 'results', 'ask'].includes(ev.type) || (ev.type === 'user' && ev.replay) ? true : p.busy;
+  // 차례(보낸 뒤 result 전까지) + 도는 서브 에이전트: 백그라운드로 띄운 것은 차례가 끝나도 돌아서, 그동안은 진행 중(다른 쪽은 기다린다, 쉬는 채로 끄지 않는다)
+  if (ev.type === 'task') { if (ev.st === 'run') p.tasks.add(ev.id); else p.tasks.delete(ev.id); }
+  p.turn = ev.type === 'result' ? false : ['delta', 'assistant', 'results', 'ask'].includes(ev.type) || (ev.type === 'user' && ev.replay) ? true : p.turn;
+  const busy = p.turn || p.tasks.size > 0;
   if (busy !== p.busy || ev.type === 'ask' || ev.type === 'cancel') {
     p.busy = busy; p.seenBusy = true;
     if (!busy) p.asks.clear();
@@ -555,8 +572,8 @@ const chat = {
       log('외부 기기에서 채팅을 켬', sys, dev.name);
     }
     const p = cProc.get(hk);
-    if (!p.busy) {
-      p.busy = true; p.seenBusy = true;
+    if (!p.turn) { // 새 차례(서브 에이전트만 도는 중에 보내도): 여기부터 다시 붙을 때 줄 출력
+      p.busy = p.turn = true; p.seenBusy = true;
       await chatc.call('pmark', hk).catch(() => {});
       await chatc.call('pmeta', hk, { busy: true, at: Date.now() }).catch(() => {});
       cEmit(sys, 'state', chatStateOf(hk, p));

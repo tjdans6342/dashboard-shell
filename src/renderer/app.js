@@ -208,7 +208,8 @@ async function pollClaude() {
   }
   // 채팅은 대화마다 (뒤에서 도는 대화도)
   for (const c of Object.values(convs)) {
-    if (!c.sending) continue;
+    if (!c.sending && !bgRun(c)) continue;
+    if (!c.sending) c.busySince = c.busySince || agentSince(c); // 백그라운드 서브 에이전트만 도는 중: 처음 맡긴 때부터
     const id = c.id, card = c.list.querySelector('.cperm .cbtns');
     const what = c.lastAsk ? `채팅 · ${c.lastAsk}` : '채팅';
     const why = card?.closest('.cplan') ? '계획 확인 기다림' : card?.closest('.cask') ? '답 기다림' : '허락 기다림';
@@ -2401,7 +2402,7 @@ function showTerm() {
 const convs = {}; // 대화 키('<시스템 id>~c<번호>', main의 프로세스 키) → 대화 화면 { id(시스템), key, host, list, input, sessionId, sending, … }
 const chats = {}; // 시스템 id → 지금 보는 대화 화면
 let convSeq = 0;
-const convLive = (c) => !!(c && (c.sending || c.queue.length));
+const convLive = (c) => !!(c && (c.sending || c.queue.length || bgRun(c))); // 서브 에이전트가 도는 동안도(백그라운드로 띄우면 차례가 끝나도 돈다)
 
 function chatFor(s) {
   if (chats[s.id]) return chats[s.id];
@@ -2626,7 +2627,10 @@ async function loadHistory(c) {
     else if (e.role === 'ai') { const am = add('cmsg ai', md(e.text, chatBase(c))); am.raw = e.text; actRow(am); }
     else if (e.role === 'out') add('cmsg ai cout', cmdCard(e.text));
     else if (e.role === 'note') add('cnote', esc(e.text));
+    else if (e.role === 'tool' && AGENT_TOOLS.includes(e.name)) { tools[e.id] = add('ctool cagent', agentHtml(e)); tools[e.id].dataset.tool = e.id; agentSet(c, e.id, { st: 'left' }, tools[e.id]); }
     else if (e.role === 'tool') tools[e.id] = add('ctool', `<details><summary>${toolLabel(e)}</summary><pre class="cin">${esc(JSON.stringify(e.input, null, 2).slice(0, 4000))}</pre></details>`);
+    else if (e.role === 'result' && e.agent && tools[e.id]) agentSet(c, e.id, e.agent.bg ? { bg: true } : { ...e.agent, st: e.err ? 'fail' : e.agent.st, report: e.out }, tools[e.id]);
+    else if (e.role === 'task' && tools[e.id]) agentSet(c, e.id, { st: e.st, report: e.report, tokens: e.tokens, tools: e.tools, ms: e.ms }, tools[e.id]);
     else if (e.role === 'result' && tools[e.id]) {
       tools[e.id].classList.toggle('err', e.err);
       tools[e.id].querySelector('details').insertAdjacentHTML('beforeend', `${e.out ? `<pre>${esc(e.out)}</pre>` : ''}${toolPics(e.images)}`);
@@ -2739,6 +2743,7 @@ async function moveToTerm() {
   const id = st.active, c = chats[id], sid = c?.sessionId;
   if (!sid) { toast('채팅에 옮길 대화가 없어요 · 터미널로만 바꿉니다'); return setMode('term'); }
   if (c.sending) return toast('답변이 끝난 뒤 옮길 수 있어요');
+  if (bgRun(c)) return toast('에이전트가 일을 끝낸 뒤 옮길 수 있어요');
   window.shell.chatStop(c.key);
   setMode('term');
   for (let i = 0; i < 40 && !(await window.shell.ptyFg(id)); i++) await sleep(100); // 처음 여는 터미널이면 셸이 뜰 때까지
@@ -3347,6 +3352,71 @@ function cmdCard(text) {
 
 // 도구 결과 속 그림(Read로 연 png 등)
 const toolPics = (urls) => (urls?.length ? `<div class="cthumbs">${urls.map((u) => `<img class="cpic" src="${u}">`).join('')}</div>` : '');
+/* ---------- 서브 에이전트 카드(원격 접속 6-2b 마무리, 2026-11-25) ----------
+   Agent·Task 도구 줄 대신 '무엇을 맡겼고 어디까지 했는지'(사용자 피드백: 터미널에서는 서브 에이전트가 보이는데 채팅에서는 돌아가는지조차 몰랐다).
+   접힌 카드: 설명·종류·경과 시간 / 지금 하는 일·도구 수·토큰. 펼치면 맡긴 일·한 일·결과. 여럿이 돌면 카드도 여럿.
+   소식은 system task_started → task_progress → task_notification(chat-core 주석). 서브 에이전트 안의 말·도구 줄은 대화에 섞지 않는다.
+   상태는 대화마다 c.tasks(도구 id → 상태). 백그라운드로 띄운 것은 차례가 끝나도 돈다: 그동안 대화는 작업 중(convLive, 섬) */
+const AGENT_TOOLS = ['Agent', 'Task'];
+// 함수 선언(끌어올림): convLive가 파일 앞쪽에서 부른다
+function tasksOf(c) { return (c.tasks ||= new Map()); }
+function bgRun(c) { return !!c && [...tasksOf(c).values()].some((t) => t.st === 'run'); }
+function agentSince(c) { return Math.min(Date.now(), ...[...tasksOf(c).values()].filter((t) => t.st === 'run').map((t) => t.since || Date.now())); }
+const taskSt = (s) => (s === 'completed' ? 'done' : s === 'failed' ? 'fail' : s === 'killed' || s === 'stopped' || s === 'cancelled' ? 'stop' : 'done');
+const tookMs = (ms) => { const x = Math.max(1, Math.round(ms / 1000)); return x < 60 ? `${x}초` : x < 3600 ? `${Math.floor(x / 60)}분 ${x % 60}초` : `${Math.floor(x / 3600)}시간 ${Math.floor((x % 3600) / 60)}분`; };
+function agentHtml(b) {
+  const i = b.input || {}, kind = i.subagent_type && i.subagent_type !== 'general-purpose' ? `<span class="cak">${esc(i.subagent_type)}</span>` : '';
+  return `<details><summary><span class="cah"><i class="cai"></i><span class="cat"><b>에이전트</b> ${esc(String(i.description || '맡긴 일').replace(/\s+/g, ' ').slice(0, 160))}</span>${kind}<time></time></span><span class="cas"></span></summary>
+    <div class="cab">${i.prompt ? `<div class="cal">맡긴 일</div><pre>${esc(String(i.prompt).slice(0, 4000))}</pre>` : ''}<div class="cal" data-k="steps" hidden>한 일</div><ol data-k="steps" hidden></ol><div class="cal" data-k="rep" hidden>결과</div><div class="crep" data-k="rep" hidden></div></div></details>`;
+}
+// 상태를 바꾸고 카드를 다시 그린다. el: 기록에서 되살리는 중이라 아직 화면에 없는 카드
+function agentSet(c, id, patch, el) {
+  const T = tasksOf(c);
+  el ||= c.list.querySelector(`.cagent[data-tool="${CSS.escape(id)}"]`);
+  let t = T.get(id);
+  if (!t) { if (!el) return null; T.set(id, (t = { st: 'left', steps: [] })); }
+  if (el) t.el = el;
+  if (patch.step && patch.step !== t.steps.at(-1)) { t.steps.push(String(patch.step).slice(0, 200)); if (t.steps.length > 40) t.steps.shift(); }
+  const newRep = !!patch.report && patch.report !== t.report;
+  for (const [k, v] of Object.entries(patch)) if (v != null && k !== 'step') t[k] = v;
+  if (patch.step) t.step = patch.step;
+  if (t.st !== 'run') t.step = null;
+  if (!t.el) return t;
+  const e = t.el;
+  e.classList.remove('run', 'done', 'fail', 'stop');
+  if (t.st !== 'left') e.classList.add(t.st);
+  const tm = e.querySelector('time');
+  if (t.st === 'run') { tm.dataset.since = t.since || Date.now(); tm.textContent = clock(+tm.dataset.since); }
+  else { delete tm.dataset.since; tm.textContent = t.ms ? tookMs(t.ms) : ''; }
+  const bits = [t.st === 'run' ? t.step || (t.bg ? '백그라운드에서 일하는 중' : '일하는 중') : t.st === 'left' ? (t.bg ? '백그라운드로 맡김' : '맡김') : { done: '끝남', fail: '실패', stop: '멈춤' }[t.st]];
+  if (t.tools) bits.push(`도구 ${t.tools}번`);
+  if (t.tokens) bits.push(`${kTok(t.tokens)} 토큰`);
+  e.querySelector('.cas').textContent = bits.join(' · ');
+  if (t.steps.length) {
+    e.querySelectorAll('[data-k="steps"]').forEach((x) => { x.hidden = false; });
+    e.querySelector('ol[data-k="steps"]').innerHTML = t.steps.map((x) => `<li>${esc(x)}</li>`).join('');
+  }
+  if (newRep) {
+    e.querySelectorAll('[data-k="rep"]').forEach((x) => { x.hidden = false; });
+    e.querySelector('.crep').innerHTML = md(t.report, chatBase(c));
+  }
+  return t;
+}
+setInterval(() => document.querySelectorAll('.cagent time[data-since]').forEach((t) => { t.textContent = clock(+t.dataset.since); }), 1000);
+// 서브 에이전트 소식(system task_*). 돌던 대화가 뒤에 있고 다 끝났으면: Claude가 스스로 다음 차례를 시작할 틈을 두고 프로세스를 내린다
+function agentEvent(c, o) {
+  const id = o.tool_use_id, u = o.usage || {};
+  if (!id) return;
+  if (o.subtype !== 'task_notification' && !o.subagent_type) return; // 백그라운드로 띄운 셸 등은 카드가 아니다
+  const run = { st: 'run', tools: u.tool_uses, tokens: u.total_tokens, since: u.duration_ms ? Date.now() - u.duration_ms : null };
+  if (o.subtype === 'task_started') agentSet(c, id, { ...run, bg: !!o.is_backgrounded, since: tasksOf(c).get(id)?.since || Date.now() });
+  else if (o.subtype === 'task_progress') agentSet(c, id, { ...run, step: o.description });
+  else if (o.subtype === 'task_notification') {
+    agentSet(c, id, { st: taskSt(o.status), report: o.summary, tools: u.tool_uses, tokens: u.total_tokens, ms: u.duration_ms });
+    setTimeout(() => { if (convs[c.key] === c && !convLive(c) && chats[c.id] !== c) window.shell.chatStop(c.key); }, 15000);
+  }
+}
+
 function toolLabel(t) {
   const i = t.input || {};
   const arg = i.command || i.file_path || i.pattern || i.url || i.query || i.description || '';
@@ -3378,6 +3448,8 @@ function onChatEvent(key, o) {
     }
     return;
   }
+  if (o.parent_tool_use_id && (o.type === 'assistant' || o.type === 'user')) return; // 서브 에이전트 안의 말·도구: 카드가 task_progress로 보인다
+  if (o.type === 'system' && /^task_(started|progress|notification)$/.test(o.subtype || '')) return agentEvent(c, o);
   // 보내지 않았는데 일이 이어짐(Claude Code가 백그라운드 작업 알림으로 스스로 다음 차례를 시작함, 따라 보는 폰의 차례 등): 작업 중으로
   // (2026-11-25 사용자 피드백: 진행 중인데 생각 중 표시·중지 버튼이 없었다)
   if (!c.sending && (o.type === 'delta' || (o.type === 'assistant' && o.message?.model !== '<synthetic>' && !o.parent_tool_use_id))) {
@@ -3442,6 +3514,12 @@ function onChatEvent(key, o) {
         if (!c.cur) { c.cur = chatAdd(c, 'cmsg ai', ''); actRow(c.cur); }
         typeInto(c, c.cur, b.text);
         c.cur = null;
+      } else if (b.type === 'tool_use' && AGENT_TOOLS.includes(b.name)) {
+        c.cur = null;
+        if (c.list.querySelector(`.cagent[data-tool="${CSS.escape(b.id)}"]`)) continue; // 기록에서 되살린 카드(다시 붙음)
+        const el = chatAdd(c, 'ctool cagent', agentHtml(b));
+        el.dataset.tool = b.id;
+        agentSet(c, b.id, { st: 'run', since: Date.now() }, el);
       } else if (b.type === 'tool_use') {
         c.cur = null;
         const el = chatAdd(c, 'ctool', `<details><summary>${toolLabel(b)}</summary><pre class="cin">${esc(JSON.stringify(b.input, null, 2).slice(0, 4000))}</pre></details>`);
@@ -3459,6 +3537,13 @@ function onChatEvent(key, o) {
       if (b.type !== 'tool_result') continue;
       const el = c.list.querySelector(`[data-tool="${CSS.escape(b.tool_use_id)}"]`);
       if (!el) continue;
+      if (el.classList.contains('cagent')) {
+        // 백그라운드로 띄움: 결과는 나중에(task_notification). 앞에서 돈 것: 보고·토큰·도구 수(main이 읽어 붙인 garden_agent)
+        const a = o.garden_agent;
+        if (a?.bg) agentSet(c, b.tool_use_id, { bg: true });
+        else agentSet(c, b.tool_use_id, { ...(a || {}), st: b.is_error ? 'fail' : a?.st || 'done', report: a?.report || (b.is_error ? contentText(b.content) : null) });
+        continue;
+      }
       const out = Array.isArray(b.content) ? b.content.map((x) => x.text || '').join('\n') : String(b.content ?? '');
       el.classList.toggle('err', !!b.is_error);
       const pics = Array.isArray(b.content) ? b.content.filter((x) => x.type === 'image' && x.source?.data).map((x) => `data:${x.source.media_type};base64,${x.source.data}`) : [];
@@ -3501,9 +3586,9 @@ function onChatEvent(key, o) {
     drawCtx(c);
     // 끼어들 틈 없이 답이 끝났으면 대기 메시지는 다음 답이 된다 → 계속 진행 중
     flushQueue(c);
-    if (c.follow) { c.follow.busy = false; setView(c); }
+    if (c.follow) { c.follow.busy = bgRun(c); setView(c); } // 폰 쪽 서브 에이전트가 아직 돌면 계속 기다림(끝나면 Claude가 스스로 다음 차례)
     if (!c.queue.length) setSending(c, false);
-    if (!c.sending && chats[c.id] !== c) window.shell.chatStop(c.key); // 뒤에서 돌던 대화가 끝남: 프로세스만 내린다(화면은 다시 볼 때까지 두고, 다음 메시지는 --resume)
+    if (!c.sending && !bgRun(c) && chats[c.id] !== c) window.shell.chatStop(c.key); // 뒤에서 돌던 대화가 끝남(서브 에이전트가 도는 동안은 둔다): 프로세스만 내린다(화면은 다시 볼 때까지 두고, 다음 메시지는 --resume)
     const denied = o.permission_denials || [];
     if (denied.length) chatAdd(c, 'cnote warn', `실행하지 않은 작업: ${denied.map((d) => esc(d.tool_name)).join(', ')}`);
     else if (o.is_error) chatAdd(c, 'cnote warn', esc(o.result || o.subtype || '오류'));
@@ -3551,6 +3636,7 @@ function drawFoot(c) {
 // 바꾸기: 답하는 중에는 막는다. 쉬는 중이면 프로세스만 내려 두고(다음 메시지에 --resume) 안내를 남긴다
 function setChatOpt(c, k, v, note) {
   if (c.sending) return toast('답변이 끝난 뒤에 바꿀 수 있어요');
+  if (bgRun(c)) return toast('에이전트가 일을 끝낸 뒤에 바꿀 수 있어요');
   const o = chatOpts(c.id);
   if ((o[k] || null) === (v || null)) return;
   if (v) o[k] = v; else delete o[k];

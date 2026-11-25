@@ -59,13 +59,45 @@ async function tailTitle(f) {
   return null;
 }
 
+/* 서브 에이전트(Agent·Task 도구, 6-2b 마무리): 맥·폰 채팅이 '무엇을 맡겼고 어디까지 했는지'를 카드로 그린다.
+   실시간으로는 system task_started → task_progress(지금 하는 일·도구 수·토큰) → task_notification(보고)가 온다(2.1.332 확인).
+   앞에서 돈 것(기본)은 그 차례 안에서 끝나고 도구 결과에 보고가 담긴다. 백그라운드로 띄운 것은 도구 결과가 'Async agent launched'뿐이고,
+   차례가 끝난 뒤에도 돌다가 끝나면 Claude가 스스로 다음 차례를 시작한다(기록에는 사용자 차례로 '<task-notification>' 줄) */
+const AGENT_TOOLS = ['Agent', 'Task'];
+const taskSt = (s) => (s === 'completed' ? 'done' : s === 'failed' ? 'fail' : s === 'killed' || s === 'stopped' || s === 'cancelled' ? 'stop' : 'done');
+const num = (v) => (Number.isFinite(+v) && +v > 0 ? +v : null);
+/** 에이전트 도구 결과 → { bg, st, report, tokens, tools, ms }. 에이전트 결과가 아니면 null(known: 도구 이름이 Agent·Task임을 아는 곳)
+ *  @param {string} text  도구 결과 글  @param {object} [tur]  기록의 toolUseResult(실시간은 tool_use_result) */
+function agentOut(text, tur, known = false) {
+  const t = String(text || '');
+  if (tur?.isAsync || /^Async agent launched/.test(t)) return { bg: true, st: 'run' };
+  if (!known && !tur?.agentId && !t.includes('[Subagent hand-back]')) return null;
+  let report;
+  if (Array.isArray(tur?.content)) report = tur.content.map((x) => x.text || '').join('');
+  else {
+    // Claude Code가 보고를 안내 글로 감싸고 줄마다 두 칸 들여 쓴다
+    const i = t.indexOf('The report follows:\n');
+    report = i >= 0 ? t.slice(i + 20).replace(/\nagentId: [\s\S]*$/, '').replace(/^ {2}/gm, '') : t;
+  }
+  report = report.replace(/<tools-used-before-summary>[\s\S]*?<\/tools-used-before-summary>/g, '').replace(/\n<usage>[\s\S]*$/, '').trim();
+  return { bg: false, st: tur?.status ? taskSt(tur.status) : 'done', report: report.slice(0, 20000), tokens: num(tur?.totalTokens), tools: num(tur?.totalToolUseCount), ms: num(tur?.totalDurationMs) };
+}
+/** 백그라운드 에이전트가 끝났다는 줄(기록의 사용자 차례) → { id(도구 id), st, report, tokens, tools, ms } 아니면 null */
+function taskNote(s) {
+  if (typeof s !== 'string' || !/^\s*<task-notification>/.test(s)) return null;
+  const g = (k) => (s.match(new RegExp(`<${k}>([\\s\\S]*?)</${k}>`)) || [])[1];
+  const id = g('tool-use-id');
+  if (!id) return null;
+  return { id, st: taskSt(g('status')), report: (g('result') || '').trim().slice(0, 20000), tokens: num(g('subagent_tokens')), tools: num(g('tool_uses')), ms: num(g('duration_ms')) };
+}
+
 /** 저장된 대화를 말풍선용으로 줄인다. uuid = 기록 줄 id(실시간 출력의 uuid와 같다: 폰이 겹치지 않게 그린다)
  *  @param {string} sessionId  @param {{images?: boolean}} [o]  images: false면 그림(data:)을 빼고 수만 남긴다(폰) */
 function historyOf(sessionId, o = {}) {
   const file = sessionFile(sessionId);
   if (!file) return null;
   const pics = (arr) => (o.images === false ? [] : arr);
-  const out = [];
+  const out = [], names = new Map(); // names: 도구 id → 이름(에이전트 결과를 알아보려고)
   let lastModel = null, ctx = 0, title = null; // ctx: 마지막 답 때 컨텍스트에 든 토큰 · title: 마지막 이름(/rename·Garden 이름 바꾸기)
   for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
     let o2;
@@ -82,6 +114,8 @@ function historyOf(sessionId, o = {}) {
     }
     if (o2.type !== 'user' && o2.type !== 'assistant') continue;
     const content = o2.message?.content;
+    const note = o2.type === 'user' && taskNote(typeof content === 'string' ? content : Array.isArray(content) && content.length === 1 ? content[0]?.text : null);
+    if (note) { out.push({ role: 'task', ...note }); continue; }
     if (typeof content === 'string') {
       const stdout = content.match(/^<local-command-stdout>([\s\S]*?)<\/local-command-stdout>$/);
       if (stdout) { if (stdout[1].trim() && stdout[1].trim() !== 'Compacted') out.push({ role: 'out', text: stdout[1].trim(), uuid }); continue; }
@@ -105,7 +139,9 @@ function historyOf(sessionId, o = {}) {
         if (b.type !== 'tool_result') continue;
         const r = Array.isArray(b.content) ? b.content.map((x) => x.text || '').join('\n') : String(b.content ?? '');
         const images = pics(Array.isArray(b.content) ? b.content.filter((x) => x.type === 'image' && x.source?.data).map((x) => `data:${x.source.media_type};base64,${x.source.data}`) : []);
-        out.push({ role: 'result', id: b.tool_use_id, out: r.slice(0, 4000), err: !!b.is_error, images });
+        const agent = AGENT_TOOLS.includes(names.get(b.tool_use_id)) ? agentOut(r, content.length === 1 ? o2.toolUseResult : null, true) : null;
+        if (agent) { const { report, ...meta } = agent; out.push({ role: 'result', id: b.tool_use_id, out: report || '', err: !!b.is_error, images, agent: meta }); }
+        else out.push({ role: 'result', id: b.tool_use_id, out: r.slice(0, 4000), err: !!b.is_error, images });
       }
     } else {
       if (o2.message?.model && o2.message.model !== '<synthetic>') {
@@ -115,7 +151,7 @@ function historyOf(sessionId, o = {}) {
       }
       content.forEach((b, i) => {
         if (b.type === 'text' && b.text.trim()) out.push({ role: 'ai', text: b.text, uuid, i });
-        else if (b.type === 'tool_use') out.push({ role: 'tool', id: b.id, name: b.name, input: b.input, uuid, i });
+        else if (b.type === 'tool_use') { names.set(b.id, b.name); out.push({ role: 'tool', id: b.id, name: b.name, input: b.input, uuid, i }); }
       });
     }
   }
@@ -187,4 +223,4 @@ function termSids() {
   return out;
 }
 
-module.exports = { CHAT_PERMS, CHAT_EFFORTS, SID_RE, chatCommand, stripTags, sessionFile, cleanupDays, tailTitle, historyOf, recentConvs, termSids };
+module.exports = { CHAT_PERMS, CHAT_EFFORTS, SID_RE, AGENT_TOOLS, chatCommand, stripTags, sessionFile, cleanupDays, tailTitle, historyOf, recentConvs, termSids, agentOut, taskNote, taskSt };
