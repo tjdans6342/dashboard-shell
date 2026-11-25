@@ -159,22 +159,28 @@ h2 .w{color:var(--wait)}h2 .b{color:var(--busy)}h2 .d{color:var(--ok)}
 .ho p{margin:0;font-size:14px;line-height:1.55;color:var(--ink-2)}
 .loading .ho button{margin-top:18px}
 /* Claude 탭(원격 접속 6-2b): 맥처럼 시스템 > 화면 · Claude, Claude 안에서 채팅 · 터미널(2026-11-25 사용자 결정).
-   채팅 = 맥 채팅과 같은 대화(기록 + 실시간), 터미널 = 6-2a. 대화 옮기기(터미널 ↔ 채팅)는 폰에서 특히 필요해(사용자 요청) 줄에 바로 */
+   헤더는 한 줄(같은 날 사용자 결정: 두 줄이라 110px이 늘 떠 있었다): Claude 탭이면 위 바의 이름 자리에 [채팅 | 터미널](아이콘은 남긴다),
+   대화 이름은 대화 위에 뜬 칩(누르면 목록, 목록 맨 위가 새 대화), 터미널의 '채팅으로 옮기기'도 터미널 위에 뜬 칩 */
+.bar .bsp{flex:1}
+#sys:not(.tmode) .seg2{display:none}
+#sys:not(.tmode) .bar .bsp{display:none}
+#sys.tmode .bar .name{flex:none}
+#sys.tmode .bar .name > span:not(.ico){display:none}
 .cpane{flex:1;min-height:0;display:flex;flex-direction:column}
-.csub{flex:none;display:flex;align-items:center;gap:8px;padding:6px 10px 7px;background:var(--bg);box-shadow:inset 0 -.5px 0 var(--line)}
 .seg2{flex:none;display:flex;gap:2px;padding:2px;border-radius:10px;background:var(--press)}
-.seg2 button{position:relative;min-width:56px;height:32px;padding:0 10px;border-radius:8px;font-size:14px;font-weight:600;color:var(--ink-3)}
+.seg2 button{position:relative;min-width:52px;height:32px;padding:0 9px;border-radius:8px;font-size:14px;font-weight:600;color:var(--ink-3)}
 .seg2 button.on{background:var(--surface);color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,.08),0 0 0 .5px var(--line)}
 .seg2 button.me::after{content:"";position:absolute;top:4px;right:5px;width:6px;height:6px;border-radius:50%;background:var(--ok)}
-.cconv{flex:1;min-width:0;height:36px;display:flex;align-items:center;gap:4px;padding:0 8px;border-radius:10px;font-size:15px;font-weight:600;color:var(--ink)}
-.cconv span{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.cconv svg{flex:none;width:17px;height:17px;color:var(--ink-3)}
-.cconv:active,.cnew:active,.cmove:active{background:var(--press)}
-.cnew{flex:none;width:40px;height:36px;display:flex;align-items:center;justify-content:center;border-radius:10px;color:var(--ink-2)}
-.cnew svg{width:21px;height:21px}
-.cmove{flex:none;margin-left:auto;height:34px;padding:0 12px;border-radius:10px;background:var(--surface);box-shadow:inset 0 0 0 1px var(--line);font-size:14px;font-weight:600;color:var(--ink)}
 .chpane{flex:1;min-height:0;position:relative;display:flex;flex-direction:column}
-.cmsgs{flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:14px 12px 18px;font-size:15px;line-height:1.55}
+.cconv,.cmove{position:absolute;z-index:4;top:8px;height:32px;display:flex;align-items:center;gap:3px;border-radius:16px;font-size:14px;font-weight:600;color:var(--ink);
+  background:color-mix(in srgb,var(--surface) 86%,transparent);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);box-shadow:0 2px 10px rgba(0,0,0,.08),0 0 0 .5px var(--line)}
+.cconv{left:50%;transform:translateX(-50%);max-width:calc(100% - 96px);padding:0 8px 0 13px}
+.cconv span{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cconv svg{flex:none;width:16px;height:16px;color:var(--ink-3)}
+.cmove{right:10px;padding:0 13px}
+.cconv:active,.cmove:active{background:var(--press)}
+.tpane{position:relative}
+.cmsgs{flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:50px 12px 18px;font-size:15px;line-height:1.55}
 .cmsgs .cempty{margin:40px 16px;text-align:center;color:var(--ink-3);font-size:14px}
 .cu{display:flex;justify-content:flex-end;margin:14px 0 10px}
 .cu .b{max-width:86%;padding:9px 13px;border-radius:18px 18px 6px 18px;background:var(--press);white-space:pre-wrap;word-break:break-word}
@@ -244,12 +250,10 @@ h2 .w{color:var(--wait)}h2 .b{color:var(--busy)}h2 .d{color:var(--ok)}
 .cgo:disabled{opacity:.22}
 .cgo.stop{background:var(--press);color:var(--ink)}
 .cgo svg{width:20px;height:20px}
-/* 키보드가 떠 있으면(입력칸에 포커스): 위 바를 접고 채팅은 대화 이름 한 줄만, 터미널은 그것도 없이. 아래 홈 막대 여백도 없앤다 */
+/* 키보드가 떠 있으면(입력칸에 포커스): 위 바를 접는다(채팅은 대화 이름 칩만 남는다). 아래 홈 막대 여백도 없앤다 */
 html.kb #sys.tmode .bar{display:none}
-html.kb #sys.tmode .csub{padding-top:max(6px,env(safe-area-inset-top))}
-html.kb #sys.tmode .seg2,html.kb #sys.tmode .cnew,html.kb #sys.tmode .cmove{display:none}
-html.kb #cpane.term .csub{display:none}
-html.kb #cpane.term .tview{padding-top:max(6px,env(safe-area-inset-top))}
+html.kb #sys.tmode .cpane{padding-top:env(safe-area-inset-top)}
+html.kb #sys.tmode .cmove{display:none}
 html.kb .cfoot,html.kb .tfoot{padding-bottom:8px}
 .cfoot .cban{margin:0 0 8px;font-size:13.5px;color:var(--ink-2)}
 .cfoot .cban b{color:var(--ink)}
@@ -291,6 +295,8 @@ html.kb .cfoot,html.kb .tfoot{padding-bottom:8px}
     <header class="bar" id="bar">
       <button class="ib" id="back" aria-label="첫 화면으로"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></button>
       <div class="name" id="sysName"></div>
+      <div class="seg2" id="seg2" role="tablist"><button data-cm="chat" role="tab">채팅</button><button data-cm="term" role="tab">터미널</button></div>
+      <span class="bsp"></span>
       <div class="seg" id="seg" role="tablist">
         <button data-tab="dash" role="tab" aria-label="화면"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"><rect x="3.5" y="4" width="17" height="16" rx="3"/><path d="M3.5 9h17M9.5 9v11"/></svg></button>
         <button data-tab="claude" role="tab" aria-label="Claude"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3.5v4.2M12 16.3v4.2M3.5 12h4.2M16.3 12h4.2M6 6l3 3M15 15l3 3M18 6l-3 3M9 15l-3 3"/></svg></button>
@@ -299,17 +305,13 @@ html.kb .cfoot,html.kb .tfoot{padding-bottom:8px}
     </header>
     <div class="frame" id="frame"><div class="loading" id="loading"></div></div>
     <div class="cpane" id="cpane" hidden>
-      <div class="csub" id="csub">
-        <div class="seg2" id="seg2" role="tablist"><button data-cm="chat" role="tab">채팅</button><button data-cm="term" role="tab">터미널</button></div>
-        <button class="cconv" id="cconv" aria-label="대화 목록"><span id="cconvName">대화</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 10l5 5 5-5"/></svg></button>
-        <button class="cnew" id="cnew" aria-label="새 대화"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>
-        <button class="cmove" id="cmove" hidden></button>
-      </div>
       <div class="tpane" id="tpane" hidden>
+        <button class="cmove" id="cmove" hidden></button>
         <div class="tview" id="tview"><div class="tx" id="tx"></div><div class="loading" id="tload" hidden></div></div>
         <div class="tfoot" id="tfoot"></div>
       </div>
       <div class="chpane" id="chpane" hidden>
+        <button class="cconv" id="cconv" aria-label="대화 목록"><span id="cconvName">대화</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 10l5 5 5-5"/></svg></button>
         <div class="cmsgs" id="cmsgs"></div>
         <button class="cdown" id="cdown" aria-label="맨 아래로" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M6 13l6 6 6-6"/></svg></button>
         <div class="cfoot" id="cfoot"></div>
@@ -547,7 +549,7 @@ async function setTab(t, force, sid) {
   $('tpane').hidden = !inTerm();
   $('chpane').hidden = !inChat();
   $('cpane').classList.toggle('term', inTerm());
-  $('cconv').hidden = $('cnew').hidden = !inChat();
+  $('cconv').hidden = !inChat();
   closeMenu();
   measureBar();
   if (t === 'claude') prepVerify(); // 누르는 순간 바로 Face ID를 부를 수 있게 미리
@@ -1417,7 +1419,6 @@ $('cconv').addEventListener('click', async () => {
   if (L && CH) { CH.convs = L.convs; CH.term = L.term; syncLive(); }
   convSheet();
 });
-$('cnew').addEventListener('click', () => { if (CH) showConv(null); });
 // 대화 옮기기(맥의 '채팅으로 옮기기'·'터미널로 옮기기'와 같다): 터미널 → 채팅은 쉬는 claude를 끄고 그 대화를 채팅으로,
 // 채팅 → 터미널은 채팅 claude를 내리고 터미널에 claude --resume
 async function fromTerm() {
