@@ -512,6 +512,9 @@ const chat = {
   },
   // 여는 순간: 도는 대화마다 그 요청의 지난 출력(preplay) + 이어지는 출력. 겹치지 않게 줄 끝 글자 수(end)로 거른다
   async open(sys, fn) {
+    // 채팅 호스트가 아직 없으면 띄워서 붙는다: 붙지 못한 채 열어 두면 맥이 나중에 띄운 대화의 출력을 못 받아,
+    // 폰은 다시 들어가야 '맥에서 진행 중'이 보였다(2026-11-25 사용자 피드백)
+    await chatClient().call('hello').catch(() => {});
     const early = [], tmp = (ev, d, end) => early.push([ev, d, end]);
     const set = cSubs.get(sys) || cSubs.set(sys, new Set()).get(sys);
     set.add(tmp);
