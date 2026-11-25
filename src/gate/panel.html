@@ -318,17 +318,17 @@ function paneSystems() {
     <div class="grp">${rows || '<div class="empty">시스템이 없어요.</div>'}</div>
     <p class="note">끄면 외부 기기에서는 그 시스템이 목록에서 빠지고 주소로 열어도 막혀요. 맥에서는 그대로 써요.</p>`;
 }
-const EV = { open: '열기', save: '저장', deny: '막음', enable: '연결 켬', disable: '연결 끔', revoke: '끊기', expire: '열쇠 만료', 'pair-open': '연결 받기 시작', paired: '기기 연결', 'pair-wrong': '숫자 틀림', 'pair-close': '연결 받기 닫힘', 'pair-start': '연결 요청', 'pair-approve': '허락', 'pair-reject': '거절함', 'pair-expire': '연결 요청 만료', stop: '외부 기기에서 끔', guard: '안전장치 걸림', 'guard-off': '안전장치 풀림' };
+const EV = { open: '열기', save: '저장', deny: '막음', enable: '연결 켬', disable: '연결 끔', revoke: '끊기', expire: '열쇠 만료', 'pair-open': '연결 받기 시작', paired: '기기 연결', 'pair-wrong': '숫자 틀림', 'pair-close': '연결 받기 닫힘', 'pair-start': '연결 요청', 'pair-approve': '허락', 'pair-reject': '거절함', 'pair-expire': '연결 요청 만료', stop: '외부 기기에서 끔', guard: '안전장치 걸림', 'guard-off': '안전장치 풀림', passkey: 'Face ID 잠금 만듦', verify: 'Face ID 확인', 'verify-fail': 'Face ID 실패', term: '터미널 봄', 'term-take': '터미널 이어 씀', 'term-start': '터미널 켬' };
 const WHY = { host: '주소가 다름', 'no-identity': 'Tailscale 표시 없음', account: '다른 계정', port: '없는 포트', origin: '다른 화면에서 보냄', preflight: '사전 요청', device: '등록 안 된 기기', hidden: '외부 기기에서 숨긴 시스템', server: '서버를 못 켬', guard: '맥 안전장치', off: '다른 곳에서 끔', upstream: '서버에 못 닿음', 'not-found': '없는 주소' };
 function paneLog() {
   const dev = new Map((S?.devices || []).map((d) => [d.id, d.name]));
   for (const r of logRows) if (r.device && r.name) dev.set(r.device, r.name);
-  const list = logFilter === 'deny' ? logRows.filter((r) => r.ev === 'deny') : logRows;
+  const list = logFilter === 'deny' ? logRows.filter((r) => r.ev === 'deny' || r.ev === 'verify-fail') : logRows; // Face ID 실패도 막은 것
   const trs = list.map((r) => {
     const t = new Date(r.t), when = `${t.getMonth() + 1}/${t.getDate()} ${String(t.getHours()).padStart(2, '0')}:${String(t.getMinutes()).padStart(2, '0')}`;
     const what = [dev.get(r.device) || r.name || '', r.sys ? SYS[r.sys]?.name || r.sys : r.ev === 'open' ? '첫 화면' : '', r.method && r.method !== 'GET' ? `${r.method} ${r.path || ''}` : '', r.ev === 'guard' ? r.why || '' : ''].filter(Boolean).join(' · ');
-    const why = r.reason ? `${WHY[r.reason] || r.reason}${r.ip ? ' · ' + r.ip : ''}` : '';
-    return `<tr class="${r.ev === 'deny' ? 'deny' : ''}"><td class="tm">${when}</td><td class="ev">${esc(EV[r.ev] || r.ev)}</td><td class="d">${esc(what)}${why ? `<small>${esc(why)}</small>` : ''}</td></tr>`;
+    const why = r.reason ? `${WHY[r.reason] || r.reason}${r.ip ? ' · ' + r.ip : ''}` : r.why || ''; // r.why = Face ID 실패 이유(문이 적은 한국어)
+    return `<tr class="${r.ev === 'deny' || r.ev === 'verify-fail' ? 'deny' : ''}"><td class="tm">${when}</td><td class="ev">${esc(EV[r.ev] || r.ev)}</td><td class="d">${esc(what)}${why ? `<small>${esc(why)}</small>` : ''}</td></tr>`;
   }).join('');
   return `<h3><span>접속 기록</span><div class="seg"><button data-filter="all" class="${logFilter === 'all' ? 'on' : ''}">전체</button><button data-filter="deny" class="${logFilter === 'deny' ? 'on' : ''}">막은 것</button></div></h3>
     <div class="grp">${trs ? `<table class="lt">${trs}</table>` : `<div class="empty">${logFilter === 'deny' ? '막은 기록이 없어요.' : '아직 기록이 없어요.'}</div>`}</div>
