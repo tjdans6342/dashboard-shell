@@ -74,8 +74,10 @@ function send(doorPort, { host = HOST, port = null, method = 'GET', path: p = '/
   const HOME_INFO = { sections: [{ name: '그룹', ids: ['b', 'a'] }], icons: { a: { emoji: '💰' }, b: { url: 'javascript:alert(1)' } }, on: { a: true, b: false }, app: true, claude: [{ st: 'busy', id: 'a', name: 'Alpha', since: 1 }, { st: 'wait', id: 'zzz', name: '숨김' }] }; // 3단계 폰 화면
   let STOPPED = null, HOLD = null; // 한 시스템은 한 곳에서만: 가짜 '잡은 곳'
   let TERM_HOLD = null; // 폰 터미널: 가짜 '이어 쓰는 기기'
+  let CHAT_CALLS = [];
+  const FAKE_CHAT = { list: async () => ({ convs: [], term: null, hasTerm: false }), history: () => [], open: async () => ({ procs: [], events: [], off() {} }), send: async (sys, sid, text) => (CHAT_CALLS.push(['send', sys, text]), { ok: true, hk: 'h1' }), reply: async () => ({ ok: true, tool: 'Bash' }), stop: async (sys, hk) => (CHAT_CALLS.push(['stop', hk]), { ok: true }), procOf: (sys, hk) => (hk === 'mine' ? { dev: door.devices.list()[0].id } : hk === 'mac' ? { dev: null } : null), fromTerm: async () => ({ ok: true, sid: 'x' }), toTerm: async () => ({ ok: true }) };
   const FAKE_TERMS = { list: async () => [], open: async () => null, write: async () => ({ ok: true }), take: async () => ({ ok: true }), start: async () => ({ ok: true, started: true }), holder: () => TERM_HOLD };
-  const door = createDoor({ dataDir, terms: FAKE_TERMS, host: () => HOST, systems: () => SYS, holderOf: (id) => (HOLD && HOLD.id === id ? HOLD : null), claim: (id, devId, name, force) => { if (HOLD && HOLD.id === id && HOLD.who !== 'ext:' + devId && HOLD.viewing && !force) return { ok: false, ask: `${HOLD.name}에서 보고 있어요`, by: HOLD.name }; const changed = !!HOLD && HOLD.id === id && HOLD.who !== 'ext:' + devId; HOLD = { id, who: 'ext:' + devId, name }; return { ok: true, changed }; }, stop: async (id, confirm) => { if (id === 'b' && !confirm) return { ok: false, ask: ['맥에서 보고 있어요'] }; STOPPED = id; return { ok: true }; }, ensure: async (id) => (ENSURE_GUARD ? { guard: ENSURE_GUARD } : ENSURE_OFF ? { off: ENSURE_OFF } : macPorts[id] || null), macState: () => MAC, homeInfo: () => HOME_INFO, phonePage: path.join(__dirname, '..', 'src', 'remote', 'phone.html'), now: () => clock, onChange: (w, d) => events.push([w, d]), touchIcon: path.join(__dirname, '..', 'src', 'remote', 'touch-icon.png') });
+  const door = createDoor({ dataDir, terms: FAKE_TERMS, chat: FAKE_CHAT, host: () => HOST, systems: () => SYS, holderOf: (id) => (HOLD && HOLD.id === id ? HOLD : null), claim: (id, devId, name, force) => { if (HOLD && HOLD.id === id && HOLD.who !== 'ext:' + devId && HOLD.viewing && !force) return { ok: false, ask: `${HOLD.name}에서 보고 있어요`, by: HOLD.name }; const changed = !!HOLD && HOLD.id === id && HOLD.who !== 'ext:' + devId; HOLD = { id, who: 'ext:' + devId, name }; return { ok: true, changed }; }, stop: async (id, confirm) => { if (id === 'b' && !confirm) return { ok: false, ask: ['맥에서 보고 있어요'] }; STOPPED = id; return { ok: true }; }, ensure: async (id) => (ENSURE_GUARD ? { guard: ENSURE_GUARD } : ENSURE_OFF ? { off: ENSURE_OFF } : macPorts[id] || null), macState: () => MAC, homeInfo: () => HOME_INFO, phonePage: path.join(__dirname, '..', 'src', 'remote', 'phone.html'), now: () => clock, onChange: (w, d) => events.push([w, d]), touchIcon: path.join(__dirname, '..', 'src', 'remote', 'touch-icon.png') });
   const dp = await door.listen(0);
   const id = { 'tailscale-user-login': ME, 'x-forwarded-for': '100.70.0.1' };
   const self = (port) => `https://${HOST}${port ? ':' + port : ''}`;
@@ -259,6 +261,11 @@ function send(doorPort, { host = HOST, port = null, method = 'GET', path: p = '/
     TERM_HOLD = { dev: 'other' };
     check('남이 쓰는 터미널은 크기 맞추기도 확인 필요', (await post('/garden/term/take?sys=a', { cols: 50, rows: 12, resize: true })).status === 401);
     TERM_HOLD = null;
+    // 폰 채팅(6-2b): 보기는 그대로, 보내기·허락·옮기기는 확인 필요. 내가 띄운 대화를 멈추는 것만 묻지 않는다(급할 때)
+    check('채팅 목록·기록은 확인 없이', (await send(dp, { path: '/garden/chat/list?sys=a', headers: kc })).status === 200);
+    check('확인 전 채팅 보내기·허락·옮기기 → 401', (await post('/garden/chat/send?sys=a', { text: 'x' })).status === 401 && (await post('/garden/chat/reply?sys=a', { hk: 'h', rq: 'r', allow: true })).status === 401 && (await post('/garden/chat/fromterm?sys=a')).status === 401 && (await post('/garden/chat/toterm?sys=a', { sid: 'x' })).status === 401 && !CHAT_CALLS.length);
+    check('내가 띄운 대화 멈추기는 확인 없이, 맥이 띄운 것은 확인 필요', (await post('/garden/chat/stop?sys=a', { hk: 'mine' })).json?.ok === true && (await post('/garden/chat/stop?sys=a', { hk: 'mac' })).status === 401);
+    check('채팅은 등록 기기만 · 숨긴 시스템·없는 시스템은 404', (await send(dp, { path: '/garden/chat/list?sys=a', headers: id })).status === 403 && (await send(dp, { path: '/garden/chat/list?sys=nope', headers: kc })).status === 404);
     const o1 = await opts();
     check('패스키가 없으면 만들기 요청(rp = 문 주소, ES256, 사용자 확인 필수, 10분)', o1?.register === true && o1.publicKey.rp.id === HOST && o1.publicKey.pubKeyCredParams[0].alg === -7 && o1.publicKey.authenticatorSelection.userVerification === 'required' && o1.mins === 10, o1);
     check('다른 주소에서 만든 패스키는 거절', (await post('/garden/passkey/register', fp.create(pk, o1, 'https://evil.example'))).status === 400);
@@ -284,6 +291,8 @@ function send(doorPort, { host = HOST, port = null, method = 'GET', path: p = '/
     const ok = await post('/garden/verify', good);
     check('Face ID로 확인 → 다시 쓸 수 있음', ok.json?.ok === true && (await post('/garden/term/start?sys=a', { cols: 50, rows: 20 })).json?.ok === true, ok.json);
     check('같은 확인을 다시 보내면 거절(한 번만)', (await post('/garden/verify', good)).status === 400);
+    check('폰에서 권한 무시 모드로 보내기 → 400', (await post('/garden/chat/send?sys=a', { text: 'x', perm: 'bypassPermissions' })).status === 400);
+    check('확인한 뒤에는 채팅 보내기가 문 안쪽(chat.send)까지', (await post('/garden/chat/send?sys=a', { text: '안녕' })).json?.ok === true && CHAT_CALLS.some(([m, s2, t]) => m === 'send' && s2 === 'a' && t === '안녕'));
     check('확인 요청은 등록 기기만', (await send(dp, { method: 'POST', path: '/garden/verify/options', headers: { ...id, origin: self(), 'content-type': 'application/json' } })).status === 403);
     check('다른 화면에서 보낸 확인은 거절(origin)', (await send(dp, { method: 'POST', path: '/garden/verify', headers: { ...P, origin: 'https://evil.example' }, body: '{}' })).status === 403);
   }

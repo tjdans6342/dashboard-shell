@@ -77,7 +77,7 @@ function logSession(file, since) {
 }
 // 그 시스템의 기록 폴더들: 그 폴더 + 하위 폴더에서 켠 세션(이름이 slug-로 시작하는 폴더 중 기록의 cwd가 정말 그 아래인 것)
 function logDirs(cwd) {
-  const base = path.join(os.homedir(), '.claude', 'projects'), slug = logSlug(cwd), out = [];
+  const base = process.env.GARDEN_CLAUDE_PROJECTS || path.join(os.homedir(), '.claude', 'projects'), slug = logSlug(cwd), out = []; // 시험: 임시 폴더
   let names = [];
   try { names = fs.readdirSync(base); } catch { return out; }
   for (const n of names) {
@@ -107,4 +107,4 @@ function readLog(cwds, since = 0, limit = 10) {
   return out;
 }
 
-module.exports = { readLog, logSession, logDirs, oneLine };
+module.exports = { readLog, logSession, logDirs, oneLine, logAsk };

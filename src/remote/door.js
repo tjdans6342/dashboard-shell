@@ -75,7 +75,7 @@ const guardText = (g) => `${g.why}. ${g.level === 'stop' ? '식을 때까지 외
  * @param {(id: string, confirm: boolean) => Promise<{ok: boolean, ask?: string[], why?: string}>} [o.stop]  외부 기기에서 그 시스템 서버를 끔. 맥에서 보고 있거나 Claude가 일하는 중이면 confirm 없이는 ask(맥과 같은 규칙)
  */
 function createDoor(o) {
-  const { dataDir, host, systems, ensure, now = Date.now, onChange = () => {}, touchIcon, macState = () => ({ mac: null, guard: null }), homeInfo = () => null, phonePage = null, stop = async () => ({ ok: false, why: '끌 수 없어요' }), claim = () => ({ ok: true, changed: false }), holderOf = () => null, terms = null, termAssets = {}, verifyMs = () => 10 * 60e3 } = o;
+  const { dataDir, host, systems, ensure, now = Date.now, onChange = () => {}, touchIcon, macState = () => ({ mac: null, guard: null }), homeInfo = () => null, phonePage = null, stop = async () => ({ ok: false, why: '끌 수 없어요' }), claim = () => ({ ok: true, changed: false }), holderOf = () => null, terms = null, chat = null, termAssets = {}, verifyMs = () => 10 * 60e3 } = o;
   let iconBuf;
   const stateFile = path.join(dataDir, 'door.json');
   const logDir = path.join(dataDir, 'log');
@@ -442,6 +442,73 @@ ul{list-style:none;padding:0;margin:16px 0}li a{display:flex;min-height:48px;ali
         }
         const r = await terms.take(tid, dev.id, dev.name, body.cols, body.rows).catch(() => ({ ok: false, why: '맥에 닿지 못했어요' }));
         if (r.ok && !body.resize) log({ ev: 'term-take', sys: tid, device: dev.id });
+        return json(res, 200, r);
+      }
+      return json(res, 404, { error: '없는 요청이에요' });
+    }
+    // ---------- 폰 채팅(원격 접속 6-2b): 맥 채팅과 같은 대화를 보고 이어 쓴다. 보기는 그대로, 보내기·허락·옮기기는 Face ID ----------
+    if (p.startsWith('/garden/chat/')) {
+      if (!dev) return deny(req, res, ctx, 'device', 403, '등록하지 않은 기기예요');
+      const q = new URL(req.url, 'http://x').searchParams, sid = q.get('sys');
+      if (!chat || !sid || !systems().some((s) => s.id === sid) && !(await terms?.list?.().catch(() => []))?.some((t) => t.sys === sid) || state.hidden.includes(sid)) return json(res, 404, { ok: false, why: '없는 시스템이에요' });
+      const rel = (d) => (d.by !== 'phone' ? 'mac' : d.dev === dev.id ? 'me' : d.devName || '다른 기기');
+      const st = (d) => (d && !d.gone ? { hk: d.hk, sid: d.sid, busy: d.busy, wait: !!d.wait, by: rel(d) } : d);
+      if (req.method === 'GET' && p === '/garden/chat/list') {
+        const r = await chat.list(sid).catch(() => null);
+        if (!r) return json(res, 404, { ok: false, why: '없는 시스템이에요' });
+        return json(res, 200, { ...r, convs: r.convs.map((c) => ({ ...c, live: c.live ? st(c.live) : null })) });
+      }
+      if (req.method === 'GET' && p === '/garden/chat/term') return json(res, 200, { term: await chat.termOf(sid).catch(() => null) });
+      if (req.method === 'GET' && p === '/garden/chat/history') {
+        const h = chat.history(sid, q.get('sid'));
+        return h ? json(res, 200, { items: h }) : json(res, 404, { ok: false, why: '대화 기록이 없어요' });
+      }
+      // 도는 대화의 지난 출력(init) 뒤로 이어지는 출력을 흘려 준다(SSE)
+      if (req.method === 'GET' && p === '/garden/chat/stream') {
+        let ready = false;
+        const pend = [];
+        const sendEv = (ev, d) => { if (!res.writableEnded && !res.destroyed) res.write(`event: ${ev}\ndata: ${JSON.stringify(d ?? null)}\n\n`); };
+        const out = (ev, d) => sendEv(ev, ev === 'state' ? st(d) : d);
+        const c = await chat.open(sid, (ev, d) => (ready ? out(ev, d) : pend.push([ev, d])));
+        if (req.destroyed || res.destroyed) { c.off(); return; }
+        res.writeHead(200, { ...SEC, 'Content-Type': 'text/event-stream; charset=utf-8', 'X-Accel-Buffering': 'no' });
+        sendEv('init', { procs: c.procs.map(st), events: c.events });
+        ready = true;
+        for (const [ev, d] of pend) out(ev, d);
+        const ka = setInterval(() => { if (!res.destroyed) res.write(': k\n\n'); }, 20000);
+        log({ ev: 'chat', sys: sid, device: dev.id });
+        let done = false;
+        const end = () => { if (done) return; done = true; clearInterval(ka); c.off(); };
+        req.on('close', end);
+        res.on('close', end);
+        return;
+      }
+      if (req.method === 'POST' && ['/garden/chat/send', '/garden/chat/reply', '/garden/chat/stop', '/garden/chat/fromterm', '/garden/chat/toterm'].includes(p)) {
+        let body = null;
+        try { body = JSON.parse((await readBody(req, 64 * 1024)).toString('utf8') || '{}'); } catch { return json(res, 400, { ok: false, why: '읽지 못했어요' }); }
+        // 내가 띄운 대화를 멈추는 것만 묻지 않는다(급할 때). 나머지는 맥에 일을 시키는 것이라 Face ID
+        const own = p === '/garden/chat/stop' && chat.procOf(sid, String(body.hk || ''))?.dev === dev.id;
+        if (!own && !unlocked(dev)) return json(res, 401, { ok: false, verify: true, why: 'Face ID로 확인해 주세요' });
+        const fail = () => ({ ok: false, why: '맥에 닿지 못했어요' });
+        if (p === '/garden/chat/send') {
+          if (body.perm === 'bypassPermissions') return json(res, 400, { ok: false, why: '폰에서는 권한 무시 모드를 쓸 수 없어요' });
+          const r = await chat.send(sid, body.sid ? String(body.sid) : null, body.text, dev, body.perm ? String(body.perm) : 'acceptEdits').catch(fail);
+          if (r.ok) log({ ev: 'chat-send', sys: sid, device: dev.id });
+          return json(res, 200, r);
+        }
+        if (p === '/garden/chat/reply') {
+          const r = await chat.reply(sid, String(body.hk || ''), String(body.rq || ''), !!body.allow, body.answers, body.message, dev).catch(fail);
+          if (r.ok) log({ ev: 'chat-reply', sys: sid, device: dev.id, tool: r.tool, allow: !!body.allow });
+          return json(res, 200, r);
+        }
+        if (p === '/garden/chat/stop') return json(res, 200, await chat.stop(sid, String(body.hk || ''), dev).catch(fail));
+        if (p === '/garden/chat/fromterm') {
+          const r = await chat.fromTerm(sid, dev).catch(fail);
+          if (r.ok) log({ ev: 'chat-move', sys: sid, device: dev.id, to: 'chat' });
+          return json(res, 200, r);
+        }
+        const r = await chat.toTerm(sid, String(body.sid || ''), dev, body.cols, body.rows, !!body.dark).catch(fail);
+        if (r.ok && !r.already) log({ ev: 'chat-move', sys: sid, device: dev.id, to: 'term' });
         return json(res, 200, r);
       }
       return json(res, 404, { error: '없는 요청이에요' });

@@ -155,7 +155,8 @@ src/
   gate/main.swift  Garden Gate: 메뉴 막대 앱(Garden.app 안쪽 로그인 항목). 문을 띄우고 지키며 메뉴 막대 아이콘과 패널을 그림
   gate/panel.html  Garden Gate 화면: 메뉴 막대 패널(Claude 현황·외부 기기 연결) + 설정 창(#settings: 기기·보일 시스템·접속 기록)
   remote/door.js  문: 아이폰(Tailscale)에서 온 요청을 확인하고 시스템으로 넘김
-  remote/phone.html  외부 기기(폰)의 Garden 화면: 첫 화면(맥 상태·Claude 현황·터미널·시스템 목록) + 시스템 틀 + 터미널(보기·이어 하기)
+  remote/phone.html  외부 기기(폰)의 Garden 화면: 첫 화면(맥 상태·Claude 현황·터미널·시스템 목록) + 시스템 [화면 | Claude] + Claude 안 채팅·터미널(보기·이어 쓰기·옮기기)
+  chat-core.js  채팅 claude를 띄우는 명령·대화 기록 읽기(맥 앱과 Garden Gate가 함께 씀)
   remote/webauthn.js  폰의 Face ID(패스키) 확인: 맥에 일을 시키기 전에
   remote/termhost.js  터미널 호스트: 터미널(pty)과 채팅 claude를 드는 작은 프로세스. 앱을 다시 켜도 끊기지 않게(tmux처럼)
   termclient.js  터미널 호스트에 붙는 쪽(맥 앱·Garden Gate 공용)
