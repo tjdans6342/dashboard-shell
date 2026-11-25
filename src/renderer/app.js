@@ -1595,7 +1595,7 @@ function activate(id) {
 // 30분 안 봐서 내릴 때는 now 없이: 외부 기기가 쓰는 중이면 Garden Gate가 켜 둔다
 function stopServer(id, now = false) {
   if (byId[id]?.kind !== 'server' || !byId[id].stop) return;
-  window.shell.serverStop(id, now).then(() => { serverUp[id] = false; delete serverStart[id]; renderSide(); });
+  window.shell.serverStop(id, now).then(() => { serverUp[id] = false; if (!serverStart[id]?.sleep) delete serverStart[id]; renderSide(); }); // 오래 안 봐서 내린 표시는 사람이 돌아올 때까지 둔다(checkServer)
 }
 function closeTab(id) {
   const i = st.open.indexOf(id);
@@ -1832,7 +1832,18 @@ function dropView(id) {
 
 // 서버형: 켜져 있으면 연다. 꺼져 있으면 앱이 start 명령으로 켜고, 3초마다 재확인해서 켜지면 연다
 const serverStart = {}; // 탭 id → 'starting' | { error } (실패하면 '다시 시도'를 누를 때까지 다시 켜지 않는다)
+const SLEEP_HTML = `<div><h2>오래 안 봐서 꺼 뒀어요</h2><p>맥으로 돌아오면 다시 켜져요.</p><button class="btn" data-act="restart">지금 켜기</button></div>`;
 async function checkServer(s) {
+  // 오래 안 봐서 내린 지금 탭: 사람이 돌아올 때까지 서버를 다시 켜지도 화면을 다시 열지도 않는다.
+  // 전엔 끄기가 끝나며 이 표시가 지워지거나(stopServer), 아직 꺼지기 전에 켜진 서버를 보고 지워서 3초 뒤 다시 켜고 1분 뒤 또 내렸다
+  // (2026-11-25 Gate 기록: 아무도 안 보는 밤새 1분마다 413번)
+  if (serverStart[s.id]?.sleep) {
+    if (!(await window.shell.macSeen().catch(() => true))) {
+      if (st.active === s.id && byId[s.id]) { dropView(s.id); emptyState(SLEEP_HTML); }
+      return;
+    }
+    delete serverStart[s.id]; // 사람이 돌아왔다 → 다시 켠다
+  }
   const url = await window.shell.serverStatus(s.id, !!views[s.id]);
   if (st.active !== s.id || !byId[s.id]) return;
   if (url) {
@@ -1854,14 +1865,13 @@ async function checkServer(s) {
   }
   dropView(s.id);
   if (serverStart[s.id]?.taken || serverStart[s.id]?.heldBy) delete serverStart[s.id]; // 서버가 꺼졌으면 아무도 안 잡고 있다
-  if (serverStart[s.id]?.sleep && (await window.shell.macSeen().catch(() => true))) delete serverStart[s.id]; // 사람이 돌아왔다 → 다시 켠다
   if (st.active !== s.id) return;
   if (s.start && !serverStart[s.id]) startServer(s);
   const state = serverStart[s.id];
   if (state?.stopped) { // 다른 곳에서 직접 끔: 저절로 다시 켜지 않는다(맥·외부 기기 같은 규칙)
     emptyState(`<div><h2>${esc(state.stopped)}에서 껐어요</h2><p>다시 켜면 열려요.</p><button class="btn" data-act="restart">다시 켜기</button></div>`);
   } else if (state?.sleep) {
-    emptyState(`<div><h2>오래 안 봐서 꺼 뒀어요</h2><p>맥으로 돌아오면 다시 켜져요.</p><button class="btn" data-act="restart">지금 켜기</button></div>`);
+    emptyState(SLEEP_HTML);
   } else if (state === 'starting') {
     emptyState(`<div><div class="spin"></div><h2>서버 켜는 중…</h2><p>켜지면 자동으로 열립니다.</p></div>`);
   } else if (state?.error != null) {
