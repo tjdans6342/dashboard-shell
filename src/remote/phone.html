@@ -82,6 +82,12 @@ h2 .w{color:var(--wait)}h2 .b{color:var(--busy)}h2 .d{color:var(--ok)}
 .st.done{color:var(--ok);background:color-mix(in srgb,var(--ok) 13%,transparent)}
 .empty{padding:16px 14px;font-size:14px;color:var(--ink-3)}
 .foot{margin:24px 4px 0;font-size:12px;color:var(--ink-3);text-align:center}
+/* 알림(6-4): 첫 화면 아래 한 줄 */
+.row .bell{width:34px;height:34px;flex:none;display:flex;align-items:center;justify-content:center;border-radius:9px;background:var(--press);color:var(--ink-2)}
+.row .bell svg{width:19px;height:19px}
+.row .bell.on{background:color-mix(in srgb,var(--ok) 16%,transparent);color:var(--ok)}
+.row .act{flex:none;font-size:14px;font-weight:600;color:var(--ink-3)}
+.row .act.go{color:var(--busy)}
 
 /* 시스템 화면: 위 바(뒤로 · 이름 · 화면|터미널 · ⋯) + 대시보드 틀 / 터미널. 맥처럼 시스템 > 화면·터미널(채팅은 6-2b).
    대시보드를 내리면 바가 숨고 올리면 나타난다(Safari처럼, 2026-11-25 사용자 요청). 틀은 늘 화면 높이라 바가 숨을 때 다시 배치되지 않는다 */
@@ -464,9 +470,63 @@ function render() {
     ${lost ? '<div class="banner off">맥에 닿지 않아요. 맥이 잠들었거나 인터넷이 끊겼을 수 있어요. 마지막으로 받은 내용이에요.</div>' : ''}
     ${D.guard ? `<div class="banner">${esc(guardText(D.guard))}</div>` : ''}
     ${note ? `<div class="banner off">${esc(note)}</div>` : ''}
-    ${claudeHtml()}${systemsHtml()}
+    ${claudeHtml()}${systemsHtml()}${pushHtml()}
     <p class="foot">${esc(D.device)}에서 보고 있어요</p>`;
 }
+
+/* ---------- 알림(웹 푸시, 원격 접속 6-4) ----------
+   Claude가 허락을 기다리거나 일을 끝내면 알림(폰에서 시킨 일은 늘, 맥에서 시킨 일은 맥 앞에 아무도 없을 때). 홈 화면 Garden 앱에서만 된다(iOS 16.4+).
+   켜기: 누른 그 순간 알림 허용을 묻고(Safari는 누른 직후에만 물을 수 있다) → 구독을 문에 맡긴다. 문이 '켰어요' 알림을 하나 보낸다.
+   알림을 누르면 서비스 워커(/sw.js)가 이 화면을 앞으로 가져와 그 대화로 */
+const BELL_I = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 16.5V11a6 6 0 1 1 12 0v5.5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></svg>';
+const pushOk = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+const standalone = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+let push = { key: null, on: false, busy: false, note: '' };
+async function pushInit() {
+  if (!pushOk) return;
+  navigator.serviceWorker.register('/sw.js').catch(() => {});
+  const k = await getJ('/garden/push/key');
+  if (k) { push.key = k.key; push.on = !!k.on && Notification.permission === 'granted'; render(); }
+}
+function pushHtml() {
+  if (!pushOk) return standalone || !/iPhone|iPad/.test(navigator.userAgent) ? '' : `<h2><span>알림</span></h2><div class="list"><div class="row"><span class="bell">${BELL_I}</span><span class="t"><b>알림</b><small>홈 화면에 추가한 Garden 앱에서 켤 수 있어요</small></span></div></div>`;
+  if (!push.key) return '';
+  const sub = push.note || (push.on ? 'Claude가 허락을 기다리거나 일을 끝내면 알려 드려요' : '허락을 기다리거나 끝나면 알려 드려요');
+  return `<h2><span>알림</span></h2><div class="list"><button class="row" id="pushBtn"${push.busy ? ' disabled' : ''}><span class="bell${push.on ? ' on' : ''}">${BELL_I}</span><span class="t"><b>${push.on ? '알림 켜짐' : '알림 켜기'}</b><small>${esc(sub)}</small></span><span class="act${push.on ? '' : ' go'}">${push.on ? '끄기' : '켜기'}</span></button></div>`;
+}
+async function pushToggle() {
+  if (push.busy || !push.key) return;
+  if (push.on) {
+    push.busy = true; render();
+    try { const reg = await navigator.serviceWorker.ready; await (await reg.pushManager.getSubscription())?.unsubscribe(); } catch {}
+    await postJ('/garden/push/unsubscribe');
+    Object.assign(push, { on: false, busy: false, note: '' });
+    return render();
+  }
+  const perm = Notification.requestPermission(); // 누른 그 순간에(첫 await 전)
+  push.busy = true; render();
+  try {
+    if ((await perm) !== 'granted') throw new Error('설정 → 알림에서 Garden을 허용해 주세요');
+    const reg = await navigator.serviceWorker.ready;
+    const sub = (await reg.pushManager.getSubscription()) || (await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64d(push.key) }));
+    const r = await postJ('/garden/push/subscribe', sub.toJSON());
+    if (!r?.ok) throw new Error(r?.why || '맥에 닿지 못했어요');
+    Object.assign(push, { on: true, note: '' });
+  } catch (e) { push.note = e.message || '알림을 켜지 못했어요'; }
+  push.busy = false;
+  render();
+}
+document.addEventListener('click', (e) => { if (e.target.closest('#pushBtn')) pushToggle(); });
+// 알림을 누름: 서비스 워커가 이 화면을 앞으로 가져와 주소를 알려 준다(#시스템:chat:대화 또는 #시스템:term)
+function openHash(h) {
+  const m = decodeURIComponent(String(h || '').replace(/^#/, '')).match(/^(.*?)(?::(term|chat)(?::([0-9a-f-]{36}))?)?$/), id = m?.[1];
+  if (id && (D?.systems?.[id] || hasTerm(id) || D?.claude?.some((r) => r.id === id) || D?.others?.[id])) openSys(id, { tab: m[2] || undefined, sid: m[3] });
+  return !!id;
+}
+navigator.serviceWorker?.addEventListener('message', (e) => { if (e.data?.garden === 'open') { const u = new URL(e.data.url, location.origin); load().then(() => openHash(u.hash)); } });
+// 그 시스템의 Claude 화면(채팅·터미널)을 보고 있음: 5초마다 문에 알린다(보는 동안은 그 시스템 알림을 보내지 않는다)
+function look() { if (!document.hidden && !$('sys').hidden && tab === 'claude' && sysId) postJ('/garden/look?sys=' + encodeURIComponent(sysId)); }
+setInterval(look, 5000);
 
 /* ---------- 시스템 화면 ----------
    위 바 = 뒤로 · 이름 · [화면 | Claude] · ⋯(새로고침·끄기). Claude 안에서 [채팅 | 터미널](2026-11-25 사용자 결정: 맥도 시스템 > 화면 · 터미널/채팅이라
@@ -530,7 +590,7 @@ async function openSys(id, o = {}) {
   $('seg').querySelector('[data-tab=dash]').hidden = !s; // 폰에 화면이 없는 시스템은 Claude만
   $('home').hidden = true;
   $('sys').hidden = false;
-  return setTab(o.tab || (s ? 'dash' : 'claude'), o.force);
+  return setTab(o.tab || (s ? 'dash' : 'claude'), o.force, o.sid);
 }
 // t = 'dash' | 'claude' | 'chat' | 'term'(Claude 안의 채팅·터미널로 바로)
 async function setTab(t, force, sid) {
@@ -552,7 +612,7 @@ async function setTab(t, force, sid) {
   $('cconv').hidden = !inChat();
   closeMenu();
   measureBar();
-  if (t === 'claude') prepVerify(); // 누르는 순간 바로 Face ID를 부를 수 있게 미리
+  if (t === 'claude') { prepVerify(); look(); } // 누르는 순간 바로 Face ID를 부를 수 있게 미리 · 보고 있음(알림 안 보냄)
   if (inTerm()) { cclose(); $('cmove').hidden = true; csubTerm(); return openTerm(id); }
   if (inChat()) { tclose(); $('cmove').hidden = true; return openChat(id, sid); }
   tclose(); cclose(); // 터미널·채팅 흐름은 그 탭에 있을 때만(돌아오면 지난 화면부터 다시 받는다)
@@ -1458,9 +1518,9 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) retur
 
 (async () => {
   await load();
-  // 시스템 화면에서 다시 읽으면 그 시스템(#시스템, Claude면 #시스템:chat·#시스템:term)을 다시 연다
-  const m = decodeURIComponent(location.hash.slice(1)).match(/^(.*?)(?::(term|chat))?$/), id = m[1];
-  if (id && (D?.systems?.[id] || hasTerm(id) || D?.claude?.some((r) => r.id === id))) openSys(id, { tab: m[2] || undefined });
+  // 시스템 화면에서 다시 읽으면 그 시스템(#시스템, Claude면 #시스템:chat·#시스템:term, 알림으로 열면 #시스템:chat:대화)을 다시 연다
+  openHash(location.hash);
+  pushInit();
   // 막 연결했으면(등록 화면 → /?lock=1) 그 자리에서 Face ID 사용을 묻는다: 처음 터미널을 쓸 때 따로 '설정'하는 단계가 없게
   if (new URLSearchParams(location.search).has('lock')) {
     history.replaceState(null, '', location.pathname + location.hash);

@@ -16,6 +16,7 @@ const fsp = fs.promises;
 const path = require('path');
 const crypto = require('crypto');
 const webauthn = require('./webauthn');
+const webpush = require('./webpush');
 
 const KEY = 'garden_key';
 const IDLE_MS = 30 * 86400e3;       // 30일 안 쓰면 열쇠 만료(사용자 결정)
@@ -57,6 +58,26 @@ const isNav = (req) => {
 
 // 맥 열 단계(macOS ProcessInfo.thermalState)와 안전장치 글. Garden Gate 화면도 같은 말을 쓴다
 const HEAT = { nominal: '열 정상', fair: '조금 따뜻함', serious: '뜨거움', critical: '아주 뜨거움' };
+// 폰의 서비스 워커(알림만): 받은 알림을 띄우고, 누르면 열려 있는 Garden을 앞으로 가져와 그 대화로(없으면 새로 연다)
+const SW_JS = `'use strict';
+self.addEventListener('install', () => self.skipWaiting());
+self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
+self.addEventListener('push', (e) => {
+  let d = {};
+  try { d = e.data ? e.data.json() : {}; } catch {}
+  e.waitUntil(self.registration.showNotification(d.title || 'Garden', { body: d.body || '', tag: d.tag || undefined, renotify: !!d.tag, data: { url: d.url || '/' } }));
+});
+self.addEventListener('notificationclick', (e) => {
+  e.notification.close();
+  const url = new URL((e.notification.data && e.notification.data.url) || '/', self.location.origin);
+  if (url.origin !== self.location.origin) return;
+  e.waitUntil((async () => {
+    const list = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    for (const c of list) { if ('focus' in c) { await c.focus(); c.postMessage({ garden: 'open', url: url.pathname + url.hash }); return; } }
+    await self.clients.openWindow(url.pathname + url.hash);
+  })());
+});
+`;
 const guardText = (g) => `${g.why}. ${g.level === 'stop' ? '식을 때까지 외부 기기에서는 시스템을 열지 않아요' : '꺼져 있는 시스템은 지금 새로 켜지 않아요'}`;
 
 /**
@@ -75,7 +96,7 @@ const guardText = (g) => `${g.why}. ${g.level === 'stop' ? '식을 때까지 외
  * @param {(id: string, confirm: boolean) => Promise<{ok: boolean, ask?: string[], why?: string}>} [o.stop]  외부 기기에서 그 시스템 서버를 끔. 맥에서 보고 있거나 Claude가 일하는 중이면 confirm 없이는 ask(맥과 같은 규칙)
  */
 function createDoor(o) {
-  const { dataDir, host, systems, ensure, now = Date.now, onChange = () => {}, touchIcon, macState = () => ({ mac: null, guard: null }), homeInfo = () => null, phonePage = null, stop = async () => ({ ok: false, why: '끌 수 없어요' }), claim = () => ({ ok: true, changed: false }), holderOf = () => null, terms = null, chat = null, termAssets = {}, verifyMs = () => 10 * 60e3 } = o;
+  const { dataDir, host, systems, ensure, now = Date.now, onChange = () => {}, touchIcon, macState = () => ({ mac: null, guard: null }), homeInfo = () => null, phonePage = null, stop = async () => ({ ok: false, why: '끌 수 없어요' }), claim = () => ({ ok: true, changed: false }), holderOf = () => null, terms = null, chat = null, termAssets = {}, verifyMs = () => 10 * 60e3, pushKey = () => null, onPushOn = () => {} } = o;
   let iconBuf;
   const stateFile = path.join(dataDir, 'door.json');
   const logDir = path.join(dataDir, 'log');
@@ -128,7 +149,8 @@ function createDoor(o) {
     saveSeenSoon();
     return dev;
   }
-  const listDevices = () => state.devices.map(({ id, name, created, lastSeen, passkey }) => ({ id, name, created, lastSeen, passkey: !!passkey }));
+  const listDevices = () => state.devices.map(({ id, name, created, lastSeen, passkey, push }) => ({ id, name, created, lastSeen, passkey: !!passkey, push: !!push }));
+  const looking = new Map(); // '기기 id|시스템 id' → 그 시스템의 Claude 화면을 마지막으로 본 시각(폰이 5초마다 알린다): 보고 있으면 알림을 보내지 않는다
 
   // ---------- Face ID(패스키, 원격 접속 6-3): 맥에 일을 시키기 전에 ----------
   // 보기는 그대로, 맥에 무언가를 하게 하는 것(터미널 이어 쓰기·켜기·입력, 나중엔 채팅 보내기·허락)만 확인한다.
@@ -386,6 +408,39 @@ ul{list-style:none;padding:0;margin:16px 0}li a{display:flex;min-height:48px;ali
       log({ ev: reg ? 'passkey' : 'verify', device: dev.id });
       if (reg) onChange('devices', listDevices());
       return json(res, 200, { ok: true, left: leftOf(dev) });
+    }
+    // ---------- 알림(웹 푸시, 원격 접속 6-4): 폰이 구독을 맡기고, 문이 'Claude가 허락을 기다려요·끝났어요'를 보낸다 ----------
+    // 서비스 워커: 알림을 띄우고, 누르면 그 대화를 연다. 페이지를 저장하지 않는다(fetch를 가로채지 않음: 옛 화면이 남지 않게)
+    if ((req.method === 'GET' || req.method === 'HEAD') && p === '/sw.js') {
+      if (!dev) return deny(req, res, ctx, 'device', 403, '등록하지 않은 기기예요');
+      res.writeHead(200, { ...SEC, 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-cache' });
+      return res.end(req.method === 'HEAD' ? undefined : SW_JS);
+    }
+    if (req.method === 'GET' && p === '/garden/push/key') {
+      if (!dev) return deny(req, res, ctx, 'device', 403, '등록하지 않은 기기예요');
+      return json(res, 200, { key: pushKey(), on: !!dev.push });
+    }
+    if (req.method === 'POST' && (p === '/garden/push/subscribe' || p === '/garden/push/unsubscribe')) {
+      if (!dev) return deny(req, res, ctx, 'device', 403, '등록하지 않은 기기예요');
+      if (p === '/garden/push/unsubscribe') { delete dev.push; save(); log({ ev: 'push-off', device: dev.id }); onChange('devices', listDevices()); return json(res, 200, { ok: true }); }
+      let body = null;
+      try { body = JSON.parse((await readBody(req, 4096)).toString('utf8') || '{}'); } catch { return json(res, 400, { ok: false, why: '읽지 못했어요' }); }
+      const ep = String(body.endpoint || ''), k = body.keys || {};
+      // 알려진 푸시 서버만: 문이 아무 주소로나 요청을 보내지 않게
+      if (!webpush.allowedEndpoint(ep) || ep.length > 1024 || typeof k.p256dh !== 'string' || typeof k.auth !== 'string' || Buffer.from(k.p256dh, 'base64url').length !== 65 || Buffer.from(k.auth, 'base64url').length < 16) return json(res, 400, { ok: false, why: '알림 구독을 읽지 못했어요' });
+      dev.push = { endpoint: ep, keys: { p256dh: k.p256dh, auth: k.auth } };
+      save();
+      log({ ev: 'push-on', device: dev.id });
+      onChange('devices', listDevices());
+      onPushOn({ id: dev.id, name: dev.name, sub: dev.push }); // 켰다는 알림을 바로 하나(되는지 바로 안다)
+      return json(res, 200, { ok: true });
+    }
+    // 폰이 그 시스템의 Claude 화면(채팅·터미널)을 보고 있음(5초마다): 그동안은 그 시스템 알림을 보내지 않는다
+    if (req.method === 'POST' && p === '/garden/look') {
+      if (!dev) return deny(req, res, ctx, 'device', 403, '등록하지 않은 기기예요');
+      const id = new URL(req.url, 'http://x').searchParams.get('sys');
+      if (id && id.length < 200) looking.set(`${dev.id}|${id}`, now());
+      return json(res, 200, { ok: true });
     }
     // ---------- 폰 터미널(원격 접속 6-2a): 맥의 Garden 터미널을 보고, '여기서 이어 하기'로 이어 쓴다 ----------
     if ((req.method === 'GET' || req.method === 'HEAD') && p.startsWith('/garden/x/')) {
@@ -696,6 +751,10 @@ ul{list-style:none;padding:0;margin:16px 0}li a{display:flex;min-height:48px;ali
     }),
     flushLog: () => logQ,
     inUse: (id, ms) => now() - (lastUse.get(id) || 0) < ms,
+    // 알림을 받을 기기(구독한 것만)와 그 구독이 없어졌을 때(푸시 서버가 404·410)
+    pushTargets: () => state.devices.filter((d) => d.push).map((d) => ({ id: d.id, name: d.name, sub: d.push })),
+    pushGone(devId) { const d = state.devices.find((x) => x.id === devId); if (!d?.push) return; delete d.push; save(); log({ ev: 'push-gone', device: devId }); onChange('devices', listDevices()); },
+    lookingAt: (devId, id, ms) => now() - (looking.get(`${devId}|${id}`) || 0) < ms,
     account: () => state.account,
     pairing, devices, hidden, log,
   };

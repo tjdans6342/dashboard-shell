@@ -18,6 +18,7 @@ const { createDoor, guardText } = require('./door');
 const { createTermClient } = require('../termclient');
 const { execFile } = require('child_process');
 const remote = require('./connect');
+const webpush = require('./webpush');
 const qrcode = (() => { try { return require('qrcode-generator'); } catch { return null; } })();
 
 const userData = process.argv[2];
@@ -695,6 +696,8 @@ const door = createDoor({
     return { ok: true };
   },
   phonePage: path.join(__dirname, 'phone.html'),
+  pushKey: () => VAPID.pub,
+  onPushOn: (t) => pushOne(t, { title: 'Garden', body: '알림을 켰어요. Claude가 허락을 기다리거나 일을 끝내면 알려 드려요', tag: 'garden-on', url: '/' }),
   onChange: (what, data) => broadcast({ ev: what, d: data }),
   touchIcon: path.join(__dirname, 'touch-icon.png'),
 });
@@ -843,6 +846,55 @@ function offTick() {
   broadcast({ ev: 'tray', d }, 'gate');
 }
 setInterval(offTick, OFF_TICK).unref();
+
+/* ---------- 알림(웹 푸시, 원격 접속 6-4) ----------
+   그 시스템의 Claude가 허락·답을 기다리게 되거나(작업 중 → 기다림) 일을 끝내면(작업 중·기다림 → 쉼) 알림을 구독한 폰에 보낸다.
+   세션 파일(~/.claude/sessions)로 안다: 터미널·맥 채팅·폰 채팅 모두(채팅 claude도 sdk-cli로 적는다).
+   언제(2026-11-25 사용자와 정함, 맥의 섬·말풍선과 겹치지 않게): 폰에서 시킨 일(폰이 띄운 채팅 claude·폰이 이어 쓰는 터미널)은 늘,
+   맥에서 시킨 일은 맥 앞에 아무도 없을 때만(Gate가 아는 '사람이 쓰는 중'). 폰이 그 시스템의 Claude 화면을 보고 있으면 보내지 않는다(look).
+   알림 글은 시스템 이름 + 상태(+ 걸린 시간)만: 명령·대화 내용은 넣지 않는다(푸시 서버를 거친다. 내용은 암호화돼 있어도 최소한만).
+   알림을 누르면 그 대화(채팅) 또는 그 터미널이 열린다 */
+const VAPID = webpush.vapidKeys(path.join(rDir, 'vapid.json'));
+const pushPrev = new Map(); // 세션 → { st, since }
+function pushOne(t, payload) {
+  webpush.send(t.sub, payload, VAPID, { topic: payload.tag }).then((r) => {
+    if (r.status === 404 || r.status === 410) door.pushGone(t.id); // 폰에서 알림을 끄거나 앱을 지웠다
+    else if (r.status >= 400) log('알림을 보내지 못함', t.name, r.status);
+  }, (e) => log('알림을 보내지 못함', t.name, e.message));
+}
+function pushTick() {
+  const targets = door.pushTargets();
+  if (!targets.length) { pushPrev.clear(); return; }
+  const hidden = new Set(door.hidden.list()), sys = settings.systems().filter((s) => s.exists && !hidden.has(s.id));
+  const sysOf = (cwd) => sys.filter((s) => cwd === s.cwd || cwd.startsWith(s.cwd + '/')).sort((a, b) => b.cwd.length - a.cwd.length)[0];
+  let files = [];
+  try { files = fs.readdirSync(SESS_DIR).filter((f) => /^\d+\.json$/.test(f)); } catch {}
+  const seen = new Set();
+  for (const f of files) {
+    let j;
+    try { j = JSON.parse(fs.readFileSync(path.join(SESS_DIR, f), 'utf8')); } catch { continue; }
+    if (!j?.pid || !j.cwd || !pidAlive(j.pid)) continue;
+    const s = sysOf(j.cwd);
+    if (!s) continue;
+    const k = j.sessionId || 'pid:' + j.pid, prev = pushPrev.get(k);
+    let st = j.status === 'busy' ? 'busy' : j.status === 'waiting' ? 'wait' : 'idle';
+    if (st === 'wait' && j.waitingFor === 'dialog open' && prev?.st !== 'busy') st = prev?.st || 'idle'; // 사용자가 직접 연 /usage 같은 창(앱과 같은 규칙)
+    seen.add(k);
+    pushPrev.set(k, { st, since: prev && prev.st === st ? prev.since : Date.now(), busyAt: st === 'busy' ? (prev?.st === 'busy' || prev?.st === 'wait' ? prev.busyAt : Date.now()) : prev?.busyAt });
+    if (!prev) continue; // 처음 본 세션은 알리지 않는다(문이 막 켜졌을 때 쏟아지지 않게)
+    const ev = st === 'wait' && prev.st === 'busy' ? 'wait' : st === 'idle' && (prev.st === 'busy' || prev.st === 'wait') ? 'done' : null;
+    if (!ev) continue;
+    const chat = j.entrypoint === 'sdk-cli';
+    const fromPhone = chat ? [...cProc.values()].some((p) => p.sid === j.sessionId && p.by === 'phone') : tHold.has(s.id);
+    if (!fromPhone && attended()) continue; // 맥에서 시킨 일은 맥 앞에 아무도 없을 때만
+    const mins = prev.busyAt ? Math.round((Date.now() - prev.busyAt) / 60e3) : 0;
+    const body = ev === 'wait' ? WAIT_SAY[WAIT_WHY[j.waitingFor]] || '기다려요' : `끝났어요${mins >= 1 ? ` · ${mins}분` : ''}`;
+    const url = chat && SID_RE.test(j.sessionId || '') ? `/#${encodeURIComponent(s.id)}:chat:${j.sessionId}` : `/#${encodeURIComponent(s.id)}:${chat ? 'chat' : 'term'}`;
+    for (const t of targets) if (!door.lookingAt(t.id, s.id, 15e3)) pushOne(t, { title: s.name, body, tag: k, url });
+  }
+  for (const k of pushPrev.keys()) if (!seen.has(k)) pushPrev.delete(k);
+}
+setInterval(pushTick, OFF_TICK).unref();
 // 앱이 꺼져 있을 때 Gate 패널의 줄을 누르면: 기억해 두었다가 켜진 앱이 가져간다(takeGo)
 let pendingGo = null;
 // Garden Gate 패널용: 시스템 이름·아이콘(파일 아이콘은 data: 주소로 바꿔 준다. 패널은 자기 폴더 밖 파일을 못 읽는다). 1분 기억
