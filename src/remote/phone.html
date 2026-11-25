@@ -82,12 +82,24 @@ h2 .w{color:var(--wait)}h2 .b{color:var(--busy)}h2 .d{color:var(--ok)}
 .st.done{color:var(--ok);background:color-mix(in srgb,var(--ok) 13%,transparent)}
 .empty{padding:16px 14px;font-size:14px;color:var(--ink-3)}
 .foot{margin:24px 4px 0;font-size:12px;color:var(--ink-3);text-align:center}
-/* 알림(6-4): 첫 화면 아래 한 줄 */
+/* 설정(첫 화면 오른쪽 위 톱니 → 아래 시트, 2026-11-25 사용자 요청: 알림 켜기가 시스템 목록 사이에 있어 시스템처럼 보였다) */
+.top .gear{margin-left:auto;width:36px;height:36px;flex:none;display:flex;align-items:center;justify-content:center;border-radius:50%;color:var(--ink-2)}
+.top .gear:active{background:var(--press)}
+.top .gear svg{width:22px;height:22px}
+.top .stat+.gear{margin-left:0}
+.sw{position:relative;flex:none;width:51px;height:31px;border-radius:16px;background:var(--line);transition:background .2s}
+.sw::after{content:"";position:absolute;top:2px;left:2px;width:27px;height:27px;border-radius:50%;background:#fff;box-shadow:0 2px 5px rgba(0,0,0,.2);transition:transform .2s}
+.sw.on{background:var(--ok)}
+.sw.on::after{transform:translateX(20px)}
+.row:disabled .sw{opacity:.5}
+@media (prefers-reduced-motion:reduce){.sw,.sw::after{transition:none}}
+.sheet .shnote{margin:12px 6px 4px;font-size:13px;line-height:1.5;color:var(--ink-3)}
+.sheet .row .t small.warn{color:var(--wait);white-space:normal}
+/* 알림(6-4) */
 .row .bell{width:34px;height:34px;flex:none;display:flex;align-items:center;justify-content:center;border-radius:9px;background:var(--press);color:var(--ink-2)}
 .row .bell svg{width:19px;height:19px}
 .row .bell.on{background:color-mix(in srgb,var(--ok) 16%,transparent);color:var(--ok)}
-.row .act{flex:none;font-size:14px;font-weight:600;color:var(--ink-3)}
-.row .act.go{color:var(--busy)}
+
 
 /* 시스템 화면: 위 바(뒤로 · 이름 · 화면|터미널 · ⋯) + 대시보드 틀 / 터미널. 맥처럼 시스템 > 화면·터미널(채팅은 6-2b).
    대시보드를 내리면 바가 숨고 올리면 나타난다(Safari처럼, 2026-11-25 사용자 요청). 틀은 늘 화면 높이라 바가 숨을 때 다시 배치되지 않는다 */
@@ -327,6 +339,7 @@ html.kb .cfoot,html.kb .tfoot{padding-bottom:8px}
   <div class="menu" id="smenu" hidden></div>
   <div class="sheet" id="csheet" hidden></div>
 </section>
+<div class="sheet" id="hsheet" hidden></div>
 <script>
 'use strict';
 const $ = (id) => document.getElementById(id);
@@ -466,11 +479,12 @@ function systemsHtml() {
 }
 function render() {
   if (!D) { $('home').innerHTML = `<div class="top">${MARK}<h1>Garden</h1></div>${lost ? '<div class="banner off">맥에 닿지 않아요. 맥이 잠들었거나 인터넷이 끊겼을 수 있어요.</div>' : '<p class="mac">불러오는 중…</p>'}`; return; }
-  $('home').innerHTML = `<div class="top">${MARK}<h1>Garden</h1>${macChips(D.mac)}</div>${macInfo()}
+  if (!$('hsheet').hidden) settingsDraw();
+  $('home').innerHTML = `<div class="top">${MARK}<h1>Garden</h1>${macChips(D.mac)}<button class="gear" id="setBtn" aria-label="설정">${GEAR_I}</button></div>${macInfo()}
     ${lost ? '<div class="banner off">맥에 닿지 않아요. 맥이 잠들었거나 인터넷이 끊겼을 수 있어요. 마지막으로 받은 내용이에요.</div>' : ''}
     ${D.guard ? `<div class="banner">${esc(guardText(D.guard))}</div>` : ''}
     ${note ? `<div class="banner off">${esc(note)}</div>` : ''}
-    ${claudeHtml()}${systemsHtml()}${pushHtml()}
+    ${claudeHtml()}${systemsHtml()}
     <p class="foot">${esc(D.device)}에서 보고 있어요</p>`;
 }
 
@@ -484,16 +498,26 @@ const standalone = navigator.standalone === true || matchMedia('(display-mode: s
 let push = { key: null, on: false, busy: false, note: '' };
 async function pushInit() {
   if (!pushOk) return;
-  navigator.serviceWorker.register('/sw.js').catch(() => {});
+  navigator.serviceWorker.register('/sw.js').catch(() => {}); // 알림을 누르면 그 대화로(알림만, 페이지는 저장하지 않는다)
   const k = await getJ('/garden/push/key');
   if (k) { push.key = k.key; push.on = !!k.on && Notification.permission === 'granted'; render(); }
 }
-function pushHtml() {
-  if (!pushOk) return standalone || !/iPhone|iPad/.test(navigator.userAgent) ? '' : `<h2><span>알림</span></h2><div class="list"><div class="row"><span class="bell">${BELL_I}</span><span class="t"><b>알림</b><small>홈 화면에 추가한 Garden 앱에서 켤 수 있어요</small></span></div></div>`;
-  if (!push.key) return '';
-  const sub = push.note || (push.on ? 'Claude가 허락을 기다리거나 일을 끝내면 알려 드려요' : '허락을 기다리거나 끝나면 알려 드려요');
-  return `<h2><span>알림</span></h2><div class="list"><button class="row" id="pushBtn"${push.busy ? ' disabled' : ''}><span class="bell${push.on ? ' on' : ''}">${BELL_I}</span><span class="t"><b>${push.on ? '알림 켜짐' : '알림 켜기'}</b><small>${esc(sub)}</small></span><span class="act${push.on ? '' : ' go'}">${push.on ? '끄기' : '켜기'}</span></button></div>`;
+const GEAR_I = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1.08-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1.08 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>';
+// 설정 시트: 알림(스위치) · 이 기기
+function settingsDraw() {
+  let row;
+  if (!pushOk) row = `<div class="row"><span class="bell">${BELL_I}</span><span class="t"><b>알림</b><small class="warn">${standalone ? '이 기기에서는 알림을 받을 수 없어요' : '홈 화면에 추가한 Garden 앱에서 켤 수 있어요'}</small></span></div>`;
+  else {
+    const sub = push.note || 'Claude가 허락을 기다리거나 일을 끝내면 알려 드려요';
+    row = `<button class="row" id="pushBtn" role="switch" aria-checked="${push.on}"${push.busy || !push.key ? ' disabled' : ''}><span class="bell${push.on ? ' on' : ''}">${BELL_I}</span><span class="t"><b>알림</b><small${push.note ? ' class="warn"' : ''}>${esc(sub)}</small></span><span class="sw${push.on ? ' on' : ''}"></span></button>`;
+  }
+  $('hsheet').innerHTML = `<div class="sh" role="dialog" aria-label="설정"><div class="grab"></div><h3>설정</h3><div class="list">${row}</div>
+    <p class="shnote">${esc(D?.device || '이 기기')}로 연결돼 있어요. 맥에 일을 시킬 때는 Face ID로 확인하고, 한 번 확인하면 쓰는 동안 이어져요.<br>폰에서 시킨 일은 늘, 맥에서 시킨 일은 맥 앞에 아무도 없을 때만 알려요.</p></div>`;
 }
+document.addEventListener('click', (e) => {
+  if (e.target.closest('#setBtn')) { settingsDraw(); $('hsheet').hidden = false; return; }
+  if (e.target === $('hsheet')) $('hsheet').hidden = true;
+});
 async function pushToggle() {
   if (push.busy || !push.key) return;
   if (push.on) {
