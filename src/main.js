@@ -1305,7 +1305,7 @@ ipcMain.on('pty:kill', (_e, id) => { termPids.delete(id); termCall('kill', id); 
 // 모드(권한)·모델·노력은 채팅 하단에서 고른다(opts). 바꾸면 프로세스를 내렸다가 다음 메시지에 새 옵션 + --resume으로 이어간다
 // 허용 목록에 없는 도구는 --permission-prompt-tool stdio로 control_request(can_use_tool)가 오고, 화면의 허용·거부 카드가 control_response로 답한다
 // 띄우는 명령·기록 읽기는 Garden Gate의 문(폰 채팅)과 함께 쓴다(chat-core.js)
-const { chatCommand, sessionFile, cleanupDays, tailTitle, historyOf } = require('./chat-core');
+const { chatCommand, sessionFile, cleanupDays, tailTitle, historyOf, recentConvs, termSids } = require('./chat-core');
 const sysOfKey = (key) => String(key).replace(/~c\d+$/, '');
 /* 채팅 claude도 호스트가 든다(6-1c, 2026-11-24 사용자 결정): userData/remote/chat.sock의 호스트(터미널과 같은 termhost.js, 따로 띄운다).
    앱을 끄거나 다시 켜도 답하는 중인 대화는 호스트에서 계속 돈다. 다시 켜면 화면이 chat:live로 그 대화를 찾아 붙고,
@@ -1528,6 +1528,18 @@ ipcMain.handle('chat:rename', async (_e, sessionId, title) => {
   const f = sessionFile(sessionId), t = String(title || '').replace(/\s+/g, ' ').trim().slice(0, 100);
   if (!f || !t) return false;
   try { await fs.promises.appendFile(f, JSON.stringify({ type: 'custom-title', customTitle: t, sessionId }) + '\n'); return true; } catch { return false; }
+});
+// 채팅 대화 목록(2026-11-25 사용자와 정함: 폰·터미널에서 시작한 대화도 맥 목록에, 폰 목록과 같은 것):
+// 그 시스템의 최근 기록 30개 + 맥 목록에 있던 대화(keep). 터미널에서 열려 있는지·폰이 가진 claude인지(작업 중이면 맥은 따라 보기만)도 함께
+ipcMain.handle('chat:list', async (_e, id, keep) => {
+  const s = systemOf(id);
+  if (!s?.cwd) return null;
+  const days = cleanupDays(), inTerm = termSids(), ph = new Map();
+  if (fs.existsSync(CHAT_SOCK)) for (const x of (await chatc.call('plist').catch(() => null)) || []) if (x.meta?.by === 'phone' && x.meta.sessionId) ph.set(x.meta.sessionId, { busy: !!x.meta.busy, by: x.meta.devName || '폰' });
+  return (await recentConvs(s.cwd, { keep: Array.isArray(keep) ? keep : [] })).map((x) => ({
+    id: x.sid, title: x.title, named: x.named, mtime: x.at, left: Math.max(0, Math.ceil((x.at + days * 86400000 - Date.now()) / 86400000)),
+    term: inTerm.has(x.sid), phone: ph.get(x.sid) || null,
+  }));
 });
 ipcMain.handle('chat:exists', async (_e, ids) => {
   const days = cleanupDays();

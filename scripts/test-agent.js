@@ -379,6 +379,24 @@ function req(port, { host, method = 'GET', path: p = '/', headers = {}, body }) 
     check('흐름: 작업 중 → 쉼(by me)', busyEv[0] === true && busyEv.at(-1) === false && es.evs.find(([e, d]) => e === 'state' && d.hk === s1.hk)?.[1].by === 'me', busyEv);
     const l1 = (await req(st.doorPort, { host, path: '/garden/chat/list?sys=' + sys.id, headers: H })).json;
     check('목록: 새 대화(첫 요청이 이름, 도는 중)', l1?.convs?.[0]?.sid === sid && l1.convs[0].title === '첫 말' && l1.convs[0].live?.by === 'me' && l1.convs[0].term === false, l1?.convs);
+    // 이름 바꾸기(맥·터미널 /rename: 기록 끝에 custom-title) → 목록 이름도(이름 기억은 파일 시각이 바뀌면 새로 읽는다)
+    const sf = path.join(projDir, fs.readdirSync(projDir).find((d) => fs.existsSync(path.join(projDir, d, sid + '.jsonl'))), sid + '.jsonl');
+    fs.appendFileSync(sf, JSON.stringify({ type: 'custom-title', customTitle: '바꾼 이름', sessionId: sid }) + '\n');
+    const lr = (await req(st.doorPort, { host, path: '/garden/chat/list?sys=' + sys.id, headers: H })).json;
+    check('목록: 이름을 바꾸면 그 이름', lr?.convs?.[0]?.title === '바꾼 이름', lr?.convs?.[0]);
+    // 맥 채팅 목록도 같은 것(chat-core recentConvs): 최근 몇 개 밖이어도 맥 목록에 있던 대화(keep)는 넣는다 · 터미널에서 열린 대화(채팅 claude는 뺀다)
+    {
+      Object.assign(process.env, { GARDEN_CLAUDE_PROJECTS: projDir, GARDEN_CLAUDE_SESSIONS: sesDir });
+      const core = require(path.join(ROOT, 'src/chat-core.js'));
+      const r0 = await core.recentConvs(sysCwdOf(sys.id), { limit: 0 }), r1 = await core.recentConvs(sysCwdOf(sys.id), { limit: 0, keep: [sid] });
+      check('맥 채팅 목록: 최근 밖이어도 맥 목록에 있던 대화는 넣음(이름·바꾼 이름 표시)', r0.length === 0 && r1.length === 1 && r1[0].sid === sid && r1[0].title === '바꾼 이름' && r1[0].named === true, r1);
+      const tsid = '0000aaaa-0000-4000-8000-00000000beef', tf = path.join(sesDir, '626262.json'), tf2 = path.join(sesDir, '636363.json');
+      fs.writeFileSync(tf, JSON.stringify({ pid: process.pid, sessionId: tsid, cwd: os.tmpdir(), entrypoint: 'cli', status: 'idle' }));
+      fs.writeFileSync(tf2, JSON.stringify({ pid: process.pid, sessionId: sid, cwd: os.tmpdir(), entrypoint: 'sdk-cli', status: 'idle' }));
+      const ts = core.termSids();
+      fs.rmSync(tf); fs.rmSync(tf2);
+      check('터미널에서 열린 대화(채팅 claude는 아님)', ts.has(tsid) && !ts.has(sid), [...ts]);
+    }
     const h1 = (await req(st.doorPort, { host, path: `/garden/chat/history?sys=${sys.id}&sid=${sid}`, headers: H })).json;
     const aUuid = E('assistant')[0]?.o.uuid;
     check('기록: 같은 uuid(실시간과 겹치지 않게)', h1?.items?.some((x) => x.role === 'user' && x.text === '첫 말') && h1.items.some((x) => x.role === 'ai' && x.uuid === aUuid && x.i === 0), h1);

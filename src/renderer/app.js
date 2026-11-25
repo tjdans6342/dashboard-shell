@@ -8,7 +8,7 @@ let META = {}; // 시스템 id → { favicon, autoName, updated } (main이 파�
 
 /* 상태: 레이아웃·열린 탭은 localStorage에 (5단계에서 OneDrive 설정 파일로 이동 예정) */
 // pos: 터미널 배치 bottom | right | float. float: 플로팅 카드 위치·크기 (main 기준 px)
-const DEFAULT = { open: ['cashflow-system'], active: 'cashflow-system', term: true, pos: 'bottom', float: null, size: 280, termFont: 13, zoom: {}, theme: 'system', mode: 'term', chats: {}, chatSessions: {}, ui: 1, layouts: {}, defs: null, keys: {}, chatOpts: {}, last: {} };
+const DEFAULT = { open: ['cashflow-system'], active: 'cashflow-system', term: true, pos: 'bottom', float: null, size: 280, termFont: 13, zoom: {}, theme: 'system', mode: 'term', chats: {}, chatSessions: {}, chatHidden: {}, ui: 1, layouts: {}, defs: null, keys: {}, chatOpts: {}, last: {} };
 const st = (() => {
   try {
     const saved = JSON.parse(localStorage.getItem('shell-state') || 'null') || {};
@@ -43,8 +43,8 @@ const save = () => {
       for (const k of DEF_KEYS) if (st.defs[k] === 'auto' ? !(k in prev) : l[k] === st.defs[k]) delete l[k];
       st.layouts[st.active] = l;
     }
-    const { open, active, termFont, zoom, theme, chats, chatSessions, ui, layouts, defs, keys, chatOpts, last } = st;
-    localStorage.setItem('shell-state', JSON.stringify({ open, active, termFont, zoom, theme, chats, chatSessions, ui, layouts, defs, keys, chatOpts, last }));
+    const { open, active, termFont, zoom, theme, chats, chatSessions, chatHidden, ui, layouts, defs, keys, chatOpts, last } = st;
+    localStorage.setItem('shell-state', JSON.stringify({ open, active, termFont, zoom, theme, chats, chatSessions, chatHidden, ui, layouts, defs, keys, chatOpts, last }));
   } catch {}
 };
 // 시작하자마자 지금 시스템의 배치를 올린다. 시작 중에 save()가 먼저 불려 기본값으로 덮어쓰지 않게
@@ -2527,17 +2527,18 @@ function newConv(s, sid, o = {}) {
   return c;
 }
 
-/* 채팅 대화 목록: 채팅으로 만든 대화만 탭별로 모아 오간다 (터미널 세션은 따로) */
+/* 채팅 대화 목록: 그 시스템의 최근 대화를 Claude Code 기록에서(맥 채팅·폰·터미널에서 시작한 것 모두, 2026-11-25 사용자와 정함.
+   처음엔 채팅으로 만든 대화만이었는데, 폰에서 시작한 대화를 맥에서 찾을 수 없었다). chatSessions = 맥 채팅에서 연 대화(작업 로그의 '채팅' 이름표·이름),
+   chatHidden = '목록에서 빼기'한 대화(그 뒤 다른 곳에서 이어 쓰면 다시 보인다) */
 const sessionsOf = (id) => (st.chatSessions[id] ||= []);
 // 대화 이름 바꾸기 (사용자 요청): 목록의 '이름'·헤더의 대화 이름을 누르면 그 자리에서 고친다. ↩ 저장 · esc 취소.
 // Garden 목록에 저장하고 기록 파일에도 Claude Code /rename과 같은 줄을 붙인다(터미널 --resume 목록·작업 로그도 같은 이름)
-function renameChat(id, sid, title) {
+function renameChat(id, sid, title, cur) {
   const e = sessionsOf(id).find((x) => x.id === sid), t = title.replace(/\s+/g, ' ').trim().slice(0, 100);
-  if (!e || !t || t === e.title) return;
-  e.title = t;
-  save();
-  window.shell.chatRename(sid, t);
+  if (!t || t === (e?.title ?? cur)) return null;
+  if (e) { e.title = t; save(); }
   drawTermSess();
+  return window.shell.chatRename(sid, t); // 맥 채팅에서 연 적 없는 대화(폰·터미널)도 기록에 적는다
 }
 function editName(host, cur, done) {
   const inp = document.createElement('input');
@@ -2712,6 +2713,7 @@ async function deleteSession(id, sid, title) {
     else toast('대화 기록을 휴지통으로 옮겼어요');
   }
   st.chatSessions[id] = sessionsOf(id).filter((x) => x.id !== sid);
+  (st.chatHidden[id] ||= {})[sid] = Date.now();
   save();
   if (v && chats[id] === v) chatReset(id);
   else { if (v) dropConv(v); openChatMenu(); }
@@ -2769,22 +2771,33 @@ function convTag(c, sid) {
   if (convLive(v)) return v.list.querySelector('.cperm .cbtns') ? '<span class="run wait" title="허락·확인을 기다려요">기다림</span>' : '<span class="run" title="다른 대화를 보는 동안에도 계속 일해요">작업 중</span>';
   return v.doneUnseen ? '<span class="fin">끝남</span>' : '';
 }
+// 맥 밖에서 하는 중인 대화 표시: 폰이 가진 claude가 작업 중이면(열면 따라 보기만), 터미널에 열려 있으면(채팅에서 보내려면 옮기기)
+function whereTag(r) {
+  if (r?.phone?.busy) return `<span class="run" title="${esc(r.phone.by)}에서 진행 중이에요 · 열면 따라 봐요">${esc(r.phone.by)}에서 작업 중</span>`;
+  if (r?.term) return '<span class="src" title="터미널에서 열려 있어요 · 채팅에서 이어 쓰려면 터미널 머리의 \'채팅으로 옮기기\'">터미널</span>';
+  return '';
+}
 async function openChatMenu() {
-  const menu = $('chatMenu'), c = chats[st.active];
+  const menu = $('chatMenu'), id = st.active, c = chats[id];
   if (!c) return;
-  // 기록 파일이 지워진 대화는 목록에서 뺀다 (지금 대화는 첫 답 전이라 파일이 아직 없을 수 있어 남긴다)
-  const all = sessionsOf(st.active);
-  const info = new Map((await window.shell.chatExists(all.map((x) => x.id))).map((x) => [x.id, x]));
-  let kept = all.filter((x) => info.has(x.id) || x.id === c.sessionId), changed = kept.length !== all.length;
-  // 기록에 이름이 있으면 그것으로(터미널에서 /rename한 이름도 목록에)
-  for (const x of kept) { const t = info.get(x.id)?.title?.slice(0, 100); if (t && t !== x.title) { x.title = t; changed = true; } }
-  if (changed) { st.chatSessions[st.active] = kept; save(); drawTermSess(); }
-  const list = sessionsOf(st.active).filter((x) => x.title || x.id === c.sessionId);
+  const mine = sessionsOf(id), hid = (st.chatHidden[id] ||= {});
+  const rows = await window.shell.chatList(id, mine.map((x) => x.id)).catch(() => null);
+  if (!rows) return toast('대화 목록을 읽지 못했어요'); // 못 읽었을 때 맥 목록을 지우지 않게
+  const info = new Map(rows.map((x) => [x.id, x]));
+  // 기록 파일이 지워진 대화는 맥 목록에서도 뺀다 (지금 대화는 첫 답 전이라 파일이 아직 없을 수 있어 남긴다)
+  let kept = mine.filter((x) => info.has(x.id) || x.id === c.sessionId), changed = kept.length !== mine.length;
+  // 기록에 이름이 있으면 그것으로(터미널·폰에서 바꾼 이름도)
+  for (const x of kept) { const r = info.get(x.id); if (r?.named && r.title.slice(0, 100) !== x.title) { x.title = r.title.slice(0, 100); changed = true; } }
+  for (const [sid, at] of Object.entries(hid)) if (Date.now() - at > 90 * 86400000) { delete hid[sid]; changed = true; } // 기록은 그 전에 지워진다
+  if (changed) { st.chatSessions[id] = kept; save(); drawTermSess(); }
+  const titleOf = (sid) => kept.find((x) => x.id === sid)?.title || info.get(sid)?.title || '';
+  const list = rows.filter((r) => r.id === c.sessionId || (!(hid[r.id] >= r.mtime) && (r.title || convOf(id, r.id))));
+  if (c.sessionId && !info.has(c.sessionId)) list.unshift({ id: c.sessionId, mtime: Date.now() }); // 첫 답 전(기록 파일이 아직 없다)
   menu.innerHTML = `<div class="cmi new" data-act="new">＋ 새 대화</div>` + (list.length
-    ? list.map((x) => `<div class="cmi ${x.id === c.sessionId ? 'on' : ''}" data-sid="${x.id}">
-        <span class="t">${esc(x.title || '(제목 없음)')}</span>${convTag(c, x.id)}${expiry(info.get(x.id))}<span class="d">${relTime(info.get(x.id)?.mtime || x.at)}</span>
+    ? list.map((r) => `<div class="cmi ${r.id === c.sessionId ? 'on' : ''}" data-sid="${r.id}" data-title="${esc(titleOf(r.id))}">
+        <span class="t">${esc(titleOf(r.id) || '(제목 없음)')}</span>${convTag(c, r.id) || whereTag(r)}${expiry(r)}<span class="d">${relTime(r.mtime)}</span>
         <button data-act="name" title="이름 바꾸기">이름</button><button data-act="copy" title="세션 ID 복사 (터미널에서 claude --resume <ID>)">ID</button><button data-act="del" title="목록에서 빼기 · 완전히 지우기">×</button></div>`).join('')
-    : `<div class="cmi empty">아직 채팅으로 나눈 대화가 없어요</div>`);
+    : `<div class="cmi empty">아직 이 시스템에서 나눈 대화가 없어요</div>`);
   menu.classList.add('on');
 }
 function closeChatMenu() { $('chatMenu').classList.remove('on'); }
@@ -4555,8 +4568,8 @@ $('chatMenu').addEventListener('click', (e) => {
   const sid = row.dataset.sid;
   if (!sid) return;
   if (act === 'name') {
-    const id = st.active, t = row.querySelector('.t');
-    return editName(t, sessionsOf(id).find((x) => x.id === sid)?.title || '', (v) => { if (v != null) renameChat(id, sid, v); if ($('chatMenu').classList.contains('on')) openChatMenu(); });
+    const id = st.active, t = row.querySelector('.t'), cur = row.dataset.title || '';
+    return editName(t, cur, async (v) => { if (v != null) await renameChat(id, sid, v, cur); if ($('chatMenu').classList.contains('on')) openChatMenu(); });
   }
   if (row.querySelector('.name-in')) return;
   if (act === 'copy') { navigator.clipboard.writeText(sid); toast('세션 ID 복사됨 · 터미널에서 <b>claude --resume ID</b>'); return; }

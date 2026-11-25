@@ -318,8 +318,8 @@ const PHONE_PERMS = ['auto', 'manual', 'acceptEdits', 'plan'];
 const CHAT_SOCK = path.join(rDir, 'chat.sock');
 const CLAUDE_BIN = process.env.GARDEN_TEST_CLAUDE || 'claude'; // 시험: 가짜 claude
 const PHONE_CHAT_IDLE = 20 * 60e3;
-const { chatCommand, SID_RE, sessionFile, tailTitle, historyOf, stripTags } = require('../chat-core');
-const { logDirs, logAsk, oneLine } = require('../claude-log');
+const { chatCommand, SID_RE, sessionFile, historyOf, stripTags, recentConvs, termSids } = require('../chat-core');
+const { logDirs, oneLine } = require('../claude-log');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const cSubs = new Map(); // 시스템 id → Set(fn(ev, d, end))
 const cProc = new Map(); // 호스트 이름(hk) → { sys, sid, busy, by, dev, devName, answered, asks, buf, known }
@@ -459,32 +459,7 @@ async function termClaudeIn(tid) {
   }
   return null;
 }
-// 터미널(어디든, 채팅 claude 빼고)에서 열려 있는 대화
-function termSids() {
-  const out = new Set();
-  let files = [];
-  try { files = fs.readdirSync(SESS_DIR).filter((f) => /^\d+\.json$/.test(f)); } catch {}
-  for (const f of files) { const j = sessInfo(f.slice(0, -5)); if (j?.sessionId && j.entrypoint !== 'sdk-cli' && pidAlive(j.pid)) out.add(j.sessionId); }
-  return out;
-}
 const belongs = (s, sid) => { const f = SID_RE.test(sid || '') && sessionFile(sid); return !!f && logDirs(s.cwd).includes(path.dirname(f)); };
-// 대화 이름: /rename·Garden 이름 바꾸기 → 첫 요청
-async function firstAsk(f) {
-  let fh;
-  try {
-    fh = await fs.promises.open(f, 'r');
-    const buf = Buffer.alloc(256 * 1024), { bytesRead } = await fh.read(buf, 0, buf.length, 0);
-    for (const l of buf.subarray(0, bytesRead).toString('utf8').split('\n')) {
-      if (!l.startsWith('{"') || !l.includes('"type":"user"')) continue;
-      let o;
-      try { o = JSON.parse(l); } catch { continue; }
-      if (o.isMeta || o.isSidechain) continue;
-      const a = logAsk(o.message?.content);
-      if (a) return a;
-    }
-  } catch {} finally { await fh?.close().catch(() => {}); }
-  return '';
-}
 async function waitGone(hk) { for (let i = 0; i < 30 && cProc.has(hk); i++) { await sleep(100); if (i % 5 === 4) await chatPlist(); } }
 const chat = {
   // 그 시스템의 최근 대화(기록 파일, 최근 30개) + 지금 도는 것 + 그 시스템 터미널의 claude
@@ -494,18 +469,10 @@ const chat = {
     await chatPlist();
     const live = new Map();
     for (const [hk, p] of cProc) if (p.sys === sys && p.sid) live.set(p.sid, chatStateOf(hk, p));
-    const inTerm = termSids(), files = [];
-    for (const dir of logDirs(s.cwd)) {
-      let names = [];
-      try { names = fs.readdirSync(dir); } catch {}
-      for (const n of names) if (n.endsWith('.jsonl') && SID_RE.test(n.slice(0, -6))) { try { files.push({ sid: n.slice(0, -6), f: path.join(dir, n), at: fs.statSync(path.join(dir, n)).mtimeMs }); } catch {} }
-    }
-    files.sort((a, b) => b.at - a.at);
-    const convs = [];
-    for (const x of files.slice(0, 30)) {
-      const title = (await tailTitle(x.f)) || (await firstAsk(x.f));
-      if (!title && !live.has(x.sid)) continue; // 요청이 없는 기록(/usage 확인 등)
-      convs.push({ sid: x.sid, title: oneLine(title || '새 대화', 80), at: x.at, live: live.get(x.sid) || null, term: inTerm.has(x.sid) });
+    const inTerm = termSids(), convs = [];
+    for (const x of await recentConvs(s.cwd)) {
+      if (!x.title && !live.has(x.sid)) continue; // 요청이 없는 기록(/usage 확인 등)
+      convs.push({ sid: x.sid, title: oneLine(x.title || '새 대화', 80), at: x.at, live: live.get(x.sid) || null, term: inTerm.has(x.sid) });
     }
     const tc = await termClaudeIn(sys).catch(() => null);
     return { convs, term: tc ? { sid: tc.sid, status: tc.status } : null, hasTerm: !!(await terms.list().catch(() => [])).some((t) => t.sys === sys) };
