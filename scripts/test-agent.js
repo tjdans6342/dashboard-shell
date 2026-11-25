@@ -444,6 +444,25 @@ function req(port, { host, method = 'GET', path: p = '/', headers = {}, body }) 
     const s5 = await post('/garden/chat/send', { sid, text: '계획부터', perm: 'plan' });
     await until(() => es.evs.some(([e, d]) => e === 'e' && d.hk === s5?.hk && d.o.type === 'result'));
     check('모드를 바꾸면(쉬는 중) 새 모드로 다시 띄워 --resume', s5?.ok && s5.hk !== s4.hk && (await cc.call('plist')).find((x) => x.key === s5.hk)?.meta.perm === 'plan', s5);
+    // 서브 에이전트(6-2b 마무리): 카드용 소식(task)만 폰에, 안의 말은 빼고. 백그라운드로 띄우면 차례가 끝나도 끝날 때까지 진행 중
+    {
+      const sa = await post('/garden/chat/send', { sid: null, text: 'agent 맡겨' });
+      const A = (t) => es.evs.filter(([e, d]) => e === 'e' && d.hk === sa?.hk && d.o.type === t).map(([, d]) => d.o);
+      await until(() => A('result').length >= 2);
+      const tk = A('task'), rs = A('results').flatMap((r) => r.results);
+      check('서브 에이전트: 시작(백그라운드)·하는 일·끝(보고)이 폰에', tk[0]?.st === 'run' && tk[0].bg === true && tk.some((t) => t.step === 'Reading a.txt' && t.tools === 1) && tk.at(-1)?.st === 'done' && tk.at(-1).report === '다 훑었어요', tk);
+      check('서브 에이전트: 백그라운드로 띄운 도구 결과는 안내 글 없이 bg 표시만', rs[0]?.agent?.bg === true && rs[0].out === '', rs);
+      check('서브 에이전트 안의 도구는 폰 대화에 섞지 않음', !A('assistant').some((m) => m.content.some((b) => b.id === 'toolu_in1')), A('assistant').map((m) => m.content.map((b) => b.type)));
+      const busyA = es.evs.filter(([e, d]) => e === 'state' && d.hk === sa?.hk).map(([, d]) => d.busy);
+      // (끝났다는 소식과 Claude가 스스로 시작하는 다음 차례 사이에는 잠깐 쉼이 된다: 진짜 claude는 몇 ms)
+      const firstRes = es.evs.findIndex(([e, d]) => e === 'e' && d.hk === sa?.hk && d.o.type === 'result'), stepAt = es.evs.findIndex(([e, d]) => e === 'e' && d.hk === sa?.hk && d.o.type === 'task' && d.o.step);
+      check('차례가 끝나도 서브 에이전트가 도는 동안은 진행 중(쉼으로 안 바뀜)', firstRes > 0 && stepAt > firstRes && !es.evs.slice(firstRes, stepAt + 1).some(([e, d]) => e === 'state' && d.hk === sa.hk && d.busy === false) && busyA.at(-1) === false, busyA);
+      const asid = A('init')[0]?.sid, ha = (await req(st.doorPort, { host, path: `/garden/chat/history?sys=${sys.id}&sid=${asid}`, headers: H })).json?.items || [];
+      check('기록: 에이전트 도구·백그라운드 결과·끝난 보고(<task-notification> 줄은 말풍선이 아님)', ha.some((x) => x.role === 'tool' && x.name === 'Agent') && ha.some((x) => x.role === 'result' && x.agent?.bg) && ha.some((x) => x.role === 'task' && x.st === 'done' && x.report === '다 훑었어요' && x.tokens === 1500) && !ha.some((x) => x.role === 'user' && /task-notification/.test(x.text)), ha.map((x) => x.role));
+      const core = require(path.join(ROOT, 'src/chat-core.js'));
+      const hand = '  <tools-used-before-summary>Read</tools-used-before-summary>\n  \n[Subagent hand-back] The text below is the final report. The report follows:\n  한 줄\n  \n  - 둘\nagentId: abc (use SendMessage)\n<usage>subagent_tokens: 9</usage>';
+      check('앞에서 돈 에이전트 결과: 감싼 안내를 떼고 보고만', core.agentOut(hand, null)?.report === '한 줄\n\n- 둘' && core.agentOut('그냥 결과', null) === null && core.agentOut('그냥 결과', null, true)?.report === '그냥 결과', core.agentOut(hand, null));
+    }
     // 대화 옮기기: 터미널 → 채팅(쉬는 claude를 ⌃C로 끔), 채팅 → 터미널(claude --resume)
     const tc = createTermClient({ sockPath: path.join(ud, 'remote', 'term.sock'), hostPath: path.join(ROOT, 'src/remote/termhost.js'), execPath: electron });
     await tc.call('open', sys.id, { cwd: os.homedir(), env: { ...process.env, PATH: '/usr/bin:/bin' }, cols: 80, rows: 24, file: '/bin/zsh', args: ['-f'] });

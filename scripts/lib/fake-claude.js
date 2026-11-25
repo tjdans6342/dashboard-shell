@@ -23,6 +23,33 @@ function reply(text) {
   out({ type: 'assistant', uuid, message: m, session_id: sid, parent_tool_use_id: null });
   out({ type: 'result', subtype: 'success', is_error: false, session_id: sid, result: text });
 }
+// 'agent': 진짜 claude(2.1.332)처럼 서브 에이전트를 백그라운드로 띄운다. 도구 결과는 'Async agent launched'뿐이고 차례가 끝난 뒤
+// 서브 에이전트 안의 도구(parent_tool_use_id)·task_progress → task_notification → Claude가 스스로 다음 차례(기록에는 <task-notification> 줄)
+function agentRun(uuid) {
+  const tu = 'toolu_fake' + uuid.slice(0, 8), task = 'a' + uuid.slice(0, 16), desc = '파일 훑기';
+  const m1 = { role: 'assistant', id: 'msg_' + uuid.slice(0, 7), model: 'fake', content: [{ type: 'tool_use', id: tu, name: 'Agent', input: { description: desc, subagent_type: 'Explore', prompt: '폴더를 훑어 줘', run_in_background: true } }] };
+  const a1 = crypto.randomUUID();
+  rec({ type: 'assistant', uuid: a1, message: m1 });
+  out({ type: 'assistant', uuid: a1, message: m1, session_id: sid, parent_tool_use_id: null });
+  out({ type: 'system', subtype: 'task_started', task_id: task, tool_use_id: tu, description: desc, subagent_type: 'Explore', is_backgrounded: true, session_id: sid });
+  out({ type: 'system', subtype: 'task_started', task_id: 'bsh1', tool_use_id: 'toolu_bash1', description: 'npm run dev', task_type: 'local_bash', session_id: sid }); // 끝나지 않는 백그라운드 셸: 작업 중으로 치지 않아야 한다
+  const tur = { isAsync: true, status: 'async_launched', agentId: task, description: desc };
+  const m2 = { role: 'user', content: [{ type: 'tool_result', tool_use_id: tu, content: [{ type: 'text', text: `Async agent launched successfully.\nagentId: ${task} (internal ID)` }] }] };
+  const u2 = crypto.randomUUID();
+  rec({ type: 'user', uuid: u2, message: m2, toolUseResult: tur });
+  out({ type: 'user', uuid: u2, message: m2, tool_use_result: tur, session_id: sid, parent_tool_use_id: null });
+  reply('맡겼어요');
+  setTimeout(() => {
+    out({ type: 'assistant', uuid: crypto.randomUUID(), message: { role: 'assistant', model: 'fake', content: [{ type: 'tool_use', id: 'toolu_in1', name: 'Read', input: { file_path: '/x/a.txt' } }] }, session_id: sid, parent_tool_use_id: tu });
+    out({ type: 'system', subtype: 'task_progress', task_id: task, tool_use_id: tu, description: 'Reading a.txt', subagent_type: 'Explore', usage: { total_tokens: 1200, tool_uses: 1, duration_ms: 300 }, last_tool_name: 'Read', session_id: sid });
+    setTimeout(() => {
+      out({ type: 'system', subtype: 'task_notification', task_id: task, tool_use_id: tu, status: 'completed', summary: '다 훑었어요', usage: { total_tokens: 1500, tool_uses: 1, duration_ms: 700 }, session_id: sid });
+      rec({ type: 'user', uuid: crypto.randomUUID(), message: { role: 'user', content: `<task-notification>\n<task-id>${task}</task-id>\n<tool-use-id>${tu}</tool-use-id>\n<status>completed</status>\n<summary>Agent "${desc}" finished</summary>\n<result>다 훑었어요</result>\n<usage><subagent_tokens>1500</subagent_tokens><tool_uses>1</tool_uses><duration_ms>700</duration_ms></usage>\n</task-notification>` } });
+      out({ type: 'system', subtype: 'init', session_id: sid, model: 'fake' });
+      reply('에이전트가 끝냈어요');
+    }, 700);
+  }, 700);
+}
 function onLine(o) {
   if (o.type === 'control_response' && waiting && o.response?.request_id === waiting) {
     waiting = null;
@@ -40,6 +67,7 @@ function onLine(o) {
     return out({ type: 'control_request', request_id: waiting, request: { subtype: 'can_use_tool', tool_name: 'Bash', input: { command: 'echo 원래명령', description: '시험' } } });
   }
   if (/slow/.test(text)) return setTimeout(() => reply('천천히'), 1500);
+  if (/agent/.test(text)) return agentRun(uuid);
   reply('안녕하세요 ' + text);
 }
 process.stdin.setEncoding('utf8');

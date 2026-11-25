@@ -1305,7 +1305,7 @@ ipcMain.on('pty:kill', (_e, id) => { termPids.delete(id); termCall('kill', id); 
 // 모드(권한)·모델·노력은 채팅 하단에서 고른다(opts). 바꾸면 프로세스를 내렸다가 다음 메시지에 새 옵션 + --resume으로 이어간다
 // 허용 목록에 없는 도구는 --permission-prompt-tool stdio로 control_request(can_use_tool)가 오고, 화면의 허용·거부 카드가 control_response로 답한다
 // 띄우는 명령·기록 읽기는 Garden Gate의 문(폰 채팅)과 함께 쓴다(chat-core.js)
-const { chatCommand, sessionFile, cleanupDays, tailTitle, historyOf, recentConvs, termSids } = require('./chat-core');
+const { chatCommand, sessionFile, cleanupDays, tailTitle, historyOf, recentConvs, termSids, agentOut } = require('./chat-core');
 const sysOfKey = (key) => String(key).replace(/~c\d+$/, '');
 /* 채팅 claude도 호스트가 든다(6-1c, 2026-11-24 사용자 결정): userData/remote/chat.sock의 호스트(터미널과 같은 termhost.js, 따로 띄운다).
    앱을 끄거나 다시 켜도 답하는 중인 대화는 호스트에서 계속 돈다. 다시 켜면 화면이 chat:live로 그 대화를 찾아 붙고,
@@ -1368,8 +1368,13 @@ function chatFeed(hk, data) {
       continue;
     }
     if (o.type === 'control_request' && L.skip?.has(o.request_id)) continue; // 다시 그릴 때: 앱이 꺼지기 전에 이미 답한 허락
+    agentMark(o);
     send('chat:event', key, o);
     const w = chats.get(key);
+    // 서브 에이전트가 도는 동안은 차례가 끝나도(백그라운드) 작업 중: 호스트·앱 종료가 그 claude를 끄지 않게, 폰은 기다리게
+    // (서브 에이전트만: 백그라운드로 띄운 셸(개발 서버 등)도 task_started가 오는데 끝나지 않을 수 있다)
+    if (o.type === 'system' && (o.subtype === 'task_started' || o.subtype === 'task_progress') && o.tool_use_id && o.subagent_type) agentsOf(key).add(o.tool_use_id);
+    if (o.type === 'system' && o.subtype === 'task_notification' && o.tool_use_id && agentsOf(key).delete(o.tool_use_id) && !chatWorking(key) && w?.hk === hk) w.call('pmeta', { busy: false });
     // 보내지 않았는데 일이 이어짐(Claude Code가 백그라운드 작업 알림으로 스스로 다음 차례를 시작함 등): 호스트에도 작업 중으로(2026-11-25: 일하는데 '쉼'이었다)
     if (o.type === 'assistant' && o.message?.model !== '<synthetic>' && !o.parent_tool_use_id && !chatBusy.has(key) && w?.hk === hk) { chatBusy.add(key); w.call('pmeta', { busy: true }); }
     if (o.type === 'system' && o.subtype === 'init' && o.session_id && w?.hk === hk) w.call('pmeta', { sessionId: o.session_id });
@@ -1377,7 +1382,7 @@ function chatFeed(hk, data) {
     if (o.type === 'result' && o.session_id) setTimeout(() => markSeen(key, o.session_id), 1000);
     if (o.type === 'result') {
       chatBusy.delete(key);
-      if (w?.hk === hk) w.call('pmeta', { busy: false, sessionId: o.session_id || null });
+      if (w?.hk === hk) w.call('pmeta', { busy: chatWorking(key), sessionId: o.session_id || null });
     }
   }
 }
@@ -1389,11 +1394,23 @@ function chatGone(hk, code, err) {
   chatLine.delete(hk);
   if (!key) return;
   const current = chats.get(key)?.hk === hk; // 화면에서 끈 것(중지·바로 보내기)은 이미 새 프로세스로 넘어갔을 수 있다
-  if (current) { chats.delete(key); chatBusy.delete(key); }
+  if (current) { chats.delete(key); chatBusy.delete(key); chatTasks.delete(key); }
   send('chat:exit', key, code, (err || '').trim(), current);
 }
 // content: 글자만이면 문자열, 이미지가 있으면 [{type:'image',…}, {type:'text',…}]
 const chatBusy = new Set(); // 답하는 중인 채팅 키 (보낸 뒤 result 전까지)
+const chatTasks = new Map(); // 채팅 키 → 도는 서브 에이전트(도구 id)
+const agentsOf = (key) => chatTasks.get(key) || chatTasks.set(key, new Set()).get(key);
+const chatWorking = (key) => chatBusy.has(key) || !!chatTasks.get(key)?.size;
+// 에이전트 도구 결과를 읽어 화면에 붙여 준다(화면은 chat-core를 못 불러온다): 백그라운드로 띄움·보고·토큰·도구 수
+function agentMark(o) {
+  if (o.type !== 'user' || o.parent_tool_use_id || !Array.isArray(o.message?.content)) return;
+  const rs = o.message.content.filter((b) => b.type === 'tool_result');
+  if (rs.length !== 1) return;
+  const b = rs[0], text = Array.isArray(b.content) ? b.content.map((x) => x.text || '').join('\n') : String(b.content ?? '');
+  const a = agentOut(text, o.tool_use_result);
+  if (a) o.garden_agent = a;
+}
 // 폰이 가진 같은 대화(6-2b, 호스트 meta.by = 'phone'): 진행 중이면 보내지 않고, 쉬는 중이면 끄고 맥 쪽에서 잇는다.
 // 한 대화에 claude가 둘 뜨면 기록이 갈라진다
 const chatSendQ = new Map(); // 대화 키 → 앞 메시지 처리(순서 지키기)
@@ -1468,6 +1485,7 @@ function followFeed(hk, F, data) {
       continue;
     }
     if (o.type === 'control_request' && F.skip.has(o.request_id)) continue;
+    agentMark(o);
     send('chat:event', F.key, o);
   }
 }
@@ -1624,7 +1642,7 @@ ipcMain.handle('chat:stale', (_e, key, sid) => {
   if (!m || seen == null || m <= seen + 2000) return false;
   chatSeen.set(key, m);
   const p = chats.get(key);
-  if (p) { chats.delete(key); chatBusy.delete(key); p.kill(); }
+  if (p) { chats.delete(key); chatBusy.delete(key); chatTasks.delete(key); p.kill(); }
   return true;
 });
 // 사용량 한도: 대화와 따로 /usage를 실행해 원문을 돌려준다 (모델 호출 없음, 기록 안 남김)
@@ -1661,6 +1679,7 @@ ipcMain.on('chat:stop', (_e, key) => {
   if (!p) return;
   chats.delete(key);
   chatBusy.delete(key);
+  chatTasks.delete(key);
   p.kill();
 });
 
@@ -2214,7 +2233,7 @@ app.on('before-quit', (e) => {
     Promise.race([stopServers(), new Promise((r) => setTimeout(r, 6000))]).finally(() => app.quit());
     return;
   }
-  for (const [key, w] of chats) if (!chatBusy.has(key)) w.kill(); // 쉬던 대화의 claude만 끈다(답하는 중인 것은 호스트에서 계속)
+  for (const [key, w] of chats) if (!chatWorking(key)) w.kill(); // 쉬던 대화의 claude만 끈다(답하는 중·서브 에이전트가 도는 것은 호스트에서 계속)
   chats.clear();
   for (const id of [...watchers.keys()]) stopWatch(id);
 });
