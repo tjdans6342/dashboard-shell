@@ -224,6 +224,7 @@ const terms = {
   // 외부 기기에서 터미널 켜기(2026-11-25 사용자 피드백: 꺼져 있으면 '맥에서 켜 두라'는 막다른 화면이었다. 맥과 같은 규칙으로 어디서든 켠다).
   // 맥 앱과 같은 셸: 그 시스템 폴더에서 zsh -l, 한글·256색, Garden open 연동(맥 앱이 만든 userData/shell이 있으면). 폰 크기로 켜고 폰이 잡는다.
   // 이미 있으면 켜지 않고 이어 쓰기만. 맥에서 그 시스템의 터미널을 열면 붙어서 '폰에서 쓰는 중'이 보인다
+  holder: (tid) => tHold.get(tid) || null,
   async start(tid, devId, name, cols, rows, dark) {
     cols = Math.round(Number(cols)); rows = Math.round(Number(rows));
     if (!(cols >= 20 && cols <= 400 && rows >= 5 && rows <= 200)) return { ok: false, why: '화면 크기를 읽지 못했어요' };
@@ -299,6 +300,7 @@ const TERM_ASSETS = (() => {
 const door = createDoor({
   dataDir: rDir,
   terms,
+  verifyMs: () => (Number(cfg.verifyMinutes) > 0 ? Number(cfg.verifyMinutes) : 10) * 60e3, // Face ID 한 번으로 다시 묻지 않는 시간(마지막으로 쓴 때부터). config.json의 verifyMinutes
   termAssets: TERM_ASSETS,
   host: () => ts.host,
   systems: phoneSystems,

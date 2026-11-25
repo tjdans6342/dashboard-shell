@@ -282,6 +282,12 @@ function req(port, { host, method = 'GET', path: p = '/', headers = {}, body }) 
     await tc.call('write', sys.id, 'before-phone\n');
     await sleep(300);
     const H = { ...id, cookie: key }, P = { ...H, origin: `https://${host}`, 'content-type': 'application/json' };
+    // Face ID(6-3): 맥에 일을 시키기 전에 패스키 확인. 확인 전에는 거절, 가짜 패스키를 만들면 확인된 상태
+    const fp = require(path.join(ROOT, 'scripts/lib/fake-passkey.js')), pkA = fp.makePasskey();
+    check('Face ID 확인 전에는 폰에서 터미널 켜기 → 401', (await req(st.doorPort, { host, method: 'POST', path: '/garden/term/start?sys=' + sys.id, headers: P, body: JSON.stringify({ cols: 50, rows: 18 }) })).status === 401);
+    const vo = (await req(st.doorPort, { host, method: 'POST', path: '/garden/verify/options', headers: P, body: '{}' })).json;
+    const vr = (await req(st.doorPort, { host, method: 'POST', path: '/garden/passkey/register', headers: P, body: JSON.stringify(fp.create(pkA, vo, `https://${host}`)) })).json;
+    check('폰 Face ID(패스키) 만들기 → 확인된 상태', vr?.ok === true, [vo?.mins, vr]);
     const hm2 = (await req(st.doorPort, { host, path: '/garden/home', headers: H })).json;
     check('폰 첫 화면에 터미널(맥이 쓰는 중)', hm2?.terms?.some((t) => t.sys === sys.id && t.held === 'mac'), hm2?.terms);
     const es = sse(st.doorPort, { host, path: '/garden/term/stream?sys=' + sys.id, headers: H });
