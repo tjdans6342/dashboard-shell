@@ -142,6 +142,10 @@ h2 .w{color:var(--wait)}h2 .b{color:var(--busy)}h2 .d{color:var(--ok)}
 /* 시스템 화면: 위 바(뒤로 · 이름 · 화면|터미널 · ⋯) + 대시보드 틀 / 터미널. 맥처럼 시스템 > 화면·터미널(채팅은 6-2b).
    대시보드를 내리면 바가 숨고 올리면 나타난다(Safari처럼, 2026-11-25 사용자 요청). 틀은 늘 화면 높이라 바가 숨을 때 다시 배치되지 않는다 */
 #sys{position:fixed;inset:0;overflow:hidden;background:var(--bg)}
+/* 시스템 화면에서는 문서 전체가 튕기지 않게: iOS Safari는 안쪽 스크롤(채팅·터미널)이 끝에 닿은 뒤 더 끌면 문서가 늘어나 위 바까지 함께 내려갔다
+   (2026-11-26 사용자 피드백). 안쪽 칸은 제자리에서만 튕긴다. 첫 화면은 문서가 곧 스크롤이라 그대로 둔다 */
+html:has(#sys:not([hidden])){overscroll-behavior:none}
+.cmsgs,.tview,.sheet .list{overscroll-behavior-y:contain}
 #sys.tmode{top:var(--vvt,0px);bottom:auto;height:var(--vvh,100%)}
 .sysw{position:absolute;left:0;right:0;top:0;height:calc(100% + var(--barh,56px));display:flex;flex-direction:column;transition:transform .24s cubic-bezier(.3,.7,.2,1)}
 #sys.hide .sysw{transform:translateY(calc(-1 * var(--barh,56px)))}
