@@ -44,7 +44,10 @@ function cachedZipDir() {
     prune: true,
     asar: false, // node-pty 네이티브 모듈·spawn-helper를 그대로 쓰기 위해 asar로 묶지 않는다
     icon: path.join(ROOT, 'build', 'icon', 'icon.icns'), // 원본·만드는 법은 build/icon/README.md
-    ignore: [/^\/out($|\/)/, /^\/design($|\/)/, /^\/scripts($|\/)/, /^\/build($|\/)/, /^\/\.git/, /^\/(README|CLAUDE)\.md$/],
+    ignore: [/^\/out($|\/)/, /^\/design($|\/)/, /^\/scripts($|\/)/, /^\/build($|\/)/, /^\/\.git/, /^\/(README|CLAUDE)\.md$/,
+      // node-pty가 함께 내려받는 다른 기기용 바이너리(Intel 맥·Windows)는 뺀다. 쓰는 것은 다시 빌드한 build/Release이고,
+      // Intel용이 들어 있으면 macOS 27이 'macOS 28에서 열리지 않는 구성요소'로 앱 업데이트 알림을 띄웠다(2026-11-26)
+      new RegExp(`^/node_modules/node-pty/prebuilds/(?!darwin-${process.arch}(/|$))`)],
   });
   const app = path.join(outDir, `${APP_NAME}.app`);
   // 빌드 시각: 실행 중인 앱이 설치본과 비교해 새 버전인지 안다. Garden 문·Garden Gate도 같은 값으로 버전을 맞춘다
