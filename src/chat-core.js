@@ -151,7 +151,7 @@ function historyOf(sessionId, o = {}) {
       }
       content.forEach((b, i) => {
         if (b.type === 'text' && b.text.trim()) out.push({ role: 'ai', text: b.text, uuid, i });
-        else if (b.type === 'tool_use') { names.set(b.id, b.name); out.push({ role: 'tool', id: b.id, name: b.name, input: b.input, uuid, i }); }
+        else if (b.type === 'tool_use') { names.set(b.id, b.name); out.push({ role: 'tool', id: b.id, name: b.name, input: b.input, uuid, i, ...(AGENT_TOOLS.includes(b.name) && Date.parse(o2.timestamp) ? { at: Date.parse(o2.timestamp) } : {}) }); } // at: 서브 에이전트를 맡긴 시각(나중에 연 화면의 경과 시간)
       });
     }
   }
