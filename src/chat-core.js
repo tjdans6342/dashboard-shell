@@ -223,4 +223,15 @@ function termSids() {
   return out;
 }
 
-module.exports = { CHAT_PERMS, CHAT_EFFORTS, SID_RE, AGENT_TOOLS, chatCommand, stripTags, sessionFile, cleanupDays, tailTitle, historyOf, recentConvs, termSids, agentOut, taskNote, taskSt };
+// 플랜 사용량(/usage 원문, 영어 고정 문구) → 한도별 줄. 맥 상단 바(renderer loadUsage)와 같은 규칙, 폰 첫 화면용(문이 쓴다)
+const USAGE_RE = /^Current (session|week)(?: \(([^)]+)\))?: (\d+)% used(?: · resets ([^(\n]+)(?:\(([^)\n]+)\))?)?/gm;
+const MONTHS = { Jan: 1, Feb: 2, Mar: 3, Apr: 4, May: 5, Jun: 6, Jul: 7, Aug: 8, Sep: 9, Oct: 10, Nov: 11, Dec: 12 };
+function koReset(s) {
+  const m = s.match(/(\w{3}) (\d+) at (\d+)(?::(\d+))?\s*(am|pm)/i);
+  if (!m || !MONTHS[m[1]]) return s;
+  const h = (+m[3] % 12) + (m[5].toLowerCase() === 'pm' ? 12 : 0);
+  return `${MONTHS[m[1]]}월 ${m[2]}일 ${String(h).padStart(2, '0')}:${m[4] || '00'}`;
+}
+const usageRows = (text) => [...String(text || '').matchAll(USAGE_RE)].map((r) => ({ kind: r[1], sub: r[2] || '', pct: +r[3], reset: r[4] ? koReset(r[4].trim()) : '' }));
+
+module.exports = { CHAT_PERMS, CHAT_EFFORTS, SID_RE, AGENT_TOOLS, chatCommand, stripTags, sessionFile, cleanupDays, tailTitle, historyOf, recentConvs, termSids, agentOut, taskNote, taskSt, usageRows };

@@ -16,7 +16,7 @@ const settings = require('../settings');
 const { createServers, probe } = require('../servers');
 const { createDoor, guardText } = require('./door');
 const { createTermClient } = require('../termclient');
-const { execFile } = require('child_process');
+const { execFile, spawn } = require('child_process');
 const remote = require('./connect');
 const webpush = require('./webpush');
 const qrcode = (() => { try { return require('qrcode-generator'); } catch { return null; } })();
@@ -255,10 +255,15 @@ const terms = {
     return { ok: true };
   },
 };
+// 문이 띄우는 셸의 환경: 문을 돌리는 Electron(ELECTRON_RUN_AS_NODE)·Claude Code·npm 흔적을 걷어 낸다
+function cleanEnv() {
+  const env = { ...process.env, LANG: 'ko_KR.UTF-8' };
+  for (const k of Object.keys(env)) if (k.startsWith('ELECTRON_') || /^(CLAUDECODE|CLAUDE_CODE_.*|CLAUDE_PID|CLAUDE_EFFORT)$/.test(k) || /^npm_/i.test(k)) delete env[k];
+  return env;
+}
 // 외부 기기에서 켜는 터미널의 환경: 맥 앱(main.js shellEnv·gardenEnv)과 같게
 function termEnv(id, dark) {
-  const env = { ...process.env, LANG: 'ko_KR.UTF-8', TERM: 'xterm-256color', COLORTERM: 'truecolor', COLORFGBG: dark ? '15;0' : '0;15' };
-  for (const k of Object.keys(env)) if (k.startsWith('ELECTRON_') || /^(CLAUDECODE|CLAUDE_CODE_.*|CLAUDE_PID|CLAUDE_EFFORT)$/.test(k) || /^npm_/i.test(k)) delete env[k];
+  const env = { ...cleanEnv(), TERM: 'xterm-256color', COLORTERM: 'truecolor', COLORFGBG: dark ? '15;0' : '0;15' };
   const root = path.join(userData, 'shell');
   if (fs.existsSync(path.join(root, 'zdot', '.zlogin'))) {
     env.GARDEN_USER_ZDOTDIR = env.ZDOTDIR || os.homedir();
@@ -318,7 +323,7 @@ const PHONE_PERMS = ['auto', 'manual', 'acceptEdits', 'plan'];
 const CHAT_SOCK = path.join(rDir, 'chat.sock');
 const CLAUDE_BIN = process.env.GARDEN_TEST_CLAUDE || 'claude'; // 시험: 가짜 claude
 const PHONE_CHAT_IDLE = 20 * 60e3;
-const { chatCommand, SID_RE, sessionFile, historyOf, stripTags, recentConvs, termSids, agentOut, taskSt } = require('../chat-core');
+const { chatCommand, SID_RE, sessionFile, historyOf, stripTags, recentConvs, termSids, agentOut, taskSt, usageRows } = require('../chat-core');
 const { logDirs, oneLine } = require('../claude-log');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const cSubs = new Map(); // 시스템 id → Set(fn(ev, d, end))
@@ -655,8 +660,50 @@ const chat = {
   },
 };
 
+/* ---------- 플랜 사용량(폰 첫 화면 CLAUDE 옆 링, 2026-11-26 사용자 요청: 폰에서는 사용량을 볼 수 없었다) ----------
+   맥 상단 바와 같은 값. 맥 앱이 읽을 때마다 원문을 넘겨 준다(usage). 문이 직접 읽는 것(claude -p /usage, 모델 호출 없음, 약 4초)은
+   폰이 첫 화면을 볼 때만: 값이 없을 때(5분에 한 번 시도), 앱이 꺼져 있고 Claude가 일하는 동안 5분마다(앱이 켜져 있으면 앱이 읽는다:
+   둘이 함께 띄우지 않게), 폰에서 카드를 열 때(30초 안에 읽었으면 그대로) */
+const usage = { rows: [], at: 0, tried: 0, failed: false, run: null };
+const usageInfo = () => ({ rows: usage.rows, at: usage.at, loading: !!usage.run, failed: usage.failed });
+function usageSet(text) {
+  const rows = usageRows(text);
+  usage.failed = !rows.length;
+  if (rows.length) { usage.rows = rows; usage.at = Date.now(); }
+}
+function usageRead() {
+  if (usage.run) return usage.run;
+  usage.tried = Date.now();
+  usage.run = new Promise((resolve) => {
+    let out = '', p;
+    try { p = spawn('/bin/zsh', ['-l', '-c', `exec ${CLAUDE_BIN} -p --no-session-persistence --output-format json /usage`], { cwd: os.homedir(), env: cleanEnv(), stdio: ['ignore', 'pipe', 'ignore'] }); } catch { return resolve(null); }
+    const timer = setTimeout(() => p.kill(), 30e3);
+    p.stdout.on('data', (d) => { out += d; });
+    p.on('error', () => resolve(null));
+    p.on('close', () => { clearTimeout(timer); try { resolve(String(JSON.parse(out).result || '')); } catch { resolve(null); } });
+  }).then((text) => { usageSet(text); usage.run = null; if (usage.failed) log('플랜 사용량을 읽지 못함'); return usageInfo(); });
+  return usage.run;
+}
+// 어디서든(시스템 밖·Garden 밖 포함) Claude가 일하는 중: 사용량은 이때만 오른다(맥 usageWatch와 같은 기준)
+function claudeBusyAnywhere() {
+  let files = [];
+  try { files = fs.readdirSync(SESS_DIR).filter((f) => /^\d+\.json$/.test(f)); } catch {}
+  return files.some((f) => { try { const j = JSON.parse(fs.readFileSync(path.join(SESS_DIR, f), 'utf8')); return (j.status === 'busy' || j.status === 'waiting') && pidAlive(j.pid); } catch { return false; } });
+}
+const usageApi = {
+  info: usageInfo,
+  // 폰이 첫 화면을 읽을 때(10초마다)
+  tick() {
+    if (usage.run || Date.now() - usage.tried < 5 * 60e3) return;
+    if (!usage.at || (!hasRole('app') && Date.now() - usage.at > 5 * 60e3 && claudeBusyAnywhere())) usageRead();
+  },
+  // 폰에서 카드를 열 때: ms 안에 읽은 값이면 그대로, 아니면 다시 읽고 끝나면 답한다
+  want: (ms) => (usage.run || Date.now() - Math.max(usage.tried, usage.at) > ms ? usageRead() : Promise.resolve(usageInfo())),
+};
+
 const door = createDoor({
   dataDir: rDir,
+  usage: usageApi,
   terms,
   chat,
   verifyMs: () => (Number(cfg.verifyMinutes) > 0 ? Number(cfg.verifyMinutes) : 10) * 60e3, // Face ID 한 번으로 다시 묻지 않는 시간(마지막으로 쓴 때부터). config.json의 verifyMinutes
@@ -955,6 +1002,8 @@ const methods = {
   },
   // 앱 → Gate: Claude 현황(메뉴 막대 글·기다림·줄)
   tray(_c, d) { trayData = d || null; broadcast({ ev: 'tray', d: trayData }, 'gate'); return true; },
+  // 앱 → 문: 상단 바가 읽은 플랜 사용량 원문(/usage). 폰 첫 화면의 링이 같은 값을 보인다
+  usage(_c, text) { if (typeof text === 'string' && text.length < 20000) usageSet(text); return true; },
   // 맥 앱: 그 시스템 화면을 사람이 보고 있음(창이 보이고 입력이 5분 안). 끌 때 '맥에서 보고 있어요'를 알리는 데 쓴다
   seen(_c, id) { seenMac.set(id, Date.now()); return true; }, // 1분마다
   // 맥 앱이 끄기 전에 묻는다: 다른 곳(외부 기기)에서 보고 있나, Claude가 일하는 중인가

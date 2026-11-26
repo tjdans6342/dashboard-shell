@@ -94,9 +94,10 @@ const guardText = (g) => `${g.why}. ${g.level === 'stop' ? '식을 때까지 외
  * @param {(id: string, devId: string, name: string, force: boolean) => {ok: boolean, changed?: boolean, ask?: string}} [o.claim]  한 시스템은 한 곳에서만: 이 기기가 잡는다(안 보는 쪽은 저절로 넘김)
  * @param {(id: string) => {who: string, name: string}|null} [o.holderOf]  지금 그 시스템을 잡은 곳
  * @param {(id: string, confirm: boolean) => Promise<{ok: boolean, ask?: string[], why?: string}>} [o.stop]  외부 기기에서 그 시스템 서버를 끔. 맥에서 보고 있거나 Claude가 일하는 중이면 confirm 없이는 ask(맥과 같은 규칙)
+ * @param {{info: () => object, tick: () => void, want: (ms: number) => Promise<object>}} [o.usage]  플랜 사용량(폰 첫 화면 CLAUDE 옆 링): 지금 값 · 첫 화면을 읽을 때 · 카드를 열 때
  */
 function createDoor(o) {
-  const { dataDir, host, systems, ensure, now = Date.now, onChange = () => {}, touchIcon, macState = () => ({ mac: null, guard: null }), homeInfo = () => null, phonePage = null, stop = async () => ({ ok: false, why: '끌 수 없어요' }), claim = () => ({ ok: true, changed: false }), holderOf = () => null, terms = null, chat = null, termAssets = {}, verifyMs = () => 10 * 60e3, pushKey = () => null, onPushOn = () => {} } = o;
+  const { dataDir, host, systems, ensure, now = Date.now, onChange = () => {}, touchIcon, macState = () => ({ mac: null, guard: null }), homeInfo = () => null, phonePage = null, stop = async () => ({ ok: false, why: '끌 수 없어요' }), claim = () => ({ ok: true, changed: false }), holderOf = () => null, terms = null, chat = null, termAssets = {}, verifyMs = () => 10 * 60e3, pushKey = () => null, onPushOn = () => {}, usage = null } = o;
   let iconBuf;
   const stateFile = path.join(dataDir, 'door.json');
   const logDir = path.join(dataDir, 'log');
@@ -334,11 +335,18 @@ ul{list-style:none;padding:0;margin:16px 0}li a{display:flex;min-height:48px;ali
       for (const x of [...claudeRows.map((r) => ({ id: r.id, name: r.name })), ...termRows.map((t) => ({ id: t.sys, name: t.name }))]) if (!vis.has(x.id)) others[x.id] = { name: x.name, icon: icon(x.id) };
       return json(res, 200, {
         device: dev.name, mac: st.mac || null, guard: st.guard || null, mode: st.mode || null, app: !!info.app,
-        claude: claudeRows, others,
+        claude: claudeRows, others, usage: usage ? (usage.tick(), usage.info()) : null,
         terms: termRows.map((t) => ({ sys: t.sys, claude: t.claude, held: !t.hold ? 'mac' : t.hold.dev === dev.id ? 'me' : t.hold.name })),
         sections: sec,
         systems: Object.fromEntries([...vis.values()].map((s) => { const h = holderOf(s.id); return [s.id, { name: s.name, url: originOf(s.port) + '/', icon: icon(s.id), on: info.on?.[s.id] ?? null, held: !h ? null : h.who === 'ext:' + dev.id ? 'me' : h.who === 'mac' ? 'mac' : h.name }]; })),
       });
+    }
+    // 플랜 사용량: 폰에서 카드를 열 때. fresh(30초 이상) 안에 읽은 값이면 그대로, 아니면 다시 읽고(약 4초) 끝나면 답한다. 보기만이라 Face ID는 묻지 않는다
+    if (req.method === 'GET' && p === '/garden/usage') {
+      if (!dev) return deny(req, res, ctx, 'device', 403, '등록하지 않은 기기예요');
+      if (!usage) return json(res, 404, { error: '없어요' });
+      const ms = Math.max(30e3, Number(new URL(req.url, 'http://x').searchParams.get('fresh')) || 0);
+      return json(res, 200, await usage.want(ms));
     }
     // 맥 상태(덮개·배터리·열·안전장치). 등록한 기기만. 3단계 폰 화면이 쓴다
     if (req.method === 'GET' && p === '/garden/status') {
