@@ -1231,11 +1231,11 @@ const AGENT_TOOLS = ['Agent', 'Task'];
 const tookMs = (ms) => { const x = Math.max(1, Math.round(ms / 1000)); return x < 60 ? `${x}초` : x < 3600 ? `${Math.floor(x / 60)}분 ${x % 60}초` : `${Math.floor(x / 3600)}시간 ${Math.floor((x % 3600) / 60)}분`; };
 const sinceTxt = (t) => { const x = Math.max(0, Math.floor((Date.now() - t) / 1000)); return x < 3600 ? `${Math.floor(x / 60)}:${String(x % 60).padStart(2, '0')}` : `${Math.floor(x / 3600)}시간+`; };
 const kTok = (n) => (n >= 1e6 ? +(n / 1e6).toFixed(1) + 'M' : Math.round(n / 1000) + 'k');
-function addAgent(id, input, live) {
+function addAgent(id, input, live, at) {
   const i = input || {}, kind = i.subagent_type && i.subagent_type !== 'general-purpose' ? `<span class="ak">${esc(i.subagent_type)}</span>` : '';
   const el = add(`<details><summary><span class="ah"><span class="at"><b>에이전트</b> ${esc(String(i.description || '맡긴 일'))}</span>${kind}<time></time></span><span class="as"></span></summary>
     ${i.prompt ? `<div class="al">맡긴 일</div><pre>${esc(String(i.prompt))}</pre>` : ''}<div class="al" data-k="steps" hidden>한 일</div><ol data-k="steps" hidden></ol><div class="al" data-k="rep" hidden>결과</div><div class="ar ca" data-k="rep" hidden></div></details>`, 'ct ag');
-  el.ag = { st: 'left', steps: [] };
+  el.ag = { st: 'left', steps: [], start: at || null }; // start: 기록에 적힌 맡긴 시각(다시 받은 소식의 경과 시간은 그때 기준이라 틀린다)
   CH.tools.set(id, el);
   agentSet(id, live ? { st: 'run', since: Date.now() } : {});
 }
@@ -1260,10 +1260,10 @@ function agentSet(id, patch) {
   if (newRep) { el.querySelectorAll('[data-k="rep"]').forEach((x) => { x.hidden = false; }); el.querySelector('.ar').innerHTML = mdh(t.report); }
 }
 setInterval(() => document.querySelectorAll('.ag time[data-since]').forEach((t) => { t.textContent = sinceTxt(+t.dataset.since); }), 1000);
-function addTool(id, name, input, live) {
+function addTool(id, name, input, live, at) {
   if (CH.tools.has(id)) return;
   CH.cur = null;
-  if (AGENT_TOOLS.includes(name)) return addAgent(id, input, live);
+  if (AGENT_TOOLS.includes(name)) return addAgent(id, input, live, at);
   const el = add(`<details><summary><span>${esc(toolLabel(name, input))}</span></summary>${toolBody(name, input) ? `<pre>${esc(String(toolBody(name, input)).slice(0, 1500))}</pre>` : ''}</details>`, 'ct run');
   CH.tools.set(id, el);
 }
@@ -1286,7 +1286,7 @@ function delta(text) {
 function renderHist(it) {
   if (it.role === 'user') addUser(it.text, it.uuid && `${it.uuid}:u`, it.pics);
   else if (it.role === 'ai') addAi(it.text, it.uuid && `${it.uuid}:${it.i}`);
-  else if (it.role === 'tool') { addTool(it.id, it.name, it.input); }
+  else if (it.role === 'tool') { addTool(it.id, it.name, it.input, false, it.at); }
   else if (it.role === 'result') addResult(it.id, it.out, it.err, it.agent);
   else if (it.role === 'task') agentSet(it.id, { st: it.st, report: it.report, tokens: it.tokens, tools: it.tools, ms: it.ms });
   else if (it.role === 'note' || it.role === 'out') add(esc(it.text), 'cnote');
@@ -1304,7 +1304,7 @@ function handleEv(o, hk) {
   if (o.type === 'task') {
     const t = CH.tools.get(o.id)?.ag;
     return agentSet(o.id, { st: o.st, bg: o.bg, step: o.step, tools: o.tools, tokens: o.tokens, ms: o.st === 'run' ? null : o.ms, report: o.report,
-      since: o.st === 'run' ? (o.ms ? Date.now() - o.ms : t?.since || Date.now()) : null });
+      since: o.st === 'run' ? t?.start || (o.ms ? Date.now() - o.ms : t?.since || Date.now()) : null });
   }
   if (o.type === 'user') {
     const key = o.uuid && `${o.uuid}:u`;
@@ -1338,7 +1338,15 @@ function logEv(x) {
   if (x.o.type === 'delta' && last?.o.type === 'delta') last.o = { type: 'delta', text: last.o.text + x.o.text };
   else l.push({ ...x, o: { ...x.o } });
   if (l.length > 3000) l.splice(0, l.length - 3000);
-  if (x.o.type === 'result') l.length = 0; // 끝난 요청은 기록 파일에 있다
+  // 끝난 요청은 기록 파일에 있다. 아직 도는 서브 에이전트의 소식(task)만 남긴다: 백그라운드로 맡긴 것은 차례가 끝난 뒤에도 돌아서,
+  // 다 지우면 그 뒤에 연 화면은 기록의 카드('백그라운드로 맡김', 회색)만 보였다(2026-11-26 사용자 피드백: 맥은 파란 카드)
+  if (x.o.type === 'result') {
+    const st = new Map();
+    for (const y of l) if (y.o.type === 'task') st.set(y.o.id, y.o.st);
+    const keep = l.filter((y) => y.o.type === 'task' && st.get(y.o.id) === 'run');
+    l.length = 0;
+    l.push(...keep);
+  }
 }
 function cclose() { ces?.close(); ces = null; if (CH) CH.closed = true; }
 async function openChat(id, want) {
