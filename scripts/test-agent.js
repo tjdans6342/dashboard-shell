@@ -157,6 +157,14 @@ function req(port, { host, method = 'GET', path: p = '/', headers = {}, body }) 
   const order = hm?.sections?.flatMap((x) => x.ids) || [];
   check('폰 첫 화면 데이터: 실제 독 순서·이름·아이콘', order.length === Object.keys(hm.systems).length && order.includes(sys.id) && typeof hm.systems[sys.id].name === 'string' && 'icon' in hm.systems[sys.id] && hm.app === true, { sections: hm?.sections?.map((x) => x.name), n: order.length });
   check('폰 첫 화면 데이터: 켜진 시스템은 켜짐', hm?.systems?.[sys.id]?.on === true);
+  // 플랜 사용량(폰 CLAUDE 옆 링): 값이 없으면 문이 읽고(가짜 claude /usage), 카드를 열면 끝날 때까지 기다려 답한다
+  check('폰 첫 화면 데이터: 사용량 칸(처음엔 문이 읽는 중)', hm?.usage && Array.isArray(hm.usage.rows) && hm.usage.loading === true, hm?.usage);
+  const us = (await req(st.doorPort, { host, path: '/garden/usage?fresh=30000', headers: { ...id, cookie: key } })).json;
+  check('사용량: 한도별 줄 · 초기화 시각을 한국어로', us?.rows?.length === 3 && us.rows[0].kind === 'session' && us.rows[0].pct === 12 && us.rows[0].reset === '11월 26일 16:29' && us.rows[1].sub === 'all models' && us.rows[1].pct === 71 && us.rows[2].reset === '12월 3일 01:00' && !us.loading && us.at > 0, us);
+  await app.call('usage', 'Current session: 40% used · resets Nov 26 at 4:29pm (Asia/Seoul)');
+  const us2 = (await req(st.doorPort, { host, path: '/garden/usage?fresh=30000', headers: { ...id, cookie: key } })).json;
+  check('사용량: 맥 앱이 읽은 값을 넘기면 그 값(30초 안이면 다시 읽지 않음)', us2?.rows?.length === 1 && us2.rows[0].pct === 40 && !us2.loading, us2);
+  check('사용량: 등록하지 않은 기기는 못 봄', (await req(st.doorPort, { host, path: '/garden/usage', headers: id })).status === 403);
 
   check('폰이 켠 서버는 폰이 켰다고 알려 줌(맥에 탭을 저절로 열지 않게)', (await app.call('by', sys.id)) === 'phone');
   // 모드(2026-11-24 사용자 결정: 누가 쓰냐가 아니라 맥 상태로): 절약 = 아무도 안 쓰고 배터리, 또는 저전력 모드 → 저전력 코어(taskpolicy -b → ps 우선순위 4)

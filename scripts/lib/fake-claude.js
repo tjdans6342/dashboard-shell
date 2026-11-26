@@ -7,6 +7,11 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const a = process.argv.slice(2), ri = a.indexOf('--resume');
+// 플랜 사용량(문이 폰 첫 화면용으로 읽는다): claude -p … --output-format json /usage → 결과 한 번(진짜 2.1.33x와 같은 문구)
+if (a.includes('-p') && a[a.length - 1] === '/usage') {
+  process.stdout.write(JSON.stringify({ type: 'result', subtype: 'success', result: 'Current session: 12% used · resets Nov 26 at 4:29pm (Asia/Seoul)\nCurrent week (all models): 71% used · resets Dec 3 at 12:59am (Asia/Seoul)\nCurrent week (Fable): 0% used · resets Dec 3 at 1am (Asia/Seoul)' }) + '\n');
+  process.exit(0);
+}
 const sid = ri >= 0 ? a[ri + 1] : crypto.randomUUID();
 const cwd = process.cwd().normalize('NFC'); // 진짜 claude처럼 모아 쓴 한글로(자식 프로세스의 cwd는 풀어 쓴 꼴로 온다)
 const dir = path.join(process.env.GARDEN_CLAUDE_PROJECTS || '/nonexistent', cwd.replace(/[^a-zA-Z0-9]/g, '-'));

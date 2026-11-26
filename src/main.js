@@ -1655,7 +1655,10 @@ ipcMain.handle('chat:usage', () => new Promise((resolve) => {
   p.on('error', () => resolve(null));
   p.on('exit', () => {
     clearTimeout(timer);
-    try { resolve(String(JSON.parse(out).result || '')); } catch { resolve(null); }
+    let text = null;
+    try { text = String(JSON.parse(out).result || ''); } catch {}
+    if (text && agentReady()) agentCall('usage', text).catch(() => {}); // 폰 첫 화면의 링도 같은 값(문이 들고 있다)
+    resolve(text);
   });
 }));
 // 컨텍스트 구성: 대화를 갈래로 열어(--fork-session) /context만 실행한다. 기록을 남기지 않아 원래 대화는 그대로 (모델 호출 없음, 약 6초)

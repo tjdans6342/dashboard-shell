@@ -18,10 +18,12 @@
 :root{
   --bg:#f5f5f2;--surface:#fff;--ink:#1d1d1b;--ink-2:#55554f;--ink-3:#6e6e67;--line:#e3e3df;--press:#efefeb;
   --wait:#c4502a;--ok:#23845a;--busy:#1f6fe0;--warn-bg:#fbeee8;--amber:#c8961c;
+  --uwarn:#b8790f;--uwarn-bar:#d08a16;--ufull:#c4483b;
 }
 @media (prefers-color-scheme:dark){:root{
   --bg:#18181b;--surface:#232326;--ink:#ececea;--ink-2:#b4b4ae;--ink-3:#8d8d87;--line:#333338;--press:#2c2c30;
   --wait:#ff9d7a;--ok:#6fd39a;--busy:#7ab4ff;--warn-bg:#3a2620;--amber:#e8c15a;
+  --uwarn:#f0b35e;--uwarn-bar:#d08a16;--ufull:#f08174;
 }}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:15px/1.45 -apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo",sans-serif;word-break:keep-all;-webkit-text-size-adjust:100%}
@@ -104,6 +106,32 @@ h2 .w{color:var(--wait)}h2 .b{color:var(--busy)}h2 .d{color:var(--ok)}
 .sw.sm::after{width:19px;height:19px}
 .sw.sm.on::after{transform:translateX(15px)}
 .pnote{margin:0 4px 8px;font-size:12px;color:var(--wait)}
+/* 플랜 사용량(CLAUDE 옆 링, 2026-11-26 사용자 요청: 맥 상단 바와 같은 링, 누르면 같은 카드). 평소엔 무채색, 70%부터 주황, 90%부터 빨강 */
+.ch>span{flex:none}
+.ch .ntog{margin-left:auto}
+.uring{position:relative;display:flex;align-items:center;justify-content:center;width:32px;height:32px;margin:-4px 0 -4px -4px;border-radius:10px;color:var(--ink-3)}
+.uring::after{content:"";position:absolute;inset:-6px}
+.uring:active,.uring.open{background:var(--press)}
+.uring svg{display:block}
+.uring .trk{fill:none;stroke:color-mix(in srgb,currentColor 26%,transparent);stroke-width:2.2}
+.uring .val{fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round}
+.uring.warn{color:var(--uwarn)}.uring.full{color:var(--ufull)}
+.uring.loading svg{animation:ringspin 1.2s linear infinite}
+.uring.loading .trk{stroke-dasharray:10 34}
+.ucard{margin:0 0 10px;padding:12px 14px 0;border-radius:14px;background:var(--surface);box-shadow:inset 0 0 0 .5px var(--line)}
+.ucard.anim{animation:miIn .18s ease-out both}
+.ucard>b{display:block;font-size:15px;font-weight:600;margin-bottom:2px}
+.urow{padding:8px 0}
+.urow .ut{display:flex;justify-content:space-between;align-items:baseline;gap:10px;margin-bottom:7px;font-size:15px}
+.urow .uv{font-size:13px;color:var(--ink-3);white-space:nowrap;font-variant-numeric:tabular-nums}
+.urow .uv b{color:var(--ink);font-weight:600}
+.ubar{height:6px;border-radius:3px;background:color-mix(in srgb,var(--ink) 9%,transparent);overflow:hidden}
+.ubar i{display:block;height:100%;border-radius:3px;background:var(--ink-2);transition:width .5s cubic-bezier(.2,.7,.2,1)}
+.urow.warn .ubar i{background:var(--uwarn-bar)}.urow.warn .uv b{color:var(--uwarn)}
+.urow.full .ubar i{background:var(--ufull)}.urow.full .uv b{color:var(--ufull)}
+.ue{padding:6px 0 12px;font-size:14px;line-height:1.5;color:var(--ink-3)}
+.uf{margin:4px -14px 0;padding:9px 14px 10px;font-size:12px;color:var(--ink-3);border-top:1px solid var(--line)}
+@media (prefers-reduced-motion:reduce){.uring.loading svg,.ucard{animation:none}.ubar i{transition:none}}
 .foot{margin:24px 4px 0;font-size:12px;color:var(--ink-3);text-align:center}
 .sw{position:relative;flex:none;width:51px;height:31px;border-radius:16px;background:var(--line);transition:background .2s}
 .sw::after{content:"";position:absolute;top:2px;left:2px;width:27px;height:27px;border-radius:50%;background:#fff;box-shadow:0 2px 5px rgba(0,0,0,.2);transition:transform .2s}
@@ -377,6 +405,7 @@ const MARK = '<svg viewBox="0 0 16 16"><rect width="16" height="16" rx="4" fill=
 const HEAT = { nominal: '열 정상', fair: '조금 따뜻함', serious: '뜨거움', critical: '아주 뜨거움' };
 const guardText = (g) => `${g.why}. ${g.level === 'stop' ? '식을 때까지 시스템을 열지 않아요' : '꺼져 있는 시스템은 지금 새로 켜지 않아요'}`;
 let D = null, lost = false, cur = null, note = '', infoOpen = false, infoAnim = false;
+let U = null, uOpen = false, uAnim = false, uLoad = null; // 플랜 사용량(문이 주는 값), 카드 열림, 읽는 중
 
 // 시스템 아이콘: 맥 Garden과 같은 규칙(직접 정한 글자 → 파비콘 → 이름 색 글자)
 function letterBg(name) { let h = 0; for (const c of name) h = (h * 31 + c.charCodeAt(0)) % 360; return `linear-gradient(135deg,hsl(${h} 52% 58%),hsl(${(h + 28) % 360} 52% 46%))`; }
@@ -461,8 +490,10 @@ async function load() {
     if (r.status === 403) { location.replace('/'); return; } // 열쇠가 끝났으면 등록 화면으로
     if (!r.ok) throw new Error(r.status);
     D = await r.json(); lost = false;
+    if (D.usage) { if (U && (U.at || 0) > (D.usage.at || 0)) D.usage = U; else U = D.usage; } // 카드를 열어 막 읽은 값이 더 새것이면 그것
   } catch { lost = true; }
   render();
+  if (D?.usage?.loading) usageFetch(5 * 60e3); // 문이 읽는 중(처음 값·Claude가 일하는 동안): 끝나는 대로 받는다
 }
 
 /* ---------- 첫 화면 ---------- */
@@ -476,7 +507,43 @@ function claudeHtml() {
     const tb = /^터미널/.test(r.detail || '') && hasTerm(r.id) ? 'term' : /^채팅/.test(r.detail || '') || !D.systems?.[r.id] ? 'chat' : 'dash';
     return `<button class="row ${r.st}" data-open="${esc(r.id)}" data-tab="${tb}"><span class="ring">${icon(r.id, r.name)}<i></i></span><span class="t"><b>${esc(r.name)}${r.n > 1 ? ` <span>(${r.n})</span>` : ''}</b>${r.detail ? `<small>${esc(r.detail)}</small>` : ''}</span>${chip}</button>`;
   }).join('');
-  return `<h2 class="ch"><span>CLAUDE</span>${pushHtml()}</h2>${push.note ? `<p class="pnote">${esc(push.note)}</p>` : ''}<div class="cl">${list || '<div class="empty">일하는 Claude가 없어요.</div>'}</div>`;
+  return `<h2 class="ch"><span>CLAUDE</span>${usageBtn()}${pushHtml()}</h2>${usageCard()}${push.note ? `<p class="pnote">${esc(push.note)}</p>` : ''}<div class="cl">${list || '<div class="empty">일하는 Claude가 없어요.</div>'}</div>`;
+}
+/* 플랜 사용량(2026-11-26 사용자 요청: 폰에서는 사용량을 볼 수 없었다). 맥 상단 바의 링·카드와 같은 값·같은 모양.
+   값은 문이 준다(맥 앱이 읽을 때마다 넘겨 주고, 앱이 꺼져 있으면 문이 읽는다). 카드를 열 때 30초 넘은 값이면 다시 읽는다(약 4초) */
+const usageLv = (p) => (p >= 90 ? 'full' : p >= 70 ? 'warn' : '');
+const usageName = (r, short) => (r.kind === 'session' ? (short ? '세션' : '세션 한도') : r.sub === 'all models' ? (short ? '주간' : '주간 · 모든 모델') : short ? `주간(${r.sub})` : `주간 · ${r.sub}`);
+function usageBtn() {
+  const u = D.usage;
+  if (!u) return ''; // 옛 문
+  const pct = u.rows.length ? Math.max(...u.rows.map((r) => r.pct)) : 0, R = 7, L = 2 * Math.PI * R;
+  const loading = !u.rows.length && (u.loading || uLoad || !u.failed);
+  const label = u.rows.length ? `플랜 사용량: ${u.rows.map((r) => `${usageName(r, true)} ${r.pct}%`).join(', ')}` : '플랜 사용량';
+  return `<button class="uring ${usageLv(pct)}${loading ? ' loading' : ''}${uOpen ? ' open' : ''}" data-act="usage" aria-expanded="${uOpen}" aria-label="${esc(label)}"><svg width="18" height="18" viewBox="0 0 18 18"><circle cx="9" cy="9" r="${R}" class="trk"/>${pct > 0 ? `<circle cx="9" cy="9" r="${R}" class="val" stroke-dasharray="${((L * Math.min(100, pct)) / 100).toFixed(2)} ${L.toFixed(2)}" transform="rotate(-90 9 9)"/>` : ''}</svg></button>`;
+}
+let uWas = {}; // 막대는 예전 길이에서 새 길이로 자라게(render가 다시 그리기 전에 잰다)
+function usageCard() {
+  const u = D.usage;
+  if (!uOpen || !u) return '';
+  const loading = !!(u.loading || uLoad), ago = u.at ? Math.round((now() - u.at) / 60000) : null;
+  const when = ago == null ? '' : ago < 1 ? '방금' : ago + '분 전';
+  const foot = loading ? '확인하는 중…' : u.failed ? `다시 읽지 못했어요${when ? ` · ${when} 값` : ''}` : when ? `${when} 확인` : '';
+  const rows = u.rows.length ? u.rows.map((r) => {
+    const k = r.kind + r.sub, w = Math.min(100, r.pct);
+    return `<div class="urow ${usageLv(r.pct)}" data-k="${esc(k)}"><div class="ut"><span>${esc(usageName(r))}</span><span class="uv">${r.reset ? esc(r.reset) + ' 초기화 · ' : ''}<b>${r.pct}%</b></span></div><div class="ubar"><i style="width:${uWas[k] || w + '%'}" data-w="${w}"></i></div></div>`;
+  }).join('') : `<div class="ue">${loading || !u.failed ? '확인하는 중…' : '사용량을 읽지 못했어요. 맥의 Claude Code에 로그인돼 있는지 확인해 주세요'}</div>`;
+  return `<div class="ucard${uAnim ? ' anim' : ''}"><b>플랜 사용량 한도</b>${rows}<p class="uf">Garden 안팎의 모든 Claude 대화 공통${foot ? ' · ' + foot : ''}</p></div>`;
+}
+function usageFetch(ms) {
+  if (uLoad) return uLoad;
+  uLoad = (async () => {
+    try { const r = await fetch('/garden/usage?fresh=' + ms, { cache: 'no-store' }); if (r.ok) U = await r.json(); } catch {}
+    uLoad = null;
+    if (D && U) D.usage = U;
+    render();
+  })();
+  render(); // 열린 카드 아래 줄이 '확인하는 중…'(값은 그대로)
+  return uLoad;
 }
 // 시스템 줄 오른쪽의 작은 터미널 표시: 맥에서 그 시스템의 Garden 터미널이 켜져 있음(Claude가 일하면 파랑)
 const TERM_S = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="18" height="15" rx="3"/><path d="M7.5 9.5l3 2.5-3 2.5M12.5 15h4"/></svg>';
@@ -507,12 +574,16 @@ function systemsHtml() {
 }
 function render() {
   if (!D) { $('home').innerHTML = `<div class="top">${MARK}<h1>Garden</h1></div>${lost ? '<div class="banner off">맥에 닿지 않아요. 맥이 잠들었거나 인터넷이 끊겼을 수 있어요.</div>' : '<p class="mac">불러오는 중…</p>'}`; return; }
+  uWas = {};
+  $('home').querySelectorAll('.urow').forEach((r) => { uWas[r.dataset.k] = r.querySelector('.ubar i').style.width; });
   $('home').innerHTML = `<div class="top">${MARK}<h1>Garden</h1>${macChips(D.mac)}</div>${macInfo()}
     ${lost ? '<div class="banner off">맥에 닿지 않아요. 맥이 잠들었거나 인터넷이 끊겼을 수 있어요. 마지막으로 받은 내용이에요.</div>' : ''}
     ${D.guard ? `<div class="banner">${esc(guardText(D.guard))}</div>` : ''}
     ${note ? `<div class="banner off">${esc(note)}</div>` : ''}
     ${claudeHtml()}${systemsHtml()}
     <p class="foot">${esc(D.device)}에서 보고 있어요</p>`;
+  const bars = $('home').querySelectorAll('.ubar i');
+  if (bars.length) { void $('home').offsetWidth; bars.forEach((i) => { i.style.width = i.dataset.w + '%'; }); } // 예전 길이를 한 번 그린 뒤 새 길이로
 }
 
 /* ---------- 알림(웹 푸시, 원격 접속 6-4) ----------
@@ -737,6 +808,10 @@ document.addEventListener('click', (e) => {
   const b = e.target.closest('[data-open]');
   if (b) return openSys(b.dataset.open, { tab: b.dataset.tab || undefined });
   if (e.target.closest('[data-act="macinfo"]')) { infoOpen = !infoOpen; infoAnim = true; render(); infoAnim = false; }
+  if (e.target.closest('[data-act="usage"]')) {
+    uOpen = !uOpen; uAnim = true; render(); uAnim = false;
+    if (uOpen && !(U?.at && now() - U.at < 30e3)) usageFetch(30e3); // 열 때마다 다시 읽는다(방금 읽었으면 그대로)
+  }
 });
 
 /* ---------- Face ID(패스키, 원격 접속 6-3) ----------
