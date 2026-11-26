@@ -1138,6 +1138,18 @@ function trayGo(id, st) {
   win.focus();
   if (id) win.webContents.send('tray-go', id, st);
 }
+// 정기 작업 알림(Garden Gate가 시스템의 jobs.mjs에서 받아 넘긴다): Garden을 보고 있으면 앱 안 알림, 아니면 말풍선.
+// 누르면 그 시스템 대시보드를 알림이 준 해시(#…)로
+function jobNote(d) {
+  if (!d?.id) return;
+  if (BrowserWindow.getFocusedWindow()) { send('job-note', d); return; }
+  bubbleShow({ kind: 'note', id: d.id, name: d.name || d.id, text: d.title || '', detail: d.body || '', path: d.path || '' });
+}
+function jobGo(id, p) {
+  if (!win || win.isDestroyed()) return;
+  trayGo();
+  win.webContents.send('job-go', id, p || '');
+}
 /* 말풍선(2026-11-16 사용자 요청: 메뉴 막대 아이콘 아래에 말풍선처럼). Garden이 앞에 없을 때 기다림(8초)·끝남(4초, 무엇이 끝났는지)을 잠깐 보이고
    아이콘 쪽으로 접힌다. 마우스를 올린 동안은 그대로, 누르면 그 시스템으로(trayGo), ×는 닫기만. Dock 튀기기를 대신한다(쌓이는 macOS 알림은 쓰지 않는다).
    포커스를 뺏지 않는 패널 창(type panel·focusable false)이라 쓰던 앱의 입력이 끊기지 않고, 전체 화면 앱 위에도 뜬다(메뉴 막대·Dock이 숨은 때).
@@ -1177,7 +1189,7 @@ function bubbleShow(d) {
 }
 function bubbleTimer(ms) {
   clearTimeout(bubbleT);
-  if (!bubbleHover && bubbleCur) bubbleT = setTimeout(bubbleHide, ms ?? (bubbleCur.kind === 'wait' ? 8000 : 4000));
+  if (!bubbleHover && bubbleCur) bubbleT = setTimeout(bubbleHide, ms ?? (bubbleCur.kind === 'wait' || bubbleCur.kind === 'note' ? 8000 : 4000)); // 기다림·정기 작업 알림은 8초, 끝남은 4초
 }
 function bubbleHide() {
   clearTimeout(bubbleT);
@@ -1191,7 +1203,8 @@ ipcMain.on('bubble:show', (_e, d) => bubbleShow(d));
 ipcMain.on('bubble:go', () => {
   const d = bubbleCur;
   bubbleHide();
-  if (d) trayGo(d.id, d.kind);
+  if (d?.kind === 'note') jobGo(d.id, d.path);
+  else if (d) trayGo(d.id, d.kind);
 });
 ipcMain.on('bubble:close', () => bubbleHide());
 ipcMain.on('bubble:hover', (_e, on) => { bubbleHover = on; if (on) clearTimeout(bubbleT); else bubbleTimer(2500); });
@@ -1951,6 +1964,7 @@ function agentConnect() {
       } else if (msg.ev) {
         if (msg.ev === 'go') { trayGo(msg.d?.id, msg.d?.st); continue; } // Gate 메뉴의 줄을 누름
         if (msg.ev === 'stopped') { send('server:stopped', msg.d); continue; }
+        if (msg.ev === 'job-note') { jobNote(msg.d); continue; } // 정기 작업 알림
         if (msg.ev === 'term') { setTermHeld(msg.d?.tid, msg.d?.by); continue; } // 폰에서 이어 씀 / 맥으로 돌아옴
         if (msg.ev === 'chat-answered') { const key = chatByHost.get(msg.d?.hk) || chatFollow.get(msg.d?.hk)?.key; if (key) send('chat:answered', key, msg.d.rq, msg.d.by); continue; } // 폰에서 허락에 답함: 맥의 그 카드를 닫는다
         if (msg.ev === 'chat-phone') { send('chat:phone', msg.d?.sid); continue; } // 폰이 대화에 보냄: 맥에 열린 같은 대화면 따라 본다

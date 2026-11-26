@@ -633,9 +633,17 @@ async function pushToggle() {
   render();
 }
 document.addEventListener('click', (e) => { if (e.target.closest('#pushBtn')) pushToggle(); });
-// 알림을 누름: 서비스 워커가 이 화면을 앞으로 가져와 주소를 알려 준다(#시스템:chat:대화 또는 #시스템:term)
+// 알림을 누름: 서비스 워커가 이 화면을 앞으로 가져와 주소를 알려 준다(#시스템:chat:대화 또는 #시스템:term,
+// 정기 작업 알림은 #시스템:page:<대시보드 해시> = 그 시스템 화면을 그 해시로)
+const dec = (x) => { try { return decodeURIComponent(x); } catch { return x; } };
 function openHash(h) {
-  const m = decodeURIComponent(String(h || '').replace(/^#/, '')).match(/^(.*?)(?::(term|chat)(?::([0-9a-f-]{36}))?)?$/), id = m?.[1];
+  const raw = String(h || '').replace(/^#/, ''), pg = raw.match(/^([^:]*):page:(.+)$/);
+  if (pg) {
+    const id = dec(pg[1]), page = dec(pg[2]);
+    if (D?.systems?.[id]) openSys(id, { tab: 'dash', page: /^#[^\s]{1,200}$/.test(page) ? page : '' });
+    return !!id;
+  }
+  const m = dec(raw).match(/^(.*?)(?::(term|chat)(?::([0-9a-f-]{36}))?)?$/), id = m?.[1];
   if (id && (D?.systems?.[id] || hasTerm(id) || D?.claude?.some((r) => r.id === id) || D?.others?.[id])) openSys(id, { tab: m[2] || undefined, sid: m[3] });
   return !!id;
 }
@@ -656,11 +664,11 @@ const inChat = () => tab === 'claude' && cmode === 'chat';
 // Claude 안에서 마지막으로 본 쪽(채팅·터미널)을 시스템마다 기억한다
 const cmodeOf = (id) => { try { return JSON.parse(localStorage.getItem('garden-cmode') || '{}')[id] || null; } catch { return null; } };
 function cmodeSave(id, m) { try { const o = JSON.parse(localStorage.getItem('garden-cmode') || '{}'); o[id] = m; localStorage.setItem('garden-cmode', JSON.stringify(o)); } catch {} }
-function frameTo(s) {
+function frameTo(s, page) {
   $('frame').querySelector('iframe')?.remove();
   const f = document.createElement('iframe');
   f.title = `${s.name} 화면`;
-  f.src = s.url;
+  f.src = s.url + (page || ''); // page = 정기 작업 알림이 준 대시보드 해시(#…)
   f.addEventListener('load', () => { clearTimeout(loadTimer); $('loading').hidden = true; });
   $('frame').prepend(f);
   const l = $('loading');
@@ -706,10 +714,10 @@ async function openSys(id, o = {}) {
   $('seg').querySelector('[data-tab=dash]').hidden = !s; // 폰에 화면이 없는 시스템은 Claude만
   $('home').hidden = true;
   $('sys').hidden = false;
-  return setTab(o.tab || (s ? 'dash' : 'claude'), o.force, o.sid);
+  return setTab(o.tab || (s ? 'dash' : 'claude'), o.force, o.sid, o.page);
 }
 // t = 'dash' | 'claude' | 'chat' | 'term'(Claude 안의 채팅·터미널로 바로)
-async function setTab(t, force, sid) {
+async function setTab(t, force, sid, page) {
   const id = sysId, s = D?.systems?.[id];
   if (t === 'chat' || t === 'term') { cmode = t; t = 'claude'; } else if (t === 'claude') cmode = cmodeOf(id) || (hasTerm(id) && !s ? 'term' : 'chat');
   if (t === 'dash' && !s) { t = 'claude'; cmode = cmodeOf(id) || 'chat'; }
@@ -735,7 +743,7 @@ async function setTab(t, force, sid) {
   const c = await claimSys(id, !!force);
   if (sysId !== id || tab !== 'dash') return;
   if (c && !c.ok && c.ask) return taken(id, c.by, c.viewing !== false);
-  if (cur !== id || c?.changed) { cur = id; frameTo(s); } // 같은 시스템으로 돌아오면 그대로, 다른 곳에서 쓰다 넘어왔으면 새로 읽기
+  if (cur !== id || c?.changed || page) { cur = id; frameTo(s, page); } // 같은 시스템으로 돌아오면 그대로, 다른 곳에서 쓰다 넘어왔거나 알림이 그 자리를 주면 새로 읽기
   seen();
 }
 function goHome() {
