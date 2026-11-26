@@ -236,6 +236,13 @@ body{display:flex;align-items:center;box-sizing:border-box;border-bottom:1px sol
 body.blur #tt{color:var(--mute)}
 #u{position:absolute;left:96px;right:96px;height:26px;display:none;box-sizing:border-box;padding:0 10px;border:0;border-radius:7px;outline:none;background:var(--field);color:var(--ink);box-shadow:0 0 0 1px var(--line),0 0 0 3px color-mix(in srgb,var(--on) 35%,transparent);font:12.5px -apple-system,"Apple SD Gothic Neo",sans-serif;-webkit-app-region:no-drag;user-select:text}
 body.edit #t{display:none}body.edit #u{display:block}
+#f{position:absolute;left:50%;transform:translateX(-50%);width:min(420px,calc(100% - 192px));height:26px;display:none;align-items:center;gap:1px;box-sizing:border-box;padding:0 3px 0 9px;border-radius:7px;background:var(--field);color:var(--mute);box-shadow:0 0 0 1px var(--line),0 0 0 3px color-mix(in srgb,var(--on) 35%,transparent);-webkit-app-region:no-drag}
+#f input{flex:1;min-width:0;border:0;outline:0;background:none;color:var(--ink);font:12.5px -apple-system,"Apple SD Gothic Neo",sans-serif;padding:0 5px;user-select:text}
+#fc{flex:none;padding:0 5px;font-size:11.5px;font-variant-numeric:tabular-nums}
+#f.none #fc{color:#d93025}
+@media (prefers-color-scheme:dark){#f.none #fc{color:#ff8a80}}
+#f button{flex:none;width:22px;height:20px;border-radius:5px}
+body.find #t,body.find #u{display:none}body.find #f{display:flex}
 .tl{display:flex;gap:8px;-webkit-app-region:no-drag}
 .tl i{width:12px;height:12px;border-radius:50%;box-sizing:border-box;display:flex;align-items:center;justify-content:center}
 .tl i svg{opacity:0;width:8px;height:8px;stroke:rgba(0,0,0,.6);stroke-width:1.6;stroke-linecap:round;fill:none}
@@ -248,18 +255,19 @@ body.blur .tl:not(:hover) i{background:#d0d0ce !important;border-color:#bdbdbb !
 button{-webkit-app-region:no-drag;width:28px;height:26px;border:0;border-radius:7px;background:none;color:var(--mute);display:flex;align-items:center;justify-content:center;cursor:default}
 button:hover{background:var(--hover);color:var(--ink)}
 button.on{color:var(--on)}button.on svg{fill:currentColor}
-</style><div class="tl"><i id="cl" title="닫기"><svg viewBox="0 0 8 8"><path d="M2 2l4 4M6 2L2 6"/></svg></i><i id="mn" title="상단 바 아이콘으로 접기"><svg viewBox="0 0 8 8"><path d="M1.5 4h5"/></svg></i><i id="zm" title="전체 화면"><svg viewBox="0 0 8 8"><path d="M4 1.5v5M1.5 4h5"/></svg></i></div><div id="t"><b id="tt" title="주소 보기·고치기 (⌘L)"></b></div><input id="u" spellcheck="false" autocomplete="off"><button id="ext" type="button" title="기본 브라우저로 열기" hidden><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h6v6"/><path d="M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg></button><button id="pin" type="button"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4h6l-1 5 3 3v2H7v-2l3-3z"/><path d="M12 14v6"/></svg></button>
+</style><div class="tl"><i id="cl" title="닫기"><svg viewBox="0 0 8 8"><path d="M2 2l4 4M6 2L2 6"/></svg></i><i id="mn" title="상단 바 아이콘으로 접기"><svg viewBox="0 0 8 8"><path d="M1.5 4h5"/></svg></i><i id="zm" title="전체 화면"><svg viewBox="0 0 8 8"><path d="M4 1.5v5M1.5 4h5"/></svg></i></div><div id="t"><b id="tt" title="주소 보기·고치기 (⌘L)"></b></div><input id="u" spellcheck="false" autocomplete="off"><div id="f"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg><input id="fi" placeholder="이 페이지에서 찾기" spellcheck="false" autocomplete="off"><span id="fc"></span><button id="fp" type="button" title="이전 (⇧↩)"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10l4-4 4 4"/></svg></button><button id="fn" type="button" title="다음 (↩)"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6l4 4 4-4"/></svg></button><button id="fx" type="button" title="닫기 (esc)"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg></button></div><button id="ext" type="button" title="기본 브라우저로 열기" hidden><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h6v6"/><path d="M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg></button><button id="pin" type="button"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4h6l-1 5 3 3v2H7v-2l3-3z"/><path d="M12 14v6"/></svg></button>
 <script>
 const say = (a) => console.log('${HEAD_SIGNAL}' + a);
 pin.onclick = () => say('pin');
 cl.onclick = () => say('close');
 mn.onclick = () => say('min');
 zm.onclick = () => say('full');
-document.body.ondblclick = (e) => { if (!e.target.closest('button,.tl,#tt,#u')) say('zoom'); };
+document.body.ondblclick = (e) => { if (!e.target.closest('button,.tl,#tt,#u,#f')) say('zoom'); };
 ext.onclick = () => say('ext');
 /* 주소(2026-11-11 사용자 요청: 늘 보이지 않아도 되지만 눌러서 보고 고칠 수 있게): 제목을 누르거나 ⌘L → 입력칸, ↩ 이동, esc·바깥 클릭 = 그대로 */
 let url = '';
 function edit(on) {
+  if (on && document.body.classList.contains('find')) find(false, true);
   document.body.classList.toggle('edit', on);
   say(on ? 'edit:1' : 'edit:0');
   if (on) { u.value = url; u.focus(); u.select(); }
@@ -271,6 +279,28 @@ u.onkeydown = (e) => {
   else if (e.key === 'Escape') { e.preventDefault(); edit(false); }
 };
 u.onblur = () => { if (document.body.classList.contains('edit')) edit(false); };
+/* ⌘F 찾기(2026-11-26 사용자 요청: 미리보기 창에서는 찾기가 안 됐다): 제목 자리에 찾기 칸. 대시보드 찾기와 같은 키(↩ 다음·⇧↩ 이전·⌘G·esc 닫기).
+   찾기는 main이 내용 페이지에 findInPage로 하고 몇 번째인지만 받아 보인다. 바깥을 눌러도 닫지 않는다(페이지를 보다 ⌘G로 이어 찾게) */
+function find(on, stay) { // stay: 주소 칸으로 바꿀 때. 내용 페이지로 포커스를 넘기지 않는다(넘기면 주소 칸이 바로 닫힌다)
+  const was = document.body.classList.contains('find');
+  if (on && document.body.classList.contains('edit')) edit(false);
+  document.body.classList.toggle('find', on);
+  say(on ? 'find:1' : stay ? 'find:0:stay' : 'find:0');
+  if (!on) return fcount('');
+  fi.focus(); fi.select();
+  if (!was && fi.value) say('fq:1:' + fi.value); // 닫았다 다시 열면 지난 검색어로 처음부터
+}
+const fstep = (d) => say('fq:' + d + ':' + fi.value);
+fi.oninput = () => fstep(1);
+fi.onkeydown = (e) => {
+  if (e.isComposing || e.keyCode === 229) return;
+  if (e.key === 'Enter') { e.preventDefault(); fstep(e.shiftKey ? -1 : 1); }
+  else if (e.key === 'Escape') { e.preventDefault(); find(false); }
+};
+for (const b of [fp, fn, fx]) b.onmousedown = (e) => e.preventDefault(); // 눌러도 입력칸에 포커스가 남게
+fp.onclick = () => fstep(-1); fn.onclick = () => fstep(1); fx.onclick = () => find(false);
+function fcount(t, none) { fc.textContent = t; f.classList.toggle('none', !!none); }
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && e.target !== fi && e.target !== u && document.body.classList.contains('find')) find(false); });
 const active = (on) => document.body.classList.toggle('blur', !on);
 // 파일이면 파일 이름을 굵게, 페이지 제목은 다르면 옆에 흐리게(사용자 피드백: 제목만 보여 파일 이름과 달라 헷갈렸다)
 function set(title, on, file, u, web) {
@@ -339,8 +369,23 @@ function pvExitFull(w) {
   if (w._htmlFull) w._wc.executeJavaScript('document.exitFullscreen().catch(() => {}); 0').catch(() => {});
   else w.setFullScreen(false);
 }
-// 내용이 시작하는 높이: 머리 줄 아래, 전체 화면이면 맨 위
-const pvTop = (w) => (w.isFullScreen() ? 0 : PV_HEAD);
+// 내용이 시작하는 높이: 머리 줄 아래, 전체 화면이면 맨 위(찾는 동안은 찾기 칸이 보이게 머리 줄을 둔다)
+const pvTop = (w) => (w.isFullScreen() && !w._finding ? 0 : PV_HEAD);
+// 찾기: ⌘F(dir 0) = 찾기 칸 열기, ⌘G·⇧⌘G(±1) = 다음·이전. 칸이 닫혀 있으면 연다
+function pvFind(w, dir) {
+  if (w.isDestroyed()) return;
+  if (!w._finding || !dir) { w.webContents.focus(); return w.webContents.executeJavaScript('find(true); 0').catch(() => {}); }
+  pvFindStep(w, dir, w._findText || '');
+}
+function pvFindStep(w, dir, q) {
+  const wc = w._wc;
+  w._findText = q;
+  if (!q) { wc.stopFindInPage('clearSelection'); w._findQ = null; return pvFindCount(w, ''); }
+  const fresh = w._findQ !== q; // 새 검색어면 처음부터, 같으면 다음·이전
+  w._findQ = q;
+  wc.findInPage(q, { forward: dir >= 0, findNext: fresh });
+}
+const pvFindCount = (w, text, none) => w.isDestroyed() || w.webContents.executeJavaScript(`fcount(${JSON.stringify(text)}, ${!!none}); 0`).catch(() => {});
 // 내용 자리(화면 좌표)
 function pvViewRect(w) {
   const c = w.getContentBounds();
@@ -369,7 +414,9 @@ function openPreview(url, sys = curSys) {
   for (const ev of ['resize', 'enter-full-screen', 'leave-full-screen']) w.on(ev, layout);
   wc.on('enter-html-full-screen', () => { w._htmlFull = true; });
   wc.on('leave-html-full-screen', () => { w._htmlFull = false; });
-  w.on('focus', () => { (w._editing ? w.webContents : wc).focus(); w.webContents.executeJavaScript('active(true); 0').catch(() => {}); }); // 주소를 고치는 중이면 머리 줄에
+  w.on('focus', () => { (w._editing || (w._finding && w._headIn) ? w.webContents : wc).focus(); w.webContents.executeJavaScript('active(true); 0').catch(() => {}); }); // 주소를 고치는 중이면 머리 줄에. 찾는 중이면 마지막으로 쓰던 쪽에
+  w.webContents.on('focus', () => { w._headIn = true; });
+  wc.on('focus', () => { w._headIn = false; });
   w.on('blur', () => w.isDestroyed() || w.webContents.executeJavaScript('active(false); 0').catch(() => {}));
   w.on('page-title-updated', (e) => e.preventDefault()); // 창 제목은 내용 페이지 제목으로만
   w.webContents.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(PV_HEAD_HTML)).then(() => pvHeadSync(w)).catch(() => {});
@@ -386,7 +433,12 @@ function openPreview(url, sys = curSys) {
     else if (a === 'edit:1') { w._editing = true; w.webContents.focus(); }
     else if (a === 'edit:0') { w._editing = false; if (w.isFocused()) wc.focus(); }
     else if (a.startsWith('go:')) pvGo(w, a.slice(3));
+    else if (a === 'find:1') { w._finding = true; w.webContents.focus(); layout(); }
+    else if (a.startsWith('find:0')) { w._finding = false; w._findQ = null; wc.stopFindInPage('keepSelection'); layout(); if (a === 'find:0' && w.isFocused()) wc.focus(); }
+    else if (a.startsWith('fq:')) { const i = a.indexOf(':', 3); if (w._finding) pvFindStep(w, +a.slice(3, i), a.slice(i + 1)); }
   });
+  wc.on('found-in-page', (_e, r) => { if (w._finding && r.finalUpdate) pvFindCount(w, r.matches ? `${r.activeMatchOrdinal}/${r.matches}` : '없음', !r.matches); });
+  wc.on('did-navigate', () => { if (w._finding) { w._findQ = null; pvFindCount(w, ''); } }); // 다른 페이지로 가면 다시 처음부터
   wc.on('did-navigate', () => pvHeadSync(w));
   wc.on('did-navigate-in-page', () => pvHeadSync(w));
   wc.on('page-title-updated', (_e, t) => { if (!w.isDestroyed()) { w.setTitle(t); pvHeadSync(w); sendPreviews(); } });
@@ -403,8 +455,9 @@ function openPreview(url, sys = curSys) {
     if (input.type !== 'keyDown') return;
     if (input.meta && !input.control && !input.alt && !input.shift && input.code === 'KeyL') { e.preventDefault(); return pvEditUrl(w); } // 한글 입력 중에도 되게 code로
     if (input.key !== 'Escape' || input.meta || input.control || input.alt || input.shift) return;
-    if (c === w.webContents && w._editing) return;
+    if (c === w.webContents && (w._editing || w._finding)) return;
     e.preventDefault();
+    if (w._finding) return w.webContents.executeJavaScript('find(false); 0').catch(() => {}); // 찾는 중이면 찾기부터 닫는다
     pvTuckFromWindow(w);
   });
   // window.print() → PDF로 저장 (대시보드 화면과 같은 방식)
@@ -689,7 +742,7 @@ function previewAction(w, action, arg) {
   else if (action === 'nav') previewNav(wc, arg);
   else if (action === 'closeTab') w.close();
   else if (action === 'reload') wc.reload();
-  else if (action === 'find') return; // 미리보기 창(PDF 뷰어 등)에는 찾기 막대가 없다
+  else if (action === 'find') pvFind(w, arg);
   else if (action === 'zoom') wc.setZoomFactor(arg === 0 ? 1 : Math.min(3, Math.max(0.3, wc.getZoomFactor() + arg * 0.1)));
   else { win?.focus(); send('menu', action, arg); }
 }
