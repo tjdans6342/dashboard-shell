@@ -48,6 +48,8 @@ contextBridge.exposeInMainWorld('shell', {
   bubble: (d) => ipcRenderer.send('bubble:show', d),
   traySet: (d) => ipcRenderer.send('tray:set', d),
   onTrayGo: on('tray-go'),
+  onJobNote: on('job-note'), // 정기 작업 알림(Garden을 보고 있을 때)
+  onJobGo: on('job-go'),     // 정기 작업 알림(말풍선)을 누름
   claudeStatus: () => ipcRenderer.invoke('claude:status'),
   claudeLog: (cwds, since, limit) => ipcRenderer.invoke('claude:log', cwds, since, limit),
   tasks: (id) => ipcRenderer.invoke('tasks:get', id),

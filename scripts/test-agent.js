@@ -22,16 +22,16 @@ function client(sock) {
   return new Promise((resolve, reject) => {
     const c = net.connect(sock);
     let buf = '', seq = 0;
-    const wait = new Map(), events = [];
+    const wait = new Map(), events = [], data = [];
     c.setEncoding('utf8');
     c.on('data', (d) => {
       buf += d;
       for (let i; (i = buf.indexOf('\n')) >= 0;) {
         const m = JSON.parse(buf.slice(0, i)); buf = buf.slice(i + 1);
-        if (m.id && wait.has(m.id)) { const w = wait.get(m.id); wait.delete(m.id); m.e ? w.rej(new Error(m.e)) : w.res(m.r); } else if (m.ev) events.push(m.ev);
+        if (m.id && wait.has(m.id)) { const w = wait.get(m.id); wait.delete(m.id); m.e ? w.rej(new Error(m.e)) : w.res(m.r); } else if (m.ev) { events.push(m.ev); data.push(m); }
       }
     });
-    c.once('connect', () => resolve({ call: (m, ...a) => new Promise((res, rej) => { const id = ++seq; wait.set(id, { res, rej }); c.write(JSON.stringify({ id, m, a }) + '\n'); }), close: () => c.destroy(), events }));
+    c.once('connect', () => resolve({ call: (m, ...a) => new Promise((res, rej) => { const id = ++seq; wait.set(id, { res, rej }); c.write(JSON.stringify({ id, m, a }) + '\n'); }), close: () => c.destroy(), events, data }));
     c.once('error', reject);
   });
 }
@@ -81,8 +81,12 @@ function req(port, { host, method = 'GET', path: p = '/', headers = {}, body }) 
   const sesDir = path.join(ud, 'sessions');
   fs.mkdirSync(sesDir);
   const projDir = path.join(ud, 'projects'); // 폰 채팅 시험의 대화 기록(진짜 ~/.claude/projects를 건드리지 않게)
+  // 정기 작업 시험용 가짜 시스템(진짜 시스템 폴더에 jobs.mjs를 두지 않는다): 'say' 파일이 있으면 알림 한 줄
+  const jdir = path.join(ud, 'jtest');
+  fs.mkdirSync(jdir);
+  fs.writeFileSync(path.join(jdir, 'jobs.mjs'), `import fs from 'node:fs';\nif (fs.existsSync('say')) console.log('@@garden ' + JSON.stringify({ notify: { title: '새 소식', body: '새 추천 2건', path: '#item/7', tag: 'x' } }));\n`);
   const sysCwdOf = (sid) => JSON.parse(fs.readFileSync(SETTINGS, 'utf8')).systems.map((x) => x.path.replace(/^~/, os.homedir())).find((x) => path.basename(x) === sid);
-  const agent = spawn(process.execPath, [path.join(ROOT, 'src/remote/agent.js'), ud], { env: { ...process.env, GARDEN_DOOR_NO_SERVE: '1', GARDEN_CLAUDE_SESSIONS: sesDir, GARDEN_OFF_TICK_MS: '200', GARDEN_CLAUDE_PROJECTS: projDir, GARDEN_TEST_CLAUDE: path.join(ROOT, 'scripts/lib/fake-claude.js'), GARDEN_TEST_PUSH: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const agent = spawn(process.execPath, [path.join(ROOT, 'src/remote/agent.js'), ud], { env: { ...process.env, GARDEN_DOOR_NO_SERVE: '1', GARDEN_CLAUDE_SESSIONS: sesDir, GARDEN_OFF_TICK_MS: '200', GARDEN_CLAUDE_PROJECTS: projDir, GARDEN_TEST_CLAUDE: path.join(ROOT, 'scripts/lib/fake-claude.js'), GARDEN_TEST_PUSH: '1', GARDEN_TEST_JOBS: JSON.stringify({ systems: [{ id: 'jtest', name: 'J 시험', cwd: jdir, exists: true }], start: 0, every: 300 }) }, stdio: ['ignore', 'pipe', 'pipe'] });
   process.on('exit', () => { try { agent.kill('SIGKILL'); } catch {} fs.rmSync(ud, { recursive: true, force: true }); }); // 시험이 중간에 실패해도 문을 남기지 않는다(2026-11-24: 남은 시험용 문이 몇 시간 돌았다)
   let out = '';
   agent.stdout.on('data', (d) => { out += d; });
@@ -612,6 +616,32 @@ function req(port, { host, method = 'GET', path: p = '/', headers = {}, body }) 
     await until(() => got.length >= 3);
     const dn = got[2] && open(got[2].body);
     check('맥 앞에 아무도 없으면 끝남 알림', dn?.body?.startsWith('끝났어요') && dn.url === `/#${encodeURIComponent(oth)}:term`, dn);
+    // 정기 작업(jobs.mjs) 알림: 맥 앞에 아무도 없으면 폰(누르면 그 시스템 화면의 그 자리), 있으면 맥 앱으로
+    fs.writeFileSync(path.join(jdir, 'say'), '1');
+    const n0 = got.length;
+    await until(() => got.length > n0);
+    const jn = got[n0] && open(got[n0].body);
+    check('정기 작업 알림: 맥 앞에 아무도 없으면 폰(제목·내용·그 화면 해시)', jn?.title === '새 소식' && jn.body === '새 추천 2건' && jn.url === '/#jtest:page:%23item%2F7' && jn.tag === 'job:jtest:x', jn);
+    const japp = await client(sock); // 맥 앱(앞의 app은 위에서 닫았다)
+    await japp.call('hello');
+    await mac(true);
+    await sleep(150);
+    const n1 = got.length;
+    await until(() => japp.data.some((m) => m.ev === 'job-note'));
+    const an = japp.data.find((m) => m.ev === 'job-note');
+    fs.rmSync(path.join(jdir, 'say'));
+    await sleep(500);
+    japp.close();
+    check('정기 작업 알림: 맥 앞에 있으면 맥 앱으로, 폰에는 안 보냄', an?.d?.id === 'jtest' && an.d.name === 'J 시험' && an.d.title === '새 소식' && an.d.path === '#item/7' && got.length === n1, [an, got.length - n1]);
+    const ji = (await ctl.call('jobsInfo')).find((j) => j.id === 'jtest');
+    check('정기 작업: 설정 창 목록(최근 실행·성공·알림 수)', ji?.runs?.length > 2 && ji.runs.some((r) => r.result === 'ok' && r.notes === 1) && ji.off === false, ji);
+    check('정기 작업이 시작·끝나면 Gate에 알림', ctl.events.includes('jobs'));
+    await ctl.call('jobOff', 'jtest', true);
+    const r0 = (await ctl.call('jobsInfo')).find((j) => j.id === 'jtest').runs.length;
+    await sleep(800);
+    const jo = (await ctl.call('jobsInfo')).find((j) => j.id === 'jtest');
+    check('정기 작업 끄기: 더 돌지 않고 기억', jo.off === true && jo.runs.length === r0 && JSON.parse(fs.readFileSync(path.join(ud, 'remote', 'jobs.json'), 'utf8')).off.includes('jtest'), jo);
+    await mac(false);
     // 구독이 없어짐(폰에서 알림 끔·앱 지움: 푸시 서버가 410) → 정리
     gone = true;
     put3({ status: 'busy' }); await sleep(700); put3({ status: 'idle' });

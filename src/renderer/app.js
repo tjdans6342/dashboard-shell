@@ -277,6 +277,24 @@ function goClaude(id, kind) {
   else if (term) setTerm(true);
 }
 window.shell.onTrayGo((id, kind) => { if (byId[id]) goClaude(id, kind); });
+// 정기 작업 알림(Garden Gate가 시스템의 jobs.mjs에서 받음): 누르면 그 시스템 대시보드를 알림이 준 해시(#…)로.
+// 대시보드가 아직 안 열렸으면(서버를 켜는 중) 다 읽힐 때까지 기다렸다가. 해시만 바꾸므로 페이지는 다시 읽지 않는다(시스템은 hashchange로 그 화면을)
+function goPage(id, hash) {
+  if (!byId[id]) return;
+  closeOverview(true);
+  activate(id);
+  if (!/^#[^\s]{1,200}$/.test(hash || '')) return;
+  const t0 = Date.now();
+  const tryIt = () => {
+    if (st.active !== id) return;
+    const v = views[id];
+    if (v?.dataset.ready) { v.executeJavaScript(`location.hash = ${JSON.stringify(hash)}; 0`).catch(() => {}); return; }
+    if (Date.now() - t0 < 20e3) setTimeout(tryIt, 300);
+  };
+  tryIt();
+}
+window.shell.onJobGo((id, p) => goPage(id, p));
+window.shell.onJobNote((d) => { if (byId[d?.id]) toast(`<b>${esc(d.title || d.name)}</b>${d.body ? ` · ${esc(d.body)}` : ''}`, () => goPage(d.id, d.path)); });
 // 다이내믹 아일랜드처럼(사용자 결정): 나를 기다리는 시스템은 독 아이콘이 검은 섬(아이콘 · ● 허락 · 0:32)으로 늘어나 풀릴 때까지 남는다.
 // 펼칠 때는 따로 창을 띄우지 않고 그 섬이 옆으로 넓어지면서 아래로도 자라 둥근 사각형이 된다(사용자 피드백: 옆으로만은 너무 길고, 따로 뜨는 창은 섬 같지 않다).
 // 기다림이 시작될 때 4초·섬에 마우스를 올린 동안. 끝난 순간에도 그 아이콘이 잠깐 섬이 되어 3초 펼친다
@@ -1700,6 +1718,7 @@ function makeView(url) {
   v.setAttribute('src', url);
   v.dataset.url = url;
   v.addEventListener('dom-ready', () => {
+    v.dataset.ready = '1'; // 정기 작업 알림이 해시를 바꿀 수 있는 때(goPage)
     v.insertCSS(DASH_SCROLLBAR_CSS).catch(() => {});
     // window.print()를 앱 인쇄 창(macOS 인쇄 · PDF로 저장)으로 잇는다
     v.executeJavaScript(`window.print = () => console.log(${JSON.stringify(PRINT_SIGNAL)}); 0`).catch(() => {});

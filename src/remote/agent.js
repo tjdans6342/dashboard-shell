@@ -19,6 +19,7 @@ const { createTermClient } = require('../termclient');
 const { execFile, spawn } = require('child_process');
 const remote = require('./connect');
 const webpush = require('./webpush');
+const { createJobs } = require('./jobs');
 const qrcode = (() => { try { return require('qrcode-generator'); } catch { return null; } })();
 
 const userData = process.argv[2];
@@ -926,6 +927,34 @@ function pushTick() {
   for (const k of pushPrev.keys()) if (!seen.has(k)) pushPrev.delete(k);
 }
 setInterval(pushTick, OFF_TICK).unref();
+
+/* ---------- 정기 작업(src/remote/jobs.js, 2026-11-26 사용자와 정함) ----------
+   시스템 폴더의 jobs.mjs를 1시간마다·맥이 깰 때·켜진 뒤 2분에 실행만 한다(언제 무엇을 할지는 스크립트가 정한다).
+   서버와 같은 Node·환경, 작업 폴더는 시스템 폴더. 숨긴 시스템도 돌린다(숨기기는 외부 기기 목록에서만, 끄기는 시스템마다 스위치).
+   미루기: 뜨거움·배터리 20% 미만(전원 없음)·저전력 모드·플랜 사용량 90% 이상(1시간 안에 읽은 값일 때만: 오래된 값으로 며칠씩 막지 않게).
+   알림(@@garden notify): 6-4와 같은 규칙으로 맥 앞에 있으면 맥(말풍선, Garden을 보고 있으면 앱 안 알림), 없으면 폰 푸시.
+   macOS 알림 센터는 쓰지 않는다(2026-11-16 사용자 결정: 쌓인다). 숨긴 시스템은 폰으로 열 수 없어 폰에는 보내지 않는다 */
+function jobDefer() {
+  if (mac?.thermal === 'serious' || mac?.thermal === 'critical') return '맥이 뜨거워요';
+  const b = mac?.battery;
+  if (b && !b.ac && b.pct < 20) return `배터리 ${b.pct}%`;
+  if (mac?.lowPower) return '저전력 모드';
+  const hi = Math.max(0, ...usage.rows.map((r) => r.pct || 0));
+  if (usage.at && Date.now() - usage.at < 60 * 60e3 && hi >= 90) return `플랜 사용량 ${hi}%`;
+  return null;
+}
+function jobNotify(s, n) {
+  const targets = door.hidden.list().includes(s.id) ? [] : door.pushTargets();
+  if (hasRole('app') && (attended() || !targets.length)) { broadcast({ ev: 'job-note', d: { id: s.id, name: s.name, ...n } }, 'app'); return; }
+  const url = `/#${encodeURIComponent(s.id)}${n.path ? ':page:' + encodeURIComponent(n.path) : ''}`;
+  for (const t of targets) pushOne(t, { title: n.title, body: n.body, tag: `job:${s.id}:${n.tag || 'note'}`, url });
+}
+const testJobs = process.env.GARDEN_TEST_JOBS ? JSON.parse(process.env.GARDEN_TEST_JOBS) : null; // 시험용(test-agent): 가짜 시스템 폴더·빠른 시계
+const jobs = createJobs({
+  systems: () => testJobs?.systems || settings.systems(), env, exe: process.execPath, stateFile: path.join(rDir, 'jobs.json'),
+  defer: jobDefer, notify: jobNotify, log, changed: () => broadcast({ ev: 'jobs' }, 'gate'),
+  ...(testJobs ? { startDelay: testJobs.start, everyMs: testJobs.every, tickMs: 100 } : {}),
+});
 // 앱이 꺼져 있을 때 Gate 패널의 줄을 누르면: 기억해 두었다가 켜진 앱이 가져간다(takeGo)
 let pendingGo = null;
 // Garden Gate 패널용: 시스템 이름·아이콘(파일 아이콘은 data: 주소로 바꿔 준다. 패널은 자기 폴더 밖 파일을 못 읽는다). 1분 기억
@@ -1047,6 +1076,10 @@ const methods = {
   systemsInfo: () => systemsInfo(),
   logRows: async () => { await door.flushLog(); return logRows(); }, // 쓰던 기록을 다 쓴 뒤에 읽는다(방금 일어난 일이 빠지지 않게)
   qr: (_c, url) => qrSvg(url),
+  // 정기 작업(Gate 설정 창 '정기 작업' 칸·패널)
+  jobsInfo: () => jobs.info(),
+  jobOff: (_c, id, on) => jobs.setOff(String(id), !!on),
+  jobStop: (_c, id) => jobs.stop(String(id)),
   gateOpen() { broadcast({ ev: 'gate-open' }, 'gate'); return hasRole('gate'); }, // 앱의 ⌘K '외부 기기 연결'
   // 문 다시 켜기: 끝내면 Gate(또는 로그인 항목)가 다시 띄운다
   exit() { setTimeout(() => shutdown(), 50); return true; },
@@ -1088,7 +1121,7 @@ const methods = {
   async phoneOn() { cfg.enabled = true; saveCfg(); door.log({ ev: 'enable' }); await upOnce(); return stateOf(); },
   async phoneOff() { cfg.enabled = false; saveCfg(); door.pairing.close(); door.log({ ev: 'disable' }); await upOnce(); return stateOf(); },
 };
-for (const k of ['state', 'sync', 'pairOpen', 'pairStop', 'phoneOn', 'phoneOff', 'trayGet', 'gateQuit', 'exit', 'systemsInfo', 'logRows', 'gateOpen', 'holders', 'takeGo', 'termHolders']) { const f = methods[k]; methods[k] = (_c, ...a) => f(...a); }
+for (const k of ['state', 'sync', 'pairOpen', 'pairStop', 'phoneOn', 'phoneOff', 'trayGet', 'gateQuit', 'exit', 'systemsInfo', 'logRows', 'gateOpen', 'holders', 'takeGo', 'termHolders', 'jobsInfo']) { const f = methods[k]; methods[k] = (_c, ...a) => f(...a); }
 
 const ctl = net.createServer((c) => {
   c.setEncoding('utf8');
@@ -1129,6 +1162,7 @@ async function shutdown() {
   log('끝냄');
   try {
     door.pairing.close();
+    jobs.close(); // 도는 정기 작업도 끈다(다시 켜지면 2분 뒤 다시 돈다)
     await Promise.race([servers.stopAll(serverSystems().filter((s) => servers.owned.has(s.id)), 3000), new Promise((r) => setTimeout(r, 4000))]);
     await door.close();
   } catch (e) { log('끝내는 중 오류', e.message); }

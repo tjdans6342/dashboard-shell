@@ -45,6 +45,8 @@ npm run dist          # 빌드만 (out/)
 
 화면을 만들 때 참고하는 스타일 가이드도 같은 방식으로 둔다: `src/garden/style-guide.md`(원칙)와 `style-guide.html`(토큰·부품·차트·움직임. 앱형/기록형 톤과 라이트/다크를 바꿔 볼 수 있다)이 `.garden/`에 복사되고, GARDEN.md가 화면을 새로 만들거나 크게 고칠 때 읽으라고 가리킨다. 대시보드는 가이드를 보고 자기 CSS로 옮겨 쓴다(직접 불러오지 않는다).
 
+**정기 작업**: 화면과 상관없이 정해진 때 돌아야 하는 일(웹에서 새 글 받기 등)은 시스템 폴더 맨 위 `jobs.mjs`에 둔다. 시스템 서버는 볼 때만 켜져서 서버 안에 두면 며칠 안 열면 돌지 않기 때문이다. Garden Gate가 1시간마다·맥이 깰 때·켜지고 2분 뒤에 실행만 하고, 언제 무엇을 할지는 스크립트가 정한다. 스크립트가 `@@garden {"notify":…}` 한 줄을 쓰면 맥 앞이면 맥(말풍선), 없으면 폰으로 알리고, 누르면 그 대시보드의 그 자리가 열린다. 맥이 뜨겁거나 배터리가 낮거나 플랜 사용량이 많으면 미룬다. 메뉴 막대 Garden Gate 설정 창의 '정기 작업'에서 시스템마다 끄고 마지막 실행을 본다. 시스템 쪽 약속은 `src/garden/jobs.md`(`.garden/jobs.md`로 복사).
+
 **브리프**: 글로 읽기 힘든 답(정할 선택지, 여러 단계 계획, 구조·흐름, 표가 많은 결과)은 시스템의 Claude가 HTML 한 쪽(`docs/briefs/<날짜>-<이름>.html`)으로 만들어 Garden 미리보기 창에 띄우고, 채팅에는 결론과 경로만 남긴다. 틀은 `.garden/brief-template.html`, 모양은 `.garden/brief.css`(브리프가 직접 불러 써서 Garden에서 바꾸면 지난 브리프도 함께 바뀐다).
 
 상단 바 시계 버튼 **할 일 · 기록**의 '할 일'은 그 시스템의 `docs/TODO.md` 표(할 일 · 흐름 · 판단 · 이유)를 보여 준다. 표는 그 시스템의 Claude가 대화하다 할 일이 생기거나 미루거나 끝낼 때 적는다. Garden은 대화 기록의 요청마다 어느 할 일을 하는지 Claude(Haiku)로 골라(요청을 시작할 때와 끝낼 때, 패널을 열 때, 표에 새 할 일이 적힐 때) **진행 중**(손댄 할 일. 맨 위에 지금 세션이 하는 일, 그 아래 마지막으로 손댄 시각순, 1시간 넘게 쉰 것은 빨갛게) · **할 일**(아직 손 안 댐) · **보류** · **끝남**으로 나눈다. 할 일을 누르면 이유와 최근 요청, **그 대화로** · **이어서 하기 복사**(할 일 요약을 복사해 터미널·채팅에 붙여 넣는다) · 판단 바꾸기(표의 그 칸만 고침)가 나온다. 돌고 있는데 남은 할 일 어느 것도 아닌 일(목록에 아직 없거나 끝난 일)을 하는 세션은 '목록에 없음'으로 보이고, Claude가 표에 그 일을 적으면 다시 골라 그 할 일로 옮긴다. 판단이 끝남인 일은 늘 끝난 일 칸에 있다. 순서는 진행 중 · 할 일 · 보류. 섹션 제목을 누르면 접히고(기억한다), 처음엔 보류가 접혀 있다. 끝난 일은 머리의 **끝난 일** 버튼으로 켜는 왼쪽 칸에 끝난 시각순으로 쌓인다(최근 것일수록 진하게).
@@ -153,8 +155,9 @@ src/
   system-template/  새 시스템의 시작 틀 (server.js·api.js·public/·CLAUDE.md)
   servers.js     서버형 시스템 서버 켜고 끄기 (앱과 Garden Gate의 문이 함께 씀)
   remote/agent.js  Garden Gate의 문(늘 켜짐): 서버 주인 + 폰 입구 + 앱·Gate와 이야기하는 제어 소켓
+  remote/jobs.js   정기 작업: 시스템의 jobs.mjs를 1시간마다·맥이 깰 때 실행(미루기·30분 제한·알림 줄)
   gate/main.swift  Garden Gate: 메뉴 막대 앱(Garden.app 안쪽 로그인 항목). 문을 띄우고 지키며 메뉴 막대 아이콘과 패널을 그림
-  gate/panel.html  Garden Gate 화면: 메뉴 막대 패널(Claude 현황·외부 기기 연결) + 설정 창(#settings: 기기·보일 시스템·접속 기록)
+  gate/panel.html  Garden Gate 화면: 메뉴 막대 패널(Claude 현황·정기 작업·외부 기기 연결) + 설정 창(#settings: 기기·보일 시스템·접속 기록·정기 작업)
   remote/door.js  문: 아이폰(Tailscale)에서 온 요청을 확인하고 시스템으로 넘김
   remote/phone.html  외부 기기(폰)의 Garden 화면: 첫 화면(맥 상태·Claude 현황과 플랜 사용량·터미널·시스템 목록) + 시스템 [화면 | Claude] + Claude 안 채팅·터미널(보기·이어 쓰기·옮기기)
   chat-core.js  채팅 claude를 띄우는 명령·대화 기록 읽기(맥 앱과 Garden Gate가 함께 씀)
@@ -174,6 +177,7 @@ scripts/
   test-door.js   문 자동 시험 (`node scripts/test-door.js`)
   test-agent.js  늘 켜진 문(Garden Gate) 통합 시험 (`node scripts/test-agent.js`)
   test-push.js   폰 알림 암호화·서명 시험 (`node scripts/test-push.js`)
+  test-jobs.js   정기 작업 실행기 시험 (`node scripts/test-jobs.js`)
   build-gate.js  Garden Gate.app 만들기(swiftc, package.js가 씀)
 ```
 
