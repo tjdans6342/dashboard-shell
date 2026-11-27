@@ -161,7 +161,7 @@ function historyOf(sessionId, o = {}) {
     if (!Array.isArray(content)) continue;
     if (o2.type === 'user') {
       // 글 조각은 이미지 사이사이에 오므로 줄바꿈 없이 그대로 잇는다 ("이거 [Image #1]" + " 처럼")
-      const text = content.filter((b) => b.type === 'text').map((b) => stripTags(b.text)).join('').trim();
+      const text = stripTags(content.filter((b) => b.type === 'text').map((b) => b.text).join('')); // 조각마다 다듬으면 "[Image #1]" 뒤 줄바꿈·띄어쓰기가 사라졌다
       const imgs = content.filter((b) => b.type === 'image' && b.source?.data);
       const images = pics(imgs.map((b) => `data:${b.source.media_type};base64,${b.source.data}`));
       if (text || imgs.length) out.push({ role: 'user', text, images, pics: imgs.length, uuid });
@@ -275,4 +275,80 @@ function koReset(s) {
 }
 const usageRows = (text) => [...String(text || '').matchAll(USAGE_RE)].map((r) => ({ kind: r[1], sub: r[2] || '', pct: +r[3], reset: r[4] ? koReset(r[4].trim()) : '' }));
 
-module.exports = { CHAT_PERMS, CHAT_EFFORTS, SID_RE, AGENT_TOOLS, chatCommand, stripTags, sessionFile, cleanupDays, tailTitle, historyOf, recentConvs, termSids, agentOut, taskNote, taskSt, handbackOf, noteReport, harnessTurn, resumeInput, usageRows };
+// 답 속 그림의 경로가 틀렸을 때(예: 문서 초안이라 나중 자리 기준 'assets/x.svg'로 적고 실제 파일은 /tmp에 만든 경우) 같은 이름의 실제 파일을 찾는다:
+// 1) 그 대화 기록에 나온 절대 경로 중 있는 것(나중 것 우선) 2) 시스템 폴더 안(깊이 6, node_modules·.git 제외)
+// 맥 채팅(main.js, 결과를 1분 기억)과 폰 채팅의 답 그림(문)이 함께 쓴다. 기록은 이름을 indexOf로 찾아 앞쪽만 본다
+// (전에는 기록 전체에 정규식을 돌려 18MB 기록에서 20초 동안 메인 프로세스가 멈췄다: 앱 전체 먹통, 2026-10-31)
+const IMG_DELIM = new Set(['"', "'", '\n', '<', '>', '|', '*', '\\']);
+function pathsInLog(text, name) {
+  const out = [], word = /[\w.-]/;
+  for (let i = text.indexOf('/' + name); i >= 0; i = text.indexOf('/' + name, i + 1)) {
+    if (word.test(text[i + 1 + name.length] || '')) continue;
+    let j = i;
+    while (j > 0 && i - j < 1024 && !IMG_DELIM.has(text[j - 1])) j--;
+    out.push(text.slice(j, i + 1 + name.length));
+  }
+  return out;
+}
+async function findImage(sessionId, cwd, name) {
+  const ok = (p) => fs.promises.stat(p).then((x) => x.isFile(), () => false);
+  const file = sessionFile(sessionId);
+  if (file) {
+    try {
+      const hits = pathsInLog(await fs.promises.readFile(file, 'utf8'), name);
+      for (const h of [...new Set(hits)].reverse()) for (let i = h.indexOf('/'); i >= 0; i = h.indexOf('/', i + 1)) if (await ok(h.slice(i))) return path.normalize(h.slice(i));
+    } catch {}
+  }
+  if (!cwd) return null;
+  const queue = [[cwd, 0]];
+  for (let seen = 0; queue.length && seen < 4000; seen++) {
+    const [dir, depth] = queue.shift();
+    let list = [];
+    try { list = await fs.promises.readdir(dir, { withFileTypes: true }); } catch { continue; }
+    for (const d of list) {
+      if (d.isFile() && d.name === name) return path.join(dir, d.name);
+      if (d.isDirectory() && depth < 6 && !['node_modules', '.git'].includes(d.name) && !d.name.startsWith('.')) queue.push([path.join(dir, d.name), depth + 1]);
+    }
+  }
+  return null;
+}
+
+// 그림 파일인지 앞 바이트로 본다(이름만 .png인 다른 파일을 폰에 주지 않게). SVG는 글이라 <svg가 있어야 한다
+const IMG_EXT = /\.(png|jpe?g|gif|webp|svg)$/i;
+function sniffImage(buf) {
+  if (!buf || buf.length < 12) return null;
+  if (buf[0] === 0x89 && buf.toString('latin1', 1, 4) === 'PNG') return 'image/png';
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'image/jpeg';
+  if (buf.toString('latin1', 0, 4) === 'GIF8') return 'image/gif';
+  if (buf.toString('latin1', 0, 4) === 'RIFF' && buf.toString('latin1', 8, 12) === 'WEBP') return 'image/webp';
+  const head = buf.toString('utf8', 0, Math.min(buf.length, 2048)).replace(/^﻿/, '').trimStart();
+  return /^(<\?xml[^>]*>\s*)?(<!--[\s\S]*?-->\s*)*(<!DOCTYPE svg[^>]*>\s*)?<svg[\s>]/i.test(head) ? 'image/svg+xml' : null;
+}
+// 대화 기록에 적힌 내 메시지의 n번째 그림(폰은 기록을 그림 없이 받고 말풍선의 그림만 따로 부른다).
+// 기록 전체를 JSON으로 읽지 않고 그 uuid가 있는 줄만 꺼낸다(기록이 수십 MB일 수 있다)
+// 한 대화의 그림 여러 장을 연달아 부르므로 읽은 기록을 잠깐(20초, 크기·시각이 같을 때) 둔다
+let logHold = null;
+function logImage(sessionId, uuid, n) {
+  const file = sessionFile(sessionId);
+  if (!file || !/^[0-9a-f-]{36}$/.test(uuid || '')) return null;
+  let text, st;
+  try { st = fs.statSync(file); } catch { return null; }
+  if (logHold?.file === file && logHold.mtime === st.mtimeMs && logHold.size === st.size) text = logHold.text;
+  else {
+    try { text = fs.readFileSync(file, 'utf8'); } catch { return null; }
+    clearTimeout(logHold?.timer);
+    logHold = { file, mtime: st.mtimeMs, size: st.size, text, timer: setTimeout(() => { logHold = null; }, 20000) };
+    logHold.timer.unref?.();
+  }
+  for (let i = text.indexOf(`"uuid":"${uuid}"`); i >= 0; i = text.indexOf(`"uuid":"${uuid}"`, i + 1)) {
+    const a = text.lastIndexOf('\n', i) + 1, b = text.indexOf('\n', i);
+    let o;
+    try { o = JSON.parse(text.slice(a, b < 0 ? undefined : b)); } catch { continue; }
+    if (o.uuid !== uuid || o.type !== 'user' || !Array.isArray(o.message?.content)) continue;
+    const img = o.message.content.filter((x) => x.type === 'image' && x.source?.type === 'base64' && x.source.data)[n];
+    return img ? { type: img.source.media_type, data: Buffer.from(img.source.data, 'base64') } : null;
+  }
+  return null;
+}
+
+module.exports = { CHAT_PERMS, CHAT_EFFORTS, SID_RE, AGENT_TOOLS, chatCommand, stripTags, sessionFile, cleanupDays, tailTitle, historyOf, recentConvs, termSids, agentOut, taskNote, taskSt, handbackOf, noteReport, harnessTurn, resumeInput, usageRows, findImage, sniffImage, logImage, IMG_EXT };

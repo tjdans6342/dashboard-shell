@@ -97,8 +97,9 @@ function onLine(o) {
   if (!inited) { inited = true; out({ type: 'system', subtype: 'init', session_id: sid, model: 'fake' }); }
   const text = typeof o.message.content === 'string' ? o.message.content : o.message.content.map((b) => b.text || '').join('');
   const uuid = crypto.randomUUID();
-  rec({ type: 'user', uuid, message: { role: 'user', content: text } });
-  out({ type: 'user', uuid, isReplay: true, message: { role: 'user', content: [{ type: 'text', text }] }, session_id: sid, parent_tool_use_id: null });
+  const c = o.message.content; // 그림이 섞인 메시지는 받은 그대로 적고 다시 알린다(진짜 claude처럼)
+  rec({ type: 'user', uuid, message: { role: 'user', content: Array.isArray(c) && c.some((b) => b.type === 'image') ? c : text } });
+  out({ type: 'user', uuid, isReplay: true, message: { role: 'user', content: Array.isArray(c) ? c : [{ type: 'text', text }] }, session_id: sid, parent_tool_use_id: null });
   if (/perm/.test(text)) {
     waiting = 'req_' + uuid.slice(0, 6);
     return out({ type: 'control_request', request_id: waiting, request: { subtype: 'can_use_tool', tool_name: 'Bash', input: { command: 'echo 원래명령', description: '시험' } } });

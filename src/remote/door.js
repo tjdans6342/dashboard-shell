@@ -546,17 +546,25 @@ ul{list-style:none;padding:0;margin:16px 0}li a{display:flex;min-height:48px;ali
         res.on('close', end);
         return;
       }
+      // 말풍선의 사진(기록의 내 메시지)·답 속 그림(맥 파일). 보기라 Face ID는 묻지 않는다. SVG가 주소로 직접 열려도 스크립트가 돌지 않게 sandbox
+      if (req.method === 'GET' && (p === '/garden/chat/img' || p === '/garden/chat/file')) {
+        const r = p === '/garden/chat/img' ? await Promise.resolve(chat.image?.(sid, q.get('sid'), q.get('u'), q.get('n'))).catch(() => null)
+          : await Promise.resolve(chat.file?.(sid, q.get('sid'), q.get('p'))).catch(() => null);
+        if (!r) return json(res, 404, { ok: false, why: '그림을 찾지 못했어요' });
+        res.writeHead(200, { ...SEC, 'Content-Type': r.type, 'Content-Length': r.data.length, 'Cache-Control': 'private, max-age=600', 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox" });
+        return res.end(r.data);
+      }
       if (req.method === 'POST' && ['/garden/chat/send', '/garden/chat/reply', '/garden/chat/stop', '/garden/chat/fromterm', '/garden/chat/toterm'].includes(p)) {
         let body = null;
-        try { body = JSON.parse((await readBody(req, 64 * 1024)).toString('utf8') || '{}'); } catch { return json(res, 400, { ok: false, why: '읽지 못했어요' }); }
+        try { body = JSON.parse((await readBody(req, p === '/garden/chat/send' ? 8 * 1024 * 1024 : 64 * 1024)).toString('utf8') || '{}'); } catch { return json(res, 400, { ok: false, why: '읽지 못했어요' }); }
         // 내가 띄운 대화를 멈추는 것만 묻지 않는다(급할 때). 나머지는 맥에 일을 시키는 것이라 Face ID
         const own = p === '/garden/chat/stop' && chat.procOf(sid, String(body.hk || ''))?.dev === dev.id;
         if (!own && !unlocked(dev)) return json(res, 401, { ok: false, verify: true, why: 'Face ID로 확인해 주세요' });
         const fail = () => ({ ok: false, why: '맥에 닿지 못했어요' });
         if (p === '/garden/chat/send') {
           if (body.perm === 'bypassPermissions') return json(res, 400, { ok: false, why: '폰에서는 권한 무시 모드를 쓸 수 없어요' });
-          const r = await chat.send(sid, body.sid ? String(body.sid) : null, body.text, dev, body.perm ? String(body.perm) : 'acceptEdits').catch(fail);
-          if (r.ok) log({ ev: 'chat-send', sys: sid, device: dev.id });
+          const r = await chat.send(sid, body.sid ? String(body.sid) : null, body.text, dev, body.perm ? String(body.perm) : 'acceptEdits', Array.isArray(body.images) ? body.images : []).catch(fail);
+          if (r.ok) log({ ev: 'chat-send', sys: sid, device: dev.id, ...(body.images?.length ? { pics: body.images.length } : {}) });
           return json(res, 200, r);
         }
         if (p === '/garden/chat/reply') {

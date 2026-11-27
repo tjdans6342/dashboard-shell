@@ -61,8 +61,9 @@ function req(port, { host, method = 'GET', path: p = '/', headers = {}, body }) 
   return new Promise((resolve, reject) => {
     const r = http.request({ host: '127.0.0.1', port, method, path: p, headers: { host, ...headers } }, (res) => {
       let data = '';
-      res.on('data', (d) => { data += d; });
-      res.on('end', () => { let j = null; try { j = JSON.parse(data); } catch {} resolve({ status: res.statusCode, headers: res.headers, json: j }); });
+      const bufs = [];
+      res.on('data', (d) => { bufs.push(d); data += d; });
+      res.on('end', () => { let j = null; try { j = JSON.parse(data); } catch {} resolve({ status: res.statusCode, headers: res.headers, json: j, buf: Buffer.concat(bufs) }); });
     });
     r.on('error', reject);
     if (body) r.write(body);
@@ -456,6 +457,45 @@ function req(port, { host, method = 'GET', path: p = '/', headers = {}, body }) 
     const s5 = await post('/garden/chat/send', { sid, text: '계획부터', perm: 'plan' });
     await until(() => es.evs.some(([e, d]) => e === 'e' && d.hk === s5?.hk && d.o.type === 'result'));
     check('모드를 바꾸면(쉬는 중) 새 모드로 다시 띄워 --resume', s5?.ok && s5.hk !== s4.hk && (await cc.call('plist')).find((x) => x.key === s5.hk)?.meta.perm === 'plan', s5);
+    // 폰에서 사진 보내기(2026-11-27): 맥 채팅과 같은 [Image #N] + 그림, 말풍선 그림은 기록에서, 답 속 그림은 시스템 폴더 안이거나 기록에 적힌 경로만
+    {
+      const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+      const at = es.evs.length;
+      const sp = await post('/garden/chat/send', { sid, text: '사진 봐 줘', perm: 'plan', images: [{ type: 'image/png', data: PNG }] });
+      await until(() => es.evs.slice(at).some(([e, d]) => e === 'e' && d.hk === sp?.hk && d.o.type === 'result'));
+      const ru = es.evs.slice(at).find(([e, d]) => e === 'e' && d.hk === sp?.hk && d.o.type === 'user')?.[1].o;
+      check('사진 보내기: [Image #1] + 글, 다시 온 메시지에 그림 수', sp?.ok && ru?.text === '[Image #1]\n사진 봐 줘' && ru.pics === 1, [sp, ru]);
+      const hp = ((await req(st.doorPort, { host, path: `/garden/chat/history?sys=${sys.id}&sid=${sid}`, headers: H })).json?.items || []).find((x) => x.role === 'user' && x.pics === 1);
+      check('기록: 그림은 빼고 수와 uuid만', hp?.text === '[Image #1]\n사진 봐 줘' && Array.isArray(hp.images) && hp.images.length === 0 && !!hp.uuid, hp);
+      const im = await req(st.doorPort, { host, path: `/garden/chat/img?sys=${sys.id}&sid=${sid}&u=${hp?.uuid}&n=0`, headers: H });
+      check('말풍선 그림: 기록에서 그 메시지의 그림을 줌(sandbox)', im.status === 200 && im.headers['content-type'] === 'image/png' && im.buf.equals(Buffer.from(PNG, 'base64')) && /sandbox/.test(im.headers['content-security-policy']), [im.status, im.headers['content-type']]);
+      check('없는 번째 그림 · 다른 시스템 → 404', (await req(st.doorPort, { host, path: `/garden/chat/img?sys=${sys.id}&sid=${sid}&u=${hp?.uuid}&n=1`, headers: H })).status === 404
+        && (await req(st.doorPort, { host, path: `/garden/chat/img?sys=${other}&sid=${sid}&u=${hp?.uuid}&n=0`, headers: H })).status === 404);
+      check('그림이 아닌 것을 그림이라고 보냄 → 거절', (await post('/garden/chat/send', { sid, text: 'x', perm: 'plan', images: [{ type: 'image/png', data: Buffer.from('not a picture, just text here!!').toString('base64') }] }))?.ok === false);
+      check('사진 6장 → 거절', (await post('/garden/chat/send', { sid, text: 'x', perm: 'plan', images: Array(6).fill({ type: 'image/png', data: PNG }) }))?.ok === false);
+      await until(() => !(es.evs.filter(([e, d]) => e === 'state' && d.hk === sp?.hk).at(-1)?.[1].busy));
+      const so = await post('/garden/chat/send', { sid, text: '', perm: 'plan', images: [{ type: 'image/png', data: PNG }, { type: 'image/png', data: PNG }] });
+      await until(() => es.evs.some(([e, d]) => e === 'e' && d.hk === so?.hk && d.o.type === 'user' && d.o.pics === 2));
+      check('글 없이 사진만(두 장)', so?.ok && es.evs.some(([e, d]) => e === 'e' && d.hk === so.hk && d.o.type === 'user' && d.o.text === '[Image #1] [Image #2]'), so);
+      await until(() => !(es.evs.filter(([e, d]) => e === 'state' && d.hk === so?.hk).at(-1)?.[1].busy));
+      const cwd = sysCwdOf(sys.id), outPic = path.join(os.tmpdir(), `garden-test-${process.pid}.png`);
+      fs.mkdirSync(path.join(cwd, 'pics'), { recursive: true });
+      fs.writeFileSync(path.join(cwd, 'pics', 'a.png'), Buffer.from(PNG, 'base64'));
+      fs.writeFileSync(path.join(cwd, 'pics', 'fake.png'), 'secret text');
+      fs.writeFileSync(path.join(cwd, 'pics', 'c.svg'), '<?xml version="1.0"?>\n<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>');
+      fs.writeFileSync(outPic, Buffer.from(PNG, 'base64'));
+      const F = async (pp) => req(st.doorPort, { host, path: `/garden/chat/file?sys=${sys.id}&sid=${sid}&p=${encodeURIComponent(pp)}`, headers: H });
+      const fa = await F('pics/a.png'), fsvg = await F('./pics/c.svg');
+      check('답 속 그림: 시스템 폴더 안(상대 경로)', fa.status === 200 && fa.headers['content-type'] === 'image/png', fa.status);
+      check('답 속 그림: SVG는 sandbox로', fsvg.status === 200 && fsvg.headers['content-type'] === 'image/svg+xml' && /sandbox/.test(fsvg.headers['content-security-policy']), fsvg.status);
+      check('답 속 그림: 이름만 .png인 글 → 404', (await F('pics/fake.png')).status === 404);
+      check('답 속 그림: 폴더 밖·기록에 없는 경로 → 404', (await F(outPic)).status === 404);
+      fs.appendFileSync(sf, JSON.stringify({ type: 'assistant', uuid: require('crypto').randomUUID(), message: { role: 'assistant', content: [{ type: 'text', text: `![차트](${outPic})` }] } }) + '\n');
+      check('답 속 그림: 기록에 적힌 폴더 밖 경로는 줌', (await F(outPic)).status === 200);
+      check('답 속 그림: 경로가 틀리면 같은 이름을 찾음(폴더 안)', (await F('assets/a.png')).status === 200);
+      check('답 속 그림: 웹 주소·그림 아닌 확장자 → 404', (await F('https://example.com/a.png')).status === 404 && (await F('../settings.json')).status === 404);
+      fs.rmSync(outPic, { force: true }); fs.rmSync(path.join(cwd, 'pics'), { recursive: true, force: true });
+    }
     // 서브 에이전트(6-2b 마무리): 카드용 소식(task)만 폰에, 안의 말은 빼고. 백그라운드로 띄우면 차례가 끝나도 끝날 때까지 진행 중
     {
       const sa = await post('/garden/chat/send', { sid: null, text: 'agent 맡겨' });
