@@ -4,7 +4,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { logDirs, logAsk } = require('./claude-log');
+const { logDirs, logAsk, harnessTurn } = require('./claude-log');
 
 const CHAT_PERMS = ['auto', 'manual', 'acceptEdits', 'plan', 'bypassPermissions'];
 const CHAT_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
@@ -66,31 +66,48 @@ async function tailTitle(f) {
 const AGENT_TOOLS = ['Agent', 'Task'];
 const taskSt = (s) => (s === 'completed' ? 'done' : s === 'failed' ? 'fail' : s === 'killed' || s === 'stopped' || s === 'cancelled' ? 'stop' : 'done');
 const num = (v) => (Number.isFinite(+v) && +v > 0 ? +v : null);
+// Claude Code가 보고를 안내 글('[Subagent hand-back] … The report follows:')로 감싸고 줄마다 두 칸 들여 쓴다
+function unwrapReport(t) {
+  const i = t.indexOf('The report follows:\n');
+  const r = i >= 0 ? t.slice(i + 20).replace(/\nagentId: [\s\S]*$/, '').replace(/\n?<\/agent-message>\s*$/, '').replace(/^ {2}/gm, '') : t;
+  return r.replace(/<tools-used-before-summary>[\s\S]*?<\/tools-used-before-summary>/g, '').replace(/\n<usage>[\s\S]*$/, '').trim();
+}
 /** 에이전트 도구 결과 → { bg, st, report, tokens, tools, ms }. 에이전트 결과가 아니면 null(known: 도구 이름이 Agent·Task임을 아는 곳)
+ *  SendMessage로 멈춘 서브 에이전트를 이어서 시킨 것(resumedAgentId)도 백그라운드로 띄운 것과 같다
  *  @param {string} text  도구 결과 글  @param {object} [tur]  기록의 toolUseResult(실시간은 tool_use_result) */
 function agentOut(text, tur, known = false) {
   const t = String(text || '');
-  if (tur?.isAsync || /^Async agent launched/.test(t)) return { bg: true, st: 'run' };
+  if (tur?.isAsync || tur?.resumedAgentId || /^Async agent launched/.test(t)) return { bg: true, st: 'run' };
   if (!known && !tur?.agentId && !t.includes('[Subagent hand-back]')) return null;
-  let report;
-  if (Array.isArray(tur?.content)) report = tur.content.map((x) => x.text || '').join('');
-  else {
-    // Claude Code가 보고를 안내 글로 감싸고 줄마다 두 칸 들여 쓴다
-    const i = t.indexOf('The report follows:\n');
-    report = i >= 0 ? t.slice(i + 20).replace(/\nagentId: [\s\S]*$/, '').replace(/^ {2}/gm, '') : t;
-  }
-  report = report.replace(/<tools-used-before-summary>[\s\S]*?<\/tools-used-before-summary>/g, '').replace(/\n<usage>[\s\S]*$/, '').trim();
+  const report = Array.isArray(tur?.content) ? unwrapReport(tur.content.map((x) => x.text || '').join('')) : unwrapReport(t);
   return { bg: false, st: tur?.status ? taskSt(tur.status) : 'done', report: report.slice(0, 20000), tokens: num(tur?.totalTokens), tools: num(tur?.totalToolUseCount), ms: num(tur?.totalDurationMs) };
 }
+/* 2.1.33x 뒤로 백그라운드 서브 에이전트의 보고는 끝남 알림에 없고('…delivered to you as a message from …'), 따로 사용자 차례로 온다:
+   'Another Claude session sent a message: <agent-message from="<task id>">[Subagent hand-back] …'(기록은 isMeta, origin peer).
+   실시간 출력의 task_notification에는 같은 보고가 handback_report.text로 실려 온다 */
+const HANDBACK_NOTE = /report was delivered to you as a message/;
+/** 사용자 차례가 서브 에이전트의 보고면 { task, report } 아니면 null */
+function handbackOf(o) {
+  if (o?.origin?.kind !== 'peer') return null;
+  const c = o.message?.content, body = typeof o.origin.body === 'string' ? o.origin.body : typeof c === 'string' ? c : '';
+  if (!body.includes('[Subagent hand-back]')) return null;
+  const task = o.origin.from || o.origin.senderTaskId || (body.match(/<agent-message from="([^"]+)"/) || [])[1];
+  return task ? { task, report: unwrapReport(body).slice(0, 20000) } : null;
+}
+/** 실시간 task_notification → 보고 글(따로 보냈다는 안내면 handback_report, 그것도 없으면 '') */
+const noteReport = (o) => o?.handback_report?.text || (HANDBACK_NOTE.test(o?.summary || '') ? '' : o?.summary || '');
 /** 백그라운드 에이전트가 끝났다는 줄(기록의 사용자 차례) → { id(도구 id), st, report, tokens, tools, ms } 아니면 null */
 function taskNote(s) {
   if (typeof s !== 'string' || !/^\s*<task-notification>/.test(s)) return null;
   const g = (k) => (s.match(new RegExp(`<${k}>([\\s\\S]*?)</${k}>`)) || [])[1];
   const id = g('tool-use-id');
   if (!id) return null;
-  return { id, st: taskSt(g('status')), report: (g('result') || '').trim().slice(0, 20000), tokens: num(g('subagent_tokens')), tools: num(g('tool_uses')), ms: num(g('duration_ms')) };
+  const result = (g('result') || '').trim();
+  return { id, task: g('task-id') || null, st: taskSt(g('status')), report: HANDBACK_NOTE.test(result) ? '' : result.slice(0, 20000), tokens: num(g('subagent_tokens')), tools: num(g('tool_uses')), ms: num(g('duration_ms')) };
 }
 
+/** 이어서 시킨 서브 에이전트 카드의 입력(설명 뒤에 '이어서', 맡긴 일 = 보낸 말) */
+const resumeInput = (base, message) => ({ description: `${base?.description || '맡긴 일'} · 이어서`, subagent_type: base?.subagent_type, prompt: typeof message === 'string' ? message : '' });
 /** 저장된 대화를 말풍선용으로 줄인다. uuid = 기록 줄 id(실시간 출력의 uuid와 같다: 폰이 겹치지 않게 그린다)
  *  @param {string} sessionId  @param {{images?: boolean}} [o]  images: false면 그림(data:)을 빼고 수만 남긴다(폰) */
 function historyOf(sessionId, o = {}) {
@@ -98,12 +115,17 @@ function historyOf(sessionId, o = {}) {
   if (!file) return null;
   const pics = (arr) => (o.images === false ? [] : arr);
   const out = [], names = new Map(); // names: 도구 id → 이름(에이전트 결과를 알아보려고)
+  // 서브 에이전트: 도구 id → 맡긴 입력, 에이전트 id → 맡긴 입력(SendMessage로 이어서 시킨 것을 카드로),
+  // 에이전트 id → 지금 실행 { id: 카드(도구) id, note: 그 실행의 끝남 줄 }, 에이전트 id → 끝남 줄보다 먼저 온 보고
+  const agentIn = new Map(), agents = new Map(), runOf = new Map(), handed = new Map();
   let lastModel = null, ctx = 0, title = null; // ctx: 마지막 답 때 컨텍스트에 든 토큰 · title: 마지막 이름(/rename·Garden 이름 바꾸기)
   for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
     let o2;
     try { o2 = JSON.parse(line); } catch { continue; }
     const uuid = o2.uuid || null;
     if (o2.type === 'custom-title') { if (o2.customTitle) title = o2.customTitle; continue; }
+    const hb = o2.type === 'user' && handbackOf(o2); // 서브 에이전트의 보고: 말풍선이 아니라 그 카드의 결과로(끝남 줄 앞뒤 어디든 온다)
+    if (hb) { const run = runOf.get(hb.task); if (run?.note && !run.note.report) run.note.report = hb.report; else handed.set(hb.task, hb.report); continue; }
     if (o2.isMeta || o2.isSidechain || o2.isCompactSummary || o2.isVisibleInTranscriptOnly) continue;
     // /usage 같은 기본 명령의 결과, /compact의 경계
     if (o2.type === 'system') {
@@ -115,7 +137,15 @@ function historyOf(sessionId, o = {}) {
     if (o2.type !== 'user' && o2.type !== 'assistant') continue;
     const content = o2.message?.content;
     const note = o2.type === 'user' && taskNote(typeof content === 'string' ? content : Array.isArray(content) && content.length === 1 ? content[0]?.text : null);
-    if (note) { out.push({ role: 'task', ...note }); continue; }
+    if (note) {
+      if (!note.report && handed.has(note.task)) { note.report = handed.get(note.task); handed.delete(note.task); }
+      const e = { role: 'task', ...note };
+      out.push(e);
+      const run = note.task && runOf.get(note.task);
+      if (run && run.id === note.id) run.note = e;
+      continue;
+    }
+    if (o2.type === 'user' && harnessTurn(o2)) continue; // 그 밖에 Claude Code가 넣은 차례(Monitor 알림 등)도 내 말풍선이 아니다
     if (typeof content === 'string') {
       const stdout = content.match(/^<local-command-stdout>([\s\S]*?)<\/local-command-stdout>$/);
       if (stdout) { if (stdout[1].trim() && stdout[1].trim() !== 'Compacted') out.push({ role: 'out', text: stdout[1].trim(), uuid }); continue; }
@@ -140,6 +170,8 @@ function historyOf(sessionId, o = {}) {
         const r = Array.isArray(b.content) ? b.content.map((x) => x.text || '').join('\n') : String(b.content ?? '');
         const images = pics(Array.isArray(b.content) ? b.content.filter((x) => x.type === 'image' && x.source?.data).map((x) => `data:${x.source.media_type};base64,${x.source.data}`) : []);
         const agent = AGENT_TOOLS.includes(names.get(b.tool_use_id)) ? agentOut(r, content.length === 1 ? o2.toolUseResult : null, true) : null;
+        const aid = agent && content.length === 1 && (o2.toolUseResult?.agentId || o2.toolUseResult?.resumedAgentId);
+        if (aid) { if (agentIn.has(b.tool_use_id)) agents.set(aid, agentIn.get(b.tool_use_id)); runOf.set(aid, { id: b.tool_use_id, note: null }); }
         if (agent) { const { report, ...meta } = agent; out.push({ role: 'result', id: b.tool_use_id, out: report || '', err: !!b.is_error, images, agent: meta }); }
         else out.push({ role: 'result', id: b.tool_use_id, out: r.slice(0, 4000), err: !!b.is_error, images });
       }
@@ -151,10 +183,19 @@ function historyOf(sessionId, o = {}) {
       }
       content.forEach((b, i) => {
         if (b.type === 'text' && b.text.trim()) out.push({ role: 'ai', text: b.text, uuid, i });
-        else if (b.type === 'tool_use') { names.set(b.id, b.name); out.push({ role: 'tool', id: b.id, name: b.name, input: b.input, uuid, i, ...(AGENT_TOOLS.includes(b.name) && Date.parse(o2.timestamp) ? { at: Date.parse(o2.timestamp) } : {}) }); } // at: 서브 에이전트를 맡긴 시각(나중에 연 화면의 경과 시간)
+        else if (b.type === 'tool_use') {
+          // 멈춘 서브 에이전트에게 SendMessage로 이어서 시킨 것: 실시간 소식(task_*)이 이 도구 id로 오므로 에이전트 카드로 그린다
+          const base = b.name === 'SendMessage' && agents.get(b.input?.to);
+          const name = base ? 'Agent' : b.name, input = base ? resumeInput(base, b.input.message) : b.input;
+          names.set(b.id, name);
+          if (AGENT_TOOLS.includes(b.name)) agentIn.set(b.id, b.input);
+          out.push({ role: 'tool', id: b.id, name, input, uuid, i, ...(AGENT_TOOLS.includes(name) && Date.parse(o2.timestamp) ? { at: Date.parse(o2.timestamp) } : {}) }); // at: 서브 에이전트를 맡긴 시각(나중에 연 화면의 경과 시간)
+        }
       });
     }
   }
+  // 끝남 줄이 아직 기록에 없는 실행(보고만 먼저 적힘): 그 실행의 카드를 끝남으로
+  for (const [task, report] of handed) { const run = runOf.get(task); if (run && !run.note) out.push({ role: 'task', id: run.id, task, st: 'done', report }); }
   const res = out.slice(-400);
   if (title) res.push({ role: 'title', text: title }); // 채팅 목록·이름 칩도 터미널 /rename과 같은 이름으로
   if (ctx) res.push({ role: 'ctx', tokens: ctx });
@@ -234,4 +275,4 @@ function koReset(s) {
 }
 const usageRows = (text) => [...String(text || '').matchAll(USAGE_RE)].map((r) => ({ kind: r[1], sub: r[2] || '', pct: +r[3], reset: r[4] ? koReset(r[4].trim()) : '' }));
 
-module.exports = { CHAT_PERMS, CHAT_EFFORTS, SID_RE, AGENT_TOOLS, chatCommand, stripTags, sessionFile, cleanupDays, tailTitle, historyOf, recentConvs, termSids, agentOut, taskNote, taskSt, usageRows };
+module.exports = { CHAT_PERMS, CHAT_EFFORTS, SID_RE, AGENT_TOOLS, chatCommand, stripTags, sessionFile, cleanupDays, tailTitle, historyOf, recentConvs, termSids, agentOut, taskNote, taskSt, handbackOf, noteReport, harnessTurn, resumeInput, usageRows };

@@ -1243,13 +1243,25 @@ const AGENT_TOOLS = ['Agent', 'Task'];
 const tookMs = (ms) => { const x = Math.max(1, Math.round(ms / 1000)); return x < 60 ? `${x}초` : x < 3600 ? `${Math.floor(x / 60)}분 ${x % 60}초` : `${Math.floor(x / 3600)}시간 ${Math.floor((x % 3600) / 60)}분`; };
 const sinceTxt = (t) => { const x = Math.max(0, Math.floor((Date.now() - t) / 1000)); return x < 3600 ? `${Math.floor(x / 60)}:${String(x % 60).padStart(2, '0')}` : `${Math.floor(x / 3600)}시간+`; };
 const kTok = (n) => (n >= 1e6 ? +(n / 1e6).toFixed(1) + 'M' : Math.round(n / 1000) + 'k');
-function addAgent(id, input, live, at) {
+function agentHtml(input) {
   const i = input || {}, kind = i.subagent_type && i.subagent_type !== 'general-purpose' ? `<span class="ak">${esc(i.subagent_type)}</span>` : '';
-  const el = add(`<details><summary><span class="ah"><span class="at"><b>에이전트</b> ${esc(String(i.description || '맡긴 일'))}</span>${kind}<time></time></span><span class="as"></span></summary>
-    ${i.prompt ? `<div class="al">맡긴 일</div><pre>${esc(String(i.prompt))}</pre>` : ''}<div class="al" data-k="steps" hidden>한 일</div><ol data-k="steps" hidden></ol><div class="al" data-k="rep" hidden>결과</div><div class="ar ca" data-k="rep" hidden></div></details>`, 'ct ag');
+  return `<details><summary><span class="ah"><span class="at"><b>에이전트</b> ${esc(String(i.description || '맡긴 일'))}</span>${kind}<time></time></span><span class="as"></span></summary>
+    ${i.prompt ? `<div class="al">맡긴 일</div><pre>${esc(String(i.prompt))}</pre>` : ''}<div class="al" data-k="steps" hidden>한 일</div><ol data-k="steps" hidden></ol><div class="al" data-k="rep" hidden>결과</div><div class="ar ca" data-k="rep" hidden></div></details>`;
+}
+function addAgent(id, input, live, at) {
+  const el = add(agentHtml(input), 'ct ag');
   el.ag = { st: 'left', steps: [], start: at || null }; // start: 기록에 적힌 맡긴 시각(다시 받은 소식의 경과 시간은 그때 기준이라 틀린다)
   CH.tools.set(id, el);
   agentSet(id, live ? { st: 'run', since: Date.now() } : {});
+}
+// 멈춘 서브 에이전트를 SendMessage로 이어서 시킴: 소식이 그 도구 id로 오므로 그 자리의 도구 줄을 카드로 바꾼다(맥 채팅과 같다)
+function toAgent(id, o) {
+  const el = CH.tools.get(id);
+  if (!el || el.ag) return;
+  el.className = 'ct ag';
+  el.innerHTML = agentHtml({ description: `${o.desc || '맡긴 일'} · 이어서`, subagent_type: o.kind, prompt: o.prompt });
+  delete el.dataset.done;
+  el.ag = { st: 'left', steps: [], start: null };
 }
 function agentSet(id, patch) {
   const el = CH.tools.get(id), t = el?.ag;
@@ -1314,6 +1326,7 @@ function handleEv(o, hk) {
   }
   if (o.type === 'results') { for (const r of o.results) addResult(r.id, r.out, r.err, r.agent); if (CH.live?.busy) think(true); return; }
   if (o.type === 'task') {
+    if (o.desc != null) toAgent(o.id, o);
     const t = CH.tools.get(o.id)?.ag;
     return agentSet(o.id, { st: o.st, bg: o.bg, step: o.step, tools: o.tools, tokens: o.tokens, ms: o.st === 'run' ? null : o.ms, report: o.report,
       since: o.st === 'run' ? t?.start || (o.ms ? Date.now() - o.ms : t?.since || Date.now()) : null });

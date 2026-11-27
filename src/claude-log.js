@@ -7,6 +7,9 @@ const path = require('path');
 // 기록 폴더 이름은 cwd의 영문·숫자 말고는 모두 '-'(Claude Code 규칙). 큰 기록은 끝부분만 읽는다
 const LOG_TAIL = 3 * 1024 * 1024;
 const logSlug = (cwd) => cwd.replace(/[^a-zA-Z0-9]/g, '-');
+// 사람이 친 글이 아닌 사용자 차례: Claude Code가 넣는 서브 에이전트 보고('Another Claude session sent a message', origin peer)·
+// 작업 알림(<task-notification>)·coordinator 등. 기록의 사람 글은 origin.kind = 'human', 실시간 출력에는 origin이 없다
+const harnessTurn = (o) => !!o?.isSynthetic || (!!o?.origin?.kind && o.origin.kind !== 'human');
 const oneLine = (s, n = 120) => { s = String(s || '').replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
 function logAsk(c) {
   let t = typeof c === 'string' ? c : Array.isArray(c) ? c.filter((x) => x.type === 'text').map((x) => x.text).join(' ') : '';
@@ -54,7 +57,7 @@ function logSession(file, since) {
     let o;
     try { o = JSON.parse(line); } catch { continue; }
     if (o.type === 'custom-title' && o.customTitle) { title = o.customTitle; continue; }
-    if (o.isSidechain || o.isMeta || o.isCompactSummary) continue;
+    if (o.isSidechain || o.isMeta || o.isCompactSummary || harnessTurn(o)) continue;
     const t = Date.parse(o.timestamp) || 0;
     if (o.type === 'user') {
       const c = o.message?.content;
@@ -107,4 +110,4 @@ function readLog(cwds, since = 0, limit = 10) {
   return out;
 }
 
-module.exports = { readLog, logSession, logDirs, oneLine, logAsk };
+module.exports = { readLog, logSession, logDirs, oneLine, logAsk, harnessTurn };

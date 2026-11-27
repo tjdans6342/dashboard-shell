@@ -475,6 +475,25 @@ function req(port, { host, method = 'GET', path: p = '/', headers = {}, body }) 
       const hand = '  <tools-used-before-summary>Read</tools-used-before-summary>\n  \n[Subagent hand-back] The text below is the final report. The report follows:\n  한 줄\n  \n  - 둘\nagentId: abc (use SendMessage)\n<usage>subagent_tokens: 9</usage>';
       check('앞에서 돈 에이전트 결과: 감싼 안내를 떼고 보고만', core.agentOut(hand, null)?.report === '한 줄\n\n- 둘' && core.agentOut('그냥 결과', null) === null && core.agentOut('그냥 결과', null, true)?.report === '그냥 결과', core.agentOut(hand, null));
     }
+    // 보고를 따로 보내는 서브 에이전트(2.1.33x 뒤, 2026-11-27 사용자 피드백: 보고·작업 알림이 내 말풍선으로 보였다)와 SendMessage로 이어서 시키기
+    {
+      const sb = await post('/garden/chat/send', { sid: null, text: 'handback 맡겨' });
+      const B = (t, hk) => es.evs.filter(([e, d]) => e === 'e' && d.hk === hk && d.o.type === t).map(([, d]) => d.o);
+      await until(() => B('result', sb?.hk).length >= 2);
+      check('따로 온 보고: 끝남 소식(task)의 보고로, 보고·알림 차례는 폰에 말풍선으로 안 감', B('task', sb?.hk).at(-1)?.report === '## 결과\n\n- 첫 보고' && !B('user', sb?.hk).some((u) => /Another Claude|task-notification|hand-back/.test(u.text)), [B('task', sb?.hk).at(-1), B('user', sb?.hk).map((u) => u.text.slice(0, 30))]);
+      const bsid = B('init', sb?.hk)[0]?.sid;
+      const sr = await post('/garden/chat/send', { sid: bsid, text: 'handback resume' });
+      const n0 = B('result', sr?.hk).length;
+      await until(() => B('result', sr?.hk).length >= n0 + 2);
+      const st0 = B('task', sr?.hk).filter((t) => t.desc != null).at(-1);
+      check('이어서 시킴(SendMessage): 시작 소식에 설명·맡긴 일(폰이 도구 줄을 카드로 바꿈)·끝나면 둘째 보고', st0?.desc === '보컬 찾기' && st0.prompt === '이어서 해 줘' && B('task', sr?.hk).at(-1)?.report === '## 결과\n\n- 둘째 보고', B('task', sr?.hk));
+      const hb = (await req(st.doorPort, { host, path: `/garden/chat/history?sys=${sys.id}&sid=${bsid}`, headers: H })).json?.items || [];
+      const tasks = hb.filter((x) => x.role === 'task');
+      check('기록: 따로 온 보고가 카드의 결과로, 이어서 시킨 것은 에이전트 카드(· 이어서), 보고·알림은 말풍선이 아님',
+        tasks.length === 2 && tasks[0].report === '## 결과\n\n- 첫 보고' && tasks[1].report === '## 결과\n\n- 둘째 보고' && hb.some((x) => x.role === 'tool' && x.name === 'Agent' && x.input?.description === '보컬 찾기 · 이어서' && x.id === tasks[1].id) && hb.some((x) => x.role === 'result' && x.id === tasks[1].id && x.agent?.bg) && !hb.some((x) => x.role === 'user' && /Another Claude|task-notification|hand-back/.test(x.text)),
+        hb.map((x) => [x.role, x.name || '', (x.report || x.text || '').slice(0, 20)]));
+
+    }
     // 대화 옮기기: 터미널 → 채팅(쉬는 claude를 ⌃C로 끔), 채팅 → 터미널(claude --resume)
     const tc = createTermClient({ sockPath: path.join(ud, 'remote', 'term.sock'), hostPath: path.join(ROOT, 'src/remote/termhost.js'), execPath: electron });
     await tc.call('open', sys.id, { cwd: os.homedir(), env: { ...process.env, PATH: '/usr/bin:/bin' }, cols: 80, rows: 24, file: '/bin/zsh', args: ['-f'] });
