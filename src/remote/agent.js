@@ -1153,7 +1153,7 @@ function homeInfo() {
   if (rest.length) sections.push({ name: '독에 없음', ids: rest });
   const icons = Object.fromEntries(systemsInfo().map((x) => [x.id, x.icon]));
   const on = Object.fromEntries(sys.map((s) => [s.id, s.fixedUrl ? null : !!servers.serverUrl(s)]));
-  return { sections, icons, on, app: hasRole('app'), claude: trayData?.rows || null, status: jobs.statuses() };
+  return { sections, icons, on, app: hasRole('app'), claude: trayData?.rows || null, status: jobs.statuses(), jobFails: jobs.failures() };
 }
 function qrSvg(url) {
   if (!qrcode || !url) return null;

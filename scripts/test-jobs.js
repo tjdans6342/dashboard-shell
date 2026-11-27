@@ -68,6 +68,8 @@ const opts = () => ({ systems: () => systems, env: () => ({ PATH: process.env.PA
   check('b: 실패(끝 코드·출력 끝)', rb.result === 'fail' && rb.code === 3 && /무언가 잘못됐어요/.test(rb.tail), rb);
   const rc = J.info().find((x) => x.id === 'c').runs[0];
   check('c: 시간 초과', rc.result === 'timeout' && rc.ms >= 600, rc);
+  const F1 = J.failures();
+  check('실패 목록: 실패(끝 코드·출력 끝)·시간 초과만, 성공한 a는 없음', F1.length === 2 && F1.find((x) => x.id === 'b')?.code === 3 && /무언가 잘못됐어요/.test(F1.find((x) => x.id === 'b').tail) && F1.find((x) => x.id === 'c')?.result === 'timeout' && !F1.some((x) => x.id === 'a'), F1);
   const kid = +fs.readFileSync(path.join(C.cwd, 'child.txt'), 'utf8');
   await sleep(100);
   let kidAlive = true;
@@ -88,6 +90,8 @@ const opts = () => ({ systems: () => systems, env: () => ({ PATH: process.env.PA
   check('다시 켜도 기록·끄기가 남음', J.info().find((x) => x.id === 'a').runs[0].result === 'ok' && J.info().find((x) => x.id === 'c').off === true);
   await until(() => J.info().find((x) => x.id === 'b').runs.length >= 2, 5000);
   check('빈 상태를 내면 지움', !J.statuses().a, J.statuses());
+  const F2 = J.failures();
+  check('실패 목록: 연달아 실패한 횟수, 끈 시스템은 뺌', F2.length === 1 && F2[0].id === 'b' && F2[0].n === 2, F2);
   check('Gate가 다시 켜지면 다시 돎(start), 끈 c는 안 돎', fs.readFileSync(path.join(A.cwd, 'runs.txt'), 'utf8') === 'start a\nstart a\n' && J.info().find((x) => x.id === 'c').runs.length === 1);
   // 미루기
   J.close();

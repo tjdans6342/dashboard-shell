@@ -336,6 +336,7 @@ ul{list-style:none;padding:0;margin:16px 0}li a{display:flex;min-height:48px;ali
       return json(res, 200, {
         device: dev.name, mac: st.mac || null, guard: st.guard || null, mode: st.mode || null, app: !!info.app,
         claude: claudeRows, others, usage: usage ? (usage.tick(), usage.info()) : null,
+        jobFails: (info.jobFails || []).filter((f) => !hide.has(f.id)).map((f) => ({ ...f, icon: icon(f.id) })), // 정기 작업이 실패한 시스템(출력 끝 포함, 보기만)
         terms: termRows.map((t) => ({ sys: t.sys, claude: t.claude, held: !t.hold ? 'mac' : t.hold.dev === dev.id ? 'me' : t.hold.name })),
         sections: sec,
         systems: Object.fromEntries([...vis.values()].map((s) => { const h = holderOf(s.id); return [s.id, { name: s.name, url: originOf(s.port) + '/', icon: icon(s.id), on: info.on?.[s.id] ?? null, status: info.status?.[s.id] || null, held: !h ? null : h.who === 'ext:' + dev.id ? 'me' : h.who === 'mac' ? 'mac' : h.name }]; })),
