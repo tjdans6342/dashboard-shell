@@ -226,6 +226,34 @@ textarea.input { height: auto; min-height: 76px; padding: 9px 11px; line-height:
 .empty { display: grid; justify-items: center; gap: 8px; padding: 32px 20px; border: 1px dashed var(--line); border-radius: var(--r); text-align: center; color: var(--ink-3); }
 .empty b { font-size: 14px; }
 
+/* 창: 가끔 보는 자세한 것(상세 목록·설정·규칙·기록). '이름 + 개수' 단추로 연다(openWin).
+   머리는 그대로, 내용만 스크롤. 다시 그리는 영역 밖(body 바로 아래)에 하나만 둔다. 폰에서는 아래에서 올라온다 */
+dialog.win { width: min(640px, calc(100vw - 48px)); max-width: none; max-height: min(80vh, 720px); margin: auto; padding: 0; border: 1px solid var(--line); border-radius: var(--r); background: var(--surface); color: var(--ink-2); box-shadow: 0 16px 48px rgba(16, 18, 22, .18); overflow: hidden; }
+dialog.win[open] { display: flex; flex-direction: column; animation: rise var(--dur) var(--ease); }
+dialog.win::backdrop { background: rgba(16, 18, 22, .32); }
+.win-head { display: flex; align-items: center; gap: 10px; padding: 14px 12px 12px 20px; border-bottom: 1px solid var(--line-2); }
+.win-head b { display: block; font-size: 15px; font-weight: 650; letter-spacing: -.015em; }
+.win-x { margin-left: auto; width: 30px; height: 30px; flex-shrink: 0; border: 0; border-radius: var(--r-sm); background: none; color: var(--ink-3); font: 400 20px/1 var(--font); cursor: pointer; }
+.win-x:hover { background: var(--hover); color: var(--ink); }
+.win-body { padding: 12px 20px 20px; overflow: auto; overscroll-behavior: contain; }
+
+/* 접는 칸: '이름 + 개수' 한 줄, 누르면 그 아래로 펼친다. 처음엔 접힘, 다시 그려도 펼친 채로(data-k + foldOpen) */
+details.fold { border-top: 1px solid var(--line-2); }
+details.fold > summary { display: flex; align-items: center; gap: 8px; padding: 10px 0; list-style: none; cursor: pointer; color: var(--ink-2); font-weight: 600; user-select: none; }
+details.fold > summary:hover { color: var(--ink); }
+.fold-body { padding: 0 0 10px; }
+/* 자세히: 카드의 사실·이유. 처음엔 제목·요약만 */
+details.detail { margin-top: 2px; }
+details.detail > summary { display: inline-flex; align-items: center; gap: 6px; list-style: none; cursor: pointer; font-size: 12px; color: var(--ink-3); user-select: none; }
+details.detail > summary:hover { color: var(--ink); }
+.detail-body { display: grid; gap: 2px; margin-top: 6px; font-size: 12px; color: var(--ink-3); }
+details.fold > summary::-webkit-details-marker, details.detail > summary::-webkit-details-marker { display: none; }
+details.fold > summary::before, details.detail > summary::before { content: ''; width: 5px; height: 5px; margin: 0 2px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(-45deg); transition: transform var(--dur-fast) ease; }   /* › 접힘 → ⌄ 펼침 */
+details.fold[open] > summary::before, details.detail[open] > summary::before { transform: rotate(45deg); }
+/* 개수: 단추·접는 칸 이름 뒤. 아직 처리하지 않은 것만 포인트 색 배지(.new) */
+.n { color: var(--ink-3); font-weight: 600; font-variant-numeric: tabular-nums; }
+.n.new { display: inline-block; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; background: var(--accent); color: var(--on-accent); font-size: 11px; line-height: 18px; text-align: center; }
+
 /* 폰(style-guide.md '폰'): 손가락으로 누르기 좋게, 입력칸을 눌러도 화면이 확대되지 않게.
    크기는 폭이 좁거나 손가락으로 쓰는 기기에서만 키운다(맥에서는 위 크기 그대로) */
 @media (max-width: 600px), (pointer: coarse) {
@@ -234,12 +262,18 @@ textarea.input { height: auto; min-height: 76px; padding: 9px 11px; line-height:
   .input { min-height: 44px; font-size: 16px; }   /* 16px보다 작으면 누를 때마다 iPhone이 화면을 확대한다 */
   .chip, .tbl th, .nav .count, .legend, .heat-key, .chart-tip { font-size: 12px; }
   .desk-only { display: none !important; }   /* 키보드 단축키·끌어다 놓기처럼 폰에서 못 쓰는 안내 */
+  details.fold > summary, .win-x { min-height: 44px; }
+  .win-x { width: 44px; }
+  details.detail > summary { position: relative; }
+  details.detail > summary::after { content: ''; position: absolute; inset: -12px -10px; }   /* 작은 '자세히'도 누르는 곳은 44px 안팎(모양은 그대로) */
 }
 @media (max-width: 600px) {
   .head { flex-direction: column; align-items: stretch; }   /* 머리 문장이 폭을 다 쓰고, 동작 버튼은 그 아래로 */
   .tabs { overflow-x: auto; scrollbar-width: none; }   /* 탭이 많으면 한 줄로 두고 옆으로 민다(두 줄로 꺾지 않는다) */
   .tabs::-webkit-scrollbar { display: none; }
   .tabs button { flex-shrink: 0; white-space: nowrap; }
+  dialog.win { width: 100%; max-height: 88vh; margin: auto 0 0; border-width: 1px 0 0; border-radius: var(--r) var(--r) 0 0; }   /* 창은 아래에서 올라오는 시트로 */
+  .win-body { padding-bottom: calc(20px + env(safe-area-inset-bottom)); }
 }
 
 /* 누르고 올릴 때: 색만 짧게 바뀐다 */
@@ -495,6 +529,28 @@ details.sg-code pre { margin-top: 8px; padding: 12px 14px; border-radius: var(--
         <div class="sg-demo"><div class="empty"><b>아직 기록이 없어요</b><span>첫 책을 더하면 여기에 쌓여요.</span><button class="btn primary sm">책 더하기</button></div></div>
         <details class="sg-code"><summary>HTML 보기</summary><pre></pre></details>
       </div>
+      <div class="card span-12">
+        <div class="card-head"><span class="card-title">창 · 접는 칸 · 자세히 · 개수</span><span class="hint">style-guide.md '무엇을 펼칠지'</span></div>
+        <div class="sg-demo sg-frame" style="padding:16px">
+          <div class="card">
+            <div class="card-head" style="flex-wrap:wrap; align-items:center"><span class="card-title">읽는 중 <span class="n">2</span></span>
+              <span style="margin-left:auto; display:flex; gap:6px; flex-wrap:wrap"><button class="btn sm ghost" data-win="rules">기준</button><button class="btn sm ghost" data-win="log">기록 <span class="n">5</span></button><button class="btn sm" data-win="new">새로 담은 책 <span class="n new">3</span></button></span></div>
+            <div class="rows">
+              <div class="row" style="align-items:flex-start"><div class="row-main"><div class="row-title">물고기는 존재하지 않는다</div><div class="row-sub">212쪽 중 148쪽 · 이번 주 42쪽</div>
+                <details class="detail"><summary>자세히</summary><div class="detail-body"><span>시작 11-02 · 하루 평균 13쪽</span><span>고른 이유: 분류가 세계를 보는 방식이라는 말이 궁금했다</span></div></details></div><span class="row-meta">70%</span></div>
+              <div class="row" style="align-items:flex-start"><div class="row-main"><div class="row-title">도둑맞은 집중력</div><div class="row-sub">436쪽 중 92쪽 · 이번 주 18쪽</div>
+                <details class="detail"><summary>자세히</summary><div class="detail-body"><span>시작 11-09 · 하루 평균 5쪽</span><span>고른 이유: 휴대폰을 덜 보고 싶어서</span></div></details></div><span class="row-meta">21%</span></div>
+            </div>
+            <details class="fold" style="margin-top:6px"><summary>다 읽은 책 <span class="n">14</span></summary><div class="fold-body rows">
+              <div class="row"><div class="row-main"><div class="row-title">작별하지 않는다</div></div><span class="row-meta">10-28</span></div>
+              <div class="row"><div class="row-main"><div class="row-title">사피엔스</div></div><span class="row-meta">10-11</span></div>
+            </div></details>
+            <button class="btn sm ghost" data-win="quit" style="margin-top:2px; color:var(--ink-3)">그만둔 책 2</button>
+          </div>
+        </div>
+        <details class="sg-code"><summary>HTML 보기</summary><pre></pre></details>
+        <p class="hint" style="margin-top:10px">펼쳐 둔 것은 읽는 중인 책과 단추뿐이다. 기준·기록은 창, 새로 담은 책은 개수만 보이고 눌러서 고른다. 사실·이유는 '자세히', 다 읽은 책은 접고, 그만둔 책은 맨 아래 흐린 단추 하나. 폰에서는 창이 아래에서 올라온다.</p>
+      </div>
     </div>
   </section>
 
@@ -575,6 +631,7 @@ details.sg-code pre { margin-top: 8px; padding: 12px 14px; border-radius: var(--
     <div class="sg-dos">
       <div class="card"><div class="card-title">하기</div><ul>
         <li>맨 위에 지금 상태를 한 문장으로(숫자 하나를 포인트 색으로)</li>
+        <li>늘 보는 것만 펼치고, 나머지는 창·접는 칸·'자세히'로</li>
         <li>색은 이 토큰 이름으로만. 새 색이 필요하면 토큰을 더한다</li>
         <li>숫자는 오른쪽 정렬 + tabular-nums, 단위는 작고 흐리게</li>
         <li>라이트·다크를 모두 열어 보고 끝낸다</li>
@@ -588,6 +645,7 @@ details.sg-code pre { margin-top: 8px; padding: 12px 14px; border-radius: var(--
         <li>보조 글자를 ink-4로(대비가 모자란다. ink-4는 꾸밈·비활성만)</li>
         <li>화면 안 테마 버튼, 외부 CDN 글꼴·라이브러리</li>
         <li>설명 문단을 화면에 길게 두기(설명은 docs/, 화면은 값과 행동)</li>
+        <li>처음부터 다 펼치기, 정보를 같은 무게로 일렬로 늘어놓기</li>
         <li>축 두 개짜리 차트, 도넛·파이, 모든 점에 숫자 달기, 글자를 계열 색으로</li>
         <li>계속 도는 애니메이션, 너비·높이를 바꾸는 애니메이션, 숫자 카운트업</li>
       </ul></div>
@@ -790,6 +848,34 @@ function heatmap(host, days, { unit = '' } = {}) {
   key.append('많음');
   host.replaceChildren(grid, key);
 }
+
+/* =====================================================================
+   6. 접는 칸 · 창 — 시스템 화면에 복사해 쓰는 부분 (style-guide.md '무엇을 펼칠지')
+   화면을 데이터로 다시 그려도 사용자가 펼친 칸·연 창·스크롤은 그대로 둔다
+   ===================================================================== */
+// 접는 칸·자세히: 그릴 때 <details class="fold" data-k="고유 이름"${foldOpen('고유 이름')}>. 처음엔 접힘(def)
+const folds = new Map();
+const foldOpen = (k, def = false) => ((folds.has(k) ? folds.get(k) : def) ? ' open' : '');
+document.addEventListener('toggle', (e) => { if (e.target.dataset?.k) folds.set(e.target.dataset.k, e.target.open); }, true);   // toggle은 버블링되지 않아 capture로 받는다
+// 창: 하나만 만들어 body 바로 아래에 둔다(다시 그리는 영역 안에 두면 그릴 때 닫힌다).
+// 연 동안 데이터가 바뀌면 같은 제목으로 openWin을 다시 부른다: 내용만 바뀌고 스크롤은 그대로. bodyHtml에 넣는 데이터 글자는 미리 이스케이프한다
+let winEl = null;
+function openWin(title, bodyHtml, sub = '') {
+  if (!winEl) {
+    winEl = document.body.appendChild(document.createElement('dialog'));
+    winEl.className = 'win';
+    winEl.innerHTML = '<div class="win-head"><div><b></b><span class="hint"></span></div><button type="button" class="win-x" aria-label="닫기">×</button></div><div class="win-body"></div>';
+    winEl.querySelector('.win-x').addEventListener('click', () => winEl.close());
+    winEl.addEventListener('click', (e) => { if (e.target === winEl) winEl.close(); });   // 바깥(어두운 곳)을 누르면 닫는다. esc는 dialog가 닫는다
+  }
+  const body = winEl.querySelector('.win-body'), same = winEl.open && winEl.dataset.title === title, top = body.scrollTop;
+  winEl.querySelector('.win-head b').textContent = title;
+  winEl.querySelector('.win-head .hint').textContent = sub;
+  body.innerHTML = bodyHtml;
+  winEl.dataset.title = title;
+  body.scrollTop = same ? top : 0;
+  if (!winEl.open) winEl.showModal();
+}
 </script>
 <script>
 // 가이드 페이지 전용: 톤·밝기 미리보기, 토큰 견본, 포인트 색, 코드 보기
@@ -888,6 +974,15 @@ $id('mvLoad').addEventListener('click', () => {
   $id('mvLoadBox').innerHTML = '<div class="row"><div class="row-main" style="display:grid;gap:6px"><div class="skel" style="width:60%"></div><div class="skel" style="width:30%;height:10px"></div></div></div><div class="row"><div class="row-main" style="display:grid;gap:6px"><div class="skel" style="width:48%"></div><div class="skel" style="width:24%;height:10px"></div></div></div>';
   setTimeout(() => { $id('mvLoadBox').innerHTML = loaded(); }, 1300);
 });
+// 창 예시: 단추의 data-win으로 연다(내용은 가이드 페이지 전용)
+const row = (t, s, m = '') => `<div class="row"><div class="row-main"><div class="row-title">${t}</div>${s ? `<div class="row-sub">${s}</div>` : ''}</div>${m ? `<span class="row-meta">${m}</span>` : ''}</div>`;
+const WINS = {
+  rules: ['기준', '책을 고르고 그만두는 기준', `<div class="rows">${row('고를 때', '한 달 안에 다 읽을 두께 · 지금 읽는 책과 다른 분야')}${row('그만둘 때', '50쪽을 넘겨도 다시 펴고 싶지 않으면')}${row('다 읽었을 때', '기억에 남은 문장 하나를 메모로')}</div>`],
+  log: ['기록', '최근 5개', `<div class="rows">${row('물고기는 존재하지 않는다', '42쪽 읽음', '11-13')}${row('도둑맞은 집중력', '18쪽 읽음', '11-12')}${row('작별하지 않는다', '다 읽음', '10-28')}${row('도둑맞은 집중력', '읽기 시작', '11-09')}${row('물고기는 존재하지 않는다', '읽기 시작', '11-02')}</div>`],
+  new: ['새로 담은 책', '고르면 읽는 중이나 나중에로 옮겨요', `<div class="rows">${['아주 작은 습관의 힘', '공정하다는 착각', '이기적 유전자'].map((t) => `<div class="row"><div class="row-main"><div class="row-title">${t}</div></div><button class="btn sm">읽기</button><button class="btn sm ghost">나중에</button></div>`).join('')}</div>`],
+  quit: ['그만둔 책', '2권', `<div class="rows">${row('총, 균, 쇠', '120쪽에서 · 다시 펴고 싶지 않았다', '10-20')}${row('코스모스', '48쪽에서 · 지금은 두꺼웠다', '09-30')}</div>`],
+};
+document.addEventListener('click', (e) => { const b = e.target.closest('[data-win]'); if (b && WINS[b.dataset.win]) openWin(WINS[b.dataset.win][0], WINS[b.dataset.win][2], WINS[b.dataset.win][1]); });
 let resizeT = 0;
 addEventListener('resize', () => { clearTimeout(resizeT); resizeT = setTimeout(drawCharts, 150); });
 drawAccents(); applyTheme(); drawCharts();
