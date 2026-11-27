@@ -147,12 +147,14 @@ final class Link {
 }
 
 // ---------- 5. 맥 상태 ----------
-// 열·저전력 모드·배터리는 macOS가 바뀔 때 알려 주고, 덮개는 알림이 없어 30초마다 본다. 바뀐 것만 넘긴다
+// 열·저전력 모드·배터리·덮개는 macOS가 바뀔 때 알려 주고, 사람이 쓰는 중(입력)은 30초마다 본다. 바뀐 것만 넘긴다
 final class MacWatch {
   var onChange: (([String: Any]) -> Void)?
   private var last = ""
   private var timer: Timer?
   private var psSource: CFRunLoopSource?
+  private var lidPort: IONotificationPortRef?
+  private var lidNote: io_object_t = 0
   func start() {
     NotificationCenter.default.addObserver(forName: ProcessInfo.thermalStateDidChangeNotification, object: nil, queue: .main) { [weak self] _ in self?.check() }
     NotificationCenter.default.addObserver(forName: .NSProcessInfoPowerStateDidChange, object: nil, queue: .main) { [weak self] _ in self?.check() }
@@ -170,6 +172,21 @@ final class MacWatch {
     }, me)?.takeRetainedValue() {
       CFRunLoopAddSource(CFRunLoopGetMain(), src, .defaultMode)
       psSource = src
+    }
+    // 덮개: 닫고 여는 순간 IOPMrootDomain이 보내는 신호(kIOPMMessageClamshellStateChange)로 바로 본다(2026-11-28 사용자 피드백:
+    // 덮개를 닫아도 폰에 '덮개 열림'. 예전엔 30초 확인과 화면이 꺼질 때만 봤는데, Amphetamine 닫힌 디스플레이 모드에서는 화면이 꺼지지
+    // 않을 때가 있고 메뉴 막대 앱의 타이머는 macOS가 늦출 수 있다. 신호가 바로 오는 것은 이 맥에서 확인)
+    let root = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPMrootDomain"))
+    if root != 0 {
+      if let port = IONotificationPortCreate(kIOMainPortDefault) {
+        IONotificationPortSetDispatchQueue(port, DispatchQueue.main)
+        IOServiceAddInterestNotification(port, root, kIOGeneralInterest, { ctx, _, type, _ in
+          guard let ctx = ctx, type == 0xe0034100 else { return } // iokit_family_msg(sub_iokit_powermanagement, 0x100)
+          Unmanaged<MacWatch>.fromOpaque(ctx).takeUnretainedValue().check()
+        }, me, &lidNote)
+        lidPort = port
+      }
+      IOObjectRelease(root)
     }
     let t = Timer(timeInterval: 30, repeats: true) { [weak self] _ in self?.check() }
     t.tolerance = 10
