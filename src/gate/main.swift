@@ -162,6 +162,8 @@ final class MacWatch {
     for n in [NSWorkspace.screensDidWakeNotification, NSWorkspace.screensDidSleepNotification, NSWorkspace.sessionDidBecomeActiveNotification] {
       NSWorkspace.shared.notificationCenter.addObserver(forName: n, object: nil, queue: .main) { [weak self] _ in self?.check() }
     }
+    // 외부 모니터를 꽂거나 빼면(덮개를 닫은 채 선을 빼고 나가는 때) 바로
+    NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in self?.check() }
     for n in ["com.apple.screenIsLocked", "com.apple.screenIsUnlocked"] {
       DistributedNotificationCenter.default().addObserver(forName: Notification.Name(n), object: nil, queue: .main) { [weak self] _ in DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self?.check() } }
     }
@@ -196,6 +198,7 @@ final class MacWatch {
   func resend() { last = ""; check() }
   func check() {
     let d = MacWatch.snapshot()
+    MacWatch.darkenIfClosed(d)
     let key = String(describing: d.sorted { $0.key < $1.key })
     guard key != last else { return }
     last = key
@@ -211,13 +214,16 @@ final class MacWatch {
     @unknown default: d["thermal"] = "nominal"
     }
     d["lowPower"] = ProcessInfo.processInfo.isLowPowerModeEnabled
-    // 사람이 지금 맥을 쓰는 중: 마지막 키·마우스 입력이 5분 안이고 화면이 잠겨 있지 않다. 덮개로는 나누지 않는다(외부 모니터로 덮개를 닫고 쓰는 때가 있다)
-    d["active"] = idleSeconds() < 300 && !screenLocked()
+    // 사람이 지금 맥을 쓰는 중: 마지막 키·마우스 입력이 5분 안이고 화면이 잠겨 있지 않다. 덮개를 닫고 외부 모니터로 쓰는 때가 있어
+    // 덮개만으로는 나누지 않지만, 덮개가 닫혔는데 외부 화면이 없으면 쓸 수 없다(2026-11-28 사용자 피드백: 모니터 선을 빼고 들고 나간
+    // 직후 폰에 '맥을 쓰는 중 · 외부 모니터로 쓰고 있어요'. 마지막 입력이 5분 안이라서였다. 그동안 절약 모드·열 안전장치도 늦게 걸린다)
+    var lidClosed = false
     let root = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPMrootDomain"))
     if root != 0 {
-      if let v = IORegistryEntryCreateCFProperty(root, "AppleClamshellState" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? Bool { d["lid"] = v ? "closed" : "open" }
+      if let v = IORegistryEntryCreateCFProperty(root, "AppleClamshellState" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? Bool { d["lid"] = v ? "closed" : "open"; lidClosed = v }
       IOObjectRelease(root)
     }
+    d["active"] = idleSeconds() < 300 && !screenLocked() && !(lidClosed && externalDisplays() == 0)
     // 배터리 온도(°C, AppleSmartBattery Temperature = 0.01°C 단위, 권한 없이 읽힌다). CPU 온도는 macOS가 공개로 알려 주지 않는다
     let bat = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleSmartBattery"))
     if bat != 0 {
@@ -246,6 +252,29 @@ final class MacWatch {
     defer { IOObjectRelease(e) }
     if let v = IORegistryEntryCreateCFProperty(e, "HIDIdleTime" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? NSNumber { return v.doubleValue / 1e9 }
     return 0
+  }
+  // 덮개가 닫혔는데 외부 화면이 없고 내장 화면이 켜져 있으면 화면만 끈다(맥은 그대로 돈다). Amphetamine 닫힌 디스플레이 모드에서는
+  // 덮개를 닫아도 내장 화면이 밝은 채 남았다(2026-11-28 사용자 확인: 틈으로 빛이 샜고 '화면 꺼짐' 기록이 없었다. 배터리·열).
+  // 닫힌 덮개 안의 화면은 볼 수 없으니 늘 끈다. 열면 macOS가 다시 켠다
+  static func darkenIfClosed(_ d: [String: Any]) {
+    guard d["lid"] as? String == "closed", externalDisplays() == 0, builtinAwake() else { return }
+    let p = Process()
+    p.executableURL = URL(fileURLWithPath: "/usr/bin/pmset")
+    p.arguments = ["displaysleepnow"]
+    try? p.run()
+  }
+  static func builtinAwake() -> Bool {
+    var ids = [CGDirectDisplayID](repeating: 0, count: 16)
+    var n: UInt32 = 0
+    guard CGGetOnlineDisplayList(16, &ids, &n) == .success else { return false }
+    return ids.prefix(Int(n)).contains { CGDisplayIsBuiltin($0) != 0 && CGDisplayIsAsleep($0) == 0 }
+  }
+  // 연결된 외부 화면 수(내장 화면 빼고)
+  static func externalDisplays() -> Int {
+    var ids = [CGDirectDisplayID](repeating: 0, count: 16)
+    var n: UInt32 = 0
+    guard CGGetOnlineDisplayList(16, &ids, &n) == .success else { return 0 }
+    return ids.prefix(Int(n)).filter { CGDisplayIsBuiltin($0) == 0 }.count
   }
   static func screenLocked() -> Bool {
     guard let d = CGSessionCopyCurrentDictionary() as? [String: Any] else { return false }
