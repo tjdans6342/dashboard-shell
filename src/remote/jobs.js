@@ -161,6 +161,20 @@ function createJobs(o) {
       const off = new Set(st.off);
       return list().map((s) => ({ id: s.id, name: s.name, off: off.has(s.id), running: cur?.id === s.id ? { at: cur.at, reason: cur.reason } : null, waiting: pending.has(s.id), runs: runsOf(s.id).slice(0, 10), status: st.status[s.id] || null }));
     },
+    // 마지막 실행(미룸·멈춤은 건너뜀)이 실패·시간 초과인 시스템: 폰 첫 화면 '정기 작업'(2026-11-27). 끈 시스템은 뺀다
+    failures() {
+      const off = new Set(st.off), out = [];
+      for (const s of list()) {
+        if (off.has(s.id)) continue;
+        const done = runsOf(s.id).filter((r) => r.result !== 'deferred' && r.result !== 'stopped');
+        let n = 0;
+        while (n < done.length && (done[n].result === 'fail' || done[n].result === 'timeout')) n++;
+        if (!n) continue;
+        const r = done[0];
+        out.push({ id: s.id, name: s.name, result: r.result, at: r.at, code: r.code ?? null, tail: String(r.tail || '').slice(-600), n, running: cur?.id === s.id });
+      }
+      return out;
+    },
     // 시스템마다 상태 한 줄 { text, at }: 지금 jobs.mjs가 있고 정기 작업을 끄지 않은 시스템만(지우거나 끄면 안 보인다)
     statuses() {
       const off = new Set(st.off), out = {};
