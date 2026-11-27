@@ -884,62 +884,13 @@ ipcMain.on('theme:set', (_e, mode) => {
 ipcMain.handle('settings:reveal', () => shell.showItemInFolder(settings.file));
 
 /* ---------- 메모 (상단 바 연필 버튼, 시스템마다 하나) ----------
-   시스템 폴더는 건드리지 않고 설정 폴더(OneDrive)의 memos/<시스템 id = 폴더 이름>.md에 둔다(공통 규격을 고치지 않으려고, 사용자 결정).
-   2026-11-08 설정 사고처럼 OneDrive가 잠시 파일을 못 보이면 빈 메모로 덮지 않게: 사본(userData/memos/<id>.md)이 있는데
-   파일이 없으면 잠깐 다시 시도하고 사본으로 되살린다. 읽지 못했으면 쓰지 않는다 */
-const memoDir = () => path.join(path.dirname(settings.file), 'memos');
-const memoFile = (id) => path.join(memoDir(), id + '.md');
-const memoBackup = (id) => path.join(app.getPath('userData'), 'memos', id + '.md');
-const memoOk = new Set(); // 이번 실행에서 제대로 읽은 시스템 (그것만 쓴다)
-const memoId = (id) => typeof id === 'string' && !!systemOf(id) && path.basename(id) === id && !id.startsWith('.');
-function memoKeep(id, text) {
-  try { const b = memoBackup(id); fs.mkdirSync(path.dirname(b), { recursive: true }); fs.writeFileSync(b + '.tmp', text); fs.renameSync(b + '.tmp', b); } catch {}
-}
-ipcMain.handle('memo:get', async (_e, id) => {
-  if (!memoId(id)) return { error: 'unknown system' };
-  const file = memoFile(id), saved = await fs.promises.readFile(memoBackup(id), 'utf8').catch(() => null);
-  let err;
-  for (let i = 0; i < 6; i++) {
-    try {
-      const text = await fs.promises.readFile(file, 'utf8');
-      memoOk.add(id);
-      if (text !== saved) memoKeep(id, text);
-      return { text, file, exists: true };
-    } catch (e) {
-      err = e;
-      if (e.code === 'ENOENT' && saved == null) break; // 사본도 없으면 처음 쓰는 것
-      await new Promise((r) => setTimeout(r, 300));
-    }
-  }
-  if (saved != null) { memoOk.add(id); return { text: saved, file }; }
-  if (err.code !== 'ENOENT') { memoOk.delete(id); return { error: err.message, file }; }
-  memoOk.add(id);
-  return { text: '', file };
-});
-function memoWrite(id, text) {
-  if (!memoId(id) || !memoOk.has(id) || typeof text !== 'string') return false;
-  try {
-    const f = memoFile(id);
-    fs.mkdirSync(path.dirname(f), { recursive: true });
-    fs.writeFileSync(f + '.tmp', text);
-    fs.renameSync(f + '.tmp', f);
-    memoKeep(id, text);
-    return true;
-  } catch { return false; }
-}
-ipcMain.handle('memo:set', (_e, id, text) => memoWrite(id, text));
-ipcMain.on('memo:saveSync', (e, id, text) => { e.returnValue = memoWrite(id, text); }); // 창이 닫힐 때(beforeunload)
-// 메모가 있는 시스템들 (상단 바 연필 버튼의 점). 빈 칸·줄바꿈만 있으면 없는 것으로
-ipcMain.handle('memo:list', async () => {
-  const names = await fs.promises.readdir(memoDir()).catch(() => []);
-  const out = [];
-  for (const n of names) {
-    if (!n.endsWith('.md') || n.startsWith('.')) continue;
-    const t = await fs.promises.readFile(path.join(memoDir(), n), 'utf8').catch(() => '');
-    if (t.trim()) out.push(n.slice(0, -3));
-  }
-  return out;
-});
+   저장 규칙(설정 폴더 memos/<id>.md, 사본, 못 읽으면 쓰지 않음)은 src/memos.js: 폰(문)도 같은 것을 쓴다 */
+let memos = null;
+const memosOf = () => (memos ||= createMemos({ dir: () => path.join(path.dirname(settings.file), 'memos'), backupDir: path.join(app.getPath('userData'), 'memos'), valid: (id) => !!systemOf(id) }));
+ipcMain.handle('memo:get', (_e, id) => memosOf().get(id));
+ipcMain.handle('memo:set', (_e, id, text) => memosOf().write(id, text));
+ipcMain.on('memo:saveSync', (e, id, text) => { e.returnValue = memosOf().write(id, text); }); // 창이 닫힐 때(beforeunload)
+ipcMain.handle('memo:list', () => memosOf().list()); // 메모가 있는 시스템들 (상단 바 연필 버튼의 점)
 ipcMain.handle('shell:reveal', (_e, p) => { if (fs.existsSync(p)) shell.openPath(p); });
 
 /* ---------- 터미널 (zsh -l) ---------- */
@@ -1334,6 +1285,7 @@ ipcMain.on('pty:kill', (_e, id) => { termPids.delete(id); termCall('kill', id); 
 // 모드(권한)·모델·노력은 채팅 하단에서 고른다(opts). 바꾸면 프로세스를 내렸다가 다음 메시지에 새 옵션 + --resume으로 이어간다
 // 허용 목록에 없는 도구는 --permission-prompt-tool stdio로 control_request(can_use_tool)가 오고, 화면의 허용·거부 카드가 control_response로 답한다
 // 띄우는 명령·기록 읽기는 Garden Gate의 문(폰 채팅)과 함께 쓴다(chat-core.js)
+const { createMemos } = require('./memos');
 const { chatCommand, sessionFile, cleanupDays, tailTitle, historyOf, recentConvs, termSids, agentOut, harnessTurn, findImage } = require('./chat-core');
 const sysOfKey = (key) => String(key).replace(/~c\d+$/, '');
 /* 채팅 claude도 호스트가 든다(6-1c, 2026-11-24 사용자 결정): userData/remote/chat.sock의 호스트(터미널과 같은 termhost.js, 따로 띄운다).

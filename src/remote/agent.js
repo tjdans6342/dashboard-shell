@@ -20,6 +20,7 @@ const { execFile, spawn } = require('child_process');
 const remote = require('./connect');
 const webpush = require('./webpush');
 const { createJobs } = require('./jobs');
+const { createMemos } = require('../memos');
 const qrcode = (() => { try { return require('qrcode-generator'); } catch { return null; } })();
 
 const userData = process.argv[2];
@@ -766,11 +767,31 @@ const usageApi = {
   want: (ms) => (usage.run || Date.now() - Math.max(usage.tried, usage.at) > ms ? usageRead() : Promise.resolve(usageInfo())),
 };
 
+// 폰 메모(2026-11-27): 맥 메모와 같은 파일·같은 사본 규칙(src/memos.js). 폰은 마지막으로 받은 글(base)과 함께 보내고,
+// 그사이 맥에서 바뀌었으면 덮지 않고 지금 글을 돌려준다(둘이 동시에 고치면 나중에 쓴 쪽이 이기던 것을 폰 쪽에서만이라도 막는다)
+let memosObj = null;
+const memos = () => (memosObj ||= createMemos({ dir: () => process.env.GARDEN_TEST_MEMOS || path.join(path.dirname(settings.file), 'memos'), // 시험: 임시 폴더
+   backupDir: path.join(userData, 'memos'), valid: (id) => !!systemOf(id) }));
+const memoApi = {
+  async get(id) {
+    const r = await memos().get(id);
+    return r.error ? { ok: false, why: r.error === 'unknown system' ? '없는 시스템이에요' : '메모 파일을 읽지 못했어요' } : { ok: true, text: r.text };
+  },
+  async set(id, text, base) {
+    if (typeof text !== 'string' || text.length > 200000) return { ok: false, why: '메모가 너무 길어요' };
+    const cur = await memos().get(id);
+    if (cur.error) return { ok: false, why: '메모 파일을 읽지 못했어요' };
+    if (typeof base === 'string' && cur.text !== base && cur.text !== text) return { ok: false, conflict: true, text: cur.text, why: '맥에서 바뀐 메모를 불러왔어요' };
+    return memos().write(id, text) ? { ok: true } : { ok: false, why: '저장하지 못했어요' };
+  },
+};
+
 const door = createDoor({
   dataDir: rDir,
   usage: usageApi,
   terms,
   chat,
+  memo: memoApi,
   verifyMs: () => (Number(cfg.verifyMinutes) > 0 ? Number(cfg.verifyMinutes) : 10) * 60e3, // Face ID 한 번으로 다시 묻지 않는 시간(마지막으로 쓴 때부터). config.json의 verifyMinutes
   termAssets: TERM_ASSETS,
   host: () => ts.host,

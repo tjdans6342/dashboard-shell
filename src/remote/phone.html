@@ -171,6 +171,20 @@ html:has(#sys:not([hidden])){overscroll-behavior:none}
 .menu button svg{width:20px;height:20px;flex:none;color:var(--ink-2)}
 .menu button:active{background:var(--press)}
 .menu button.danger,.menu button.danger svg{color:var(--wait)}
+.menu button .mdot{width:7px;height:7px;margin-left:-4px;border-radius:50%;background:var(--ink-2)}
+#more{position:relative}
+#more.has::after{content:'';position:absolute;top:8px;right:7px;width:7px;height:7px;border-radius:50%;background:var(--ink-2)}
+/* 메모 시트(2026-11-27): 보이는 영역(키보드를 뺀 visualViewport)에 붙어 키보드 위로 올라온다 */
+.msheet{position:fixed;left:0;right:0;top:var(--vvt,0px);height:var(--vvh,100%);z-index:8;display:flex;align-items:flex-end;background:rgba(0,0,0,.28)}
+.msheet .sh{width:100%;height:min(560px,calc(100% - env(safe-area-inset-top) - 12px));display:flex;flex-direction:column;border-radius:18px 18px 0 0;background:var(--bg);padding:8px 14px max(12px,env(safe-area-inset-bottom));animation:shIn .2s cubic-bezier(.3,.7,.2,1) both}
+.msheet .grab{width:36px;height:5px;margin:2px auto 10px;border-radius:3px;background:var(--line)}
+.msheet .mh{display:flex;align-items:center;gap:10px;margin:0 2px 10px;min-width:0}
+.msheet .mh b{font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.msheet .mh .ms{margin-left:auto;font-size:13px;color:var(--ink-3);white-space:nowrap}
+.msheet .mh .ms.err{color:var(--wait)}
+.msheet .mh .done{flex:none;height:36px;padding:0 16px;border-radius:18px;background:var(--press);font-size:15px;font-weight:600;color:var(--ink)}
+.msheet textarea{flex:1;min-height:0;width:100%;resize:none;padding:12px 13px;border:1px solid var(--line);border-radius:12px;outline:0;background:var(--surface);color:var(--ink);font:16px/1.55 -apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo",sans-serif}
+.msheet textarea:disabled{opacity:.5}
 .frame{flex:1;position:relative;background:var(--bg)}
 .tpane{flex:1;min-height:0;display:flex;flex-direction:column}
 .row .tb{flex:none;display:flex;align-items:center;color:var(--ink-3)}
@@ -415,6 +429,7 @@ html.kb .cfoot,html.kb .tfoot{padding-bottom:8px}
     </div>
   </div>
   <div class="menu" id="smenu" hidden></div>
+  <div class="msheet" id="msheet" hidden></div>
   <div class="sheet" id="csheet" hidden></div>
 </section>
 <script>
@@ -724,8 +739,9 @@ addEventListener('resize', measureBar);
 async function openSys(id, o = {}) {
   const s = D?.systems?.[id], name = s?.name || D?.others?.[id]?.name || id;
   if (!s && !hasTerm(id) && !D?.claude?.some((r) => r.id === id)) return;
-  if (sysId !== id) { tclose(); tcur = null; cclose(); }
+  if (sysId !== id) { tclose(); tcur = null; cclose(); if (M.id) memoClose(); }
   sysId = id;
+  moreDot(); memoCheck(id);
   $('sysName').innerHTML = `${icon(id, name)}<span>${esc(name)}</span>`;
   $('seg').querySelector('[data-tab=dash]').hidden = !s; // 폰에 화면이 없는 시스템은 Claude만
   $('home').hidden = true;
@@ -763,6 +779,7 @@ async function setTab(t, force, sid, page) {
   seen();
 }
 function goHome() {
+  if (M.id) memoClose();
   history.replaceState(null, '', location.pathname);
   tclose(); tcur = null; cclose();
   closeMenu();
@@ -792,7 +809,7 @@ $('more').addEventListener('click', () => {
   if (!$('smenu').hidden) return closeMenu();
   const s = D?.systems?.[sysId];
   const move = inChat() && CH?.sid && !CH.live?.busy && !convOf(CH.sid)?.term ? `<button data-m="toterm">${TERM_MI}터미널로 옮기기</button>` : '';
-  $('smenu').innerHTML = `<button data-m="reload">${RELOAD_I}새로고침</button>${move}${s ? `<button data-m="off" class="danger">${POWER_I}${esc(s.name)} 끄기</button>` : ''}`;
+  $('smenu').innerHTML = `<button data-m="memo">${MEMO_I}메모${M.has[sysId] ? '<i class="mdot"></i>' : ''}</button><button data-m="reload">${RELOAD_I}새로고침</button>${move}${s ? `<button data-m="off" class="danger">${POWER_I}${esc(s.name)} 끄기</button>` : ''}`;
   $('smenu').hidden = false;
   $('more').classList.add('open');
 });
@@ -804,7 +821,69 @@ $('smenu').addEventListener('click', (e) => {
   if (k === 'reload') { if (inTerm()) tconnect(); else if (inChat()) openChat(sysId, CH?.sid); else { const s = D?.systems?.[cur]; if (s && cur === sysId) frameTo(s); else setTab('dash'); } }
   if (k === 'toterm') toTerm();
   if (k === 'off') sysOff();
+  if (k === 'memo') memoOpen();
 });
+// 메모(2026-11-27): 맥 상단 바 연필 버튼과 같은 메모(설정 폴더 memos/<시스템>.md, 시스템마다 하나). 적는 대로 0.4초 뒤 저장,
+// 닫을 때·앱을 떠날 때 바로. 저장은 하나씩 차례로(앞 저장이 끝난 글을 base로: 맥에서 그사이 바뀌었으면 문이 덮지 않고 그 글을 준다)
+const MEMO_I = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg>';
+const M = { id: null, base: '', timer: 0, dirty: false, first: true, has: {}, chain: Promise.resolve() };
+function moreDot() { $('more').classList.toggle('has', !!M.has[sysId]); }
+async function memoCheck(id) {
+  const r = await getJ('/garden/memo?sys=' + enc(id));
+  if (r?.ok) M.has[id] = !!r.text.trim();
+  if (id === sysId) moreDot();
+}
+function mstate(t, err) { const n = $('mstate'); if (n) { n.textContent = t; n.classList.toggle('err', !!err); } }
+async function memoOpen() {
+  const id = sysId;
+  if (!id) return;
+  const name = D?.systems?.[id]?.name || D?.others?.[id]?.name || id;
+  M.id = id; M.dirty = false; M.first = true;
+  $('msheet').innerHTML = `<div class="sh" role="dialog" aria-label="${esc(name)} 메모"><div class="grab"></div><div class="mh">${icon(id, name)}<b>${esc(name)} 메모</b><span class="ms" id="mstate">불러오는 중…</span><button class="done" id="mdone">완료</button></div><textarea id="minput" disabled placeholder="생각난 것을 적어 두세요. 맥의 메모와 같아요"></textarea></div>`;
+  $('msheet').hidden = false;
+  const r = await getJ('/garden/memo?sys=' + enc(id));
+  if (M.id !== id || $('msheet').hidden) return;
+  if (!r?.ok) return mstate(r?.why || '메모를 읽지 못했어요', true);
+  const ta = $('minput');
+  M.base = r.text; ta.value = r.text; ta.disabled = false;
+  mstate('');
+  M.has[id] = !!r.text.trim(); moreDot();
+}
+function memoSave() {
+  clearTimeout(M.timer);
+  if (!M.dirty) return M.chain;
+  M.dirty = false;
+  return (M.chain = M.chain.then(memoSaveNow));
+}
+async function memoSaveNow() {
+  const ta = $('minput'), id = M.id;
+  if (!ta || !id || ta.disabled) return;
+  const text = ta.value;
+  if (text === M.base) return;
+  const r = await postJ('/garden/memo?sys=' + enc(id), { text, base: M.base, first: M.first });
+  if (M.id !== id) return;
+  if (r?.ok) { M.base = text; M.first = false; M.has[id] = !!text.trim(); moreDot(); if (!M.dirty) mstate(''); return; }
+  if (r?.conflict) { M.base = r.text; if (!M.dirty) $('minput').value = r.text; M.has[id] = !!r.text.trim(); moreDot(); return mstate(r.why); }
+  M.dirty = true; mstate(r?.why || '저장하지 못했어요', true);
+}
+async function memoClose() {
+  if (!M.id) { $('msheet').hidden = true; return; }
+  await memoSave();
+  if (M.dirty) return; // 저장하지 못했다: 시트를 열어 둔 채 알린다(닫으면 적은 것이 사라진다)
+  if (document.activeElement === $('minput')) $('minput').blur();
+  $('msheet').hidden = true;
+  $('msheet').innerHTML = '';
+  M.id = null;
+}
+$('msheet').addEventListener('input', (e) => {
+  if (e.target.id !== 'minput') return;
+  M.dirty = true;
+  clearTimeout(M.timer);
+  M.timer = setTimeout(memoSave, 400);
+});
+$('msheet').addEventListener('click', (e) => { if (e.target === $('msheet') || e.target.closest('#mdone')) memoClose(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden && M.id) memoSave(); });
+addEventListener('pagehide', () => { if (M.id) memoSave(); });
 // 끄기: 서버를 끄고 첫 화면으로(틀도 내린다: 시스템 화면이 보내는 신호로 다시 켜지지 않게). 맥에서 보고 있거나 Claude가 일하면 먼저 묻는다
 let noteTimer = null;
 function askSheet(title, lines, ok, danger, cancel = '취소') {

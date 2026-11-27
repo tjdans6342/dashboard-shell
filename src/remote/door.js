@@ -97,7 +97,7 @@ const guardText = (g) => `${g.why}. ${g.level === 'stop' ? '식을 때까지 외
  * @param {{info: () => object, tick: () => void, want: (ms: number) => Promise<object>}} [o.usage]  플랜 사용량(폰 첫 화면 CLAUDE 옆 링): 지금 값 · 첫 화면을 읽을 때 · 카드를 열 때
  */
 function createDoor(o) {
-  const { dataDir, host, systems, ensure, now = Date.now, onChange = () => {}, touchIcon, macState = () => ({ mac: null, guard: null }), homeInfo = () => null, phonePage = null, stop = async () => ({ ok: false, why: '끌 수 없어요' }), claim = () => ({ ok: true, changed: false }), holderOf = () => null, terms = null, chat = null, termAssets = {}, verifyMs = () => 10 * 60e3, pushKey = () => null, onPushOn = () => {}, usage = null } = o;
+  const { dataDir, host, systems, ensure, now = Date.now, onChange = () => {}, touchIcon, macState = () => ({ mac: null, guard: null }), homeInfo = () => null, phonePage = null, stop = async () => ({ ok: false, why: '끌 수 없어요' }), claim = () => ({ ok: true, changed: false }), holderOf = () => null, terms = null, chat = null, memo = null, termAssets = {}, verifyMs = () => 10 * 60e3, pushKey = () => null, onPushOn = () => {}, usage = null } = o;
   let iconBuf;
   const stateFile = path.join(dataDir, 'door.json');
   const logDir = path.join(dataDir, 'log');
@@ -508,6 +508,20 @@ ul{list-style:none;padding:0;margin:16px 0}li a{display:flex;min-height:48px;ali
         return json(res, 200, r);
       }
       return json(res, 404, { error: '없는 요청이에요' });
+    }
+    // ---------- 메모(시스템마다 하나, 맥 상단 바 연필 버튼과 같은 파일): 기록 넣기와 같은 보기·적기라 Face ID는 묻지 않는다 ----------
+    if (p === '/garden/memo') {
+      if (!dev) return deny(req, res, ctx, 'device', 403, '등록하지 않은 기기예요');
+      const id = new URL(req.url, 'http://x').searchParams.get('sys');
+      if (!memo || !id || state.hidden.includes(id)) return json(res, 404, { ok: false, why: '없는 시스템이에요' });
+      if (req.method === 'GET') return json(res, 200, await memo.get(id).catch(() => ({ ok: false, why: '메모를 읽지 못했어요' })));
+      if (req.method === 'POST') {
+        let body = null;
+        try { body = JSON.parse((await readBody(req, 512 * 1024)).toString('utf8') || '{}'); } catch { return json(res, 400, { ok: false, why: '읽지 못했어요' }); }
+        const r = await memo.set(id, body.text, body.base).catch(() => ({ ok: false, why: '저장하지 못했어요' }));
+        if (r.ok && body.first) log({ ev: 'memo', sys: id, device: dev.id }); // 적기 시작할 때 한 번만(0.4초마다 저장한다)
+        return json(res, 200, r);
+      }
     }
     // ---------- 폰 채팅(원격 접속 6-2b): 맥 채팅과 같은 대화를 보고 이어 쓴다. 보기는 그대로, 보내기·허락·옮기기는 Face ID ----------
     if (p.startsWith('/garden/chat/')) {
