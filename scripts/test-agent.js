@@ -478,23 +478,38 @@ function req(port, { host, method = 'GET', path: p = '/', headers = {}, body }) 
       await until(() => es.evs.some(([e, d]) => e === 'e' && d.hk === so?.hk && d.o.type === 'user' && d.o.pics === 2));
       check('글 없이 사진만(두 장)', so?.ok && es.evs.some(([e, d]) => e === 'e' && d.hk === so.hk && d.o.type === 'user' && d.o.text === '[Image #1] [Image #2]'), so);
       await until(() => !(es.evs.filter(([e, d]) => e === 'state' && d.hk === so?.hk).at(-1)?.[1].busy));
-      const cwd = sysCwdOf(sys.id), outPic = path.join(os.tmpdir(), `garden-test-${process.pid}.png`);
-      fs.mkdirSync(path.join(cwd, 'pics'), { recursive: true });
-      fs.writeFileSync(path.join(cwd, 'pics', 'a.png'), Buffer.from(PNG, 'base64'));
-      fs.writeFileSync(path.join(cwd, 'pics', 'fake.png'), 'secret text');
-      fs.writeFileSync(path.join(cwd, 'pics', 'c.svg'), '<?xml version="1.0"?>\n<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>');
+      // 시험 시스템은 실제 시스템 폴더라 그 안에는 쓰지 않는다: 폴더 안 규칙은 이미 있는 그림을 읽기만, 나머지는 임시 폴더 + 기록에 적은 경로로
+      const cwd = sysCwdOf(sys.id), tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'garden-pic-'));
+      const outPic = path.join(tmp, `garden-test-${process.pid}.png`), fakePic = path.join(tmp, 'fake.png'), svgPic = path.join(tmp, 'c.svg');
       fs.writeFileSync(outPic, Buffer.from(PNG, 'base64'));
+      fs.writeFileSync(fakePic, 'secret text');
+      fs.writeFileSync(svgPic, '<?xml version="1.0"?>\n<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>');
       const F = async (pp) => req(st.doorPort, { host, path: `/garden/chat/file?sys=${sys.id}&sid=${sid}&p=${encodeURIComponent(pp)}`, headers: H });
-      const fa = await F('pics/a.png'), fsvg = await F('./pics/c.svg');
-      check('답 속 그림: 시스템 폴더 안(상대 경로)', fa.status === 200 && fa.headers['content-type'] === 'image/png', fa.status);
-      check('답 속 그림: SVG는 sandbox로', fsvg.status === 200 && fsvg.headers['content-type'] === 'image/svg+xml' && /sandbox/.test(fsvg.headers['content-security-policy']), fsvg.status);
-      check('답 속 그림: 이름만 .png인 글 → 404', (await F('pics/fake.png')).status === 404);
+      const inner = (() => { // 폴더 안에 이미 있는 PNG 하나(읽기만)
+        const q = [[cwd, 0]];
+        while (q.length) {
+          const [d, k] = q.shift();
+          let l = [];
+          try { l = fs.readdirSync(d, { withFileTypes: true }); } catch { continue; }
+          for (const e of l) {
+            const f = path.join(d, e.name);
+            if (e.isFile() && /\.png$/i.test(e.name)) { try { const b = fs.readFileSync(f); if (b[0] === 0x89 && b.toString('latin1', 1, 4) === 'PNG') return f; } catch {} }
+            if (e.isDirectory() && k < 3 && e.name !== 'node_modules') q.push([f, k + 1]);
+          }
+        }
+        return null;
+      })();
+      if (inner) { const fi = await F(path.relative(cwd, inner)); check('답 속 그림: 시스템 폴더 안(상대 경로, 있는 그림을 읽기만)', fi.status === 200 && fi.headers['content-type'] === 'image/png', fi.status); }
+      else console.log('  (시스템 폴더 안에 PNG가 없어 폴더 안 규칙은 건너뜀)');
       check('답 속 그림: 폴더 밖·기록에 없는 경로 → 404', (await F(outPic)).status === 404);
-      fs.appendFileSync(sf, JSON.stringify({ type: 'assistant', uuid: require('crypto').randomUUID(), message: { role: 'assistant', content: [{ type: 'text', text: `![차트](${outPic})` }] } }) + '\n');
+      fs.appendFileSync(sf, JSON.stringify({ type: 'assistant', uuid: require('crypto').randomUUID(), message: { role: 'assistant', content: [{ type: 'text', text: `![차트](${outPic}) ![가짜](${fakePic}) ![svg](${svgPic})` }] } }) + '\n');
       check('답 속 그림: 기록에 적힌 폴더 밖 경로는 줌', (await F(outPic)).status === 200);
-      check('답 속 그림: 경로가 틀리면 같은 이름을 찾음(폴더 안)', (await F('assets/a.png')).status === 200);
+      const fsvg = await F(svgPic);
+      check('답 속 그림: SVG는 sandbox로', fsvg.status === 200 && fsvg.headers['content-type'] === 'image/svg+xml' && /sandbox/.test(fsvg.headers['content-security-policy']), fsvg.status);
+      check('답 속 그림: 이름만 .png인 글 → 404(기록에 있어도)', (await F(fakePic)).status === 404);
+      check('답 속 그림: 경로가 틀리면 같은 이름을 찾음(기록에 나온 경로)', (await F(`assets/${path.basename(outPic)}`)).status === 200);
       check('답 속 그림: 웹 주소·그림 아닌 확장자 → 404', (await F('https://example.com/a.png')).status === 404 && (await F('../settings.json')).status === 404);
-      fs.rmSync(outPic, { force: true }); fs.rmSync(path.join(cwd, 'pics'), { recursive: true, force: true });
+      fs.rmSync(tmp, { recursive: true, force: true });
     }
     // 서브 에이전트(6-2b 마무리): 카드용 소식(task)만 폰에, 안의 말은 빼고. 백그라운드로 띄우면 차례가 끝나도 끝날 때까지 진행 중
     {
