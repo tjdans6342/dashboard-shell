@@ -741,11 +741,19 @@ ul{list-style:none;padding:0;margin:16px 0}li a{display:flex;min-height:48px;ali
       pr.pipe(res);
       if (unsafe) pr.on('end', () => log({ ev: 'save', sys: sys.id, method: req.method, path: ctx.path, status: pr.statusCode, device: dev.id }));
     });
+    // 답을 받기 전에 폰이 떠나면(다른 시스템으로·끄기로 틀이 닫힘) 위쪽 요청도 끊는다. 이건 서버 탓이 아니라 '막음(서버에 못 닿음)'으로
+    // 적지 않는다(2026-11-28: Life Compass 열 때 자동 동기화(1분)를 기다리다 떠난 것이 '막은 것'에 502로 쌓였다. 동기화는 끝까지 돌았다).
+    // 값을 바꾸는 요청만 '응답 전에 떠남'으로 남긴다: 시스템이 그 요청을 끝까지 처리했는지는 문이 모른다
+    let left = false;
     up.on('error', () => {
+      if (left) { if (unsafe) log({ ev: 'left', sys: sys.id, method: req.method, path: ctx.path, device: dev.id }); return; }
       if (!res.headersSent) deny(req, res, ctx, 'upstream', 502, `${sys.name} 서버에 닿지 못했어요`);
       else res.destroy();
     });
-    res.on('close', () => { if (!up.destroyed) up.destroy(); });
+    res.on('close', () => {
+      if (!res.headersSent) left = true;
+      if (!up.destroyed) up.destroy();
+    });
     req.pipe(up);
   }
 
