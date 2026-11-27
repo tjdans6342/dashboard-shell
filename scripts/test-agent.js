@@ -87,7 +87,7 @@ function req(port, { host, method = 'GET', path: p = '/', headers = {}, body }) 
   fs.mkdirSync(jdir);
   fs.writeFileSync(path.join(jdir, 'jobs.mjs'), `import fs from 'node:fs';\nif (fs.existsSync('say')) console.log('@@garden ' + JSON.stringify({ notify: { title: '새 소식', body: '새 추천 2건', path: '#item/7', tag: 'x' } }));\n`);
   const sysCwdOf = (sid) => JSON.parse(fs.readFileSync(SETTINGS, 'utf8')).systems.map((x) => x.path.replace(/^~/, os.homedir())).find((x) => path.basename(x) === sid);
-  const agent = spawn(process.execPath, [path.join(ROOT, 'src/remote/agent.js'), ud], { env: { ...process.env, GARDEN_DOOR_NO_SERVE: '1', GARDEN_CLAUDE_SESSIONS: sesDir, GARDEN_OFF_TICK_MS: '200', GARDEN_CLAUDE_PROJECTS: projDir, GARDEN_TEST_CLAUDE: path.join(ROOT, 'scripts/lib/fake-claude.js'), GARDEN_TEST_PUSH: '1', GARDEN_TEST_JOBS: JSON.stringify({ systems: [{ id: 'jtest', name: 'J 시험', cwd: jdir, exists: true }], start: 0, every: 300 }) }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const agent = spawn(process.execPath, [path.join(ROOT, 'src/remote/agent.js'), ud], { env: { ...process.env, GARDEN_DOOR_NO_SERVE: '1', GARDEN_CLAUDE_SESSIONS: sesDir, GARDEN_OFF_TICK_MS: '200', GARDEN_CLAUDE_PROJECTS: projDir, GARDEN_TEST_CLAUDE: path.join(ROOT, 'scripts/lib/fake-claude.js'), GARDEN_TEST_PUSH: '1', GARDEN_TEST_MEMOS: path.join(ud, 'test-memos'), GARDEN_TEST_JOBS: JSON.stringify({ systems: [{ id: 'jtest', name: 'J 시험', cwd: jdir, exists: true }], start: 0, every: 300 }) }, stdio: ['ignore', 'pipe', 'pipe'] });
   process.on('exit', () => { try { agent.kill('SIGKILL'); } catch {} fs.rmSync(ud, { recursive: true, force: true }); }); // 시험이 중간에 실패해도 문을 남기지 않는다(2026-11-24: 남은 시험용 문이 몇 시간 돌았다)
   let out = '';
   agent.stdout.on('data', (d) => { out += d; });
@@ -510,6 +510,22 @@ function req(port, { host, method = 'GET', path: p = '/', headers = {}, body }) 
       check('답 속 그림: 경로가 틀리면 같은 이름을 찾음(기록에 나온 경로)', (await F(`assets/${path.basename(outPic)}`)).status === 200);
       check('답 속 그림: 웹 주소·그림 아닌 확장자 → 404', (await F('https://example.com/a.png')).status === 404 && (await F('../settings.json')).status === 404);
       fs.rmSync(tmp, { recursive: true, force: true });
+    }
+    // 폰 메모(2026-11-27): 맥 메모와 같은 파일(시험은 GARDEN_TEST_MEMOS 임시 폴더). base가 다르면(맥에서 바뀜) 덮지 않고 지금 글
+    {
+      const MD = path.join(ud, 'test-memos'), mf = path.join(MD, sys.id + '.md'), mb = path.join(ud, 'memos', sys.id + '.md');
+      const mget = async (id = sys.id) => (await req(st.doorPort, { host, path: '/garden/memo?sys=' + encodeURIComponent(id), headers: H })).json;
+      const mset = async (b) => (await req(st.doorPort, { host, method: 'POST', path: '/garden/memo?sys=' + sys.id, headers: P, body: JSON.stringify(b) })).json;
+      check('메모: 처음엔 빈 글', (await mget())?.ok === true && (await mget()).text === '');
+      check('메모: 적기(파일 + 사본)', (await mset({ text: '첫 메모', base: '', first: true }))?.ok && fs.readFileSync(mf, 'utf8') === '첫 메모' && fs.readFileSync(mb, 'utf8') === '첫 메모');
+      check('메모: 이어 적기', (await mset({ text: '첫 메모\n둘', base: '첫 메모' }))?.ok && fs.readFileSync(mf, 'utf8') === '첫 메모\n둘');
+      fs.writeFileSync(mf, '맥에서 고침');
+      const mc = await mset({ text: '폰에서 고침', base: '첫 메모\n둘' });
+      check('메모: 그사이 맥에서 바뀌면 덮지 않고 지금 글을 줌', mc?.ok === false && mc.conflict && mc.text === '맥에서 고침' && fs.readFileSync(mf, 'utf8') === '맥에서 고침', mc);
+      fs.rmSync(mf);
+      check('메모: 파일이 안 보이면(OneDrive) 사본으로', (await mget())?.text === '맥에서 고침');
+      check('메모: 없는 시스템 → 거절', (await mget('nope-system'))?.ok === false);
+      check('메모: 다른 화면에서 보낸 적기 → 403', (await req(st.doorPort, { host, method: 'POST', path: '/garden/memo?sys=' + sys.id, headers: { ...P, origin: 'https://evil.example' }, body: JSON.stringify({ text: 'x' }) })).status === 403);
     }
     // 서브 에이전트(6-2b 마무리): 카드용 소식(task)만 폰에, 안의 말은 빼고. 백그라운드로 띄우면 차례가 끝나도 끝날 때까지 진행 중
     {
