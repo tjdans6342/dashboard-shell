@@ -42,7 +42,8 @@ function fakeSystem() {
     }
     let body = '';
     q.on('data', (d) => { body += d; });
-    q.on('end', () => { r.writeHead(200, { 'Content-Type': 'application/json' }); r.end(JSON.stringify({ port, url: q.url, body })); });
+    const wait = q.url === '/api/slow' ? 400 : 0; // 오래 걸리는 요청(Life Compass 자동 동기화처럼)
+    q.on('end', () => setTimeout(() => { r.writeHead(200, { 'Content-Type': 'application/json' }); r.end(JSON.stringify({ port, url: q.url, body })); }, wait));
   });
   return new Promise((ok) => srv.listen(0, '127.0.0.1', () => ok({ srv, seen, port: srv.address().port })));
 }
@@ -222,6 +223,21 @@ function send(doorPort, { host = HOST, port = null, method = 'GET', path: p = '/
   check('사전 요청(OPTIONS) → 403', (await send(dp, { port: 47001, method: 'OPTIONS', path: '/api/save', headers: { ...kc, origin: self(47002) } })).status === 403);
   check('거절된 저장은 시스템에 닿지 않음', A.seen.length === before + 1, A.seen.length - before);
 
+  // 답을 기다리다 폰이 떠남(틀이 닫힘) ↔ 서버에 정말 못 닿음(2026-11-28)
+  await new Promise((resolve) => {
+    const r = http.request({ host: '127.0.0.1', port: dp, method: 'POST', path: '/api/slow', headers: { host: `${HOST}:47001`, ...kc, origin: self(47001), 'content-type': 'application/json' } }, () => {});
+    r.on('error', () => {});
+    r.end('{"mode":"full"}');
+    setTimeout(() => { r.destroy(); setTimeout(resolve, 150); }, 150);
+  });
+  check('떠난 요청도 시스템에는 닿음', A.seen.at(-1).url === '/api/slow');
+  const deadPort = await new Promise((ok) => { const s = http.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+  const livePort = macPorts.a;
+  macPorts.a = deadPort;
+  const dead = await send(dp, { port: 47001, path: '/api/x', headers: kc });
+  macPorts.a = livePort;
+  check('서버가 정말 안 받으면 → 502', dead.status === 502 && dead.json?.error?.includes('Alpha 서버에 닿지 못했어요'), dead);
+
   // 넘긴 응답 다듬기
   const rd = await send(dp, { port: 47001, path: '/redirect', headers: kc });
   check('이동(Location)을 폰 주소로 바꿈', rd.status === 302 && rd.headers.location === `${self(47001)}/next?a=1`, rd.headers.location);
@@ -365,6 +381,8 @@ function send(doorPort, { host = HOST, port = null, method = 'GET', path: p = '/
   const evs = new Set(lines.map((l) => l.ev + (l.reason ? ':' + l.reason : '')));
   for (const e of ['stop', 'deny:held', 'deny:off', 'deny:guard', 'deny:host', 'deny:no-identity', 'deny:account', 'deny:origin', 'deny:device', 'deny:hidden', 'pair-open', 'paired', 'pair-wrong', 'pair-close', 'open', 'save', 'expire', 'revoke']) check(`기록: ${e}`, evs.has(e), [...evs]);
   check('기록에 열쇠가 남지 않음', !JSON.stringify(lines).includes(key));
+  check('답을 기다리다 떠난 저장은 "응답 전에 떠남"(막음이 아님)', lines.some((l) => l.ev === 'left' && l.sys === 'a' && l.method === 'POST' && l.path === '/api/slow') && !lines.some((l) => l.ev === 'deny' && l.path === '/api/slow'), lines.filter((l) => l.path === '/api/slow'));
+  check('서버에 정말 못 닿은 것은 그대로 막음(upstream)', lines.some((l) => l.ev === 'deny' && l.reason === 'upstream' && l.path === '/api/x'));
   check('기록: 패스키 만들기·확인·실패', ['passkey', 'verify', 'verify-fail'].every((e) => evs.has(e)), [...evs]);
   // 1년 지난 달 파일은 지움
   fs.writeFileSync(path.join(dataDir, 'log', '2000-01.jsonl'), '{}\n');
