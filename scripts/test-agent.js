@@ -527,6 +527,30 @@ function req(port, { host, method = 'GET', path: p = '/', headers = {}, body }) 
       check('메모: 없는 시스템 → 거절', (await mget('nope-system'))?.ok === false);
       check('메모: 다른 화면에서 보낸 적기 → 403', (await req(st.doorPort, { host, method: 'POST', path: '/garden/memo?sys=' + sys.id, headers: { ...P, origin: 'https://evil.example' }, body: JSON.stringify({ text: 'x' }) })).status === 403);
     }
+    // 폰 할 일(2026-11-27): 맥 할 일 패널과 같은 묶음. 시스템의 표는 읽기만(실제 폴더), 고른 결과·끝난 시각은 시험 userData(임시)
+    {
+      const T = async (id = sys.id) => (await req(st.doorPort, { host, path: '/garden/tasks?sys=' + encodeURIComponent(id), headers: H })).json;
+      const t0 = await T();
+      check('할 일: 읽기(표가 없어도 ok)', t0?.ok === true && 'linked' in t0, t0 && { ok: t0.ok, file: t0.file, items: t0.items });
+      check('할 일: 없는 시스템 → 거절', (await T('nope-system'))?.ok === false);
+      const { parseTodo } = require(path.join(ROOT, 'src/tasks.js'));
+      const cwd = sysCwdOf(sys.id), tf = ['docs/TODO.md', 'TODO.md'].map((f) => path.join(cwd, f)).find((f) => fs.existsSync(f));
+      const open = tf && parseTodo(fs.readFileSync(tf, 'utf8'))?.items.find((x) => x.state === '할 일');
+      if (open) {
+        // 그 할 일을 마지막 요청으로 고른 세션이 지금 작업 중이면 진행 중 맨 위 '지금'
+        const tsid = '0000aaaa-0000-4000-8000-0000000000aa', now = Date.now();
+        fs.mkdirSync(path.join(ud, 'tasks'), { recursive: true });
+        fs.writeFileSync(path.join(ud, 'tasks', cwd.replace(/[^a-zA-Z0-9]/g, '-') + '.json'), JSON.stringify({ seen: {}, upto: 0, turns: [{ sid: tsid, at: now - 1000, item: open.name, ask: '이 일 해 줘', reply: '하는 중' }], items: { [open.name]: { last: now - 1000, sid: tsid } } }));
+        const sf2 = path.join(sesDir, '737373.json');
+        fs.writeFileSync(sf2, JSON.stringify({ pid: process.pid, sessionId: tsid, cwd, status: 'busy', entrypoint: 'cli' }));
+        const t1 = await T();
+        fs.rmSync(sf2);
+        const r0 = t1?.groups?.run?.[0];
+        check('할 일: 고른 세션이 작업 중이면 진행 중 맨 위 · 지금(터미널) · 최근 요청', r0?.name === open.name && r0.now === '터미널' && r0.nowSid === tsid && r0.turns?.[0]?.ask === '이 일 해 줘', r0);
+        const t2 = await T();
+        check('할 일: 세션이 쉬면 지금은 빠지고 진행 중(손댄 시각)', t2?.groups?.run?.find((x) => x.name === open.name)?.now === null, t2?.groups?.run?.[0]);
+      } else console.log('  (시험 시스템에 남은 할 일 표가 없어 진행 중 판단은 건너뜀)');
+    }
     // 서브 에이전트(6-2b 마무리): 카드용 소식(task)만 폰에, 안의 말은 빼고. 백그라운드로 띄우면 차례가 끝나도 끝날 때까지 진행 중
     {
       const sa = await post('/garden/chat/send', { sid: null, text: 'agent 맡겨' });

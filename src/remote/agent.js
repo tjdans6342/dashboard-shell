@@ -21,6 +21,7 @@ const remote = require('./connect');
 const webpush = require('./webpush');
 const { createJobs } = require('./jobs');
 const { createMemos } = require('../memos');
+const { createTasks } = require('../tasks');
 const qrcode = (() => { try { return require('qrcode-generator'); } catch { return null; } })();
 
 const userData = process.argv[2];
@@ -786,12 +787,58 @@ const memoApi = {
   },
 };
 
+// 폰 할 일(2026-11-27): 맥 할 일 패널과 같은 판단(app.js taskGroups). 표(docs/TODO.md)와 요청마다 고른 할 일(userData/tasks)은 읽기만,
+// 고르기(Haiku)는 맥 앱이 한다. '지금' = 그 할 일이 마지막 요청인 세션이 작업 중·기다림
+let tasksObj = null;
+const tasksOf = () => (tasksObj ||= createTasks({ dir: path.join(userData, 'tasks'), env: process.env, track: () => {} }));
+function liveSessions(s) {
+  const out = new Map(); // sessionId → '채팅' | '터미널'
+  let files = [];
+  try { files = fs.readdirSync(SESS_DIR).filter((f) => /^\d+\.json$/.test(f)); } catch {}
+  for (const f of files) {
+    let j;
+    try { j = JSON.parse(fs.readFileSync(path.join(SESS_DIR, f), 'utf8')); } catch { continue; }
+    if (!j?.pid || !j.sessionId || !j.cwd || !pidAlive(j.pid) || !(j.status === 'busy' || j.status === 'waiting')) continue;
+    if (j.cwd !== s.cwd && !j.cwd.startsWith(s.cwd + '/')) continue;
+    out.set(j.sessionId, j.entrypoint === 'sdk-cli' ? '채팅' : '터미널');
+  }
+  return out;
+}
+const tasksApi = {
+  async view(id) {
+    const s = systemOf(id);
+    if (!s?.exists) return { ok: false, why: '없는 시스템이에요' };
+    const d = await tasksOf().get(s.cwd);
+    const base = { ok: true, linked: d.linked, file: d.file, err: d.err || null };
+    if (!d.items) return { ...base, items: null };
+    const live = liveSessions(s), lastOf = {};
+    for (const t of d.turns || []) if (!lastOf[t.sid] || t.at >= lastOf[t.sid].at) lastOf[t.sid] = t;
+    const turnsOf = (name) => (d.turns || []).filter((t) => t.item === name).slice(-4).reverse().map((t) => ({ at: t.at, ask: String(t.ask || '').slice(0, 200), reply: String(t.reply || '').slice(0, 200), sid: t.sid }));
+    const g = { run: [], todo: [], hold: [], done: [] };
+    for (const it of d.items) {
+      const m = d.map?.[it.name], on = it.state === '끝남' ? [] : [...live.keys()].filter((sid) => lastOf[sid]?.item === it.name);
+      const x = { name: it.name, flow: it.flow, state: it.state, why: it.why, when: it.when, last: m?.last || 0, sid: m?.sid || null, now: on.length ? live.get(on[0]) : null, nowSid: on[0] || null, doneAt: it.doneAt || 0, turns: turnsOf(it.name) };
+      if (it.state === '끝남') g.done.push(x);
+      else if (on.length || (m && it.state === '할 일')) g.run.push(x);
+      else if (it.state === '할 일') g.todo.push(x);
+      else g.hold.push(x);
+    }
+    g.run.sort((a, b) => (!!b.now - !!a.now) || b.last - a.last);
+    g.done.sort((a, b) => b.doneAt - a.doneAt);
+    g.done = g.done.slice(0, 30);
+    const names = new Set(d.items.filter((x) => x.state !== '끝남').map((x) => x.name));
+    const loose = [...live.keys()].filter((sid) => !names.has(lastOf[sid]?.item)).map((sid) => ({ sid, kind: live.get(sid), ask: String(lastOf[sid]?.ask || '').slice(0, 200) }));
+    return { ...base, items: d.items.length, groups: g, loose };
+  },
+};
+
 const door = createDoor({
   dataDir: rDir,
   usage: usageApi,
   terms,
   chat,
   memo: memoApi,
+  tasks: tasksApi,
   verifyMs: () => (Number(cfg.verifyMinutes) > 0 ? Number(cfg.verifyMinutes) : 10) * 60e3, // Face ID 한 번으로 다시 묻지 않는 시간(마지막으로 쓴 때부터). config.json의 verifyMinutes
   termAssets: TERM_ASSETS,
   host: () => ts.host,

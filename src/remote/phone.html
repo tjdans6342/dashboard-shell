@@ -185,6 +185,34 @@ html:has(#sys:not([hidden])){overscroll-behavior:none}
 .msheet .mh .done{flex:none;height:36px;padding:0 16px;border-radius:18px;background:var(--press);font-size:15px;font-weight:600;color:var(--ink)}
 .msheet textarea{flex:1;min-height:0;width:100%;resize:none;padding:12px 13px;border:1px solid var(--line);border-radius:12px;outline:0;background:var(--surface);color:var(--ink);font:16px/1.55 -apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo",sans-serif}
 .msheet textarea:disabled{opacity:.5}
+/* 할 일 시트(2026-11-27): 맥 할 일 패널과 같은 묶음(진행 중·할 일·보류·끝난 일), 보기만. 줄을 누르면 이유·최근 요청·그 대화로 */
+.msheet .tl{flex:1;min-height:0;overflow-y:auto;margin:0 -6px;padding:0 6px 8px;-webkit-overflow-scrolling:touch}
+.msheet .tl .empty{padding:28px 8px;text-align:center;font-size:14px;color:var(--ink-3);line-height:1.6}
+.tsec h4{display:flex;align-items:center;gap:6px;margin:14px 6px 4px;font-size:13px;font-weight:600;color:var(--ink-3)}
+.tsec h4 em{font-style:normal;font-weight:500}
+.tk{border-radius:12px}
+.tk.open{background:var(--press)}
+.tk>button{display:flex;align-items:flex-start;gap:10px;width:100%;min-height:48px;padding:10px 8px;text-align:left;color:var(--ink)}
+.tk .d{flex:none;width:8px;height:8px;margin-top:7px;border-radius:50%;background:var(--line)}
+.tk.run .d{background:var(--ink-3)}
+.tk.now .d{background:var(--busy)}
+.tk.old .d{background:var(--wait)}
+.tk.done .d{background:var(--ok)}
+.tk .t{flex:1;min-width:0}
+.tk .t b{display:block;font-size:15px;font-weight:500;line-height:1.35;word-break:break-word}
+.tk .t small{display:block;margin-top:2px;font-size:12.5px;color:var(--ink-3)}
+.tk>button>em{flex:none;max-width:38%;margin-top:2px;font-style:normal;font-size:12.5px;color:var(--ink-3);text-align:right}
+.tk.now>button>em{color:var(--busy);font-weight:600}
+.tk.old>button>em{color:var(--wait)}
+.tk.hot>button>em{color:var(--ok);font-weight:600}
+.tk.done .t b{color:var(--ink-2)}
+.tk .bd{padding:0 10px 12px 26px;font-size:13.5px;line-height:1.5;color:var(--ink-2)}
+.tk .bd p{margin:0 0 8px;white-space:pre-wrap;word-break:break-word}
+.tk .bd .lg{display:block;margin:6px 0;word-break:break-word}
+.tk .bd .lg time{margin-right:6px;font-size:12px;color:var(--ink-3)}
+.tk .bd .lg small{display:block;color:var(--ink-3)}
+.tk .bd .go{margin-top:6px;height:36px;padding:0 14px;border-radius:18px;border:1px solid var(--line);background:var(--bg);font-size:14px;font-weight:600;color:var(--ink)}
+.msheet .tkfoot{margin:6px 4px 0;font-size:12px;line-height:1.45;color:var(--ink-3)}
 .frame{flex:1;position:relative;background:var(--bg)}
 .tpane{flex:1;min-height:0;display:flex;flex-direction:column}
 .row .tb{flex:none;display:flex;align-items:center;color:var(--ink-3)}
@@ -430,6 +458,7 @@ html.kb .cfoot,html.kb .tfoot{padding-bottom:8px}
   </div>
   <div class="menu" id="smenu" hidden></div>
   <div class="msheet" id="msheet" hidden></div>
+  <div class="msheet" id="tsheet" hidden></div>
   <div class="sheet" id="csheet" hidden></div>
 </section>
 <script>
@@ -739,7 +768,7 @@ addEventListener('resize', measureBar);
 async function openSys(id, o = {}) {
   const s = D?.systems?.[id], name = s?.name || D?.others?.[id]?.name || id;
   if (!s && !hasTerm(id) && !D?.claude?.some((r) => r.id === id)) return;
-  if (sysId !== id) { tclose(); tcur = null; cclose(); if (M.id) memoClose(); }
+  if (sysId !== id) { tclose(); tcur = null; cclose(); if (M.id) memoClose(); if (TK.id) tasksClose(); }
   sysId = id;
   moreDot(); memoCheck(id);
   $('sysName').innerHTML = `${icon(id, name)}<span>${esc(name)}</span>`;
@@ -780,6 +809,7 @@ async function setTab(t, force, sid, page) {
 }
 function goHome() {
   if (M.id) memoClose();
+  if (TK.id) tasksClose();
   history.replaceState(null, '', location.pathname);
   tclose(); tcur = null; cclose();
   closeMenu();
@@ -809,7 +839,7 @@ $('more').addEventListener('click', () => {
   if (!$('smenu').hidden) return closeMenu();
   const s = D?.systems?.[sysId];
   const move = inChat() && CH?.sid && !CH.live?.busy && !convOf(CH.sid)?.term ? `<button data-m="toterm">${TERM_MI}터미널로 옮기기</button>` : '';
-  $('smenu').innerHTML = `<button data-m="memo">${MEMO_I}메모${M.has[sysId] ? '<i class="mdot"></i>' : ''}</button><button data-m="reload">${RELOAD_I}새로고침</button>${move}${s ? `<button data-m="off" class="danger">${POWER_I}${esc(s.name)} 끄기</button>` : ''}`;
+  $('smenu').innerHTML = `<button data-m="memo">${MEMO_I}메모${M.has[sysId] ? '<i class="mdot"></i>' : ''}</button><button data-m="tasks">${TASKS_I}할 일</button><button data-m="reload">${RELOAD_I}새로고침</button>${move}${s ? `<button data-m="off" class="danger">${POWER_I}${esc(s.name)} 끄기</button>` : ''}`;
   $('smenu').hidden = false;
   $('more').classList.add('open');
 });
@@ -822,6 +852,7 @@ $('smenu').addEventListener('click', (e) => {
   if (k === 'toterm') toTerm();
   if (k === 'off') sysOff();
   if (k === 'memo') memoOpen();
+  if (k === 'tasks') tasksOpen();
 });
 // 메모(2026-11-27): 맥 상단 바 연필 버튼과 같은 메모(설정 폴더 memos/<시스템>.md, 시스템마다 하나). 적는 대로 0.4초 뒤 저장,
 // 닫을 때·앱을 떠날 때 바로. 저장은 하나씩 차례로(앞 저장이 끝난 글을 base로: 맥에서 그사이 바뀌었으면 문이 덮지 않고 그 글을 준다)
@@ -875,6 +906,66 @@ async function memoClose() {
   $('msheet').innerHTML = '';
   M.id = null;
 }
+// 할 일(2026-11-27): 맥 할 일 패널과 같은 묶음을 문이 만들어 준다(표 = 시스템의 docs/TODO.md, 진행 중 = 맥 앱이 요청마다 고른 할 일). 보기만:
+// 판단 바꾸기·목록 부탁은 맥에서. 줄을 누르면 이유·최근 요청, '그 대화로'는 그 대화를 폰 채팅(지금 터미널에서 도는 것은 터미널)으로
+const TASKS_I = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6.5h11M9 12h11M9 17.5h11"/><path d="M3.5 6.5l1.2 1.2 2.1-2.4M3.5 12l1.2 1.2 2.1-2.4"/><circle cx="5" cy="17.5" r="1.1"/></svg>';
+const TK = { id: null, d: null, open: new Set(), rows: [] };
+const STALE = 3600000; // 진행 중인데 이만큼 손 안 대면 빨갛게(맥과 같다)
+const dayT = (t) => { const d = new Date(t); return now() - t < 3 * 86400000 ? agoT(t) : `${d.getMonth() + 1}월 ${d.getDate()}일`; };
+async function tasksOpen() {
+  const id = sysId;
+  if (!id) return;
+  const name = D?.systems?.[id]?.name || D?.others?.[id]?.name || id;
+  if (TK.id !== id) TK.open.clear();
+  TK.id = id;
+  $('tsheet').innerHTML = `<div class="sh" role="dialog" aria-label="${esc(name)} 할 일"><div class="grab"></div><div class="mh">${icon(id, name)}<b>${esc(name)} 할 일</b><span class="ms"></span><button class="done" data-tk="close">닫기</button></div><div class="tl" id="tlist"><div class="empty">불러오는 중…</div></div><p class="tkfoot" id="tkfoot"></p></div>`;
+  $('tsheet').hidden = false;
+  const r = await getJ('/garden/tasks?sys=' + enc(id));
+  if (TK.id !== id || $('tsheet').hidden) return;
+  TK.d = r;
+  tasksDraw();
+}
+function tasksClose() { $('tsheet').hidden = true; $('tsheet').innerHTML = ''; TK.id = null; }
+function tkRow(x, kind) {
+  const i = TK.rows.push(x) - 1, open = TK.open.has(x.name);
+  const idle = kind === 'run' && !x.now ? now() - (x.last || 0) : 0;
+  const meta = kind === 'run' ? (x.now ? `${x.now} · 지금` : x.last ? dayT(x.last) : '')
+    : kind === 'done' ? (x.doneAt ? dayT(x.doneAt) : '') : esc(x.when || (kind === 'hold' && x.state !== '보류' ? x.state : ''));
+  const age = kind === 'run' ? (x.now ? 'now' : idle >= STALE ? 'old' : '') : kind === 'done' && x.doneAt && now() - x.doneAt < 12 * 3600000 ? 'hot' : '';
+  const sid = x.nowSid || x.sid;
+  const body = open ? `<div class="bd">${x.why ? `<p>${esc(x.why)}</p>` : ''}${(x.turns || []).map((t) => `<span class="lg"><time>${dayT(t.at)}</time>${esc(t.ask)}${t.reply ? `<small>→ ${esc(t.reply)}</small>` : ''}</span>`).join('')}${sid ? `<button class="go" data-tk="go" data-i="${i}">그 대화로</button>` : ''}${!x.why && !(x.turns || []).length && !sid ? '<p>아직 이 일로 한 요청이 없어요</p>' : ''}</div>` : '';
+  return `<div class="tk ${kind} ${age}${open ? ' open' : ''}"><button data-tk="row" data-i="${i}"><i class="d"></i><span class="t"><b>${esc(x.name)}</b>${x.flow ? `<small>${esc(x.flow)}</small>` : ''}</span><em>${meta}</em></button>${body}</div>`;
+}
+function tasksDraw() {
+  const d = TK.d, L = $("tlist"), F = $("tkfoot");
+  if (!L) return;
+  TK.rows = [];
+  F.textContent = d?.file ? `${d.file} · 할 일은 Claude가 적고, 진행 중은 맥의 Garden이 붙여요` : '';
+  if (!d?.ok) { L.innerHTML = `<div class="empty">${esc(d?.why || '할 일을 불러오지 못했어요')}</div>`; return; }
+  if (!d.linked && !d.file) { L.innerHTML = '<div class="empty">이 시스템은 Garden 규칙이 연결되지 않았어요.<br>맥의 할 일 패널에서 연결할 수 있어요.</div>'; return; }
+  if (d.err) { L.innerHTML = `<div class="empty">${esc(d.err)}</div>`; return; }
+  if (!d.file) { L.innerHTML = '<div class="empty">아직 할 일 목록이 없어요.<br>Claude와 이야기하다 할 일이 생기면 Claude가 <b>docs/TODO.md</b>에 적어요.</div>'; return; }
+  if (d.items == null) { L.innerHTML = `<div class="empty">${esc(d.file)}에 할 일 표가 없어요</div>`; return; }
+  const g = d.groups;
+  const sec = (label, kind, rows, extra = '', n = rows.length) => (rows.length || extra ? `<div class="tsec"><h4>${label}<em>${n}</em></h4>${extra}${rows.map((x) => tkRow(x, kind)).join('')}</div>` : '');
+  const loose = (d.loose || []).map((x) => { const i = TK.rows.push({ nowSid: x.sid, now: x.kind }) - 1; return `<div class="tk run now"><button data-tk="go" data-i="${i}"><i class="d"></i><span class="t"><b>${esc(x.ask || '고르는 중…')}</b><small>목록에 없음</small></span><em>${x.kind} · 지금</em></button></div>`; }).join('');
+  const html = sec('진행 중', 'run', g.run, loose, g.run.length + (d.loose || []).length) + sec('할 일', 'todo', g.todo) + sec('보류', 'hold', g.hold) + sec('끝난 일', 'done', g.done);
+  L.innerHTML = html || '<div class="empty">할 일이 없어요</div>';
+}
+$('tsheet').addEventListener('click', (e) => {
+  if (e.target === $('tsheet') || e.target.closest('[data-tk="close"]')) return tasksClose();
+  const b = e.target.closest('[data-tk]');
+  if (!b) return;
+  const x = TK.rows[+b.dataset.i];
+  if (!x) return;
+  if (b.dataset.tk === 'row') { if (TK.open.has(x.name)) TK.open.delete(x.name); else TK.open.add(x.name); return tasksDraw(); }
+  if (b.dataset.tk === 'go') {
+    const id = TK.id, sid = x.nowSid || x.sid;
+    tasksClose();
+    if (x.now === '터미널' && x.nowSid) return openSys(id, { tab: 'term' }); // 지금 터미널에서 도는 대화는 터미널로
+    return openSys(id, { tab: 'chat', sid });
+  }
+});
 $('msheet').addEventListener('input', (e) => {
   if (e.target.id !== 'minput') return;
   M.dirty = true;
