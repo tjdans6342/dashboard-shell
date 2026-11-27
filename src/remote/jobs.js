@@ -6,6 +6,7 @@
      - Gate는 1시간마다·맥이 깰 때·Gate가 켜진 뒤 조금 있다가 그 파일을 실행만 한다. 언제 무엇을 할지는 스크립트가 정한다
        (할 차례가 아니면 스크립트가 바로 끝난다). Gate는 일정도 작업 내용도 모른다
      - 스크립트가 표준 출력에 `@@garden {"notify":{…}}` 줄을 내면 Gate가 사용자에게 알린다(한 번 실행에 3개까지)
+     - `@@garden {"status":"…"}`는 그 시스템의 지금 상태 한 줄(2026-11-27): 바꾸거나 지울 때까지 남고, 폰 첫 화면·맥 전체 보기 카드에 보인다
    Gate가 아는 것은 어느 시스템을 언제 돌렸고 얼마나 걸렸고 어떻게 끝났는지(성공·실패·시간 초과·멈춤·미룸)뿐이다.
    한 번에 하나씩, 30분 제한, 낮은 우선순위(taskpolicy -b: 저전력 코어·디스크·네트워크 뒤로, 자식 프로세스까지).
    미루기(뜨거움·배터리·저전력 모드·플랜 사용량)는 부르는 쪽(agent)이 defer()로 판단한다. 미룬 작업은 1분마다 다시 보고 풀리면 돈다.
@@ -22,7 +23,7 @@ const TAIL = 1500; // 실패했을 때 남기는 출력 끝(글자)
 function createJobs(o) {
   const tickMs = o.tickMs || 60e3, everyMs = o.everyMs || 60 * 60e3, startDelay = o.startDelay ?? 2 * 60e3, timeoutMs = o.timeoutMs || 30 * 60e3;
   const log = o.log || (() => {});
-  let st = { off: [], runs: {} };
+  let st = { off: [], runs: {}, status: {} };
   try { st = { ...st, ...JSON.parse(fs.readFileSync(o.stateFile, 'utf8')) }; } catch {}
   const save = () => {
     try {
@@ -131,10 +132,17 @@ function createJobs(o) {
     p.on('close', (code, sig) => finish(ex ? ex.code : code, ex ? ex.sig : sig));
   }
 
-  // @@garden 줄: 지금은 알림만. 모르는 것은 버린다
+  // @@garden 줄: 알림(notify)·상태 한 줄(status). 모르는 것은 버린다
+  const STATUS_MAX = 80;
   function msg(c, s, json) {
     let m;
     try { m = JSON.parse(json); } catch { return; }
+    if (m && typeof m === 'object' && 'status' in m) {
+      const t = typeof m.status === 'string' ? m.status.replace(/\s+/g, ' ').trim().slice(0, STATUS_MAX) : '';
+      const was = st.status[s.id]?.text || '';
+      if (t) st.status[s.id] = { text: t, at: Date.now() }; else delete st.status[s.id]; // 빈 글·null = 지우기
+      if (t !== was || t) { save(); o.changed?.(); o.statusChanged?.(s); }
+    }
     const n = m?.notify;
     if (!n || typeof n !== 'object' || c.notes >= MAX_NOTES) return;
     const str = (v, max) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, max) : '');
@@ -151,7 +159,13 @@ function createJobs(o) {
     // 설정 창·패널용: jobs.mjs가 있는 시스템마다 끔·지금 도는 중·최근 실행
     info() {
       const off = new Set(st.off);
-      return list().map((s) => ({ id: s.id, name: s.name, off: off.has(s.id), running: cur?.id === s.id ? { at: cur.at, reason: cur.reason } : null, waiting: pending.has(s.id), runs: runsOf(s.id).slice(0, 10) }));
+      return list().map((s) => ({ id: s.id, name: s.name, off: off.has(s.id), running: cur?.id === s.id ? { at: cur.at, reason: cur.reason } : null, waiting: pending.has(s.id), runs: runsOf(s.id).slice(0, 10), status: st.status[s.id] || null }));
+    },
+    // 시스템마다 상태 한 줄 { text, at }: 지금 jobs.mjs가 있고 정기 작업을 끄지 않은 시스템만(지우거나 끄면 안 보인다)
+    statuses() {
+      const off = new Set(st.off), out = {};
+      for (const s of list()) if (!off.has(s.id) && st.status[s.id]) out[s.id] = st.status[s.id];
+      return out;
     },
     setOff(id, on) {
       st.off = st.off.filter((x) => x !== id);

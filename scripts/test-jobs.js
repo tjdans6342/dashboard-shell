@@ -26,6 +26,7 @@ console.log('@@garden ' + JSON.stringify({ notify: { title: '새 소식', body: 
 console.log('@@garden 깨진 줄');
 console.log('@@garden ' + JSON.stringify({ notify: { body: '둘째', path: 'javascript:alert(1)' } }));
 for (let i = 0; i < 5; i++) console.log('@@garden ' + JSON.stringify({ notify: { body: '넘침 ' + i } }));
+console.log('@@garden ' + JSON.stringify({ status: fs.existsSync('clear') ? '' : '  새 공고   3건  ' }));
 `);
 // b: 실패(출력 끝을 남긴다)
 const B = mk('b', `console.error('무언가 잘못됐어요'); process.exit(3);`);
@@ -62,6 +63,7 @@ const opts = () => ({ systems: () => systems, env: () => ({ PATH: process.env.PA
   check('알림: 제목이 없으면 시스템 이름, 해시가 아닌 주소는 버림', notes[1]?.title === 'A' && notes[1]?.path === '' && notes[1]?.body === '둘째', notes[1]);
   check('알림: 한 번 실행에 3개까지', notes.length === 3 && ra.notes === 3, notes.length);
   check('성공한 실행은 출력을 남기지 않음', !('tail' in ra));
+  check('상태 한 줄: 공백을 줄여 남김(실패한 b·상태 없는 c는 없음)', J.statuses().a?.text === '새 공고 3건' && !J.statuses().b && !J.statuses().c && J.info().find((x) => x.id === 'a').status?.text === '새 공고 3건', J.statuses());
   const rb = J.info().find((x) => x.id === 'b').runs[0];
   check('b: 실패(끝 코드·출력 끝)', rb.result === 'fail' && rb.code === 3 && /무언가 잘못됐어요/.test(rb.tail), rb);
   const rc = J.info().find((x) => x.id === 'c').runs[0];
@@ -81,8 +83,11 @@ const opts = () => ({ systems: () => systems, env: () => ({ PATH: process.env.PA
   J.close();
   notes.length = 0;
   J = createJobs({ ...opts(), startDelay: 0 });
+  fs.writeFileSync(path.join(A.cwd, 'clear'), '');
+  check('다시 켜도 상태 한 줄이 남음', J.statuses().a?.text === '새 공고 3건');
   check('다시 켜도 기록·끄기가 남음', J.info().find((x) => x.id === 'a').runs[0].result === 'ok' && J.info().find((x) => x.id === 'c').off === true);
   await until(() => J.info().find((x) => x.id === 'b').runs.length >= 2, 5000);
+  check('빈 상태를 내면 지움', !J.statuses().a, J.statuses());
   check('Gate가 다시 켜지면 다시 돎(start), 끈 c는 안 돎', fs.readFileSync(path.join(A.cwd, 'runs.txt'), 'utf8') === 'start a\nstart a\n' && J.info().find((x) => x.id === 'c').runs.length === 1);
   // 미루기
   J.close();
