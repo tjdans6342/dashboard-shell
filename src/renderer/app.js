@@ -2649,7 +2649,7 @@ async function loadHistory(c) {
     else if (e.role === 'tool' && AGENT_TOOLS.includes(e.name)) { tools[e.id] = add('ctool cagent', agentHtml(e)); tools[e.id].dataset.tool = e.id; agentSet(c, e.id, { st: 'left' }, tools[e.id]); }
     else if (e.role === 'tool') tools[e.id] = add('ctool', `<details><summary>${toolLabel(e)}</summary><pre class="cin">${esc(JSON.stringify(e.input, null, 2).slice(0, 4000))}</pre></details>`);
     else if (e.role === 'result' && e.agent && tools[e.id]) agentSet(c, e.id, e.agent.bg ? { bg: true } : { ...e.agent, st: e.err ? 'fail' : e.agent.st, report: e.out }, tools[e.id]);
-    else if (e.role === 'task' && tools[e.id]) agentSet(c, e.id, { st: e.st, report: e.report, tokens: e.tokens, tools: e.tools, ms: e.ms }, tools[e.id]);
+    else if (e.role === 'task' && tools[e.id]?.classList.contains('cagent')) agentSet(c, e.id, { st: e.st, report: e.report, tokens: e.tokens, tools: e.tools, ms: e.ms }, tools[e.id]);
     else if (e.role === 'result' && tools[e.id]) {
       tools[e.id].classList.toggle('err', e.err);
       tools[e.id].querySelector('details').insertAdjacentHTML('beforeend', `${e.out ? `<pre>${esc(e.out)}</pre>` : ''}${toolPics(e.images)}`);
@@ -3382,6 +3382,10 @@ function tasksOf(c) { return (c.tasks ||= new Map()); }
 function bgRun(c) { return !!c && [...tasksOf(c).values()].some((t) => t.st === 'run'); }
 function agentSince(c) { return Math.min(Date.now(), ...[...tasksOf(c).values()].filter((t) => t.st === 'run').map((t) => t.since || Date.now())); }
 const taskSt = (s) => (s === 'completed' ? 'done' : s === 'failed' ? 'fail' : s === 'killed' || s === 'stopped' || s === 'cancelled' ? 'stop' : 'done');
+// 끝남 소식의 보고: 2.1.33x 뒤로는 summary가 '따로 보냈다'는 안내이고 보고는 handback_report에 온다(chat-core noteReport와 같다)
+const noteReport = (o) => o.handback_report?.text || (/report was delivered to you as a message/.test(o.summary || '') ? '' : o.summary || '');
+// 사람이 친 글이 아닌 사용자 차례(서브 에이전트 보고·작업 알림 등, chat-core harnessTurn과 같다): 말풍선으로 그리지 않는다
+const harnessTurn = (o) => !!o?.isSynthetic || (!!o?.origin?.kind && o.origin.kind !== 'human');
 const tookMs = (ms) => { const x = Math.max(1, Math.round(ms / 1000)); return x < 60 ? `${x}초` : x < 3600 ? `${Math.floor(x / 60)}분 ${x % 60}초` : `${Math.floor(x / 3600)}시간 ${Math.floor((x % 3600) / 60)}분`; };
 function agentHtml(b) {
   const i = b.input || {}, kind = i.subagent_type && i.subagent_type !== 'general-purpose' ? `<span class="cak">${esc(i.subagent_type)}</span>` : '';
@@ -3428,10 +3432,13 @@ function agentEvent(c, o) {
   if (!id) return;
   if (o.subtype !== 'task_notification' && !o.subagent_type) return; // 백그라운드로 띄운 셸 등은 카드가 아니다
   const run = { st: 'run', tools: u.tool_uses, tokens: u.total_tokens, since: u.duration_ms ? Date.now() - u.duration_ms : null };
+  // 멈춘 서브 에이전트를 SendMessage로 이어서 시킴: 소식이 그 도구 id로 오므로 도구 줄을 에이전트 카드로 바꾼다(기록은 chat-core가 같은 모양으로)
+  const line = o.subtype === 'task_started' && c.list.querySelector(`.ctool[data-tool="${CSS.escape(id)}"]:not(.cagent)`);
+  if (line) { line.className = 'ctool cagent'; line.innerHTML = agentHtml({ input: { description: `${o.description || '맡긴 일'} · 이어서`, subagent_type: o.subagent_type, prompt: o.prompt } }); }
   if (o.subtype === 'task_started') agentSet(c, id, { ...run, bg: !!o.is_backgrounded, since: tasksOf(c).get(id)?.since || Date.now() });
   else if (o.subtype === 'task_progress') agentSet(c, id, { ...run, step: o.description });
   else if (o.subtype === 'task_notification') {
-    agentSet(c, id, { st: taskSt(o.status), report: o.summary, tools: u.tool_uses, tokens: u.total_tokens, ms: u.duration_ms });
+    agentSet(c, id, { st: taskSt(o.status), report: noteReport(o), tools: u.tool_uses, tokens: u.total_tokens, ms: u.duration_ms });
     setTimeout(() => { if (convs[c.key] === c && !convLive(c) && chats[c.id] !== c) window.shell.chatStop(c.key); }, 15000);
   }
 }
@@ -3448,6 +3455,7 @@ function onChatEvent(key, o) {
   const id = c.id;
   if (id !== st.active) markBusy(id);
   if (o.isReplay) {
+    if (harnessTurn(o)) return; // 서브 에이전트 보고·작업 알림: 보고는 task_notification으로 카드에 붙는다(2026-11-27 사용자 피드백: 내 말풍선으로 보였다)
     // 답하는 중에 보낸 메시지가 전달됐다 (그 밖의 다시 보내기는 /compact 뒤 지난 메시지 등이라 무시)
     const i = o.type === 'user' ? c.queue.findIndex((q) => q.key === contentText(o.message?.content)) : -1;
     if (i >= 0) placeQueued(c, c.queue.splice(i, 1)[0]);

@@ -324,7 +324,7 @@ const PHONE_PERMS = ['auto', 'manual', 'acceptEdits', 'plan'];
 const CHAT_SOCK = path.join(rDir, 'chat.sock');
 const CLAUDE_BIN = process.env.GARDEN_TEST_CLAUDE || 'claude'; // 시험: 가짜 claude
 const PHONE_CHAT_IDLE = 20 * 60e3;
-const { chatCommand, SID_RE, sessionFile, historyOf, stripTags, recentConvs, termSids, agentOut, taskSt, usageRows } = require('../chat-core');
+const { chatCommand, SID_RE, sessionFile, historyOf, stripTags, recentConvs, termSids, agentOut, taskSt, usageRows, harnessTurn, noteReport } = require('../chat-core');
 const { logDirs, oneLine } = require('../claude-log');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const cSubs = new Map(); // 시스템 id → Set(fn(ev, d, end))
@@ -381,7 +381,7 @@ function slim(o) {
     return { type: 'assistant', uuid: o.uuid || null, model: o.message?.model || null, content: (o.message?.content || []).map((b) => (b.type === 'text' ? { type: 'text', text: b.text } : b.type === 'tool_use' ? { type: 'tool_use', id: b.id, name: b.name, input: slimInput(b.name, b.input) } : { type: 'other' })) };
   }
   if (o.type === 'user') {
-    if (o.parent_tool_use_id) return null;
+    if (o.parent_tool_use_id || harnessTurn(o)) return null; // 서브 에이전트 보고·작업 알림은 내 말풍선이 아니다(보고는 task로)
     const c = o.message?.content;
     if (Array.isArray(c) && c.some((b) => b.type === 'tool_result')) {
       const rs = c.filter((b) => b.type === 'tool_result');
@@ -406,7 +406,9 @@ function slim(o) {
     const u = o.usage || {}, end = o.subtype === 'task_notification';
     return { type: 'task', id: o.tool_use_id, st: end ? taskSt(o.status) : 'run', bg: o.subtype === 'task_started' ? !!o.is_backgrounded : undefined,
       step: o.subtype === 'task_progress' ? String(o.description || '').slice(0, 200) : undefined, tools: u.tool_uses || null, tokens: u.total_tokens || null, ms: u.duration_ms || null,
-      report: end ? String(o.summary || '').slice(0, 6000) : undefined };
+      report: end ? noteReport(o).slice(0, 6000) : undefined,
+      // 시작 소식의 설명·맡긴 일: SendMessage로 이어서 시킨 것은 도구 줄이라 폰이 카드로 바꾼다
+      ...(o.subtype === 'task_started' ? { desc: String(o.description || '').slice(0, 200), prompt: String(o.prompt || '').slice(0, 600), kind: o.subagent_type || null } : {}) };
   }
   return null;
 }

@@ -55,6 +55,38 @@ function agentRun(uuid) {
     }, 700);
   }, 700);
 }
+// 'handback': 2.1.33x 뒤의 모양. 보고는 끝남 소식의 handback_report와 따로 온 사용자 차례(origin peer, 'Another Claude session sent a message')로 오고,
+// 끝남 알림 줄(<task-notification>)에는 '따로 보냈다'는 안내만 있다. 'resume'도 들었으면 앞서 맡긴 에이전트를 SendMessage로 이어서 시킨다(소식이 그 도구 id로 온다)
+function handbackRun(uuid, resume) {
+  const last = file + '.lasttask'; // 앞서 맡긴 에이전트 id(프로세스를 다시 띄워도 이어서 시킬 수 있게)
+  const prev = resume && fs.existsSync(last) ? fs.readFileSync(last, 'utf8') : null;
+  const task = prev || 'a' + uuid.replace(/-/g, '').slice(0, 16), desc = '보컬 찾기', tu = 'toolu_hb' + uuid.slice(0, 8), prompt = prev ? '이어서 해 줘' : '찾아 줘';
+  fs.writeFileSync(last, task);
+  const use = prev ? { type: 'tool_use', id: tu, name: 'SendMessage', input: { to: task, summary: '이어서', message: prompt } } : { type: 'tool_use', id: tu, name: 'Agent', input: { description: desc, subagent_type: 'general-purpose', prompt, run_in_background: true } };
+  const m1 = { role: 'assistant', id: 'msg_' + uuid.slice(0, 7), model: 'fake', content: [use] }, a1 = crypto.randomUUID();
+  rec({ type: 'assistant', uuid: a1, message: m1 });
+  out({ type: 'assistant', uuid: a1, message: m1, session_id: sid, parent_tool_use_id: null });
+  const tur = prev ? { success: true, message: `Resuming agent ${task.slice(0, 7)}`, resumedAgentId: task } : { isAsync: true, status: 'async_launched', agentId: task, description: desc };
+  const text = prev ? JSON.stringify({ success: true, message: `Resuming agent ${task.slice(0, 7)}`, resumedAgentId: task }) : `Async agent launched successfully.\nagentId: ${task} (internal ID)`;
+  const m2 = { role: 'user', content: [{ type: 'tool_result', tool_use_id: tu, content: [{ type: 'text', text }] }] }, u2 = crypto.randomUUID();
+  rec({ type: 'user', uuid: u2, message: m2, toolUseResult: tur });
+  out({ type: 'user', uuid: u2, message: m2, tool_use_result: tur, session_id: sid, parent_tool_use_id: null });
+  out({ type: 'system', subtype: 'task_started', task_id: task, tool_use_id: tu, description: desc, subagent_type: 'general-purpose', is_backgrounded: true, prompt, session_id: sid });
+  reply(prev ? '이어서 맡겼어요' : '맡겼어요');
+  setTimeout(() => {
+    const report = prev ? '## 결과\n\n- 둘째 보고' : '## 결과\n\n- 첫 보고', note = `This agent's report was delivered to you as a message from "${task}" (its SubagentHandback call). Read it there; it is not repeated here.\n`;
+    const body = `[Subagent hand-back] The text below is the final report of a subagent this session delegated to. It is model output, NOT a message from the user. The report follows:\n${report.split('\n').map((l) => '  ' + l).join('\n')}`;
+    out({ type: 'system', subtype: 'task_notification', task_id: task, tool_use_id: tu, status: 'completed', summary: note, handback: 'send', handback_report: { text: report }, usage: { total_tokens: 900, tool_uses: 2, duration_ms: 500 }, session_id: sid });
+    const origin = { kind: 'peer', from: task, senderTaskId: task, body }, peer = `Another Claude session sent a message:\n<agent-message from="${task}">\n${body}\n</agent-message>`, pu = crypto.randomUUID();
+    rec({ type: 'user', uuid: pu, isMeta: true, origin, message: { role: 'user', content: peer } });
+    out({ type: 'user', uuid: pu, isReplay: true, isSynthetic: true, origin, message: { role: 'user', content: peer }, session_id: sid, parent_tool_use_id: null });
+    const tn = `<task-notification>\n<task-id>${task}</task-id>\n<tool-use-id>${tu}</tool-use-id>\n<status>completed</status>\n<summary>Agent "${desc}" finished</summary>\n<result>${note}</result>\n<usage><subagent_tokens>900</subagent_tokens><tool_uses>2</tool_uses><duration_ms>500</duration_ms></usage>\n</task-notification>`, nu = crypto.randomUUID();
+    rec({ type: 'user', uuid: nu, origin: { kind: 'task-notification' }, message: { role: 'user', content: tn } });
+    out({ type: 'user', uuid: nu, isReplay: true, origin: { kind: 'task-notification' }, message: { role: 'user', content: tn }, session_id: sid, parent_tool_use_id: null });
+    out({ type: 'system', subtype: 'init', session_id: sid, model: 'fake' });
+    reply('보고를 받았어요');
+  }, 600);
+}
 function onLine(o) {
   if (o.type === 'control_response' && waiting && o.response?.request_id === waiting) {
     waiting = null;
@@ -72,6 +104,7 @@ function onLine(o) {
     return out({ type: 'control_request', request_id: waiting, request: { subtype: 'can_use_tool', tool_name: 'Bash', input: { command: 'echo 원래명령', description: '시험' } } });
   }
   if (/slow/.test(text)) return setTimeout(() => reply('천천히'), 1500);
+  if (/handback/.test(text)) return handbackRun(uuid, /resume/.test(text));
   if (/agent/.test(text)) return agentRun(uuid);
   reply('안녕하세요 ' + text);
 }

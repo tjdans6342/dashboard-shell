@@ -1371,7 +1371,7 @@ ipcMain.on('pty:kill', (_e, id) => { termPids.delete(id); termCall('kill', id); 
 // 모드(권한)·모델·노력은 채팅 하단에서 고른다(opts). 바꾸면 프로세스를 내렸다가 다음 메시지에 새 옵션 + --resume으로 이어간다
 // 허용 목록에 없는 도구는 --permission-prompt-tool stdio로 control_request(can_use_tool)가 오고, 화면의 허용·거부 카드가 control_response로 답한다
 // 띄우는 명령·기록 읽기는 Garden Gate의 문(폰 채팅)과 함께 쓴다(chat-core.js)
-const { chatCommand, sessionFile, cleanupDays, tailTitle, historyOf, recentConvs, termSids, agentOut } = require('./chat-core');
+const { chatCommand, sessionFile, cleanupDays, tailTitle, historyOf, recentConvs, termSids, agentOut, harnessTurn } = require('./chat-core');
 const sysOfKey = (key) => String(key).replace(/~c\d+$/, '');
 /* 채팅 claude도 호스트가 든다(6-1c, 2026-11-24 사용자 결정): userData/remote/chat.sock의 호스트(터미널과 같은 termhost.js, 따로 띄운다).
    앱을 끄거나 다시 켜도 답하는 중인 대화는 호스트에서 계속 돈다. 다시 켜면 화면이 chat:live로 그 대화를 찾아 붙고,
@@ -1526,7 +1526,7 @@ ipcMain.handle('chat:live', async () => {
     let users = 0;
     for (const l of (r?.data || '').split('\n')) {
       if (!l.includes('"isReplay":true') || !l.startsWith('{"type":"user"')) continue;
-      try { const o = JSON.parse(l); if (o.isReplay && !(o.message?.content || []).some?.((b) => b.type === 'tool_result')) users++; } catch {}
+      try { const o = JSON.parse(l); if (o.isReplay && !harnessTurn(o) && !(o.message?.content || []).some?.((b) => b.type === 'tool_result')) users++; } catch {} // 서브 에이전트 보고·작업 알림은 보낸 메시지가 아니다
     }
     out.push({ key: m.key, sys: m.sys, sessionId: m.sessionId || null, users });
     setTimeout(() => chatRelease(m.key), 30000); // 화면이 끝내 replay를 부르지 않으면(시스템이 없어짐 등) 모은 것을 풀어 준다
@@ -1565,7 +1565,7 @@ ipcMain.handle('chat:follow', async (_e, key, sid) => {
   let users = 0; // 그 요청에서 보낸 메시지 수: 화면은 기록을 그 앞까지만 되살린다(chat:live와 같다)
   for (const l of (r?.data || '').split('\n')) {
     if (!l.includes('"isReplay":true') || !l.startsWith('{"type":"user"')) continue;
-    try { const o = JSON.parse(l); if (o.isReplay && !(o.message?.content || []).some?.((b) => b.type === 'tool_result')) users++; } catch {}
+    try { const o = JSON.parse(l); if (o.isReplay && !harnessTurn(o) && !(o.message?.content || []).some?.((b) => b.type === 'tool_result')) users++; } catch {}
   }
   chatFollow.set(ph.key, { key, sid, buf: '', hold: [], skip: new Set(ph.meta.answered || []) });
   setTimeout(() => followRelease(key, false), 30000); // 화면이 끝내 부르지 않으면 모은 것을 풀어 준다
