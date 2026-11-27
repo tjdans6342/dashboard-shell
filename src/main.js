@@ -353,9 +353,31 @@ function pvEditUrl(w) {
 function pvPin(w, on = !w._pinned) {
   if (w.isDestroyed()) return;
   w._pinned = on;
+  pvDragDone(w, true);
   w.setParentWindow(on && win && !win.isDestroyed() ? win : null);
   pvHeadSync(w);
   sendPreviews();
+}
+// 핀 꽂은 창 끌기(2026-11-27 사용자 피드백: 핀을 꽂은 채 끌면 부드럽지 않고 뚝뚝 끊겼다. 핀을 빼면 부드럽다).
+// 자식 창(addChildWindow)은 부모와 함께 움직이게 묶여 있어 끌 때도 그 묶음을 맞추느라 보통 창처럼 매끄럽게 끌리지 않는다.
+// 끌기 시작하면(will-move) 그동안만 부모에서 떼어 보통 창으로 끌리게 하고, 창이 0.6초 멈추면 다시 붙인다(핀 표시·동작은 그대로)
+function pvDragStart(w) {
+  if (!w._pinned || w._dragFree || w.isDestroyed() || w.isFullScreen() || !win || win.isDestroyed()) return;
+  w._dragFree = true;
+  w.setParentWindow(null);
+  let last = JSON.stringify(w.getBounds()), still = 0;
+  w._dragT = setInterval(() => {
+    if (w.isDestroyed()) return pvDragDone(w, true);
+    const b = JSON.stringify(w.getBounds());
+    if (b !== last) { last = b; still = 0; return; }
+    if (++still >= 4) pvDragDone(w); // 150ms × 4: 놓았거나 오래 멈춤
+  }, 150);
+}
+function pvDragDone(w, cancel) {
+  if (!w._dragFree) return;
+  w._dragFree = false;
+  clearInterval(w._dragT);
+  if (!cancel && !w.isDestroyed() && w._pinned && win && !win.isDestroyed()) w.setParentWindow(win);
 }
 // 창의 노란 버튼·⌘M: Garden 상단 바의 그 아이콘 자리를 화면에 물어 접는다. Garden 창이 안 보이면(최소화·숨김) Dock으로
 function pvTuckFromWindow(w) {
@@ -419,6 +441,7 @@ function openPreview(url, sys = curSys) {
   wc.on('focus', () => { w._headIn = false; });
   w.on('blur', () => w.isDestroyed() || w.webContents.executeJavaScript('active(false); 0').catch(() => {}));
   w.on('page-title-updated', (e) => e.preventDefault()); // 창 제목은 내용 페이지 제목으로만
+  w.on('will-move', () => pvDragStart(w)); // 사람이 끌 때만 온다(setPosition 등은 아님)
   w.webContents.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(PV_HEAD_HTML)).then(() => pvHeadSync(w)).catch(() => {});
   w.webContents.on('console-message', (e, _l, msg) => {
     const m = e.message ?? msg;
@@ -444,7 +467,7 @@ function openPreview(url, sys = curSys) {
   wc.on('page-title-updated', (_e, t) => { if (!w.isDestroyed()) { w.setTitle(t); pvHeadSync(w); sendPreviews(); } });
   previews.add(w);
   pvPin(w, true); // 기본은 Garden 위에 고정(2026-11-07 사용자 결정: 안 하면 다른 앱에 다녀올 때마다 뒤로 숨는다). 머리 줄 핀으로 풀 수 있다
-  w.on('closed', () => { previews.delete(w); sendPreviews(); if (!wc.isDestroyed()) wc.close(); });
+  w.on('closed', () => { clearInterval(w._dragT); previews.delete(w); sendPreviews(); if (!wc.isDestroyed()) wc.close(); });
   for (const ev of ['show', 'hide', 'minimize', 'restore', 'focus', 'blur']) w.on(ev, sendPreviews);
   wc.on('did-finish-load', () => { pvHeadSync(w); sendPreviews(); });
   wc.on('page-favicon-updated', (_e, icons) => { w._favicon = icons[0] || ''; sendPreviews(); });
