@@ -324,7 +324,7 @@ const PHONE_PERMS = ['auto', 'manual', 'acceptEdits', 'plan'];
 const CHAT_SOCK = path.join(rDir, 'chat.sock');
 const CLAUDE_BIN = process.env.GARDEN_TEST_CLAUDE || 'claude'; // 시험: 가짜 claude
 const PHONE_CHAT_IDLE = 20 * 60e3;
-const { chatCommand, SID_RE, sessionFile, historyOf, stripTags, recentConvs, termSids, agentOut, taskSt, usageRows, harnessTurn, noteReport } = require('../chat-core');
+const { chatCommand, SID_RE, sessionFile, historyOf, stripTags, recentConvs, termSids, agentOut, taskSt, usageRows, harnessTurn, noteReport, findImage, sniffImage, logImage, IMG_EXT } = require('../chat-core');
 const { logDirs, oneLine } = require('../claude-log');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const cSubs = new Map(); // 시스템 id → Set(fn(ev, d, end))
@@ -484,6 +484,29 @@ async function termClaudeIn(tid) {
   }
   return null;
 }
+// 폰에서 보낸 사진(2026-11-27, 맥 채팅과 같은 모양): 글에 [Image #N]을 두고 그 뒤에 그림. 맥 화면·기록이 그 자리에 그림을 보인다.
+// 폰이 긴 변 1568px로 줄여 보낸다. 받는 쪽에서는 종류·앞 바이트·크기만 본다(호스트는 한 줄이 8MB를 넘으면 끊는다)
+const PHONE_IMG_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
+const PHONE_IMG_MAX = 5, PHONE_IMG_BYTES = 6 * 1024 * 1024;
+function phoneImages(list) {
+  if (!Array.isArray(list) || !list.length) return [];
+  if (list.length > PHONE_IMG_MAX) return { why: `사진은 한 번에 ${PHONE_IMG_MAX}장까지 보낼 수 있어요` };
+  let total = 0;
+  for (const im of list) {
+    if (!PHONE_IMG_TYPES.includes(im?.type) || typeof im.data !== 'string' || !/^[A-Za-z0-9+/]+={0,2}$/.test(im.data)) return { why: '사진을 읽지 못했어요' };
+    if (sniffImage(Buffer.from(im.data.slice(0, 64), 'base64')) !== im.type) return { why: '사진을 읽지 못했어요' };
+    total += im.data.length;
+  }
+  if (total > PHONE_IMG_BYTES) return { why: '사진이 너무 커요. 장 수를 줄여 주세요' };
+  return list.map((im) => ({ type: im.type, data: im.data }));
+}
+function userContent(text, imgs) {
+  if (!imgs.length) return text;
+  const c = [];
+  imgs.forEach((im, i) => c.push({ type: 'text', text: `${i ? ' ' : ''}[Image #${i + 1}]` }, { type: 'image', source: { type: 'base64', media_type: im.type, data: im.data } }));
+  if (text) c.push({ type: 'text', text: '\n' + text });
+  return c;
+}
 const belongs = (s, sid) => { const f = SID_RE.test(sid || '') && sessionFile(sid); return !!f && logDirs(s.cwd).includes(path.dirname(f)); };
 async function waitGone(hk) { for (let i = 0; i < 30 && cProc.has(hk); i++) { await sleep(100); if (i % 5 === 4) await chatPlist(); } }
 const chat = {
@@ -501,6 +524,43 @@ const chat = {
     }
     const tc = await termClaudeIn(sys).catch(() => null);
     return { convs, term: tc ? { sid: tc.sid, status: tc.status } : null, hasTerm: !!(await terms.list().catch(() => [])).some((t) => t.sys === sys) };
+  },
+  // 말풍선의 그림(내가 보낸 사진): 기록의 그 메시지에서
+  image(sys, sid, uuid, n) {
+    const s = systemOf(sys);
+    if (!s || !belongs(s, sid)) return null;
+    const r = logImage(sid, uuid, Math.max(0, Number(n) | 0));
+    return r && sniffImage(r.data) === r.type ? r : null;
+  },
+  // 답 속 그림(![](경로)): 맥 채팅과 같은 자리(상대 경로 = 시스템 폴더, ~ = 홈). 그림 파일만(앞 바이트로 확인),
+  // 시스템 폴더 밖이면 그 대화 기록에 적힌 경로만(폰이 맥의 아무 그림이나 꺼내 보지 못하게). 없으면 같은 이름을 찾는다(맥 chat:findImage)
+  async file(sys, sid, want) {
+    const s = systemOf(sys);
+    if (!s?.exists || (sid && !belongs(s, sid))) return null;
+    let p = String(want || '').trim().replace(/^<(.*)>$/, '$1').replace(/\s+"[^"]*"$/, '');
+    if (/^file:/i.test(p)) { try { p = require('url').fileURLToPath(p); } catch { return null; } }
+    else if (/^[a-z]+:/i.test(p)) return null;
+    else { try { p = decodeURIComponent(p); } catch {} }
+    if (p.startsWith('~/')) p = path.join(os.homedir(), p.slice(2));
+    else if (!p.startsWith('/')) p = path.join(s.cwd, p);
+    p = path.normalize(p);
+    if (!IMG_EXT.test(p)) return null;
+    const real = async (x) => fs.promises.realpath(x).catch(() => null);
+    const root = (await real(s.cwd)) || s.cwd;
+    const inside = (x) => { const r = path.relative(root, x); return !!r && !r.startsWith('..') && !path.isAbsolute(r); };
+    let logText = null;
+    const inLog = (x) => {
+      if (logText == null) { const f = sid && sessionFile(sid); try { logText = f ? fs.readFileSync(f, 'utf8') : ''; } catch { logText = ''; } }
+      return !!logText && (logText.includes(x) || logText.includes(x.normalize('NFC')));
+    };
+    let f = await real(p), g = null;
+    if (!f) { g = await findImage(sid, s.cwd, path.basename(p)).catch(() => null); f = g && (await real(g)); }
+    if (!f || !IMG_EXT.test(f) || (!inside(f) && ![f, p, g].some((x) => x && inLog(x)))) return null;
+    const st = await fs.promises.stat(f).catch(() => null);
+    if (!st?.isFile() || st.size > 20 * 1024 * 1024) return null;
+    const data = await fs.promises.readFile(f).catch(() => null);
+    const type = sniffImage(data);
+    return type ? { type, data } : null;
   },
   history(sys, sid) {
     const s = systemOf(sys);
@@ -545,12 +605,14 @@ const chat = {
     const answered = (hk, ev) => ev.type === 'ask' && cProc.get(hk)?.answered.has(ev.rq);
     return { procs, events: events.filter((e) => !answered(e.hk, e.o)), off };
   },
-  async send(sys, sid, text, dev, perm = 'acceptEdits') {
+  async send(sys, sid, text, dev, perm = 'acceptEdits', images = []) {
     if (!PHONE_PERMS.includes(perm)) return { ok: false, why: '폰에서는 이 모드를 쓸 수 없어요' };
     const s = systemOf(sys);
     if (!s?.exists) return { ok: false, why: '없는 시스템이에요' };
     text = String(text || '').slice(0, 32000);
-    if (!text.trim()) return { ok: false, why: '보낼 글이 없어요' };
+    const imgs = phoneImages(images);
+    if (imgs.why) return { ok: false, why: imgs.why };
+    if (!text.trim() && !imgs.length) return { ok: false, why: '보낼 글이 없어요' };
     if (sid && !belongs(s, sid)) return { ok: false, why: '이 시스템의 대화가 아니에요' };
     // 터미널에서 열린 대화는 보내지 않는다(한 대화에 claude가 둘이면 기록이 갈라진다): 폰이 띄운 프로세스가 있어도
     if (sid && termSids().has(sid)) return { ok: false, term: true, why: '이 대화는 터미널에서 열려 있어요. 채팅으로 옮긴 뒤에 보내 주세요' };
@@ -586,7 +648,7 @@ const chat = {
       await chatc.call('pmeta', hk, { busy: true, at: Date.now() }).catch(() => {});
       cEmit(sys, 'state', chatStateOf(hk, p));
     }
-    await chatc.call('pwrite', hk, JSON.stringify({ type: 'user', message: { role: 'user', content: text } }) + '\n');
+    await chatc.call('pwrite', hk, JSON.stringify({ type: 'user', message: { role: 'user', content: userContent(text.trim() ? text : '', imgs) } }) + '\n');
     if (p.sid) broadcast({ ev: 'chat-phone', d: { sid: p.sid } }, 'app'); // 맥에 같은 대화가 열려 있으면 따라 보게
     return { ok: true, hk };
   },

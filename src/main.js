@@ -1291,44 +1291,7 @@ ipcMain.handle('claude:status', async () => {
     since: j.statusUpdatedAt || j.startedAt, name: j.nameSource === 'derived' ? undefined : j.name, termId: owner.get(j.pid), bg: j.kind === 'bg',
   }));
 });
-// 답 속 그림의 경로가 틀렸을 때(예: 문서 초안이라 나중 자리 기준 'assets/x.svg'로 적고 실제 파일은 /tmp에 만든 경우) 같은 이름의 실제 파일을 찾는다:
-// 1) 그 대화 기록에 나온 절대 경로 중 있는 것(나중 것 우선) 2) 시스템 폴더 안(깊이 6, node_modules·.git 제외)
-// 채팅을 다시 그릴 때마다 불리므로 결과를 1분 기억하고, 기록은 이름을 indexOf로 찾아 앞쪽만 본다
-// (전에는 기록 전체에 정규식을 돌려 18MB 기록에서 20초 동안 메인 프로세스가 멈췄다: 앱 전체 먹통, 2026-10-31)
-const IMG_DELIM = new Set(['"', "'", '\n', '<', '>', '|', '*', '\\']);
-const imgFound = new Map(); // 키 → { at, p: Promise<경로|null> }
-function pathsInLog(text, name) {
-  const out = [], word = /[\w.-]/;
-  for (let i = text.indexOf('/' + name); i >= 0; i = text.indexOf('/' + name, i + 1)) {
-    if (word.test(text[i + 1 + name.length] || '')) continue;
-    let j = i;
-    while (j > 0 && i - j < 1024 && !IMG_DELIM.has(text[j - 1])) j--;
-    out.push(text.slice(j, i + 1 + name.length));
-  }
-  return out;
-}
-async function findImage(sessionId, cwd, name) {
-  const ok = (p) => fs.promises.stat(p).then((x) => x.isFile(), () => false);
-  const file = sessionFile(sessionId);
-  if (file) {
-    try {
-      const hits = pathsInLog(await fs.promises.readFile(file, 'utf8'), name);
-      for (const h of [...new Set(hits)].reverse()) for (let i = h.indexOf('/'); i >= 0; i = h.indexOf('/', i + 1)) if (await ok(h.slice(i))) return path.normalize(h.slice(i));
-    } catch {}
-  }
-  if (!cwd) return null;
-  const queue = [[cwd, 0]];
-  for (let seen = 0; queue.length && seen < 4000; seen++) {
-    const [dir, depth] = queue.shift();
-    let list = [];
-    try { list = await fs.promises.readdir(dir, { withFileTypes: true }); } catch { continue; }
-    for (const d of list) {
-      if (d.isFile() && d.name === name) return path.join(dir, d.name);
-      if (d.isDirectory() && depth < 6 && !['node_modules', '.git'].includes(d.name) && !d.name.startsWith('.')) queue.push([path.join(dir, d.name), depth + 1]);
-    }
-  }
-  return null;
-}
+const imgFound = new Map(); // 키 → { at, p: Promise<경로|null> } (찾기는 chat-core findImage, 폰 문도 함께 쓴다)
 ipcMain.handle('chat:findImage', (_e, sessionId, cwd, want) => {
   const name = path.basename(String(want || ''));
   if (!name || name === '.' || name === '..') return null;
@@ -1371,7 +1334,7 @@ ipcMain.on('pty:kill', (_e, id) => { termPids.delete(id); termCall('kill', id); 
 // 모드(권한)·모델·노력은 채팅 하단에서 고른다(opts). 바꾸면 프로세스를 내렸다가 다음 메시지에 새 옵션 + --resume으로 이어간다
 // 허용 목록에 없는 도구는 --permission-prompt-tool stdio로 control_request(can_use_tool)가 오고, 화면의 허용·거부 카드가 control_response로 답한다
 // 띄우는 명령·기록 읽기는 Garden Gate의 문(폰 채팅)과 함께 쓴다(chat-core.js)
-const { chatCommand, sessionFile, cleanupDays, tailTitle, historyOf, recentConvs, termSids, agentOut, harnessTurn } = require('./chat-core');
+const { chatCommand, sessionFile, cleanupDays, tailTitle, historyOf, recentConvs, termSids, agentOut, harnessTurn, findImage } = require('./chat-core');
 const sysOfKey = (key) => String(key).replace(/~c\d+$/, '');
 /* 채팅 claude도 호스트가 든다(6-1c, 2026-11-24 사용자 결정): userData/remote/chat.sock의 호스트(터미널과 같은 termhost.js, 따로 띄운다).
    앱을 끄거나 다시 켜도 답하는 중인 대화는 호스트에서 계속 돈다. 다시 켜면 화면이 chat:live로 그 대화를 찾아 붙고,

@@ -246,6 +246,12 @@ html:has(#sys:not([hidden])){overscroll-behavior:none}
 .cu .b{max-width:86%;padding:9px 13px;border-radius:18px 18px 6px 18px;background:var(--press);white-space:pre-wrap;word-break:break-word}
 .cu.pending .b{opacity:.55}
 .cu small{display:block;margin-top:3px;font-size:12px;color:var(--ink-3);text-align:right}
+/* 사진(2026-11-27): 말풍선 안 [Image #N] 자리에 그림, 누르면 크게. 답 속 그림(![](경로))은 맥 파일을 문이 대신 준다 */
+.cu .b .pic{display:inline-block;vertical-align:bottom;max-width:100%;max-height:120px;margin:2px 0;border-radius:10px;background:var(--line)}
+.cu .b .picn{display:inline-block;padding:1px 8px;border-radius:8px;background:var(--line);font-size:13px;color:var(--ink-2)}
+.ca img.apic{display:block;max-width:100%;max-height:420px;margin:8px 0;border-radius:10px;border:1px solid var(--line)}
+.pview{position:fixed;inset:0;z-index:60;display:flex;align-items:center;justify-content:center;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom);background:rgba(0,0,0,.92)}
+.pview img{max-width:100%;max-height:100%;object-fit:contain}
 .ca{margin:6px 2px 10px;word-break:break-word}
 .ca.streaming{white-space:pre-wrap}
 .ca p{margin:0 0 .6em}.ca p:last-child{margin-bottom:0}
@@ -326,6 +332,15 @@ html:has(#sys:not([hidden])){overscroll-behavior:none}
 .tin .kb{flex:none;width:32px;height:32px;margin:0 0 2px 2px;display:flex;align-items:center;justify-content:center;border-radius:50%;background:var(--press);color:var(--ink-2)}
 .tin .kb.on{background:var(--ink);color:var(--bg)}
 .tin .kb svg{width:19px;height:19px}
+.cpicb{flex:none;width:34px;height:36px;margin-left:-2px;display:flex;align-items:center;justify-content:center;color:var(--ink-2)}
+.cpicb svg{width:23px;height:23px}
+.cpics{display:flex;gap:10px;overflow-x:auto;padding:8px 4px 10px}
+.cpics:empty{display:none}
+.cpics .pt{position:relative;flex:none;width:64px;height:64px;border-radius:12px;background:var(--press)}
+.cpics .pt img{width:100%;height:100%;object-fit:cover;border-radius:12px;border:1px solid var(--line)}
+.cpics .pt button{position:absolute;top:-6px;right:-6px;width:24px;height:24px;display:flex;align-items:center;justify-content:center;border-radius:50%;background:var(--ink);color:var(--bg)}
+.cpics .pt button::before{content:'';position:absolute;inset:-10px}
+.cpics .pt button svg{width:13px;height:13px}
 .cgo{flex:none;width:36px;height:36px;display:flex;align-items:center;justify-content:center;border-radius:50%;background:var(--ink);color:var(--bg)}
 .cgo:disabled{opacity:.22}
 .cgo.stop{background:var(--press);color:var(--ink)}
@@ -395,6 +410,7 @@ html.kb .cfoot,html.kb .tfoot{padding-bottom:8px}
         <div class="cmsgs" id="cmsgs"></div>
         <button class="cdown" id="cdown" aria-label="맨 아래로" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M6 13l6 6 6-6"/></svg></button>
         <div class="cfoot" id="cfoot"></div>
+        <input type="file" id="cfile" accept="image/*" multiple hidden>
       </div>
     </div>
   </div>
@@ -1181,7 +1197,15 @@ function loadMarked() {
   markedP = new Promise((ok, no) => { const e = document.createElement('script'); e.src = `/garden/x/marked.js?v=${XV}`; e.onload = ok; e.onerror = () => { markedP = null; no(); }; document.head.append(e); });
   return markedP;
 }
-// 답 마크다운(맥 채팅과 같은 marked): 답 속 HTML은 글자 그대로, 웹 링크만 새 창, 그림은 이름만(맥 파일이라 폰에서 못 연다)
+// 답 속 그림: 맥의 파일은 문이 대신 준다(시스템 폴더 안이거나 그 대화 기록에 적힌 경로의 그림 파일만). 웹 그림은 폰 화면 규칙(CSP)상 링크로
+function apicTag(href, alt) {
+  const h = String(href || '').trim();
+  if (/^data:image\//i.test(h)) return `<img class="apic" src="${esc(h)}" alt="${esc(alt || '')}">`;
+  if (/^https?:\/\//i.test(h)) return `<a href="${esc(h)}" target="_blank" rel="noopener noreferrer">[그림: ${esc(alt || h)}]</a>`;
+  if (!CH || !h || /^[a-z]+:/i.test(h) && !/^file:/i.test(h)) return `<span class="cnote">[그림: ${esc(alt || h)}]</span>`;
+  return `<img class="apic" src="/garden/chat/file?sys=${enc(CH.sys)}${CH.sid ? '&sid=' + enc(CH.sid) : ''}&p=${enc(h)}" alt="${esc(alt || base(h))}">`;
+}
+// 답 마크다운(맥 채팅과 같은 marked): 답 속 HTML은 글자 그대로, 웹 링크만 새 창
 function mdh(text) {
   if (!mdR && window.marked) {
     mdR = new marked.Marked({ gfm: true, breaks: true });
@@ -1189,7 +1213,7 @@ function mdh(text) {
       html: ({ text }) => esc(text),
       code: ({ text }) => `<pre><code>${esc(text)}</code></pre>`,
       link({ href, tokens }) { const inner = this.parser.parseInline(tokens); return /^https?:\/\//i.test(href || '') ? `<a href="${esc(href)}" target="_blank" rel="noopener noreferrer">${inner}</a>` : inner; },
-      image: ({ text, href }) => `<span class="cnote">[그림: ${esc(text || href || '')}]</span>`,
+      image: ({ text, href }) => apicTag(href, text),
     } });
   }
   if (!mdR) return esc(text).replace(/\n/g, '<br>');
@@ -1227,10 +1251,19 @@ function think(on) {
   if (on && !t) { const el = document.createElement('div'); el.className = 'cthink'; el.innerHTML = '<i></i><i></i><i></i>'; const st = nearBottom(); msgs().append(el); if (st) toBottom(true); }
   if (!on) t?.remove();
 }
-function addUser(text, key, pics) {
+// 내 말풍선: [Image #N] 자리에 그 순서의 그림(맥 채팅과 같은 짝짓기). 표시보다 그림이 많으면 끝에
+const picTag = (u) => (u ? `<img class="pic" src="${esc(u)}" alt="사진">` : '<span class="picn">사진</span>');
+function userHtml(text, src, pics = 0) {
+  let k = 0;
+  let h = esc(text).replace(/\[Image #\d+\]/g, () => picTag(src(k++)));
+  for (; k < pics; k++) h += (h ? '\n' : '') + picTag(src(k));
+  return h;
+}
+const logPic = (uuid) => (k) => (uuid && CH?.sid ? `/garden/chat/img?sys=${enc(CH.sys)}&sid=${enc(CH.sid)}&u=${enc(uuid)}&n=${k}` : null);
+function addUser(text, key, pics, uuid) {
   if (key && CH.keys.has(key)) return null;
   if (key) CH.keys.add(key);
-  return add(`<div class="b">${esc(text)}${pics ? `${text ? '\n' : ''}[그림 ${pics}개]` : ''}</div>`, 'cu');
+  return add(`<div class="b">${userHtml(text, logPic(uuid), pics)}</div>`, 'cu');
 }
 function addAi(text, key) {
   if (key && CH.keys.has(key)) return;
@@ -1308,7 +1341,7 @@ function delta(text) {
 }
 // 기록 한 줄
 function renderHist(it) {
-  if (it.role === 'user') addUser(it.text, it.uuid && `${it.uuid}:u`, it.pics);
+  if (it.role === 'user') addUser(it.text, it.uuid && `${it.uuid}:u`, it.pics, it.uuid);
   else if (it.role === 'ai') addAi(it.text, it.uuid && `${it.uuid}:${it.i}`);
   else if (it.role === 'tool') { addTool(it.id, it.name, it.input, false, it.at); }
   else if (it.role === 'result') addResult(it.id, it.out, it.err, it.agent);
@@ -1336,7 +1369,7 @@ function handleEv(o, hk) {
     if (key && CH.keys.has(key)) return;
     const p = CH.pending.findIndex((x) => x.text.trim() === o.text.trim());
     if (p >= 0) { const [x] = CH.pending.splice(p, 1); x.el.classList.remove('pending'); x.el.querySelector('small')?.remove(); if (key) CH.keys.add(key); }
-    else addUser(o.text, key, o.pics);
+    else addUser(o.text, key, o.pics, o.uuid);
     think(true);
     return;
   }
@@ -1377,7 +1410,7 @@ function cclose() { ces?.close(); ces = null; if (CH) CH.closed = true; }
 async function openChat(id, want) {
   if (CH && CH.sys === id && !CH.closed && want === undefined && ces) { cfootDraw(); return; } // 이미 보고 있다
   cclose();
-  CH = { sys: id, sid: null, hk: null, live: null, convs: [], keys: new Set(), tools: new Map(), pending: [], cur: null, curText: '', stick: true, term: null };
+  CH = { sys: id, sid: null, hk: null, live: null, convs: [], keys: new Set(), tools: new Map(), pending: [], cur: null, curText: '', stick: true, term: null, pics: [] };
   $('cconvName').textContent = '대화';
   msgs().innerHTML = '<div class="cempty">불러오는 중…</div>';
   $('cfoot').innerHTML = '';
@@ -1497,7 +1530,7 @@ function cfootDraw() {
     return setCfh();
   }
   const mine = live?.busy && live.by === 'me', perm = permOf(CH.sys), pm = PERMS.find(([k]) => k === perm);
-  f.innerHTML = `${top}<div class="cin"><button class="cmodec${perm === 'plan' ? ' plan' : ''}" id="cperm"${mine ? ' disabled' : ''} aria-label="모드: ${esc(pm[1])}">${esc(pm[3])}</button><textarea id="cinput" rows="1" placeholder="${mine ? '이어서 보낼 말' : 'Claude에게'}"></textarea><button class="cgo stop" id="cstop" aria-label="멈추기" hidden>${STOP_I}</button><button class="cgo" id="csend" aria-label="보내기">${SEND_I}</button></div>`;
+  f.innerHTML = `${top}<div class="cpics" id="cpics">${picsHtml()}</div><div class="cin"><button class="cmodec${perm === 'plan' ? ' plan' : ''}" id="cperm"${mine ? ' disabled' : ''} aria-label="모드: ${esc(pm[1])}">${esc(pm[3])}</button><button class="cpicb" id="cpic" aria-label="사진 넣기">${PIC_I}</button><textarea id="cinput" rows="1" placeholder="${mine ? '이어서 보낼 말' : 'Claude에게'}"></textarea><button class="cgo stop" id="cstop" aria-label="멈추기" hidden>${STOP_I}</button><button class="cgo" id="csend" aria-label="보내기">${SEND_I}</button></div>`;
   const ta = $('cinput');
   ta.value = text; growC();
   if (focus) ta.focus();
@@ -1508,29 +1541,83 @@ function cfootDraw() {
 function sendBtns() {
   const ta = $('cinput'), go = $('csend'), st = $('cstop');
   if (!ta || !go) return;
-  const has = !!ta.value.trim(), mine = CH?.live?.busy && CH.live.by === 'me';
+  const pics = CH?.pics || [], has = !!ta.value.trim() || pics.length > 0, mine = CH?.live?.busy && CH.live.by === 'me';
   st.hidden = !(mine && !has);
   go.hidden = mine && !has;
-  go.disabled = !has;
+  go.disabled = !has || pics.some((x) => !x.data);
+}
+// 사진 넣기(2026-11-27): 폰에서 긴 변 1568px로 줄여(맥 채팅과 같은 크기) 입력 줄 위에 작게. 보내면 [Image #N] + 그림으로 간다
+const PIC_I = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="18" height="15" rx="3.2"/><circle cx="8.8" cy="9.8" r="1.7"/><path d="M21 15.5l-4.6-4.6L7.5 19.5"/></svg>';
+const X_I = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>';
+const PICS_MAX = 5, PICS_BYTES = 6 * 1024 * 1024; // 문과 같은 한도
+const picsHtml = () => (CH?.pics || []).map((x) => `<div class="pt" data-pid="${x.id}">${x.url ? `<img src="${esc(x.url)}" alt="">` : ''}<button data-unpic="${x.id}" aria-label="사진 빼기">${X_I}</button></div>`).join('');
+function picsDraw() { const t = $('cpics'); if (!t) return; t.innerHTML = picsHtml(); sendBtns(); setCfh(); }
+let picN = 0;
+async function shrinkPic(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = url; });
+    const k = Math.min(1, 1568 / Math.max(img.naturalWidth, img.naturalHeight));
+    const w = Math.max(1, Math.round(img.naturalWidth * k)), h = Math.max(1, Math.round(img.naturalHeight * k));
+    const cv = document.createElement('canvas');
+    cv.width = w; cv.height = h;
+    const g = cv.getContext('2d');
+    const draw = (bg) => { g.clearRect(0, 0, w, h); if (bg) { g.fillStyle = '#fff'; g.fillRect(0, 0, w, h); } g.drawImage(img, 0, 0, w, h); };
+    let du = '';
+    if (file.type === 'image/png') { draw(false); du = cv.toDataURL('image/png'); } // 화면 캡처는 PNG가 글자가 또렷하다
+    if (!du || du.length > 1.6e6) { draw(true); du = cv.toDataURL('image/jpeg', 0.85); } // JPEG는 투명이 없어 흰 바탕
+    const m = du.match(/^data:(image\/(?:png|jpeg));base64,(.+)$/);
+    return m ? { url: du, type: m[1], data: m[2] } : null;
+  } catch { return null; } finally { URL.revokeObjectURL(url); }
+}
+async function addPics(files) {
+  if (!CH) return;
+  const c = CH;
+  let list = [...files].filter((f) => /^image\//.test(f.type) || /\.(heic|heif)$/i.test(f.name));
+  const room = PICS_MAX - c.pics.length;
+  if (list.length > room) { add(`사진은 한 번에 ${PICS_MAX}장까지 보낼 수 있어요`, 'cnote'); list = list.slice(0, Math.max(0, room)); }
+  const slots = list.map((f) => ({ id: ++picN, f, url: null, type: null, data: null }));
+  c.pics.push(...slots);
+  picsDraw();
+  for (const x of slots) {
+    const r = await shrinkPic(x.f);
+    delete x.f;
+    if (!c.pics.includes(x)) continue; // 줄이는 동안 뺐다
+    if (!r) { c.pics.splice(c.pics.indexOf(x), 1); if (CH === c) add('이 사진은 읽지 못했어요', 'cnote warn'); }
+    else Object.assign(x, r);
+    if (CH === c) picsDraw();
+  }
+  if (CH === c && c.pics.reduce((n, x) => n + (x.data?.length || 0), 0) > PICS_BYTES) add('사진이 너무 커요. 몇 장을 빼 주세요', 'cnote warn');
+}
+function viewPic(src) {
+  const v = document.createElement('div');
+  v.className = 'pview';
+  v.innerHTML = `<img src="${esc(src)}" alt="">`;
+  v.addEventListener('click', () => v.remove());
+  document.body.append(v);
 }
 function setCfh() { document.documentElement.style.setProperty('--cfh', $('cfoot').offsetHeight + 'px'); }
 function growC() { const ta = $('cinput'); if (!ta) return; ta.style.height = '36px'; ta.style.height = Math.min(ta.scrollHeight, 160) + 'px'; sendBtns(); setCfh(); }
 async function csend() {
   const ta = $('cinput');
   if (!ta || !CH) return;
-  const text = ta.value.trim();
-  if (!text) return;
-  ta.value = ''; growC();
-  const el = add(`<div class="b">${esc(text)}</div>${CH.live?.busy ? '<small>대기 중</small>' : ''}`, 'cu pending');
-  const p = { text, el };
+  const text = ta.value.trim(), pics = CH.pics.slice();
+  if (!text && !pics.length) return;
+  if (pics.some((x) => !x.data)) return; // 아직 줄이는 중
+  if (pics.reduce((n, x) => n + x.data.length, 0) > PICS_BYTES) return add('사진이 너무 커요. 몇 장을 빼 주세요', 'cnote warn');
+  ta.value = ''; CH.pics = []; picsDraw(); growC();
+  // 맥 채팅과 같은 모양: [Image #1] [Image #2] 다음 줄에 글(문이 같은 순서로 그림을 끼운다). 다시 오는 메시지와 이 글로 짝짓는다
+  const full = pics.map((_, i) => `${i ? ' ' : ''}[Image #${i + 1}]`).join('') + (pics.length && text ? '\n' : '') + text;
+  const el = add(`<div class="b">${userHtml(full, (k) => pics[k]?.url)}</div>${CH.live?.busy ? '<small>대기 중</small>' : ''}`, 'cu pending');
+  const p = { text: full, el };
   CH.pending.push(p);
   CH.stick = true; toBottom(true);
-  if (!CH.sid) CH.title = text.slice(0, 40);
-  const r = await guarded('/garden/chat/send?sys=' + enc(CH.sys), { sid: CH.sid, text, perm: permOf(CH.sys) }, '맥의 Claude에게 보내기 전에 확인해요');
+  if (!CH.sid) CH.title = (text || '사진').slice(0, 40);
+  const r = await guarded('/garden/chat/send?sys=' + enc(CH.sys), { sid: CH.sid, text, perm: permOf(CH.sys), images: pics.map(({ type, data }) => ({ type, data })) }, '맥의 Claude에게 보내기 전에 확인해요');
   if (!CH) return;
   if (!r?.ok) {
     el.remove(); CH.pending = CH.pending.filter((x) => x !== p);
-    const t = $('cinput'); if (t && !t.value) { t.value = text; growC(); }
+    const t = $('cinput'); if (t && !t.value) t.value = text; if (pics.length && !CH.pics.length) { CH.pics = pics; picsDraw(); } growC();
     add(esc(r?.why || '맥에 닿지 못했어요'), 'cnote warn');
     if (r?.term) { const c = convOf(CH.sid); if (c) c.term = true; cfootDraw(); }
     if (r?.busy) { CH.live = { ...(CH.live || {}), busy: true, by: r.by === '맥' ? 'mac' : r.by }; cfootDraw(); } // 다른 곳의 차례가 진행 중이었다: 기다림으로
@@ -1632,7 +1719,7 @@ $('cmsgs').addEventListener('keydown', (e) => {
 });
 $('cmsgs').addEventListener('scroll', () => { if (!CH) return; CH.stick = nearBottom(); $('cdown').hidden = CH.stick; }, { passive: true });
 $('cdown').addEventListener('click', () => { const m = msgs(); m.scrollTo({ top: m.scrollHeight, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); });
-const CKEEP = '#csend, #cstop';
+const CKEEP = '#csend, #cstop, #cpic, [data-unpic]';
 $('cfoot').addEventListener('pointerdown', (e) => { if (e.target.closest(CKEEP)) e.preventDefault(); });
 $('cfoot').addEventListener('mousedown', (e) => { if (e.target.closest(CKEEP)) e.preventDefault(); });
 $('cfoot').addEventListener('click', (e) => {
@@ -1640,8 +1727,22 @@ $('cfoot').addEventListener('click', (e) => {
   if (e.target.closest('#cstop')) return cstop();
   if (e.target.closest('#cfromterm')) return fromTerm();
   if (e.target.closest('#cperm')) return permSheet();
+  if (e.target.closest('#cpic')) { if (CH && CH.pics.length >= PICS_MAX) return add(`사진은 한 번에 ${PICS_MAX}장까지 보낼 수 있어요`, 'cnote'); return $('cfile').click(); }
+  const un = e.target.closest('[data-unpic]');
+  if (un && CH) { CH.pics = CH.pics.filter((x) => String(x.id) !== un.dataset.unpic); return picsDraw(); }
   if (e.target.closest('#creconnect')) { cconnect(); cfootDraw(); }
 });
+$('cfile').addEventListener('change', (e) => { const fs = e.target.files; if (fs?.length) addPics(fs); e.target.value = ''; });
+// 사진·답 속 그림: 누르면 크게. 기록에 아직 안 적힌 사진(방금 온 메시지)은 한 번 더 부르고, 그래도 없으면 글자로
+$('cmsgs').addEventListener('click', (e) => { const im = e.target.closest('img.pic, img.apic'); if (im?.naturalWidth) viewPic(im.src); });
+$('cmsgs').addEventListener('error', (e) => {
+  const im = e.target;
+  if (!(im instanceof HTMLImageElement) || !im.matches('.pic, .apic')) return;
+  if (im.matches('.pic') && !im.dataset.again && im.src.includes('/garden/chat/img')) { im.dataset.again = '1'; setTimeout(() => { im.src += '&again=1'; }, 1500); return; }
+  const n = document.createElement('span');
+  if (im.matches('.pic')) { n.className = 'picn'; n.textContent = '사진'; } else { n.className = 'cnote'; n.textContent = `[그림: ${im.alt || ''}]`; }
+  im.replaceWith(n);
+}, true);
 $('cfoot').addEventListener('input', (e) => { if (e.target.id === 'cinput') growC(); });
 // 대화 목록(아래 시트): 새 대화 · 최근 대화(작업 중·기다림·터미널 표시)
 const agoT = (t) => { const m = Math.round((now() - t) / 60000); return m < 1 ? '방금' : m < 60 ? `${m}분 전` : m < 1440 ? `${Math.round(m / 60)}시간 전` : `${Math.round(m / 1440)}일 전`; };
