@@ -171,6 +171,8 @@ html:has(#sys:not([hidden])){overscroll-behavior:none}
 .menu button svg{width:20px;height:20px;flex:none;color:var(--ink-2)}
 .menu button:active{background:var(--press)}
 .menu button.danger,.menu button.danger svg{color:var(--wait)}
+.row .t small.js{color:var(--ink-2)}
+.row .t small.js span{color:var(--ink-3)}
 .menu button .mdot{width:7px;height:7px;margin-left:-4px;border-radius:50%;background:var(--ink-2)}
 #more{position:relative}
 #more.has::after{content:'';position:absolute;top:8px;right:7px;width:7px;height:7px;border-radius:50%;background:var(--ink-2)}
@@ -631,7 +633,9 @@ function systemsHtml() {
       const s = D.systems[id];
       const sub = s.held && s.held !== 'me' ? `<small class="held">${s.held === 'mac' ? LAPTOP_S : ''}${esc(s.held === 'mac' ? '맥' : s.held)}에서 쓰는 중</small>`
         : s.on ? '<small class="on">켜져 있어요</small>' : D.guard && s.on === false ? `<small>${esc(D.guard.why)} · 지금은 켜지 않아요</small>` : '';
-      return `<button class="row" data-open="${esc(id)}">${icon(id)}<span class="t"><b>${esc(s.name)}</b>${sub}</span>${termBadge(id)}<span class="chev">›</span></button>`;
+      // 정기 작업이 남긴 상태 한 줄(jobs.mjs의 @@garden status, 2026-11-27)
+      const js = s.status?.text ? `<small class="js">${esc(s.status.text)}<span> · ${agoT(s.status.at)}</span></small>` : '';
+      return `<button class="row" data-open="${esc(id)}">${icon(id)}<span class="t"><b>${esc(s.name)}</b>${js}${sub}</span>${termBadge(id)}<span class="chev">›</span></button>`;
     }).join('');
     return `<h2><span>${esc(sec.name || (i === 0 ? '시스템' : ''))}</span></h2><div class="list">${rows}</div>`;
   }).join('') + more;

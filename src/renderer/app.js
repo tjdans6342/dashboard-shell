@@ -1113,7 +1113,7 @@ function dockTip(el) {
     const id = el.dataset.id, s = byId[id];
     if (!s || el.classList.contains('big')) return; // 섬이 펼쳐져 있으면 그게 이름표 대신
     const n = sideOrder().indexOf(id), stt = statusOf(id);
-    html = `<b>${esc(s.name)}</b>${n >= 0 && n < 9 ? ` <kbd>⌘${n + 1}</kbd>` : ''}<span>${isOn(id) ? '켜짐' : '꺼짐'}</span>${stt.text ? `<span class="${stt.cls}">${esc(stt.text)}</span>` : ''}${stt.detail ? `<em>${esc(stt.detail)}</em>` : ''}`;
+    html = `<b>${esc(s.name)}</b>${n >= 0 && n < 9 ? ` <kbd>⌘${n + 1}</kbd>` : ''}<span>${isOn(id) ? '켜짐' : '꺼짐'}</span>${stt.text ? `<span class="${stt.cls}">${esc(stt.text)}</span>` : ''}${stt.detail || jobLine(id) ? `<em>${esc(stt.detail || jobLine(id))}</em>` : ''}`;
   }
   t.innerHTML = html;
   const r = el.getBoundingClientRect(); // CSS zoom이 걸린 상단 바도 화면 좌표로 온다
@@ -1138,13 +1138,22 @@ setInterval(() => { if (!ovOpen()) captureThumb(); }, 45000);
 const OV_COLORS = [['green', '초록', '48,164,108'], ['violet', '보라', '94,92,230'], ['amber', '주황', '214,140,40'], ['blue', '파랑', '10,132,255'], ['pink', '분홍', '200,80,140'], ['teal', '청록', '60,150,170'], ['brown', '갈색', '160,105,50'], ['gray', '회색', '120,120,128']]; // 자동은 앞 여섯 개(k % 6)라 갈색·회색은 고를 때만
 const tintOf = (color, k) => (OV_COLORS.find(([n]) => n === color) || OV_COLORS[k % 6])[2];
 let ovSel = null, ovShowHidden = false;
+// 정기 작업이 남긴 상태 한 줄(시스템 jobs.mjs의 @@garden {"status":…}, 2026-11-27): Claude가 하는 일이 없을 때 전체 보기 카드·독 이름표에
+let JOBST = {};
+async function loadJobStatus() {
+  try { JOBST = (await window.shell.jobsStatus()) || {}; } catch { JOBST = {}; }
+  if (ovOpen()) ovPatch();
+}
+const jobLine = (id) => JOBST[id]?.text || '';
+window.shell.onJobsStatus?.(() => loadJobStatus());
+setTimeout(loadJobStatus, 4000);
 function ovTile(id, i, extra = '') {
   const s = byId[id], stt = statusOf(id), th = THUMBS[id];
   const shot = th ? `<div class="ov-shot"><img src="${th}" alt="" draggable="false"></div>` // 이미지 기본 끌기가 카드 드래그를 가로챈다
     : `<div class="ov-shot ph">${iconHtml(s)}<small>${s.kind === 'term' ? '터미널 전용' : s.exists ? '아직 안 봄' : '폴더 없음'}</small></div>`;
   const chip = stt.text && stt.cls !== '' ? `<span class="chip ${stt.cls}">${esc(stt.text)}</span>` : stt.text && s.kind !== 'html' ? `<span class="chip">${esc(stt.text)}</span>` : '';
   const off = !isOn(id);
-  return `<div class="ov-t ${id === st.active ? 'cur' : ''} ${id === ovSel ? 'sel' : ''} ${off ? 'off' : ''} ${extra}" data-id="${id}" style="--i:${i}">${shot}<div class="pill"><i class="rd"></i>${iconHtml(s)}<span class="nm">${esc(s.name)}</span>${chip}</div><div class="ov-do">${esc(stt.detail || '')}</div></div>`;
+  return `<div class="ov-t ${id === st.active ? 'cur' : ''} ${id === ovSel ? 'sel' : ''} ${off ? 'off' : ''} ${extra}" data-id="${id}" style="--i:${i}">${shot}<div class="pill"><i class="rd"></i>${iconHtml(s)}<span class="nm">${esc(s.name)}</span>${chip}</div><div class="ov-do">${esc(stt.detail || jobLine(id))}</div></div>`;
 }
 // 구조(구역·순서·보관함)가 그대로면 다시 그리지 않고 상태만 바꾼다. 다시 그리면 썸네일을 전부 다시 읽어 끄기가 버벅였다
 let ovSigLast = '';
@@ -1160,7 +1169,7 @@ function ovPatch() {
     if (chip) { chip.className = `chip ${stt.cls}`; chip.textContent = stt.text; }
     else if (stt.cls && stt.text) t.querySelector('.pill')?.insertAdjacentHTML('beforeend', `<span class="chip ${stt.cls}">${esc(stt.text)}</span>`);
     const dd = t.querySelector('.ov-do');
-    if (dd) dd.textContent = stt.detail || '';
+    if (dd) dd.textContent = stt.detail || jobLine(id);
   }
   const on = SYSTEMS.filter((s) => isOn(s.id)).length;
   const lg = $('ovIn').querySelector('.ov-head .lg');
@@ -1203,6 +1212,7 @@ async function openOverview() {
   closePalette();
   await captureThumb(); // 지금 화면을 새로 찍어 카드와 배경으로
   ovSel = st.active;
+  loadJobStatus();
   $('ovBg').style.backgroundImage = THUMBS[st.active] ? `url(${THUMBS[st.active]})` : '';
   renderOverview();
   // 카드가 떠오르는 등장은 열 때만 (끄기·끌어 놓기로 다시 그릴 때마다 반짝이지 않게)

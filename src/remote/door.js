@@ -338,7 +338,7 @@ ul{list-style:none;padding:0;margin:16px 0}li a{display:flex;min-height:48px;ali
         claude: claudeRows, others, usage: usage ? (usage.tick(), usage.info()) : null,
         terms: termRows.map((t) => ({ sys: t.sys, claude: t.claude, held: !t.hold ? 'mac' : t.hold.dev === dev.id ? 'me' : t.hold.name })),
         sections: sec,
-        systems: Object.fromEntries([...vis.values()].map((s) => { const h = holderOf(s.id); return [s.id, { name: s.name, url: originOf(s.port) + '/', icon: icon(s.id), on: info.on?.[s.id] ?? null, held: !h ? null : h.who === 'ext:' + dev.id ? 'me' : h.who === 'mac' ? 'mac' : h.name }]; })),
+        systems: Object.fromEntries([...vis.values()].map((s) => { const h = holderOf(s.id); return [s.id, { name: s.name, url: originOf(s.port) + '/', icon: icon(s.id), on: info.on?.[s.id] ?? null, status: info.status?.[s.id] || null, held: !h ? null : h.who === 'ext:' + dev.id ? 'me' : h.who === 'mac' ? 'mac' : h.name }]; })),
       });
     }
     // 플랜 사용량: 폰에서 카드를 열 때. fresh(30초 이상) 안에 읽은 값이면 그대로, 아니면 다시 읽고(약 4초) 끝나면 답한다. 보기만이라 Face ID는 묻지 않는다

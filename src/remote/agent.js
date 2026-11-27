@@ -1092,7 +1092,7 @@ function jobNotify(s, n) {
 const testJobs = process.env.GARDEN_TEST_JOBS ? JSON.parse(process.env.GARDEN_TEST_JOBS) : null; // 시험용(test-agent): 가짜 시스템 폴더·빠른 시계
 const jobs = createJobs({
   systems: () => testJobs?.systems || settings.systems(), env, exe: process.execPath, stateFile: path.join(rDir, 'jobs.json'),
-  defer: jobDefer, notify: jobNotify, log, changed: () => broadcast({ ev: 'jobs' }, 'gate'),
+  defer: jobDefer, notify: jobNotify, log, changed: () => broadcast({ ev: 'jobs' }, 'gate'), statusChanged: () => broadcast({ ev: 'jobs-status' }, 'app'),
   ...(testJobs ? { startDelay: testJobs.start, everyMs: testJobs.every, tickMs: 100 } : {}),
 });
 // 앱이 꺼져 있을 때 Gate 패널의 줄을 누르면: 기억해 두었다가 켜진 앱이 가져간다(takeGo)
@@ -1153,7 +1153,7 @@ function homeInfo() {
   if (rest.length) sections.push({ name: '독에 없음', ids: rest });
   const icons = Object.fromEntries(systemsInfo().map((x) => [x.id, x.icon]));
   const on = Object.fromEntries(sys.map((s) => [s.id, s.fixedUrl ? null : !!servers.serverUrl(s)]));
-  return { sections, icons, on, app: hasRole('app'), claude: trayData?.rows || null };
+  return { sections, icons, on, app: hasRole('app'), claude: trayData?.rows || null, status: jobs.statuses() };
 }
 function qrSvg(url) {
   if (!qrcode || !url) return null;
@@ -1218,6 +1218,7 @@ const methods = {
   qr: (_c, url) => qrSvg(url),
   // 정기 작업(Gate 설정 창 '정기 작업' 칸·패널)
   jobsInfo: () => jobs.info(),
+  jobsStatus: () => jobs.statuses(), // 맥 전체 보기 카드: 정기 작업이 남긴 상태 한 줄
   jobOff: (_c, id, on) => jobs.setOff(String(id), !!on),
   jobStop: (_c, id) => jobs.stop(String(id)),
   gateOpen() { broadcast({ ev: 'gate-open' }, 'gate'); return hasRole('gate'); }, // 앱의 ⌘K '외부 기기 연결'
@@ -1261,7 +1262,7 @@ const methods = {
   async phoneOn() { cfg.enabled = true; saveCfg(); door.log({ ev: 'enable' }); await upOnce(); return stateOf(); },
   async phoneOff() { cfg.enabled = false; saveCfg(); door.pairing.close(); door.log({ ev: 'disable' }); await upOnce(); return stateOf(); },
 };
-for (const k of ['state', 'sync', 'pairOpen', 'pairStop', 'phoneOn', 'phoneOff', 'trayGet', 'gateQuit', 'exit', 'systemsInfo', 'logRows', 'gateOpen', 'holders', 'takeGo', 'termHolders', 'jobsInfo']) { const f = methods[k]; methods[k] = (_c, ...a) => f(...a); }
+for (const k of ['state', 'sync', 'pairOpen', 'pairStop', 'phoneOn', 'phoneOff', 'trayGet', 'gateQuit', 'exit', 'systemsInfo', 'logRows', 'gateOpen', 'holders', 'takeGo', 'termHolders', 'jobsInfo', 'jobsStatus']) { const f = methods[k]; methods[k] = (_c, ...a) => f(...a); }
 
 const ctl = net.createServer((c) => {
   c.setEncoding('utf8');

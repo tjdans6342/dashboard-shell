@@ -1785,6 +1785,7 @@ powerMonitor.on('unlock-screen', () => { screenLocked = false; });
 ipcMain.handle('mac:seen', () => !!win && !win.isDestroyed() && win.isVisible() && !win.isMinimized() && !screenLocked && powerMonitor.getSystemIdleTime() < 300);
 ipcMain.handle('server:seen', (_e, id) => (agentReady() ? agentCall('seen', id).catch(() => false) : false));
 // 끄기 전에 묻기: 외부 기기에서 보고 있나·Claude가 일하는 중인가(문이 안다)
+ipcMain.handle('jobs:status', () => (agentReady() ? agentCall('jobsStatus').catch(() => ({})) : {})); // 정기 작업이 남긴 상태 한 줄(전체 보기 카드·독 이름표)
 ipcMain.handle('server:stopInfo', (_e, id) => (agentReady() ? agentCall('stopInfo', id).catch(() => null) : null));
 // 한 시스템은 한 곳에서만: 맥에서 사람이 볼 때 잡는다(force = '여기서 열기'), 외부 기기가 잡고 있는 시스템(독 Handoff 배지)
 ipcMain.handle('server:claim', (_e, id, force) => (agentReady() ? agentCall('claim', id, !!force).catch(() => ({ ok: true, changed: false })) : { ok: true, changed: false }));
@@ -1943,6 +1944,7 @@ function agentConnect() {
         if (msg.ev === 'go') { trayGo(msg.d?.id, msg.d?.st); continue; } // Gate 메뉴의 줄을 누름
         if (msg.ev === 'stopped') { send('server:stopped', msg.d); continue; }
         if (msg.ev === 'job-note') { jobNote(msg.d); continue; } // 정기 작업 알림
+        if (msg.ev === 'jobs-status') { send('jobs:status'); continue; } // 정기 작업이 상태 한 줄을 바꿈
         if (msg.ev === 'term') { setTermHeld(msg.d?.tid, msg.d?.by); continue; } // 폰에서 이어 씀 / 맥으로 돌아옴
         if (msg.ev === 'chat-answered') { const key = chatByHost.get(msg.d?.hk) || chatFollow.get(msg.d?.hk)?.key; if (key) send('chat:answered', key, msg.d.rq, msg.d.by); continue; } // 폰에서 허락에 답함: 맥의 그 카드를 닫는다
         if (msg.ev === 'chat-phone') { send('chat:phone', msg.d?.sid); continue; } // 폰이 대화에 보냄: 맥에 열린 같은 대화면 따라 본다
