@@ -1555,6 +1555,16 @@ function followFeed(hk, F, data) {
     send('chat:event', F.key, o);
   }
 }
+// 대화를 터미널로 옮기기 전에 폰이 가진 같은 대화의 claude를 끈다(쉬는 중일 때만). 남겨 두면 한 대화에 claude가 둘이 되어
+// 기록이 갈라지고, 폰 알림이 둘의 상태를 번갈아 보며 '끝났어요'를 쌓았다(2026-11-27). 진행 중이면 false
+ipcMain.handle('chat:freePhone', async (_e, sid) => {
+  const ph = await phoneOwned(sid);
+  if (!ph) return true;
+  if (ph.meta.busy) return false;
+  await chatc.call('pkill', ph.key).catch(() => {});
+  for (let i = 0; i < 30 && (await phoneOwned(sid)); i++) await new Promise((r) => setTimeout(r, 100));
+  return true;
+});
 ipcMain.handle('chat:follow', async (_e, key, sid) => {
   if (!sid || chats.has(key)) return null;
   const ph = await phoneOwned(sid);

@@ -2763,6 +2763,7 @@ async function moveToTerm() {
   if (!sid) { toast('채팅에 옮길 대화가 없어요 · 터미널로만 바꿉니다'); return setMode('term'); }
   if (c.sending) return toast('답변이 끝난 뒤 옮길 수 있어요');
   if (bgRun(c)) return toast('에이전트가 일을 끝낸 뒤 옮길 수 있어요');
+  if (!(await window.shell.chatFreePhone(sid))) return toast(`${esc(c.follow?.by || '폰')}에서 진행 중이에요 · 끝난 뒤 옮길 수 있어요`);
   window.shell.chatStop(c.key);
   setMode('term');
   for (let i = 0; i < 40 && !(await window.shell.ptyFg(id)); i++) await sleep(100); // 처음 여는 터미널이면 셸이 뜰 때까지

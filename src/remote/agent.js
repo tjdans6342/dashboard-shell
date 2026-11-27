@@ -904,6 +904,9 @@ function pushTick() {
   let files = [];
   try { files = fs.readdirSync(SESS_DIR).filter((f) => /^\d+\.json$/.test(f)); } catch {}
   const seen = new Set();
+  // 한 대화(세션 id)를 claude 둘이 함께 열고 있을 수 있다(폰 채팅의 쉬는 claude + 터미널의 claude --resume). 파일마다 따로 보면 3초마다 쉼 ↔ 작업 중이
+  // 번갈아 '끝났어요'가 쌓였다(2026-11-27 사용자 피드백: 폰에 끝났어요 8개). 대화마다 가장 바쁜 상태 하나로 본다(기다림 > 작업 중 > 쉼)
+  const RANK = { wait: 2, busy: 1, idle: 0 }, byKey = new Map();
   for (const f of files) {
     let j;
     try { j = JSON.parse(fs.readFileSync(path.join(SESS_DIR, f), 'utf8')); } catch { continue; }
@@ -913,6 +916,11 @@ function pushTick() {
     const k = j.sessionId || 'pid:' + j.pid, prev = pushPrev.get(k);
     let st = j.status === 'busy' ? 'busy' : j.status === 'waiting' ? 'wait' : 'idle';
     if (st === 'wait' && j.waitingFor === 'dialog open' && prev?.st !== 'busy') st = prev?.st || 'idle'; // 사용자가 직접 연 /usage 같은 창(앱과 같은 규칙)
+    const had = byKey.get(k);
+    if (!had || RANK[st] > RANK[had.st]) byKey.set(k, { j, s, st });
+  }
+  for (const [k, { j, s, st }] of byKey) {
+    const prev = pushPrev.get(k);
     seen.add(k);
     pushPrev.set(k, { st, since: prev && prev.st === st ? prev.since : Date.now(), busyAt: st === 'busy' ? (prev?.st === 'busy' || prev?.st === 'wait' ? prev.busyAt : Date.now()) : prev?.busyAt });
     if (!prev) continue; // 처음 본 세션은 알리지 않는다(문이 막 켜졌을 때 쏟아지지 않게)
