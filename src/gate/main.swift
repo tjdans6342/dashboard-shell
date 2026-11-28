@@ -6,12 +6,16 @@
 //   3. 메뉴 막대 아이콘(앱이 켜져 있으면 앱이 보낸 Claude 현황 글)과 누르면 뜨는 Garden 모양 패널(panel.html): Claude 현황·외부 기기 연결(켜고 끄기·새 기기)·Garden 열기
 //      자주 안 쓰는 것(기기 관리·보일 시스템·접속 기록·Garden Gate)은 따로 뜨는 설정 창(같은 panel.html#settings)
 //   4. 아이콘 위치를 문을 거쳐 앱에 알린다(앱이 그 아래에 말풍선을 띄운다)
-//   5. 맥 상태(덮개·배터리·열·저전력 모드)를 문에 알린다(5-2: 문이 열 안전장치를 판단하고 외부 기기에 보여 준다)
+//   5. 맥 상태(덮개·배터리·열·저전력 모드·인터넷 연결)를 문에 알린다(5-2: 문이 열 안전장치를 판단하고 외부 기기에 보여 준다)
 // 빌드: scripts/package.js(swiftc). 시험할 때는 GARDEN_GATE_USERDATA·GARDEN_GATE_EXE·GARDEN_GATE_AGENT·GARDEN_GATE_PANEL로 경로를 바꾼다
 import AppKit
+import CoreLocation
+import CoreWLAN
 import IOKit
 import IOKit.ps
 import LocalAuthentication
+import Network
+import SystemConfiguration
 import WebKit
 
 let fm = FileManager.default
@@ -147,6 +151,18 @@ final class Link {
 }
 
 // ---------- 5. 맥 상태 ----------
+// Wi-Fi 이름을 읽으려면 위치 접근 허락이 필요하다(macOS). 처음 한 번만 묻고, 허락이 바뀌면 알린다. 위치는 읽지 않는다
+final class LocAuth: NSObject, CLLocationManagerDelegate {
+  private let m = CLLocationManager()
+  private let changed: () -> Void
+  init(_ changed: @escaping () -> Void) {
+    self.changed = changed
+    super.init()
+    m.delegate = self
+    if m.authorizationStatus == .notDetermined { m.requestWhenInUseAuthorization() }
+  }
+  func locationManagerDidChangeAuthorization(_ m: CLLocationManager) { changed() }
+}
 // 열·저전력 모드·배터리·덮개는 macOS가 바뀔 때 알려 주고, 사람이 쓰는 중(입력)은 30초마다 본다. 바뀐 것만 넘긴다
 final class MacWatch {
   var onChange: (([String: Any]) -> Void)?
@@ -155,6 +171,9 @@ final class MacWatch {
   private var psSource: CFRunLoopSource?
   private var lidPort: IONotificationPortRef?
   private var lidNote: io_object_t = 0
+  private var pathMon: NWPathMonitor?
+  private var loc: LocAuth?
+  static var path: NWPath? // 메인 스레드에서만
   func start() {
     NotificationCenter.default.addObserver(forName: ProcessInfo.thermalStateDidChangeNotification, object: nil, queue: .main) { [weak self] _ in self?.check() }
     NotificationCenter.default.addObserver(forName: .NSProcessInfoPowerStateDidChange, object: nil, queue: .main) { [weak self] _ in self?.check() }
@@ -190,6 +209,13 @@ final class MacWatch {
       }
       IOObjectRelease(root)
     }
+    // 인터넷 연결(유선·Wi-Fi·핫스팟)이 바뀌면 바로. Wi-Fi 이름은 macOS가 위치 정보로 봐서 Garden Gate에 위치 접근을 허락해야 읽힌다
+    // (2026-11-28 사용자 요청: 폰의 맥 상태에 어느 인터넷에 붙어 있는지. 위치 자체는 읽지 않는다). 허락이 바뀌면 다시 보낸다
+    let pm = NWPathMonitor()
+    pm.pathUpdateHandler = { [weak self] p in MacWatch.path = p; self?.check() }
+    pm.start(queue: .main)
+    pathMon = pm
+    loc = LocAuth { [weak self] in self?.check() }
     let t = Timer(timeInterval: 30, repeats: true) { [weak self] _ in self?.check() }
     t.tolerance = 10
     RunLoop.main.add(t, forMode: .common)
@@ -240,7 +266,21 @@ final class MacWatch {
                         "ac": (desc[kIOPSPowerSourceStateKey] as? String) == kIOPSACPowerValue]
       }
     }
+    if let p = path { d["net"] = netInfo(p) }
     return d
+  }
+  // 지금 인터넷이 나가는 연결: kind = wifi·ethernet·cellular·none, name = Wi-Fi 이름(위치 접근을 허락했을 때만)·유선 어댑터 이름,
+  // hotspot = iPhone 개인용 핫스팟(Wi-Fi·USB). macOS가 핫스팟을 '비싼 연결'(isExpensive)로 표시한다
+  static func netInfo(_ p: NWPath) -> [String: Any] {
+    guard p.status == .satisfied, let i = p.availableInterfaces.first(where: { $0.type == .wifi || $0.type == .wiredEthernet || $0.type == .cellular }) else { return ["kind": "none"] }
+    var n: [String: Any] = ["kind": i.type == .wifi ? "wifi" : i.type == .wiredEthernet ? "ethernet" : "cellular"]
+    if p.isExpensive { n["hotspot"] = true }
+    if i.type == .wifi {
+      if let s = CWWiFiClient.shared().interface(withName: i.name)?.ssid(), !s.isEmpty { n["name"] = s }
+    } else if let all = SCNetworkInterfaceCopyAll() as? [SCNetworkInterface],
+              let sc = all.first(where: { (SCNetworkInterfaceGetBSDName($0) as String?) == i.name }),
+              let nm = SCNetworkInterfaceGetLocalizedDisplayName(sc) as String? { n["name"] = nm }
+    return n
   }
   // 마지막 키·마우스 입력 뒤 초(IOHIDSystem HIDIdleTime, 권한 없이 읽힌다)
   static func idleSeconds() -> Double {

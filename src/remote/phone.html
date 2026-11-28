@@ -525,6 +525,18 @@ const HEAT_DESC = {
   serious: '뜨거워요. macOS가 속도를 줄이기 시작했어요. 아무도 맥을 안 쓰면 Garden이 시스템을 새로 켜지 않아요.',
   critical: '아주 뜨거워요. 식을 때까지 Garden이 시스템을 꺼요. 가방에 있다면 꺼내 주세요.',
 };
+// 인터넷 연결(2026-11-28 사용자 요청: 덮개를 닫고 들고 다닐 때 맥이 어느 Wi-Fi·유선·핫스팟에 붙어 있는지)
+const WIFI = '<svg width="18" height="14" viewBox="0 0 18 14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M1.58 5.38A10.5 10.5 0 0 1 16.42 5.38"/><path d="M4.19 7.99A6.8 6.8 0 0 1 13.81 7.99"/><path d="M6.74 10.54A3.2 3.2 0 0 1 11.26 10.54"/><circle cx="9" cy="12.8" r="1.05" fill="currentColor" stroke="none"/></svg>';
+const PLUG = '<svg width="16" height="14" viewBox="0 0 16 14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"><path d="M1.8 2.6h12.4v7.6h-3.1v2.2H4.9v-2.2H1.8z"/><path d="M5.6 5.4v1.6M8 5.4v1.6M10.4 5.4v1.6"/></svg>';
+const LINK = '<svg width="18" height="14" viewBox="0 0 18 14" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="6.4" cy="7" r="4"/><circle cx="11.6" cy="7" r="4"/></svg>';
+function netRow(n, row) {
+  if (!n) return;
+  const nm = n.name ? ` · ${n.name}` : '';
+  if (n.kind === 'none') row(WIFI, '인터넷 연결 없음', '맥이 인터넷에 연결돼 있지 않아요.', 'warn');
+  else if (n.hotspot || n.kind === 'cellular') row(LINK, `핫스팟${nm}`, '폰 데이터로 연결돼 있어요. 맥에서 큰 동기화(OneDrive·iCloud)가 돌면 데이터가 많이 나갈 수 있어요.');
+  else if (n.kind === 'wifi') row(WIFI, `Wi-Fi${nm}`, n.name ? 'Wi-Fi로 인터넷에 연결돼 있어요.' : 'Wi-Fi로 연결돼 있어요. 이름을 보려면 맥의 시스템 설정 → 개인정보 보호 및 보안 → 위치 서비스에서 Garden Gate를 켜 주세요.');
+  else row(PLUG, `유선${nm}`, '랜선으로 인터넷에 연결돼 있어요.');
+}
 const GAUGE = '<svg width="18" height="14" viewBox="0 0 18 14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M2 12a7 7 0 0 1 14 0"/><path d="M9 12l3.2-4.6"/></svg>';
 function macInfo() {
   const m = D?.mac;
@@ -542,6 +554,7 @@ function macInfo() {
     row(thermoIcon(m.thermal), `${m.batteryTemp != null ? `배터리 온도 ${m.batteryTemp}°C · ` : ''}${{ nominal: '정상', fair: '따뜻함', serious: '뜨거움', critical: '아주 뜨거움' }[m.thermal]}`,
       HEAT_DESC[m.thermal] + (m.batteryTemp != null ? ' 온도는 배터리 온도예요(CPU 온도는 macOS가 알려 주지 않아요).' : ''), hot ? 'warn' : m.thermal === 'fair' ? 'amber' : '');
   }
+  netRow(m.net, row);
   row(GAUGE, D.mode === 'save' ? '절약 모드' : '보통 모드', D.mode === 'save' ? '아무도 맥을 안 쓰고 배터리로 돌거나 저전력 모드라서, 시스템들을 저전력 코어로 천천히 돌려요.' : '시스템들을 보통 속도로 돌려요.');
   if (D.guard) row(thermoIcon('serious'), '안전장치', guardText(D.guard), 'warn');
   return `<div class="macinfo${infoAnim ? ' anim' : ''}">${rows.join('')}</div>`;
