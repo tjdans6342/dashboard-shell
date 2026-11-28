@@ -101,6 +101,22 @@ const SPEC = {
     { from: 'inbox', to: 'now', label: '고르기' }, { from: 'inbox', to: 'later' }, { from: 'inbox', to: 'quit', dash: true },
     { from: 'now', to: 'done', label: '✓' }, // 되돌아가는 선(나중에 → 읽는 중)은 두지 않는다: 칸 위를 가로지른다. 설명 창에 글로
   ],
+  // 보기: 맨 위 칩. 누르면 hl 칸만 진하게 남고, 그 규칙의 세부 단계가 지도 아래에 번호를 달고 생긴다.
+  // 단계는 기본으로 차례대로 이어진다. 갈림길은 at(그 구역 안 [열, 줄])·from(들어오는 앞 단계 번호, 0부터)·label
+  lenses: [
+    { id: 'judge', title: '판정 기준', sub: '거르기 · 판정 · 새 추천에서', hl: ['filter', 'judge', 'hold', 'inbox'], steps: [
+      { title: '소개 글 읽기', sub: '출판사 소개와 목차만 읽어요. 서평은 보지 않아요.' },
+      { title: '관심사와 비교', sub: '최근 석 달 동안 고른 책의 주제와 견줘요.' },
+      { title: '추천', sub: '닿고, 300쪽 안팎이면 새 추천으로.', at: [2, 0], from: [1] },
+      { title: '보류', sub: '닿지만 너무 길거나, 비슷한 책을 읽는 중이면.', at: [2, 1.15], from: [1], label: '애매하면' },
+      { title: '이유 한 줄', sub: '추천 · 보류마다 왜 그렇게 봤는지 한 줄. 칸 설명에서 보여요.', at: [3, 0], from: [2, 3] }] },
+    { id: 'pick', title: '고르는 법', sub: '새 추천 · 읽는 중 · 그만둠에서', hl: ['inbox', 'now', 'quit', 'done'], steps: [
+      { title: '한 권만 펴기', sub: '읽는 중이 둘이면 새로 펴지 않아요.' },
+      { title: '50쪽 읽기', sub: '50쪽까지는 재미없어도 읽어요.' },
+      { title: '계속', sub: '다시 펴고 싶으면 끝까지.', at: [2, 0], from: [1] },
+      { title: '그만둠', sub: '다시 펴고 싶지 않으면 그만둠으로. 이유는 적지 않아요.', at: [2, 1.15], from: [1], label: '안 펴지면' },
+      { title: '문장 하나', sub: '다 읽으면 기억에 남은 문장 하나를 적어요.', at: [3, 0], from: [2] }] },
+  ],
 };
 
 const map = WorkflowMap.mount({
