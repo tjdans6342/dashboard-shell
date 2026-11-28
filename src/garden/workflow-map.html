@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>흐름 지도 예시</title>
+<!-- 흐름 지도(워크플로 지도) 예시 — Garden 공통 부품. 처음엔 Notice Tracker가 만들었다(2026-11-27), 2026-11-28 공통으로 옮겼다.
+     이 파일은 보는 예시다: open .garden/workflow-map.html 로 미리보기 창에서 열어 본다.
+     시스템에서 쓸 때는 workflow-map.js·workflow-map.css를 public/lib/에 복사하고, 이 파일처럼 화면 파일 하나를 만든다
+     (아래 경로를 lib/workflow-map.css·lib/workflow-map.js로). 데이터는 그 시스템 API에서 받는다(load) -->
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%236E7079'/%3E%3C/svg%3E">
+<style>
+  /* 색 토큰: 그 시스템 화면의 토큰을 그대로 쓴다(style-guide와 같은 이름) */
+  :root {
+    --bg: #F5F6F8; --surface: #FFFFFF; --surface-2: #F1F3F5; --line: #E3E6EA; --line-2: #EDEFF2; --hover: rgba(25, 31, 40, .04);
+    --ink: #191F28; --ink-2: #4E5968; --ink-3: #636C78; --ink-4: #AEB5BE;
+    --c1: #2a78d6; --c2: #eb6834; --c3: #1baf7a; --c4: #eda100;
+    --r: 12px; --r-sm: 8px;
+    --shadow: 0 1px 2px rgba(25, 31, 40, .04), 0 2px 8px rgba(25, 31, 40, .04);
+    --font: "Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", sans-serif;
+    --dur-fast: 140ms; --dur: 220ms; --ease: cubic-bezier(.2, .7, .2, 1);
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #101216; --surface: #181B21; --surface-2: #1F232A; --line: #2A2F37; --line-2: #22262D; --hover: rgba(255, 255, 255, .04);
+      --ink: #ECEEF1; --ink-2: #C3C8D0; --ink-3: #8D96A2; --ink-4: #4F5661;
+      --c1: #3987e5; --c2: #d95926; --c3: #199e70; --c4: #c98500;
+      --shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 2px 8px rgba(0, 0, 0, .2);
+      color-scheme: dark;
+    }
+  }
+</style>
+<link rel="stylesheet" href="workflow-map.css">
+</head>
+<body>
+<script src="workflow-map.js"></script>
+<script>
+// ════════════════════════════════════════════════════════════════
+// 예시 시스템: 읽을 책 고르기. ① 모으기(자동) → ② 고르기(내가)
+// 실제 시스템에서는 load가 그 시스템 API를 부르고, 칸의 숫자·설명은 받은 데이터에서 만든다
+// ════════════════════════════════════════════════════════════════
+const { esc } = WorkflowMap;
+const DATA = {
+  running: false, last: '11/24 09:02',
+  src: { store: 12, lib: 4 }, run: { got: 16, fresh: 11, ruled: 6, judged: 30 },
+  judged: { O: 8, mid: 9, X: 13 },
+  box: { inbox: ['아주 작은 습관의 힘', '공정하다는 착각', '이기적 유전자'], now: ['물고기는 존재하지 않는다', '도둑맞은 집중력'], later: 5, quit: 2, done: 14 },
+};
+// 설명 창 부품: 숫자 줄(.wm-stats), 접는 목록(.wm-fold), 목록(.wm-list), 할 일 단추(.wm-go). 핵심(한 줄 설명·숫자·단추)만 펼치고 나머지는 접는다
+const stats = (pairs) => `<div class="wm-stats">${pairs.map(([n, l]) => `<span><b>${n}</b><i>${esc(l)}</i></span>`).join('')}</div>`;
+const fold = (label, html, n) => `<details class="wm-fold"><summary>${esc(label)}${n == null ? '' : ` <b>${n}</b>`}</summary><div class="wm-fold-body">${html}</div></details>`;
+const list = (items) => `<ul class="wm-list">${items.map((t) => `<li>${esc(t)}</li>`).join('')}</ul>`;
+const chip = (c, name, tail) => `<span class="wm-chip">${c ? `<i class="${c}"></i>` : ''}${esc(name)}<em>${esc(tail)}</em></span>`;
+
+const SPEC = {
+  grid: { x: 290, y: 100 }, // 칸을 at: [열, 줄]로 놓는다
+  regions: [ // x·y·w·h를 비우면 그 구역 칸들을 감싼다
+    { id: 'collect', title: '① 모으기', sub: '자동 · 프로그램이 매주 받고 Claude가 판정' },
+    { id: 'pick', title: '② 고르기', sub: '내가 고름 · 읽는 중·나중에·그만둠' },
+  ],
+  nodes: [
+    { id: 'store', region: 'collect', at: [0, 0], title: '서점 신간', sub: (d) => `매주 받음 · 새 책 ${d.src.store}`,
+      near: (d) => `<span class="wm-near">${chip('c1', '교보 신간', `${d.src.store}`)}${chip('c1', '알라딘 신간', '0')}</span>`,
+      detail: (d) => ({ sub: '모으기 · 볼 곳', html: `<p>매주 월요일 신간 목록을 받아요.</p>${stats([[d.src.store, '지난주 새 책'], [2, '볼 곳']])}${fold('볼 곳', list(['교보 신간 · script', '알라딘 신간 · script']), 2)}` }) },
+    { id: 'lib', region: 'collect', at: [0, 1], title: '도서관 알림', sub: (d) => `매주 받음 · 새 책 ${d.src.lib}`,
+      detail: (d) => ({ sub: '모으기 · 볼 곳', html: `<p>희망 도서가 들어오면 알림을 받아요.</p>${stats([[d.src.lib, '지난주 새 책']])}` }) },
+    { id: 'friend', region: 'collect', at: [0, 2.4], kind: 'ghost', title: '친구 추천', sub: '손으로 넣는 곳',
+      detail: () => ({ sub: '모으기 · 볼 곳', html: '<p>대화에 책 이름을 붙이면 같은 판정을 거쳐요.</p>' }) },
+    { id: 'check', region: 'collect', at: [1, 0.5], kind: (d) => (d.running ? 'key' : ''), title: '매주 확인',
+      sub: (d) => (d.running ? '확인 중…' : `월요일 9시 · 마지막 ${d.last}`),
+      near: (d) => `<span class="wm-near lines"><span>받음 ${d.run.got} · 처음 본 것 ${d.run.fresh}</span></span>`,
+      detail: (d) => ({ sub: '모으기 · 받기', html: `<p>${d.running ? '지금 확인 중이에요.' : `매주 월요일 9시에 돌아요. 마지막 ${d.last}`}</p>`
+        + stats([[d.run.got, '받음'], [d.run.fresh, '처음 본 것'], [d.run.ruled, '규칙으로 뺌']])
+        + (d.running ? '' : '<button type="button" class="wm-go" data-recheck>지금 다시 확인</button>')
+        + fold('언제·어떻게 도나요', '<p>Garden Gate가 1시간마다 jobs.mjs를 깨우고, 월요일 9시가 지난 첫 번에 한 번 받아요. 도는 동안은 선이 계속 흘러요(flow: loop).</p>') }) },
+    { id: 'ask', region: 'collect', at: [1, 2.4], title: '말할 때 찾기', sub: '대화에서 말하면 Claude가',
+      detail: () => ({ sub: '모으기 · 받기', html: '<p>"요즘 나온 과학책 찾아 줘"처럼 말하면 Claude가 찾아 넣어요.</p>' }) },
+    { id: 'filter', region: 'collect', at: [2, 1.45], title: '거르기', sub: (d) => `이미 읽은 것·규칙으로 뺌 · 지난번 ${d.run.ruled}권`,
+      detail: (d) => ({ sub: '모으기 · AI 전에', html: `<p>판정 전에 이미 읽은 것과 분명히 아닌 것을 빼요.</p>${stats([[d.run.ruled, '규칙으로 뺌']])}${fold('규칙으로 빼는 것', '<p>수험서·문제집, 이미 읽은 책, 같은 책의 다른 판.</p>')}` }) },
+    { id: 'judge', region: 'collect', at: [3, 1.45], title: '판정', sub: (d) => `Claude · ${d.run.judged}권 판정`,
+      near: (d) => `<span class="wm-near lines"><span>추천 ${d.judged.O} · 보류 ${d.judged.mid} · 제외 ${d.judged.X}</span></span>`,
+      detail: (d) => ({ sub: '모으기 · 판정', html: `<p>Claude가 소개 글을 읽고 추천·보류·제외로 나눠요.</p>${stats([[d.judged.O, '추천'], [d.judged.mid, '보류'], [d.judged.X, '제외']])}` }) },
+    { id: 'hold', region: 'collect', at: [3, 2.7], kind: 'ghost', title: (d) => `Claude 보류 ${d.judged.mid}`, sub: '애매해서 뺀 것',
+      detail: () => ({ sub: '판정 결과', html: '<p>애매한 것. 목록 맨 아래 흐린 글자로만 보여요.</p>' }) },
+
+    { id: 'inbox', region: 'pick', at: [4.3, 1.45], kind: (d) => (d.box.inbox.length ? 'key' : ''), title: (d) => `새 추천 ${d.box.inbox.length}`, sub: '아직 안 고른 것',
+      detail: (d) => ({ sub: '고르기', html: `<p>아직 안 고른 추천이에요.</p>${fold('새 추천', list(d.box.inbox), d.box.inbox.length)}` }) },
+    { id: 'now', region: 'pick', at: [5.3, 0.45], title: (d) => `읽는 중 ${d.box.now.length}`, sub: '지금 펴 둔 책',
+      detail: (d) => ({ sub: '고르기', html: fold('읽는 중', list(d.box.now), d.box.now.length) }) },
+    { id: 'later', region: 'pick', at: [5.3, 1.45], title: (d) => `나중에 ${d.box.later}`, sub: '담아 둔 책',
+      detail: (d) => ({ sub: '고르기', html: `<p>담아 둔 책. 펴면 읽는 중으로 옮겨요.</p>${stats([[d.box.later, '담아 둔 책']])}` }) },
+    { id: 'quit', region: 'pick', at: [5.3, 2.45], kind: 'ghost', title: (d) => `그만둠 ${d.box.quit}`, sub: '50쪽 넘겨도 다시 펴고 싶지 않던 것' },
+    { id: 'done', region: 'pick', at: [6.3, 1.45], title: (d) => `다 읽음 ${d.box.done}`, sub: '기억에 남은 문장 하나씩' },
+  ],
+  edges: [ // col(움직임 차례)을 비우면 선을 따라 저절로. label은 갈림길에만
+    { from: 'store', to: 'check' }, { from: 'lib', to: 'check' }, { from: 'friend', to: 'ask' },
+    { from: 'check', to: 'filter' }, { from: 'ask', to: 'filter' }, { from: 'filter', to: 'judge' },
+    { from: 'judge', to: 'inbox', label: '추천' }, { from: 'judge', to: 'hold', side: 'down' },
+    { from: 'inbox', to: 'now', label: '고르기' }, { from: 'inbox', to: 'later' }, { from: 'inbox', to: 'quit', dash: true },
+    { from: 'now', to: 'done', label: '✓' }, // 되돌아가는 선(나중에 → 읽는 중)은 두지 않는다: 칸 위를 가로지른다. 설명 창에 글로
+  ],
+};
+
+const map = WorkflowMap.mount({
+  spec: SPEC,
+  back: 'style-guide.html',
+  name: '흐름 지도',
+  sub: '예시 · 읽을 책 고르기',
+  load: async () => DATA,
+  sig: (d) => JSON.stringify([d.running, d.last]),
+  flow: (d) => (d.running ? 'loop' : 'once'), // 도는 동안만 계속 흐른다
+});
+// 설명 창 안의 단추: document 클릭으로 받는다
+document.addEventListener('click', (e) => {
+  if (!e.target.closest('[data-recheck]')) return;
+  DATA.running = true; map.reload();
+  setTimeout(() => { DATA.running = false; DATA.last = '방금'; map.reload(); }, 8000);
+});
+</script>
+</body>
+</html>
