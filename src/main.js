@@ -1191,7 +1191,9 @@ function bubbleWin() {
     webPreferences: { preload: path.join(__dirname, 'bubble', 'bubble-preload.js'), sandbox: true, contextIsolation: true, nodeIntegration: false },
   });
   bubble.setAlwaysOnTop(true, 'pop-up-menu');
-  bubble.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  // skipTransformProcessType: 그냥 부르면 Electron이 전체 화면 위에 띄우려고 앱을 Dock 없는 앱(UIElement)으로 바꾸고 되돌리지 않는다
+  // (2026-11-28 사용자 피드백: Garden이 켜져 있는데 Dock 아이콘 아래 점이 가끔 사라졌다 = 첫 말풍선 뒤로 내내). 패널 창이라 바꾸지 않아도 전체 화면 위에 뜬다(시험 앱으로 확인)
+  bubble.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
   bubble.loadFile(path.join(__dirname, 'bubble', 'bubble.html'));
   bubble.on('closed', () => { bubble = null; bubbleCur = null; });
   return bubble;
