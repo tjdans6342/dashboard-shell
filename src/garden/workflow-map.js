@@ -1,5 +1,6 @@
 // 흐름 지도(워크플로 지도) 틀 — Garden 공통 부품. 처음엔 Notice Tracker가 만들었다(2026-11-27: 워크플로 전체를 탭에 넣지 않고,
 // 확대·축소되는 캔버스에서 마인드맵처럼 보고, 칸을 누르면 설명이 뜨게). 2026-11-28 사용자 요청으로 Garden 공통으로 옮겼다.
+// 2026-11-29 보기(lenses)·'계속 흐르기' 스위치를 더했다(사용자가 기획 중인 다른 지도에 붙여 써 보고 틀로 올리자고 한 것).
 //
 // 언제: 단계가 갈라지고 합쳐지는 흐름(수집 → 거르기 → 판정 → 분류 같은 파이프라인)을 한 장에 보일 때. 화면에 펼치지 않고,
 //   그 화면의 카드에는 요약 한두 줄과 '지도 열기' 단추만 두고 지도는 따로 연다(style-guide '무엇을 펼칠지').
@@ -14,7 +15,8 @@
 //      back: 돌아갈 주소, name·sub: 맨 위 줄 이름(값이나 (data) => 값), every: 다시 받는 간격(ms, 기본 10초)
 //      flow: 선이 차례로 켜지는 움직임. 'once'(기본, 열 때 한 번) · 'loop'(계속) · 'off'. 값이나 (data) => 값.
 //        'loop'는 실제로 도는 중일 때만(예: (d) => d.running ? 'loop' : 'once'). 계속 도는 효과는 그동안 CPU를 쓴다(style-guide '움직임')
-//      돌려주는 지도: zoom('in'|'out'|'reset'|'fit')·focus(칸 id)·reload()(바로 다시 받기)·replay()(흐름 한 번 더)
+//        보는 사람은 맨 위 줄 '계속 흐르기' 스위치로 계속 흐르게 할 수 있다(그 브라우저에 페이지마다 기억, 기본 꺼짐)
+//      돌려주는 지도: zoom('in'|'out'|'reset'|'fit')·focus(칸 id)·lens(보기 id, ''면 전체 흐름)·reload()(바로 다시 받기)·replay()(흐름 한 번 더)
 //   설명 창 안의 단추는 그 화면에서 document 클릭으로 받는다(예시의 '다시 확인' 단추)
 //
 // 움직임: 한 바퀴 6초 동안 칸·선이 col 차례로 켜졌다가 다 같이 꺼진다. Web Animations로 돌려 Garden이 안 볼 때 멈춘다.
@@ -35,29 +37,56 @@ const val = (v, d) => (typeof v === 'function' ? v(d) : v ?? '');
 //      w 기본 220
 //   spec.edges   [{ from, to, col, label, dash, side: 'right'(기본)|'down' }]  label은 갈림길에만(모든 선에 달지 않는다).
 //      선은 앞(오른쪽)이나 아래로만 간다. 되돌아가는 선은 칸 위를 가로지르니 두지 않고, 설명 창에 글로 쓴다
+//   spec.lenses  [{ id, title, sub, hl: [칸 id], steps: [{ title, sub, at, from, label, detail }] }]  보기(있으면 맨 위 줄 아래 칩 줄)
+//      칩을 누르면 hl 칸만 진하게 남고(나머지는 흐리게), 그 과정의 세부 단계가 지도 아래 새 구역(이름 title·sub)에 번호를 달고 생긴다.
+//      규칙·원칙을 과정으로 보일 때(검증 순서, 회상 간격처럼 순서·갈림이 있는 것). 순서 없는 기준 몇 개는 칸 설명 창의 목록으로 충분하다
+//      steps: at = [열, 줄] 그 구역 안 자리(기본 [몇째, 0]) · from = 들어오는 앞 단계 번호들(0부터, 기본 바로 앞, []면 없음) ·
+//        label = 들어오는 선 이름 · detail은 칸과 같다(비우면 sub를 설명 창에, 머리는 '보기 이름 · 2/5'). 움직임은 보기를 켜면 세부 단계에서만
 // ════════════════════════════════════════════════════════════════
-// 비운 값 채우기: 격자 자리, 움직임 차례(선을 따라 깊이), 칸 폭
+// 비운 값 채우기: 격자 자리, 움직임 차례(선을 따라 깊이), 칸 폭, 보기의 세부 단계 칸·선
+function order(nodes, edges) {
+  const depth = new Map(nodes.map((n) => [n.id, 0]));
+  for (let i = 0; i < nodes.length; i++) { // 가장 긴 길(되돌아가는 선이 있어도 칸 수만큼만 돈다)
+    let moved = false;
+    for (const e of edges) if (depth.has(e.from) && depth.has(e.to) && depth.get(e.to) < depth.get(e.from) + 1) { depth.set(e.to, depth.get(e.from) + 1); moved = true; }
+    if (!moved) break;
+  }
+  for (const n of nodes) n.col ??= depth.get(n.id) * 2;
+  for (const e of edges) e.col ??= (depth.get(e.from) ?? 0) * 2 + 1;
+}
 function prepare(spec) {
   const g = spec.grid;
   for (const n of spec.nodes) {
     if (n.at && g) { n.x = 40 + n.at[0] * g.x; n.y = 80 + n.at[1] * g.y; }
     n.w ??= 220;
   }
-  const depth = new Map(spec.nodes.map((n) => [n.id, 0]));
-  for (let i = 0; i < spec.nodes.length; i++) { // 가장 긴 길(되돌아가는 선이 있어도 칸 수만큼만 돈다)
-    let moved = false;
-    for (const e of spec.edges) if (depth.has(e.from) && depth.has(e.to) && depth.get(e.to) < depth.get(e.from) + 1) { depth.set(e.to, depth.get(e.from) + 1); moved = true; }
-    if (!moved) break;
-  }
-  for (const n of spec.nodes) n.col ??= depth.get(n.id) * 2;
-  for (const e of spec.edges) e.col ??= (depth.get(e.from) ?? 0) * 2 + 1;
+  order(spec.nodes, spec.edges);
   spec.regions ??= [];
+  spec.lenses ??= [];
+  const lg = g || { x: 290, y: 100 };
+  for (const L of spec.lenses) { // 세부 단계의 위(y)는 그릴 때 지도 맨 아래에 맞춘다(placeLens)
+    const id = (i) => `${L.id}~${i}`, count = L.steps.length;
+    L.region = { id: `~${L.id}`, title: L.title, sub: L.sub };
+    L.nodes = L.steps.map((s, i) => {
+      const at = s.at || [i, 0];
+      return { id: id(i), step: i + 1, region: L.region.id, x: 40 + at[0] * lg.x, dy: at[1] * lg.y, w: s.w ?? 220, kind: s.kind, title: s.title, sub: s.sub, near: s.near,
+        detail: (data) => { const d = val(s.detail, data) || {}; return { title: d.title, sub: d.sub || `${val(L.title, data)} · ${i + 1}/${count}`, html: d.html ?? `<p>${esc(val(s.sub, data))}</p>` }; } };
+    });
+    L.edges = L.steps.flatMap((s, i) => (s.from ?? (i ? [i - 1] : [])).map((f) => ({ from: id(f), to: id(i), label: s.label, dash: s.dash, side: s.side, step: true })));
+    order(L.nodes, L.edges);
+  }
   return spec;
 }
 
 function WorkflowMap({ canvas, world, panel, zoomLabel, spec, flow = 'once' }) {
   prepare(spec);
-  const st = { k: 1, x: 0, y: 0, data: null, sel: null, level: '', flow: '', t0: null };
+  const st = { k: 1, x: 0, y: 0, data: null, sel: null, level: '', flow: '', t0: null, lens: null, enter: false, loop: false, rs: [] };
+  // 지금 그리는 것: 원래 흐름 + 켠 보기의 구역·세부 단계
+  const shown = () => {
+    const L = st.lens;
+    return L ? { L, regions: [...spec.regions, L.region], nodes: [...spec.nodes, ...L.nodes], edges: [...spec.edges, ...L.edges] }
+      : { L, regions: spec.regions, nodes: spec.nodes, edges: spec.edges };
+  };
   const still = matchMedia('(prefers-reduced-motion: reduce)');
   const KMIN = 0.12, KMAX = 2.4;
   const levelOf = (k) => (k < 0.42 ? 'far' : k < 0.95 ? 'mid' : 'near');
@@ -65,26 +94,41 @@ function WorkflowMap({ canvas, world, panel, zoomLabel, spec, flow = 'once' }) {
   // 그리기: 구역·칸은 HTML, 선은 SVG 한 장(칸 크기를 잰 뒤 그린다)
   function render(data) {
     st.data = data;
+    const { L, regions, nodes } = shown(), enter = st.enter;
+    st.enter = false; st.rs = regions;
+    canvas.toggleAttribute('data-lens', !!L);
+    // 보기를 켜면: 관련 칸 = is-hl, 세부 단계 = is-step(켠 직전 한 번만 떠오른다 is-in)
+    const lensCls = (n) => (!L ? '' : n.step ? ` is-step${enter ? ' is-in' : ''}` : L.hl?.includes(n.id) ? ' is-hl' : '');
     // 구역 이름은 칸 위 층에 따로 둔다(멀리서 크게 키울 때 칸 글자에 가리지 않게)
-    world.innerHTML = spec.regions.map((r) => `<section class="wm-region" style="left:${r.x || 0}px;top:${r.y || 0}px;width:${r.w || 0}px;height:${r.h || 0}px"></section>`).join('')
+    world.innerHTML = regions.map((r) => `<section class="wm-region" style="left:${r.x || 0}px;top:${r.y || 0}px;width:${r.w || 0}px;height:${r.h || 0}px"></section>`).join('')
       + '<svg class="wm-edges" id="wmEdges"></svg>'
-      + spec.nodes.map((n) => {
+      + nodes.map((n) => {
         const sub = val(n.sub, data), near = val(n.near, data);
-        return `<button type="button" class="wm-node ${esc(val(n.kind, data) || '')}${st.sel === n.id ? ' is-on' : ''}" data-node="${esc(n.id)}" style="left:${n.x}px;top:${n.y}px;width:${n.w}px">`
-          + `<span class="wm-title">${esc(val(n.title, data))}</span>${sub ? `<span class="wm-sub">${esc(sub)}</span>` : ''}${near || ''}<s class="wm-glow" data-col="${n.col ?? 0}"></s></button>`;
+        return `<button type="button" class="wm-node ${esc(val(n.kind, data) || '')}${lensCls(n)}${st.sel === n.id ? ' is-on' : ''}" data-node="${esc(n.id)}" style="left:${n.x}px;top:${n.y ?? 0}px;width:${n.w}px">`
+          + `<span class="wm-title">${n.step ? `<i class="wm-step">${n.step}</i>` : ''}${esc(val(n.title, data))}</span>${sub ? `<span class="wm-sub">${esc(sub)}</span>` : ''}${near || ''}<s class="wm-glow" data-col="${n.col ?? 0}"></s></button>`;
       }).join('')
-      + spec.regions.map((r) => `<div class="wm-region-h" style="left:${(r.x || 0) + 22}px;top:${(r.y || 0) + 16}px"><b>${esc(val(r.title, data))}</b><span>${esc(val(r.sub, data))}</span></div>`).join('');
-    fitRegions();
+      + regions.map((r) => `<div class="wm-region-h" style="left:${(r.x || 0) + 22}px;top:${(r.y || 0) + 16}px"><b>${esc(val(r.title, data))}</b><span>${esc(val(r.sub, data))}</span></div>`).join('');
+    fitRegions(spec.regions);
+    if (L) placeLens(L);
     edges();
     if (st.sel) openPanel(st.sel, true);
   }
+  // 보기의 세부 단계는 원래 흐름(구역·칸) 맨 아래에서 한 칸 띄워 놓고, 그 구역이 감싼다
+  function placeLens(L) {
+    let bottom = 0;
+    for (const r of spec.regions) bottom = Math.max(bottom, (r.y || 0) + (r.h || 0));
+    for (const n of spec.nodes) { const b = box(n.id); if (b) bottom = Math.max(bottom, b.y + b.h); }
+    const y0 = bottom + 24 + 64; // 구역 사이 24 + 구역 머리 64
+    for (const n of L.nodes) { n.y = y0 + n.dy; const el = nodeEl(n.id); if (el) el.style.top = `${n.y}px`; }
+    fitRegions([L.region]);
+  }
   // 구역 x·y·w·h를 비웠으면 그 구역 칸들을 감싼다(칸 높이는 그린 뒤에 안다). 나란히 놓인(위아래가 겹치는) 구역은 위아래를 맞춘다
-  function fitRegions() {
+  function fitRegions(list) {
     const autos = [];
-    for (const r of spec.regions) {
+    for (const r of list) {
       if (r.auto === undefined) r.auto = r.w == null || r.h == null;
       if (!r.auto) continue;
-      const bs = spec.nodes.filter((n) => n.region === r.id).map((n) => box(n.id)).filter(Boolean);
+      const bs = shown().nodes.filter((n) => n.region === r.id).map((n) => box(n.id)).filter(Boolean);
       if (!bs.length) continue;
       const PAD = 36, HEAD = 64;
       r.x = Math.min(...bs.map((b) => b.x)) - PAD; r.y = Math.min(...bs.map((b) => b.y)) - HEAD;
@@ -100,23 +144,25 @@ function WorkflowMap({ canvas, world, panel, zoomLabel, spec, flow = 'once' }) {
       }
     }
     const els = world.querySelectorAll('.wm-region'), heads = world.querySelectorAll('.wm-region-h');
-    spec.regions.forEach((r, i) => {
-      if (!autos.includes(r)) return;
+    for (const r of autos) {
+      const i = st.rs.indexOf(r);
+      if (i < 0) continue;
       Object.assign(els[i].style, { left: `${r.x}px`, top: `${r.y}px`, width: `${r.w}px`, height: `${r.h}px` });
       Object.assign(heads[i].style, { left: `${r.x + 22}px`, top: `${r.y + 16}px` });
-    });
+    }
   }
   // 칸의 위치(world 좌표)는 offset으로 잰다. 확대 배율과 상관없다
-  function box(id) { const el = world.querySelector(`[data-node="${CSS.escape(id)}"]`); return el && { x: el.offsetLeft, y: el.offsetTop, w: el.offsetWidth, h: el.offsetHeight }; }
+  const nodeEl = (id) => world.querySelector(`[data-node="${CSS.escape(id)}"]`);
+  function box(id) { const el = nodeEl(id); return el && { x: el.offsetLeft, y: el.offsetTop, w: el.offsetWidth, h: el.offsetHeight }; }
   function edges() {
-    const svg = world.querySelector('#wmEdges');
+    const svg = world.querySelector('#wmEdges'), { L, regions, nodes, edges: es } = shown();
     let W = 0, H = 0;
-    for (const r of spec.regions) { W = Math.max(W, r.x + r.w); H = Math.max(H, r.y + r.h); }
-    for (const n of spec.nodes) { const b = box(n.id); if (b) { W = Math.max(W, b.x + b.w + 36); H = Math.max(H, b.y + b.h + 36); } }
+    for (const r of regions) { W = Math.max(W, r.x + r.w); H = Math.max(H, r.y + r.h); }
+    for (const n of nodes) { const b = box(n.id); if (b) { W = Math.max(W, b.x + b.w + 36); H = Math.max(H, b.y + b.h + 36); } }
     svg.setAttribute('width', W); svg.setAttribute('height', H); svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
     st.W = W; st.H = H;
     const parts = [];
-    for (const e of spec.edges) {
+    for (const e of es) {
       const a = box(e.from), b = box(e.to);
       if (!a || !b) continue;
       let d, hx, hy, ang;
@@ -127,10 +173,12 @@ function WorkflowMap({ canvas, world, panel, zoomLabel, spec, flow = 'once' }) {
         const x1 = a.x + a.w, y1 = a.y + a.h / 2, x2 = b.x - 7, y2 = b.y + b.h / 2, dx = Math.max(28, (x2 - x1) / 2);
         d = `M${x1} ${y1} C${x1 + dx} ${y1} ${x2 - dx} ${y2} ${x2} ${y2}`; hx = x2; hy = y2; ang = 0;
       }
-      parts.push(`<path class="wm-edge${e.dash ? ' dash' : ''}" d="${d}"/>`
+      // 선 하나 = 묶음 하나(바탕 선·흐르는 선·화살촉·이름). 보기를 켜면 세부 단계 선 = is-step, 관련 칸끼리 잇는 선 = is-hl
+      const c = !L ? '' : e.step ? ' is-step' : L.hl?.includes(e.from) && L.hl.includes(e.to) ? ' is-hl' : '';
+      parts.push(`<g class="wm-e${c}"><path class="wm-edge${e.dash ? ' dash' : ''}" d="${d}"/>`
         + (e.dash ? '' : `<path class="wm-lit" data-col="${e.col ?? 0}" d="${d}"/>`)
         + `<path class="wm-head" d="M0 -5 L7 0 L0 5 z" transform="translate(${hx} ${hy}) rotate(${ang})"/>`
-        + (e.label ? `<text class="wm-elabel" data-label="${esc(e.label)}" data-d="${d}"></text>` : ''));
+        + (e.label ? `<text class="wm-elabel" data-label="${esc(e.label)}" data-d="${d}"></text>` : '') + '</g>');
     }
     svg.innerHTML = parts.join('');
     // 선 이름은 선 가운데 조금 위에
@@ -143,10 +191,11 @@ function WorkflowMap({ canvas, world, panel, zoomLabel, spec, flow = 'once' }) {
     animate();
   }
   // 움직임: 한 바퀴 6초, col 차례로 켜졌다가 끝에서 다 같이 꺼진다. Web Animations라 Garden이 안 볼 때 멈춘다.
-  // once = 열 때 한 번, loop = 계속, off = 없음. 도는 중에 다시 그려도(데이터·확대 단계가 바뀌어 선을 새로 그림) 같은 박자에서 잇는다
+  // once = 열 때 한 번, loop = 계속, off = 없음. 도는 중에 다시 그려도(데이터·확대 단계가 바뀌어 선을 새로 그림) 같은 박자에서 잇는다.
+  // 보는 사람이 '계속 흐르기'를 켜면 loop. 보기를 켜면 세부 단계만 처음부터 돈다(원래 칸·선은 테두리·바탕 선만)
   const DUR = 6000;
   function animate(again) {
-    const mode = val(flow, st.data) || 'once', now = document.timeline.currentTime || 0;
+    const mode = st.loop ? 'loop' : val(flow, st.data) || 'once', now = document.timeline.currentTime || 0;
     const same = !again && st.flow === mode && st.t0 != null;
     world.querySelectorAll('[data-col]').forEach((el) => el.getAnimations().forEach((a) => a.cancel()));
     if (!same) st.t0 = now;
@@ -154,10 +203,10 @@ function WorkflowMap({ canvas, world, panel, zoomLabel, spec, flow = 'once' }) {
     const at = now - st.t0;
     if (still.matches || mode === 'off' || (mode === 'once' && at >= DUR)) return;   // 한 번 다 돈 뒤에는 그대로(선만)
     const iterations = mode === 'loop' ? Infinity : 1;
-    const cols = [...world.querySelectorAll('[data-col]')].map((el) => Number(el.dataset.col));
-    const max = Math.max(1, ...cols);
+    const els = [...world.querySelectorAll(st.lens ? '.is-step [data-col]' : '[data-col]')];
+    const max = Math.max(1, ...els.map((el) => Number(el.dataset.col)));
     const START = 0.04, STEP = 0.62 / max, ON = Math.max(0.04, STEP * 1.15), HOLD = 0.76, OFF = 0.88;
-    for (const el of world.querySelectorAll('[data-col]')) {
+    for (const el of els) {
       const s = START + Number(el.dataset.col) * STEP, e = Math.min(HOLD - 0.01, s + ON);
       let a;
       if (el.classList.contains('wm-lit')) {
@@ -280,7 +329,7 @@ function WorkflowMap({ canvas, world, panel, zoomLabel, spec, flow = 'once' }) {
   // ── 설명 창
   const pT = panel.querySelector('#wmPanelT'), pS = panel.querySelector('#wmPanelS'), pB = panel.querySelector('#wmPanelB');
   function openPanel(id, keep) {
-    const n = spec.nodes.find((x) => x.id === id);
+    const n = shown().nodes.find((x) => x.id === id);
     if (!n) return;
     const d = val(n.detail, st.data) || {};
     st.sel = id;
@@ -300,10 +349,30 @@ function WorkflowMap({ canvas, world, panel, zoomLabel, spec, flow = 'once' }) {
   panel.querySelector('#wmClose').addEventListener('click', closePanel);
   world.addEventListener('click', (e) => { if (e.detail === 0) { const n = e.target.closest('.wm-node'); if (n) openPanel(n.dataset.node); } }); // 키보드(Enter·Space)로 누를 때
 
+  // 보기 바꾸기: 설명 창을 닫고(다른 보기의 칸 설명이 남지 않게) 세부 단계를 그린 뒤 그 흐름을 처음부터.
+  // 맥은 전체가 들어오게, 폰은 전체를 담으면 글자가 안 보여 첫 단계로 다가간다(옆으로 끌어 이어 본다)
+  function lens(id) {
+    const L = spec.lenses.find((x) => x.id === id) || null;
+    if (L === st.lens) return;
+    st.lens = L; st.enter = !!L; st.t0 = null;
+    closePanel();
+    if (!st.data) return;
+    render(st.data);
+    if (L && canvas.getBoundingClientRect().width <= 600) focus(L.nodes[0].id); else zoom('fit');
+  }
+  // 계속 흐르기: 켜면 처음부터 계속, 끄면 그 자리에서 멈춘다(열 때 한 번 도는 것도 다시 돌지 않는다)
+  function loop(on) {
+    st.loop = !!on;
+    if (!st.data) return; // 아직 안 그렸으면 처음 그릴 때 정한다(꺼 둔 채 열어도 한 번은 돈다)
+    if (on) st.t0 = null;
+    else { st.flow = val(flow, st.data) || 'once'; st.t0 = (document.timeline.currentTime || 0) - DUR; }
+    animate();
+  }
+
   return {
     first(data) { render(data); fit(false); st.level = ''; apply(); },
     update(data) { render(data); },
-    zoom, focus,
+    zoom, focus, lens, loop,
     replay() { animate(true); },
   };
 }
@@ -311,17 +380,20 @@ function WorkflowMap({ canvas, world, panel, zoomLabel, spec, flow = 'once' }) {
 
 // 화면 틀(맨 위 줄·캔버스·설명 창)을 만들고 데이터를 받아 그린다. 보는 동안 every마다 다시 받아, 바뀌었을 때만 다시 그린다
 function mount({ spec, load, sig, back = '/', name = '워크플로 지도', sub = '', every = 10000, flow = 'once', hint = '끌어서 이동 · 핀치나 ⌘ 휠로 확대 · 칸을 누르면 설명' }) {
+  const lenses = spec.lenses || [];
   document.body.insertAdjacentHTML('afterbegin', `<header class="wm-bar">
   <a class="wm-back" href="${esc(back)}" aria-label="돌아가기">←</a>
   <div class="wm-name"><b class="wm-name-t">${esc(typeof name === 'function' ? '워크플로 지도' : name)}</b><span class="wm-name-s">불러오는 중…</span></div>
   <div class="wm-tools">
     <span class="wm-hint">${esc(hint)}</span>
+    <button type="button" class="wm-tool wm-flow" role="switch" aria-checked="false" aria-label="계속 흐르기"><span>계속 흐르기</span><i></i></button>
     <button type="button" class="wm-tool" data-zoom="out" aria-label="축소">−</button>
     <button type="button" class="wm-tool wm-zoom" data-zoom="reset" aria-label="100%로">100%</button>
     <button type="button" class="wm-tool" data-zoom="in" aria-label="확대">+</button>
     <button type="button" class="wm-tool" data-zoom="fit" aria-label="전체 보기">전체</button>
   </div>
 </header>
+${lenses.length ? `<nav class="wm-lenses" aria-label="보기"><span class="wm-lenses-t">보기</span><button type="button" data-lens="" aria-pressed="true">전체 흐름</button>${lenses.map((L) => `<button type="button" data-lens="${esc(L.id)}" aria-pressed="false">${esc(L.title)}</button>`).join('')}</nav>` : ''}
 <main class="wm-canvas" aria-label="워크플로 지도"><div class="wm-world"></div></main>
 <aside class="wm-panel" aria-live="polite" inert>
   <div class="wm-panel-h"><div><b id="wmPanelT"></b><span id="wmPanelS"></span></div><button type="button" class="wm-close" id="wmClose" aria-label="닫기">✕</button></div>
@@ -330,6 +402,23 @@ function mount({ spec, load, sig, back = '/', name = '워크플로 지도', sub 
   const $ = (s) => document.querySelector(s);
   const map = WorkflowMap({ canvas: $('.wm-canvas'), world: $('.wm-world'), panel: $('.wm-panel'), zoomLabel: $('.wm-zoom'), spec, flow });
   document.querySelectorAll('[data-zoom]').forEach((b) => b.addEventListener('click', () => map.zoom(b.dataset.zoom)));
+  document.body.classList.toggle('wm-has-lenses', lenses.length > 0);
+  $('.wm-lenses')?.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-lens]'); if (!b) return;
+    map.lens(b.dataset.lens);
+    document.querySelectorAll('.wm-lenses [data-lens]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+  });
+  // 계속 흐르기: 고른 것은 이 브라우저에 페이지마다 기억한다(기본 꺼짐: 계속 도는 효과는 보는 사람이 고를 때만)
+  const FLOW_KEY = `wm-flow:${location.pathname}`, sw = $('.wm-flow');
+  const setLoop = (on) => { sw.setAttribute('aria-checked', String(on)); map.loop(on); };
+  let looping = false;
+  try { looping = localStorage.getItem(FLOW_KEY) === '1'; } catch {}
+  setLoop(looping);
+  sw.addEventListener('click', () => {
+    const on = sw.getAttribute('aria-checked') !== 'true';
+    setLoop(on);
+    try { localStorage.setItem(FLOW_KEY, on ? '1' : '0'); } catch {}
+  });
   let last = null, first = true;
   async function tick() {
     try {

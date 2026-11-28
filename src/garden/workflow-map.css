@@ -1,7 +1,7 @@
 /* 흐름 지도(워크플로 지도) 틀의 모양 — Garden 공통 부품, workflow-map.js와 같이 public/lib/에 복사해 쓴다. 색은 화면 파일의 토큰(style-guide의 --bg·--surface·--ink·--c1 등)을 쓴다 */
   * { box-sizing: border-box; margin: 0; padding: 0; }
   html, body { height: 100%; }
-  body { background: var(--bg); color: var(--ink-2); font: 13px/1.55 var(--font); letter-spacing: -.005em; word-break: keep-all; overflow-wrap: anywhere; -webkit-font-smoothing: antialiased; overflow: hidden; }
+  body { --wm-top: 56px; background: var(--bg); color: var(--ink-2); font: 13px/1.55 var(--font); letter-spacing: -.005em; word-break: keep-all; overflow-wrap: anywhere; -webkit-font-smoothing: antialiased; overflow: hidden; }
   b, h1, h2, h3 { color: var(--ink); }
   a { color: var(--ink); text-decoration: underline; text-decoration-color: var(--ink-4); text-underline-offset: 2px; }
   a:hover { text-decoration-color: currentColor; }
@@ -12,17 +12,35 @@
   .wm-bar { position: fixed; inset: 0 0 auto 0; z-index: 5; display: flex; align-items: center; gap: 12px; height: 56px; padding: 0 16px; background: color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); box-shadow: 0 1px 0 var(--line-2); }
   .wm-back { flex-shrink: 0; color: var(--ink-3); text-decoration: none; font-weight: 600; }
   .wm-back:hover { color: var(--ink); }
-  .wm-name { min-width: 0; display: flex; align-items: baseline; gap: 8px; }
-  .wm-name b { font-size: 15px; font-weight: 700; letter-spacing: -.02em; white-space: nowrap; }
+  .wm-name { min-width: 0; overflow: hidden; display: flex; align-items: baseline; gap: 8px; }
+  .wm-name b { font-size: 15px; font-weight: 700; letter-spacing: -.02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .wm-name span { color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .wm-tools { margin-left: auto; display: flex; align-items: center; gap: 6px; }
   .wm-hint { color: var(--ink-3); font-size: 12px; margin-right: 6px; white-space: nowrap; }
-  .wm-tool { display: inline-flex; align-items: center; justify-content: center; min-width: 32px; height: 32px; padding: 0 8px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--surface); color: var(--ink-2); font-weight: 600; font-size: 12px; cursor: pointer; transition: background-color var(--dur-fast) ease; }
+  .wm-tool { display: inline-flex; align-items: center; justify-content: center; min-width: 32px; height: 32px; padding: 0 8px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--surface); color: var(--ink-2); font-weight: 600; font-size: 12px; white-space: nowrap; cursor: pointer; transition: background-color var(--dur-fast) ease; }
   .wm-tool:hover { background: var(--hover); color: var(--ink); }
   .wm-zoom { min-width: 48px; font-variant-numeric: tabular-nums; }
+  @media (max-width: 1180px) { .wm-hint { display: none; } } /* 도구가 늘어 좁은 창에서는 이름이 밀린다 */
+  /* 계속 흐르기 스위치: 켜면 선이 계속 차례로 흐른다(기본 꺼짐, 열 때 한 번은 돈다) */
+  .wm-flow { gap: 8px; }
+  .wm-flow i { position: relative; flex: none; width: 26px; height: 16px; border-radius: 99px; background: var(--ink-4); transition: background-color var(--dur) var(--ease); }
+  .wm-flow i::after { content: ''; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 99px; background: var(--surface); transition: transform var(--dur) var(--ease); }
+  .wm-flow[aria-checked="true"] i { background: var(--ink-2); }
+  .wm-flow[aria-checked="true"] i::after { transform: translateX(10px); }
+  @media (prefers-reduced-motion: reduce) { .wm-flow { display: none; } }
+
+  /* ── 보기 칩 줄(spec.lenses가 있을 때): 맨 위 줄 아래. 누르면 그 과정의 칸만 진하게, 세부 단계가 지도 아래에 생긴다 */
+  body.wm-has-lenses { --wm-top: 100px; }
+  .wm-lenses { position: fixed; top: 56px; left: 0; right: 0; z-index: 4; display: flex; align-items: center; gap: 6px; height: 44px; padding: 0 16px; overflow-x: auto; background: color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); box-shadow: 0 1px 0 var(--line-2); scrollbar-width: none; }
+  .wm-lenses::-webkit-scrollbar { display: none; }
+  .wm-lenses-t { flex: none; margin-right: 2px; font-size: 12px; font-weight: 700; color: var(--ink-3); }
+  .wm-lenses button { position: relative; flex: none; padding: 5px 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--ink-2); font-size: 12.5px; font-weight: 650; cursor: pointer; transition: background-color var(--dur) var(--ease), border-color var(--dur) var(--ease), color var(--dur) var(--ease); }
+  .wm-lenses button:hover { color: var(--ink); }
+  .wm-lenses button[aria-pressed="true"] { border-color: var(--c1); background: color-mix(in srgb, var(--c1) 12%, var(--surface)); color: var(--ink); }
+  @media (max-width: 600px), (pointer: coarse) { .wm-lenses button::after { content: ''; position: absolute; inset: -6px -3px; } } /* 누르는 곳 44px, 줄 높이는 그대로 */
 
   /* ── 캔버스: 끌어서 옮기고, 핀치·⌘휠로 확대. 바탕 점 무늬도 같이 움직여 끝없이 넓은 느낌 */
-  .wm-canvas { position: fixed; inset: 56px 0 0 0; overflow: hidden; touch-action: none; cursor: grab; user-select: none; -webkit-user-select: none;
+  .wm-canvas { position: fixed; inset: var(--wm-top) 0 0 0; overflow: hidden; touch-action: none; cursor: grab; user-select: none; -webkit-user-select: none;
     background-image: radial-gradient(circle, color-mix(in srgb, var(--ink-4) 55%, transparent) 1px, transparent 1.2px); }
   .wm-canvas.is-drag { cursor: grabbing; }
   .wm-world { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
@@ -53,6 +71,15 @@
   .wm-chip em { font-style: normal; color: var(--ink-3); font-variant-numeric: tabular-nums; }
   .wm-chip.ghost { padding: 1px 8px; border: 1px dashed var(--ink-4); background: none; } /* 손으로·요청할 때만 넣는 곳 */
   .wm-glow { position: absolute; inset: -1px; border: 1.5px solid var(--ink-3); border-radius: inherit; box-shadow: 0 0 0 3px color-mix(in srgb, var(--ink) 6%, transparent); opacity: 0; pointer-events: none; }
+  /* 보기를 켰을 때: 관련 칸(is-hl)은 포인트 색 테두리, 세부 단계(is-step)는 번호, 나머지 칸·선은 흐리게 */
+  .wm-node { transition: border-color var(--dur-fast) ease, opacity var(--dur) var(--ease); }
+  .wm-canvas[data-lens] .wm-node:not(.is-hl):not(.is-step), .wm-canvas[data-lens] .wm-e:not(.is-hl):not(.is-step) { opacity: .28; }
+  .wm-canvas[data-lens] .wm-node:is(.is-hl, .is-step) { opacity: 1; } /* 멀리서 봐도 */
+  .wm-node.is-hl:not(.is-on) { border-color: var(--c1); box-shadow: inset 0 0 0 1px var(--c1), var(--shadow); }
+  .wm-node.is-step:not(.is-on) { border-color: color-mix(in srgb, var(--c1) 55%, var(--line)); }
+  .wm-node.is-in { animation: wm-step-in var(--dur) var(--ease) both; }
+  .wm-step { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; margin-right: 6px; border-radius: 99px; background: color-mix(in srgb, var(--c1) 16%, var(--surface)); color: var(--c1); font-size: 11px; font-weight: 800; font-style: normal; vertical-align: 1px; }
+  @keyframes wm-step-in { from { opacity: 0; transform: translateY(6px); } }
 
   /* 선: 옅은 바탕 선 + 차례로 그려지는 진한 선(수집 흐름과 같은 차례·시간) */
   .wm-edge { fill: none; stroke: var(--line); stroke-width: 2; }
@@ -60,6 +87,10 @@
   .wm-lit { fill: none; stroke: var(--ink-3); stroke-width: 2; opacity: 0; }
   .wm-head { fill: var(--ink-4); }
   .wm-elabel { font: 600 11px var(--font); fill: var(--ink-3); paint-order: stroke; stroke: var(--bg); stroke-width: 5px; stroke-linejoin: round; }
+  .wm-e { transition: opacity var(--dur) var(--ease); }
+  .wm-e:is(.is-hl, .is-step) .wm-edge { stroke: color-mix(in srgb, var(--c1) 60%, var(--line)); }
+  .wm-e:is(.is-hl, .is-step) .wm-head { fill: var(--c1); }
+  .wm-e.is-step .wm-lit { stroke: var(--c1); }
 
   /* 시맨틱 줌: 멀리(far) = 구역 이름만 읽히게 크게, 칸은 제목만 · 중간(mid) = 칸 설명까지 · 가까이(near) = 볼 곳·숫자 칩까지 */
   [data-z="far"] .wm-sub, [data-z="far"] .wm-near, [data-z="mid"] .wm-near { display: none; }
@@ -69,7 +100,7 @@
   [data-z="far"] .wm-elabel { display: none; }
 
   /* ── 설명 창: 맥은 오른쪽, 폰은 아래에서 */
-  .wm-panel { position: fixed; z-index: 6; top: 68px; right: 12px; bottom: 12px; width: min(380px, calc(100vw - 24px)); display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); box-shadow: 0 24px 64px rgba(16, 18, 22, .18), 0 2px 8px rgba(16, 18, 22, .06); transform: translateX(calc(100% + 24px)); opacity: 0; transition: transform 260ms var(--ease), opacity 200ms var(--ease); }
+  .wm-panel { position: fixed; z-index: 6; top: calc(var(--wm-top) + 12px); right: 12px; bottom: 12px; width: min(380px, calc(100vw - 24px)); display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); box-shadow: 0 24px 64px rgba(16, 18, 22, .18), 0 2px 8px rgba(16, 18, 22, .06); transform: translateX(calc(100% + 24px)); opacity: 0; transition: transform 260ms var(--ease), opacity 200ms var(--ease); }
   .wm-panel.is-open { transform: none; opacity: 1; }
   .wm-panel-h { display: flex; align-items: flex-start; gap: 10px; padding: 16px 16px 12px 18px; border-bottom: 1px solid var(--line-2); }
   .wm-panel-h div { flex: 1; min-width: 0; }
@@ -105,11 +136,11 @@
   .wm-err { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); color: var(--ink-3); }
   @media (max-width: 600px) {
     .wm-bar { gap: 8px; padding: 0 10px; }
-    .wm-name span, .wm-hint, .wm-zoom { display: none; }
+    .wm-name span, .wm-zoom, .wm-flow span { display: none; }
     .wm-panel { top: auto; left: 0; right: 0; bottom: 0; width: 100%; max-height: 62vh; border-radius: 16px 16px 0 0; transform: translateY(100%); }
   }
   @media (max-width: 600px), (pointer: coarse) {
     .wm-tool { min-width: 44px; height: 44px; font-size: 14px; }
     .wm-close { width: 44px; height: 44px; }
   }
-  @media (prefers-reduced-motion: reduce) { .wm-world.is-glide, .wm-panel { transition: none; } }
+  @media (prefers-reduced-motion: reduce) { .wm-world.is-glide, .wm-panel { transition: none; } .wm-node.is-in { animation: none; } }
