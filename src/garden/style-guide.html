@@ -340,6 +340,17 @@ details.fold[open] > summary::before, details.detail[open] > summary::before { t
 .chart-svg .col { transform-box: fill-box; transform-origin: 50% 100%; animation: grow-y var(--dur-slow) var(--ease) both; animation-delay: calc(var(--i, 0) * 15ms); }
 .flash { animation: flash 1.2s ease-out; }                                /* 값이 바뀐 줄·카드에 한 번 */
 .loading { opacity: .5; transition: opacity var(--dur); }               /* 다시 받는 동안 이전 화면을 흐리게 */
+/* 화면 안 변화(smooth, 아래 '움직임' 함수): 누른 결과로 모양이 바뀔 때 이전 모습에서 이어서. 같은 data-k끼리 자리·크기가 옮겨 가고
+   (글자는 늘이지 않고 잘라 보인다), 바뀐 것은 새것이 빨리 덮는다. 내용·크기가 그대로면 겹치지 않고 옮기기만(.same),
+   내용은 같은데 크기만 바뀌면(안의 다른 덩어리가 늘고 줄어서) 새것을 바로 보이고 옛것은 빨리 걷는다(.resize: 안쪽 글자가 두 겹으로 남지 않게) */
+::view-transition-group(*) { animation-duration: var(--dur); animation-timing-function: var(--ease); overflow: clip; }
+::view-transition-old(*), ::view-transition-new(*) { height: 100%; object-fit: none; object-position: left top; mix-blend-mode: normal; }
+::view-transition-old(*) { animation: vt-out calc(var(--dur) * .6) ease-out both; }
+::view-transition-new(*) { animation: vt-in var(--dur) var(--ease) both; }
+::view-transition-old(*.same), ::view-transition-new(*.same), ::view-transition-new(*.resize) { animation: none; }
+::view-transition-old(*.resize) { animation: vt-out calc(var(--dur) * .4) ease-out both; }
+@keyframes vt-out { to { opacity: 0; } }
+@keyframes vt-in { from { opacity: 0; } }
 .skel { height: 14px; border-radius: 6px; background: linear-gradient(90deg, var(--surface-2) 25%, var(--line-2) 50%, var(--surface-2) 75%) 0 0 / 200% 100%; animation: shimmer 1.2s linear infinite; }   /* 처음 불러올 때만, 다 받으면 지운다 */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 1ms !important; animation-delay: 0ms !important; animation-iteration-count: 1 !important; transition-duration: 1ms !important; }
@@ -594,7 +605,7 @@ details.sg-code pre { margin-top: 8px; padding: 12px 14px; border-radius: var(--
 
   <section class="sg-sec">
     <h2>움직임</h2>
-    <p>움직임은 무언가 바뀌었다는 것을 알릴 때만 쓴다: 처음 나타날 때, 값이 바뀔 때, 불러오는 동안. 짧게(0.14·0.22·0.6초), 곡선은 하나(<code>--ease</code>), <code>transform</code>·<code>opacity</code>만. 계속 도는 효과는 두지 않는다: Garden에서는 화면이 하루 종일 열려 있어 그만큼 CPU를 계속 쓴다. 시스템 설정의 '동작 줄이기'가 켜져 있으면 모두 끈다.</p>
+    <p>움직임은 무언가 바뀌었다는 것을 알릴 때만 쓴다: 처음 나타날 때, 누른 결과로 화면 모양이 바뀔 때, 값이 바뀔 때, 불러오는 동안. 짧게(0.14·0.22·0.6초), 곡선은 하나(<code>--ease</code>), <code>transform</code>·<code>opacity</code>만. 자리·크기가 바뀌는 것은 <code>smooth()</code>가 맡는다. 계속 도는 효과는 두지 않는다: Garden에서는 화면이 하루 종일 열려 있어 그만큼 CPU를 계속 쓴다. 시스템 설정의 '동작 줄이기'가 켜져 있으면 모두 끈다.</p>
     <div class="grid">
       <div class="card span-6">
         <div class="card-head"><span class="card-title">처음 열 때</span><button class="btn sm ghost" data-replay="mvRise" style="margin-left:auto">다시 보기</button></div>
@@ -623,6 +634,11 @@ details.sg-code pre { margin-top: 8px; padding: 12px 14px; border-radius: var(--
         <div id="mvLoadBox" class="rows"></div>
         <p class="hint" style="margin-top:10px">처음 불러올 때만 자리 모양(스켈레톤). 다시 받을 때는 이전 화면을 흐리게 두고 바꾼다. 다 받으면 바로 멈춘다.</p>
       </div>
+      <div class="card span-12">
+        <div class="card-head"><span class="card-title">누른 결과로 모양이 바뀔 때</span><button class="btn sm ghost" id="mvSlow" style="margin-left:auto">천천히 보기</button></div>
+        <div id="mvSmooth" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(240px, 1fr)); gap:var(--gap); align-items:start"></div>
+        <p class="hint" style="margin-top:10px">탭을 바꾸고, 줄을 더하고 빼고, 접는 칸을 열어 본다. 딱 바뀌지 않고 이전 모습에서 이어서(0.22초): 칸은 자라고 줄어들고, 옆과 아래는 밀려나고, 새 줄은 나타나고 뺀 줄은 흐려진다. 바꾸는 코드를 <code>smooth(() =&gt; { … })</code>로 감싸고 움직일 덩어리에 <code>data-k</code>만 단다. 통째로 다시 그려도 된다.</p>
+      </div>
     </div>
   </section>
 
@@ -637,7 +653,8 @@ details.sg-code pre { margin-top: 8px; padding: 12px 14px; border-radius: var(--
         <li>라이트·다크를 모두 열어 보고 끝낸다</li>
         <li>좁은 창(900px 아래)에서 한 줄로 쌓이는지 본다</li>
         <li>차트는 올리면 값이 보이게, 두 계열 이상이면 범례를 둔다</li>
-        <li>움직임은 처음 열 때·값이 바뀔 때·불러오는 동안만</li>
+        <li>움직임은 처음 열 때·누른 결과로 모양이 바뀔 때·값이 바뀔 때·불러오는 동안만</li>
+        <li>탭·펼치기·더하기·빼기는 <code>smooth()</code>로 감싸 이어서 바뀌게</li>
       </ul></div>
       <div class="card"><div class="card-title">하지 않기</div><ul>
         <li>포인트 색을 둘 이상 쓰기, 상태 색으로 장식하기</li>
@@ -647,7 +664,8 @@ details.sg-code pre { margin-top: 8px; padding: 12px 14px; border-radius: var(--
         <li>설명 문단을 화면에 길게 두기(설명은 docs/, 화면은 값과 행동)</li>
         <li>처음부터 다 펼치기, 정보를 같은 무게로 일렬로 늘어놓기</li>
         <li>축 두 개짜리 차트, 도넛·파이, 모든 점에 숫자 달기, 글자를 계열 색으로</li>
-        <li>계속 도는 애니메이션, 너비·높이를 바꾸는 애니메이션, 숫자 카운트업</li>
+        <li>누른 결과로 모양이 딱 바뀌기(<code>smooth()</code> 없이 다시 그리기)</li>
+        <li>계속 도는 애니메이션, 너비·높이를 직접 움직이는 CSS 전환, 숫자 카운트업</li>
       </ul></div>
     </div>
   </section>
@@ -876,6 +894,65 @@ function openWin(title, bodyHtml, sub = '') {
   body.scrollTop = same ? top : 0;
   if (!winEl.open) winEl.showModal();
 }
+// 화면 안 변화를 이어서 움직인다(View Transitions). 누른 결과로 모양이 바뀌는 코드를 감싼다: smooth(() => { state.tab = 'b'; render(); })
+// 통째로 다시 그려도 된다. 이어 움직일 덩어리(카드·탭·목록의 줄·칩)에는 data-k="고유 이름"(다시 그려도 같은 이름, 한 화면에 하나).
+// 같은 이름끼리 자리·크기가 옮겨 가고, 새로 생긴 것은 나타나고, 없어진 것은 흐려진다. data-k가 없어도 다시 그리지 않고 남는 .card·section은
+// 알아서 따라 움직인다(위가 커지면 밀려난다). 그 밖의 이름 없는 곳은 겹쳐 흐려지며 바뀐다.
+// 지원하지 않는 브라우저·'동작 줄이기'·화면이 안 보일 때는 바로 바꾼다. 접는 칸(details)은 누르면 알아서 이것으로 열고 닫는다
+let vtNow = null, vtEls = [], vtSig = new Map(), vtAuto = new WeakMap(), vtN = 0;
+const vtCls = !!window.CSS?.supports?.('view-transition-class', 'a');
+function vtClipped(el, r, cache) {   // 안쪽 스크롤 칸에 가려진 요소는 빼다(전환 동안 칸 밖으로 비어져 나온다)
+  for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) {
+    let c = cache.get(p);
+    if (c === undefined) { const st = getComputedStyle(p); c = st.overflowX !== 'visible' || st.overflowY !== 'visible' ? p.getBoundingClientRect() : null; cache.set(p, c); }
+    if (c && (r.left < c.left - 1 || r.right > c.right + 1 || r.top < c.top - 1 || r.bottom > c.bottom + 1)) return true;
+  }
+  return false;
+}
+function vtSigOf(el) { const c = el.cloneNode(true); for (const n of c.querySelectorAll('[data-k], .card, section')) n.replaceWith(document.createComment('')); return c.outerHTML; }   // 안에서 따로 움직이는 것은 빼고 비교
+function vtMark(after) {
+  const used = new Set(), cache = new Map(), vh = innerHeight, sig = new Map();
+  for (const el of document.querySelectorAll('[data-k], .card, section')) {
+    const own = el.dataset.k;
+    if (!own && !vtAuto.has(el)) vtAuto.set(el, 'a' + ++vtN);   // 이름 없는 카드·구역: 같은 요소가 남아 있는 동안 같은 이름
+    const k = own ? 'k-' + CSS.escape(own) : vtAuto.get(el);
+    if (used.has(k) || used.size >= 150) continue;
+    const r = el.getBoundingClientRect();
+    if (!r.width || r.bottom < -vh || r.top > 2 * vh || (!own && r.height > 2 * vh) || vtClipped(el, r, cache)) continue;   // 화면 근처만, 아주 큰 구역은 빼고
+    used.add(k);
+    const sg = vtSigOf(el), was = vtSig.get(k);
+    sig.set(k, { sg, w: r.width, h: r.height });
+    el.style.viewTransitionName = k;
+    if (after && vtCls && was?.sg === sg) el.style.viewTransitionClass = Math.abs(was.w - r.width) < 1 && Math.abs(was.h - r.height) < 1 ? 'same' : 'resize';   // 내용이 그대로면 겹치지 않게
+    vtEls.push(el);
+  }
+  vtSig = sig;
+}
+function vtClear() {
+  for (const el of vtEls) { el.style.removeProperty('view-transition-name'); el.style.removeProperty('view-transition-class'); if (!el.getAttribute('style')) el.removeAttribute('style'); }
+  vtEls = [];
+}
+function smooth(update) {
+  if (!document.startViewTransition || document.hidden || matchMedia('(prefers-reduced-motion: reduce)').matches) { update(); return; }
+  vtClear(); vtMark(false);
+  const t = (vtNow = document.startViewTransition(() => { update(); vtClear(); vtMark(true); }));
+  t.finished.finally(() => { if (vtNow === t) { vtClear(); vtNow = null; } });
+}
+document.addEventListener('click', (e) => {   // 전환 중(0.22초)에 누른 것: 그동안은 클릭이 페이지 바깥(html)으로 가서 사라진다 → 전환을 바로 끝내고 그 자리의 요소에 넘긴다
+  if (!vtNow || e.target !== document.documentElement) return;
+  vtNow.skipTransition();
+  const el = document.elementFromPoint(e.clientX, e.clientY);
+  if (!el || el === document.documentElement) return;
+  e.stopImmediatePropagation();
+  if (el.matches('input, textarea, select, [contenteditable]')) el.focus();
+  el.click();
+}, true);
+document.addEventListener('click', (e) => {   // 접는 칸: 펼치고 접는 것도 이어서
+  const sm = e.target.closest?.('summary'), d = sm?.parentElement;
+  if (!sm || d?.tagName !== 'DETAILS' || e.defaultPrevented || !document.startViewTransition || e.target.closest('a, button, input, select, textarea')) return;
+  e.preventDefault();
+  smooth(() => { d.open = !d.open; });
+});
 </script>
 <script>
 // 가이드 페이지 전용: 톤·밝기 미리보기, 토큰 견본, 포인트 색, 코드 보기
@@ -974,8 +1051,36 @@ $id('mvLoad').addEventListener('click', () => {
   $id('mvLoadBox').innerHTML = '<div class="row"><div class="row-main" style="display:grid;gap:6px"><div class="skel" style="width:60%"></div><div class="skel" style="width:30%;height:10px"></div></div></div><div class="row"><div class="row-main" style="display:grid;gap:6px"><div class="skel" style="width:48%"></div><div class="skel" style="width:24%;height:10px"></div></div></div>';
   setTimeout(() => { $id('mvLoadBox').innerHTML = loaded(); }, 1300);
 });
-// 창 예시: 단추의 data-win으로 연다(내용은 가이드 페이지 전용)
 const row = (t, s, m = '') => `<div class="row"><div class="row-main"><div class="row-title">${t}</div>${s ? `<div class="row-sub">${s}</div>` : ''}</div>${m ? `<span class="row-meta">${m}</span>` : ''}</div>`;
+// 누른 결과로 바뀔 때 예시: 상태 → 통째로 다시 그리기 + smooth
+const MV = { tab: 'now', n: 3, rows: [['b1', '물고기는 존재하지 않는다', '42쪽'], ['b2', '도둑맞은 집중력', '18쪽'], ['b3', '작별하지 않는다', '다 읽음']] };
+const MV_TABS = { now: ['읽는 중', 2], later: ['나중에', 5], done: ['다 읽음', 1] };
+const MV_BODY = {
+  now: '<div class="row-title">이번 주 60쪽</div><p class="hint">목표 70쪽까지 10쪽</p>',
+  later: '<div class="row-title">담아 둔 책 5권</div><p class="hint">아주 작은 습관의 힘</p><p class="hint">공정하다는 착각</p><p class="hint">이기적 유전자</p><p class="hint">총, 균, 쇠</p><p class="hint">코스모스</p>',
+  done: '<div class="row-title">이번 달 1권</div>',
+};
+function mvDraw() {
+  $id('mvSmooth').innerHTML = `
+    <div data-k="mv-tabs"><div class="tabs">${Object.entries(MV_TABS).map(([k, [t, n]]) => `<button data-k="mv-tab-${k}" data-mvtab="${k}" class="${MV.tab === k ? 'on' : ''}">${t}${MV.tab === k ? ` <span class="n">${n}</span>` : ''}</button>`).join('')}</div>
+      <div data-k="mv-body" style="padding-top:12px">${MV_BODY[MV.tab]}</div></div>
+    <div data-k="mv-list"><div class="rows">${MV.rows.map(([id, t, m]) => `<div class="row" data-k="mv-${id}"><div class="row-main"><div class="row-title">${t}</div></div><span class="row-meta">${m}</span></div>`).join('')}</div>
+      <div style="display:flex; gap:6px; margin-top:8px"><button class="btn sm" data-mv="add">더하기</button><button class="btn sm ghost" data-mv="del"${MV.rows.length ? '' : ' disabled'}>둘째 줄 빼기</button></div></div>
+    <div data-k="mv-fold-box"><details class="fold" data-k="mv-fold"${foldOpen('mv-fold')}><summary>그만둔 책 <span class="n">2</span></summary><div class="fold-body"><div class="rows">${row('총, 균, 쇠', '120쪽에서', '10-20')}${row('코스모스', '48쪽에서', '09-30')}</div></div></details></div>`;
+}
+mvDraw();
+$id('mvSmooth').addEventListener('click', (e) => {
+  const t = e.target.closest('[data-mvtab]'), b = e.target.closest('[data-mv]');
+  if (t) smooth(() => { MV.tab = t.dataset.mvtab; mvDraw(); });
+  else if (b?.dataset.mv === 'add') smooth(() => { MV.rows.unshift(['b' + ++MV.n, `새로 담은 책 ${MV.n}`, '0쪽']); mvDraw(); });
+  else if (b?.dataset.mv === 'del') smooth(() => { MV.rows.splice(1, 1); mvDraw(); });
+});
+$id('mvSlow').addEventListener('click', (e) => {   // 가이드 전용: 움직임을 7배로 늘려 자세히 본다
+  const on = html.style.getPropertyValue('--dur') === '';
+  if (on) html.style.setProperty('--dur', '1500ms'); else html.style.removeProperty('--dur');
+  e.currentTarget.textContent = on ? '원래 빠르기' : '천천히 보기';
+});
+// 창 예시: 단추의 data-win으로 연다(내용은 가이드 페이지 전용, 줄 모양은 위 row)
 const WINS = {
   rules: ['기준', '책을 고르고 그만두는 기준', `<div class="rows">${row('고를 때', '한 달 안에 다 읽을 두께 · 지금 읽는 책과 다른 분야')}${row('그만둘 때', '50쪽을 넘겨도 다시 펴고 싶지 않으면')}${row('다 읽었을 때', '기억에 남은 문장 하나를 메모로')}</div>`],
   log: ['기록', '최근 5개', `<div class="rows">${row('물고기는 존재하지 않는다', '42쪽 읽음', '11-13')}${row('도둑맞은 집중력', '18쪽 읽음', '11-12')}${row('작별하지 않는다', '다 읽음', '10-28')}${row('도둑맞은 집중력', '읽기 시작', '11-09')}${row('물고기는 존재하지 않는다', '읽기 시작', '11-02')}</div>`],
