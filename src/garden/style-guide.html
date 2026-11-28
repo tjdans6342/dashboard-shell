@@ -253,6 +253,12 @@ details.fold[open] > summary::before, details.detail[open] > summary::before { t
 /* 개수: 단추·접는 칸 이름 뒤. 아직 처리하지 않은 것만 포인트 색 배지(.new) */
 .n { color: var(--ink-3); font-weight: 600; font-variant-numeric: tabular-nums; }
 .n.new { display: inline-block; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; background: var(--accent); color: var(--on-accent); font-size: 11px; line-height: 18px; text-align: center; }
+/* 풀이: 줄여 쓴 숫자·기호에 올리면(폰은 누르면) 뜬다. 첫 줄(굵게) = 무엇인지, 둘째 줄(흐리게) = 내역. 글은 data-tip·data-tip-sub, 띄우는 것은 아래 <script> '풀이' */
+.tipbox { position: fixed; left: 0; top: 0; z-index: 60; max-width: min(300px, calc(100vw - 16px)); padding: 8px 11px; border-radius: var(--r-sm); background: var(--ink); color: var(--surface); box-shadow: 0 6px 20px rgba(0, 0, 0, .18); font-size: 12px; line-height: 1.45; pointer-events: none; opacity: 0; transition: opacity var(--dur-fast); }
+.tipbox.on { opacity: 1; }
+.tipbox b { display: block; color: inherit; font-weight: 600; }
+.tipbox span { display: block; margin-top: 1px; opacity: .75; }
+@media (prefers-color-scheme: dark) { .tipbox { background: var(--surface-2); color: var(--ink); box-shadow: 0 0 0 1px var(--line), 0 8px 24px rgba(0, 0, 0, .45); } }
 
 /* 폰(style-guide.md '폰'): 손가락으로 누르기 좋게, 입력칸을 눌러도 화면이 확대되지 않게.
    크기는 폭이 좁거나 손가락으로 쓰는 기기에서만 키운다(맥에서는 위 크기 그대로) */
@@ -541,16 +547,16 @@ details.sg-code pre { margin-top: 8px; padding: 12px 14px; border-radius: var(--
         <details class="sg-code"><summary>HTML 보기</summary><pre></pre></details>
       </div>
       <div class="card span-12">
-        <div class="card-head"><span class="card-title">창 · 접는 칸 · 자세히 · 개수</span><span class="hint">style-guide.md '무엇을 펼칠지'</span></div>
+        <div class="card-head"><span class="card-title">창 · 접는 칸 · 자세히 · 개수 · 풀이</span><span class="hint">style-guide.md '무엇을 펼칠지'</span></div>
         <div class="sg-demo sg-frame" style="padding:16px">
           <div class="card">
             <div class="card-head" style="flex-wrap:wrap; align-items:center"><span class="card-title">읽는 중 <span class="n">2</span></span>
               <span style="margin-left:auto; display:flex; gap:6px; flex-wrap:wrap"><button class="btn sm ghost" data-win="rules">기준</button><button class="btn sm ghost" data-win="log">기록 <span class="n">5</span></button><button class="btn sm" data-win="new">새로 담은 책 <span class="n new">3</span></button></span></div>
             <div class="rows">
-              <div class="row" style="align-items:flex-start"><div class="row-main"><div class="row-title">물고기는 존재하지 않는다</div><div class="row-sub">212쪽 중 148쪽 · 이번 주 42쪽</div>
-                <details class="detail"><summary>자세히</summary><div class="detail-body"><span>시작 11-02 · 하루 평균 13쪽</span><span>고른 이유: 분류가 세계를 보는 방식이라는 말이 궁금했다</span></div></details></div><span class="row-meta">70%</span></div>
-              <div class="row" style="align-items:flex-start"><div class="row-main"><div class="row-title">도둑맞은 집중력</div><div class="row-sub">436쪽 중 92쪽 · 이번 주 18쪽</div>
-                <details class="detail"><summary>자세히</summary><div class="detail-body"><span>시작 11-09 · 하루 평균 5쪽</span><span>고른 이유: 휴대폰을 덜 보고 싶어서</span></div></details></div><span class="row-meta">21%</span></div>
+              <div class="row" style="align-items:flex-start"><div class="row-main"><div class="row-title">물고기는 존재하지 않는다</div><div class="row-sub">이번 주 42쪽</div>
+                <details class="detail"><summary>자세히</summary><div class="detail-body"><span>시작 11-02 · 하루 평균 13쪽</span><span>고른 이유: 분류가 세계를 보는 방식이라는 말이 궁금했다</span></div></details></div><span class="row-meta" data-tip="212쪽 중 148쪽 읽음" data-tip-sub="하루 13쪽이면 12-04에 다 읽어요">70%</span></div>
+              <div class="row" style="align-items:flex-start"><div class="row-main"><div class="row-title">도둑맞은 집중력</div><div class="row-sub">이번 주 18쪽</div>
+                <details class="detail"><summary>자세히</summary><div class="detail-body"><span>시작 11-09 · 하루 평균 5쪽</span><span>고른 이유: 휴대폰을 덜 보고 싶어서</span></div></details></div><span class="row-meta" data-tip="436쪽 중 92쪽 읽음" data-tip-sub="하루 5쪽이면 02-06에 다 읽어요">21%</span></div>
             </div>
             <details class="fold" style="margin-top:6px"><summary>다 읽은 책 <span class="n">14</span></summary><div class="fold-body rows">
               <div class="row"><div class="row-main"><div class="row-title">작별하지 않는다</div></div><span class="row-meta">10-28</span></div>
@@ -560,7 +566,7 @@ details.sg-code pre { margin-top: 8px; padding: 12px 14px; border-radius: var(--
           </div>
         </div>
         <details class="sg-code"><summary>HTML 보기</summary><pre></pre></details>
-        <p class="hint" style="margin-top:10px">펼쳐 둔 것은 읽는 중인 책과 단추뿐이다. 기준·기록은 창, 새로 담은 책은 개수만 보이고 눌러서 고른다. 사실·이유는 '자세히', 다 읽은 책은 접고, 그만둔 책은 맨 아래 흐린 단추 하나. 폰에서는 창이 아래에서 올라온다.</p>
+        <p class="hint" style="margin-top:10px">펼쳐 둔 것은 읽는 중인 책과 단추뿐이다. 기준·기록은 창, 새로 담은 책은 개수만 보이고 눌러서 고른다. 사실·이유는 '자세히', 다 읽은 책은 접고, 그만둔 책은 맨 아래 흐린 단추 하나. 70%에 올리면 몇 쪽인지와 끝날 날이 뜬다(풀이). 폰에서는 창이 아래에서 올라오고, 풀이는 누르면 뜬다.</p>
       </div>
     </div>
   </section>
@@ -886,7 +892,7 @@ function heatmap(host, days, { unit = '' } = {}) {
 }
 
 /* =====================================================================
-   6. 접는 칸 · 창 — 시스템 화면에 복사해 쓰는 부분 (style-guide.md '무엇을 펼칠지')
+   6. 접는 칸 · 창 · 풀이 — 시스템 화면에 복사해 쓰는 부분 (style-guide.md '무엇을 펼칠지')
    화면을 데이터로 다시 그려도 사용자가 펼친 칸·연 창·스크롤은 그대로 둔다
    ===================================================================== */
 // 접는 칸·자세히: 그릴 때 <details class="fold" data-k="고유 이름"${foldOpen('고유 이름')}>. 처음엔 접힘(def)
@@ -912,6 +918,42 @@ function openWin(title, bodyHtml, sub = '') {
   body.scrollTop = same ? top : 0;
   if (!winEl.open) winEl.showModal();
 }
+// 풀이: <span data-tip="공고에서 필수로 나온 횟수" data-tip-sub="추론 공고 75건 중 21건">필수 21/75</span>
+// 마우스는 올린 동안(0.25초 뒤, 옆 칸으로 옮기면 바로), 손가락은 누르면 뜨고 다른 곳을 누르거나 스크롤하면 닫힌다. 글은 textContent로 넣는다
+let tipbox = null, tipboxAt = null, tipboxT = 0, tipboxOff = 0;
+function tipboxShow(el) {
+  if (!tipbox) { tipbox = document.body.appendChild(document.createElement('div')); tipbox.className = 'tipbox'; tipbox.setAttribute('role', 'tooltip'); }
+  const b = document.createElement('b'); b.textContent = el.dataset.tip;
+  tipbox.replaceChildren(b);
+  if (el.dataset.tipSub) { const s = document.createElement('span'); s.textContent = el.dataset.tipSub; tipbox.append(s); }
+  tipbox.style.left = tipbox.style.top = '0px';   // 지난 자리 때문에 폭이 줄지 않게 재기 전에 되돌린다
+  const r = el.getBoundingClientRect(), w = tipbox.offsetWidth, h = tipbox.offsetHeight;
+  tipbox.style.left = `${Math.max(8, Math.min(innerWidth - w - 8, r.left + r.width / 2 - w / 2))}px`;
+  tipbox.style.top = `${r.top - h - 8 < 8 ? r.bottom + 8 : r.top - h - 8}px`;   // 위에 자리가 없으면 아래
+  tipbox.classList.add('on');
+  tipboxAt = el;
+}
+function tipboxHide() {
+  clearTimeout(tipboxT);
+  if (tipboxAt) tipboxOff = performance.now();
+  tipboxAt = null;
+  tipbox?.classList.remove('on');
+}
+document.addEventListener('pointerover', (e) => {
+  if (e.pointerType !== 'mouse') return;
+  const el = e.target.closest?.('[data-tip]');
+  if (el === tipboxAt) return;
+  tipboxHide();
+  if (el) tipboxT = setTimeout(() => tipboxShow(el), performance.now() - tipboxOff < 400 ? 0 : 250);
+});
+document.addEventListener('pointerout', (e) => { if (e.pointerType === 'mouse' && !e.relatedTarget) tipboxHide(); });   // 창 밖으로
+document.addEventListener('pointerup', (e) => {   // 손가락: 스크롤로 시작한 누름은 pointercancel이라 여기 오지 않는다
+  if (e.pointerType === 'mouse') return;
+  const el = e.target.closest?.('[data-tip]');
+  if (el && el !== tipboxAt) tipboxShow(el); else tipboxHide();
+});
+addEventListener('scroll', tipboxHide, { capture: true, passive: true });
+addEventListener('resize', tipboxHide);
 // 화면 안 변화를 이어서 움직인다(View Transitions). 누른 결과로 모양이 바뀌는 코드를 감싼다: smooth(() => { state.tab = 'b'; render(); })
 // 통째로 다시 그려도 된다. 이어 움직일 덩어리(카드·탭·목록의 줄·칩)에는 data-k="고유 이름"(다시 그려도 같은 이름, 한 화면에 하나).
 // 같은 이름끼리 자리·크기가 옮겨 가고, 새로 생긴 것은 나타나고, 없어진 것은 흐려진다. data-k가 없어도 다시 그리지 않고 남는 .card·section은
