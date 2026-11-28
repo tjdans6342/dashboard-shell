@@ -600,6 +600,24 @@ details.sg-code pre { margin-top: 8px; padding: 12px 14px; border-radius: var(--
         <div id="vzHeat"></div>
         <details class="sg-code" data-code="heatmap(el, [{ date: '2026-11-13', value: 42 }, …], { unit: '쪽' })"><summary>쓰는 법</summary><pre></pre></details>
       </div>
+      <div class="card span-12">
+        <div class="card-head"><span class="card-title">흐름 지도: 단계가 갈라지고 합쳐지는 흐름</span><a class="btn sm" href="workflow-map.html" style="margin-left:auto">예시 열기</a></div>
+        <p class="hint">구역(큰 단계) 안에 칸(단계)을 놓고 선으로 잇는다. 확대·축소되는 캔버스라 멀리서는 구역 이름만, 가까이 갈수록 칸 설명까지 보이고, 칸을 누르면 설명 창이 뜬다. 화면에 펼치지 않고 카드의 '지도 열기' 단추로 따로 연다. 틀은 <code>workflow-map.js</code>·<code>.css</code>(복사해서 쓴다).</p>
+        <details class="sg-code" data-code="WorkflowMap.mount({
+  spec: {
+    grid: { x: 290, y: 100 },
+    regions: [{ id: 'collect', title: '① 모으기', sub: '자동' }, { id: 'pick', title: '② 고르기', sub: '내가 고름' }],
+    nodes: [
+      { id: 'src', region: 'collect', at: [0, 0], title: '서점 신간', sub: (d) => `새 책 ${d.n}`, detail: (d) => ({ html: '<p>…</p>' }) },
+      { id: 'judge', region: 'collect', at: [1, 0], title: '판정' },
+      { id: 'inbox', region: 'pick', at: [2.3, 0], kind: 'key', title: (d) => `새 추천 ${d.new}` },
+    ],
+    edges: [{ from: 'src', to: 'judge' }, { from: 'judge', to: 'inbox', label: '추천' }],
+  },
+  load: async () => (await fetch('/api/…')).json(),
+  flow: (d) => (d.running ? 'loop' : 'once'),
+});"><summary>쓰는 법</summary><pre></pre></details>
+      </div>
     </div>
   </section>
 
