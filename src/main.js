@@ -2081,6 +2081,7 @@ function buildMenu() {
         { label: '확대', accelerator: 'CmdOrCtrl+Plus', click: act('zoom', 1), visible: false, acceleratorWorksWhenHidden: true },
         { label: '축소', accelerator: 'CmdOrCtrl+-', click: act('zoom', -1) },
         { label: '실제 크기', accelerator: 'CmdOrCtrl+0', click: act('zoom', 0) },
+        { label: '폰 화면으로 보기', accelerator: recordingKeys ? undefined : 'Alt+CmdOrCtrl+R', click: act('phoneView') }, // Safari 반응형 디자인 모드와 같은 키
         { label: '대시보드 개발자 도구', accelerator: 'Alt+CmdOrCtrl+I', click: act('devtools') },
         { label: '앱 개발자 도구', accelerator: 'Shift+Alt+CmdOrCtrl+I', click: () => win?.webContents.toggleDevTools() },
         { type: 'separator' },
@@ -2175,6 +2176,27 @@ ipcMain.handle('thumb:save', async (_e, id, guestId) => {
   fs.mkdirSync(thumbDir(), { recursive: true });
   fs.writeFileSync(thumbFile(id), jpg);
   return `data:image/jpeg;base64,${jpg.toString('base64')}`;
+});
+// 폰 화면으로 보기(2026-11-29 사용자 요청): 대시보드 칸을 폰 폭으로 줄이는 건 화면(app.js applyPhone)이, 손가락 화면 흉내는 여기서.
+// 개발자 도구 기기 모드와 같은 CDP: 터치(pointer: coarse·hover: none·maxTouchPoints, 'ontouchstart'는 다음에 읽을 때부터)와
+// 모바일(meta viewport·겹치는 스크롤바, meta viewport가 없으면 폰처럼 980px로 그려 줄인다). 크기는 그대로(width 0 = 요소 크기).
+// 붙어 있는 동안은 새로고침·이동해도 이어진다(Electron 45에서 확인)
+ipcMain.handle('view:phone', async (_e, guestId, on) => {
+  const wc = webContents.fromId(guestId);
+  if (!wc || wc.isDestroyed() || wc.getType() !== 'webview') return false;
+  const d = wc.debugger;
+  try {
+    if (on) {
+      if (!d.isAttached()) d.attach('1.3');
+      await d.sendCommand('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+      await d.sendCommand('Emulation.setDeviceMetricsOverride', { width: 0, height: 0, deviceScaleFactor: 0, mobile: true });
+    } else if (d.isAttached()) {
+      await d.sendCommand('Emulation.clearDeviceMetricsOverride');
+      await d.sendCommand('Emulation.setTouchEmulationEnabled', { enabled: false });
+      d.detach();
+    }
+    return true;
+  } catch { return false; }
 });
 ipcMain.handle('thumb:all', () => {
   const out = {};

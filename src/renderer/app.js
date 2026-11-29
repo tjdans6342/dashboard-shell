@@ -8,7 +8,7 @@ let META = {}; // 시스템 id → { favicon, autoName, updated } (main이 파�
 
 /* 상태: 레이아웃·열린 탭은 localStorage에 (5단계에서 OneDrive 설정 파일로 이동 예정) */
 // pos: 터미널 배치 bottom | right | float. float: 플로팅 카드 위치·크기 (main 기준 px)
-const DEFAULT = { open: ['cashflow-system'], active: 'cashflow-system', term: true, pos: 'bottom', float: null, size: 280, termFont: 13, zoom: {}, theme: 'system', mode: 'term', chats: {}, chatSessions: {}, chatHidden: {}, ui: 1, layouts: {}, defs: null, keys: {}, chatOpts: {}, last: {} };
+const DEFAULT = { open: ['cashflow-system'], active: 'cashflow-system', term: true, pos: 'bottom', float: null, size: 280, termFont: 13, zoom: {}, theme: 'system', mode: 'term', chats: {}, chatSessions: {}, chatHidden: {}, ui: 1, layouts: {}, defs: null, keys: {}, chatOpts: {}, last: {}, phone: {} };
 const st = (() => {
   try {
     const saved = JSON.parse(localStorage.getItem('shell-state') || 'null') || {};
@@ -43,8 +43,8 @@ const save = () => {
       for (const k of DEF_KEYS) if (st.defs[k] === 'auto' ? !(k in prev) : l[k] === st.defs[k]) delete l[k];
       st.layouts[st.active] = l;
     }
-    const { open, active, termFont, zoom, theme, chats, chatSessions, chatHidden, ui, layouts, defs, keys, chatOpts, last } = st;
-    localStorage.setItem('shell-state', JSON.stringify({ open, active, termFont, zoom, theme, chats, chatSessions, chatHidden, ui, layouts, defs, keys, chatOpts, last }));
+    const { open, active, termFont, zoom, theme, chats, chatSessions, chatHidden, ui, layouts, defs, keys, chatOpts, last, phone } = st;
+    localStorage.setItem('shell-state', JSON.stringify({ open, active, termFont, zoom, theme, chats, chatSessions, chatHidden, ui, layouts, defs, keys, chatOpts, last, phone }));
   } catch {}
 };
 // 시작하자마자 지금 시스템의 배치를 올린다. 시작 중에 save()가 먼저 불려 기본값으로 덮어쓰지 않게
@@ -1130,7 +1130,7 @@ let THUMBS = {};
 const ovOpen = () => $('ov').classList.contains('on');
 async function captureThumb(id = st.active) {
   const v = views[id];
-  if (!v || id !== st.active || !v.classList.contains('on') || document.hidden) return;
+  if (!v || id !== st.active || !v.classList.contains('on') || document.hidden || phoneOn(id)) return; // 폰 화면은 카드에 좁게 찍힌다
   try { const u = await window.shell.thumbSave(id, v.getWebContentsId()); if (u) THUMBS[id] = u; } catch {}
 }
 setInterval(() => { if (!ovOpen()) captureThumb(); }, 45000);
@@ -1682,6 +1682,7 @@ function showView() {
   const s = byId[st.active];
   Object.values(views).forEach((v) => v.classList.remove('on'));
   $('empty').classList.remove('on');
+  pvSync();
   if (!s) return emptyState(`<div><h2>열린 시스템이 없어요</h2><p>위의 독이나 전체 보기에서 고르거나 <kbd>${keyLabel(keyOf('palette'))}</kbd> 로 찾으세요.</p></div>`);
   if (!s.exists) {
     emptyState(`<div><h2>폴더를 찾을 수 없어요</h2><p>옮겼거나 이름이 바뀌었다면 등록을 해제하고 다시 등록하세요.</p><code>${esc(s.cwdLabel)}</code></div>`);
@@ -1696,6 +1697,7 @@ function showView() {
   }
   applyZoom(s.id);
   refreshTint();
+  pvSync();
 }
 
 // 대시보드 기본 스크롤바(흰 트랙 + 회색 막대)가 터미널과의 사이에 벽처럼 보인다.
@@ -1803,7 +1805,7 @@ window.shell.hasPrinter().then((v) => { hasPrinter = v; });
 async function viewMenu(v, p) {
   lastPt = { x: p.x, y: p.y, el: null }; // webview의 context-menu 좌표는 이미 앱 창 기준이다
   const sel = (p.selectionText || '').trim(), link = p.linkURL, img = p.mediaType === 'image' && p.srcURL;
-  const f = p.editFlags || {};
+  const f = p.editFlags || {}, vid = Object.keys(views).find((k) => views[k] === v);
   const items = [
     ...(link ? [{ id: 'open', label: '링크 열기', icon: 'reveal' }, ...(/^https?:/i.test(link) && !/^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])[:/]/i.test(link) ? [{ id: 'openExt', label: '기본 브라우저로 열기' }] : []), { id: 'copyLink', label: '링크 주소 복사' }, { type: 'separator' }] : []),
     ...(img ? [{ id: 'saveImg', label: '이미지 저장', icon: 'file' }, { id: 'copyImg', label: '이미지 주소 복사' }, { type: 'separator' }] : []),
@@ -1815,6 +1817,7 @@ async function viewMenu(v, p) {
     { id: 'pdf', label: 'PDF로 저장…', hint: '⌘P' },
     ...(hasPrinter ? [{ id: 'print', label: '인쇄…' }] : []),
     { id: 'reload', label: '새로고침' },
+    ...(vid ? [{ id: 'phone', label: phoneOn(vid) ? '맥 화면으로 보기' : '폰 화면으로 보기', hint: '⌥⌘R' }] : []),
     { id: 'inspect', label: '요소 검사' },
   ];
   const id = await popMenu(items);
@@ -1828,6 +1831,7 @@ async function viewMenu(v, p) {
   else if (id === 'pdf') savePdf(v);
   else if (id === 'print') v.print({ silent: false, printBackground: true }).catch(() => {});
   else if (id === 'reload') v.reload();
+  else if (id === 'phone') togglePhone(vid);
   else if (id === 'inspect') v.inspectElement(Math.round(p.x), Math.round(p.y));
 }
 
@@ -1846,7 +1850,9 @@ function viewFor(s, url = s.url) {
   });
   v.addEventListener('dom-ready', () => {
     if (st.active === s.id) { applyZoom(s.id); refreshTint(); }
+    applyPhone(s.id); // 손가락 화면 흉내는 webContents가 생긴 뒤에
   });
+  v.classList.toggle('phone', phoneOn(s.id));
   views[s.id] = v;
   $('view').appendChild(v);
   window.shell.watch(s.id);
@@ -4000,6 +4006,42 @@ function applyZoom(id) {
   try { v.setZoomFactor(zoomPct(id) / 100); } catch {} // 아직 로드 전이면 dom-ready에서 적용
 }
 
+/* 폰 화면으로 보기(2026-11-29 사용자 요청: 시스템 화면을 고치며 폰에서 어떻게 보이는지 바로 확인하려고. 대시보드는 webview라
+   개발자 도구 기기 모드가 없다): 시스템마다 켜고 기억한다. 켜면 대시보드를 폰 폭(393px, 가이드의 점검 폭)으로 줄여 가운데에,
+   높이는 칸에 맞추되 852px까지. 손가락 화면 흉내(pointer: coarse·hover: none, meta viewport·겹치는 스크롤바)는 main이 CDP로.
+   마우스는 마우스 그대로라 올리면 뜨는 것은 뜬다(누르기·밀기 같은 손가락 동작은 폰에서). 상단 바 버튼·⌥⌘R·⌘K·오른쪽 클릭 */
+// 함수 선언으로 둔다: 시작할 때 이 줄보다 먼저 그려질 수 있다
+function phoneOn(id) { return !!(id && st.phone[id]); }
+function hasDash(id) { return !!byId[id] && byId[id].exists && byId[id].kind !== 'term'; }
+function applyPhone(id) {
+  const v = views[id], on = phoneOn(id);
+  if (v) {
+    v.classList.toggle('phone', on);
+    if (v.dataset.ready && v.pv !== on) { v.pv = on; window.shell.phoneView(v.getWebContentsId(), on).catch(() => {}); }
+  }
+  if (id === st.active) pvSync();
+}
+function pvSync() {
+  const on = phoneOn(st.active) && hasDash(st.active);
+  $('view').classList.toggle('phone', on);
+  $('pvBar').hidden = !on;
+  $('phoneView').dataset.tip = `${on ? '맥' : '폰'} 화면으로 보기 ⌥⌘R`;
+  if (on) pvSize();
+}
+function pvSize() {
+  const v = views[st.active];
+  if (!$('pvBar').hidden) $('pvSize').textContent = `393 × ${v ? Math.round(v.getBoundingClientRect().height) : '…'}`;
+}
+new ResizeObserver(pvSize).observe($('view'));
+function togglePhone(id = st.active) {
+  if (!hasDash(id)) return toast('폰으로 볼 화면이 없어요');
+  if (phoneOn(id)) delete st.phone[id]; else st.phone[id] = 1;
+  save();
+  applyPhone(id);
+}
+$('phoneView').addEventListener('click', () => togglePhone());
+$('pvOff').addEventListener('click', () => togglePhone());
+
 // 트랙패드 핀치 = ⌘+−와 같은 대시보드 배율(5%씩, 시스템마다 기억). 대시보드 위의 핀치는 페이지가 아니라
 // 이 화면의 webview 요소에 ctrl+휠로 온다(Chromium이 핀치를 바깥 창으로 보낸다. 페이지 확대를 켜면 Garden 창 전체가 커졌다).
 // 휠 값의 합 = -100 × ln(핀치 배율). 마우스 ctrl+휠은 한 칸이 커서(±100쯤) 한 번에 10%쯤만
@@ -4143,6 +4185,8 @@ const COMMANDS = [
   { name: '터미널 위치: 오른쪽', run: () => setPos('right') },
   { name: '터미널 위치: 플로팅', run: () => setPos('float') },
   { name: '새로고침', key: 'reload', run: () => reloadView(st.active), when: () => views[st.active] },
+  { name: '폰 화면으로 보기', hint: '⌥⌘R', run: () => togglePhone(), when: () => hasDash(st.active) && !phoneOn(st.active) },
+  { name: '맥 화면으로 보기', hint: '⌥⌘R', run: () => togglePhone(), when: () => phoneOn(st.active) && hasDash(st.active) },
   { name: '탭 닫기', key: 'closeTab', run: async () => { if (await confirmOff(st.active)) closeTab(st.active); }, when: activeSys },
   { name: '현재 시스템 이름 바꾸기', run: () => renameSystem(activeSys()), when: activeSys, keep: true },
   { name: '현재 시스템 열 파일 바꾸기', run: () => pickEntry(activeSys()), when: activeSys, keep: true },
@@ -4523,7 +4567,7 @@ const KEY_TAKEN = {
   'Cmd+=': '확대', 'Cmd+-': '축소', 'Cmd+0': '실제 크기', 'Cmd+,': '설정', 'Cmd+P': '인쇄', 'Cmd+F': '찾기', 'Shift+Cmd+R': '새로고침', 'Cmd+G': '다음 찾기', 'Cmd+[': '뒤로', 'Cmd+]': '앞으로', 'Shift+Cmd+G': '이전 찾기',
   'Cmd+Q': '앱 끝내기', 'Cmd+H': '가리기', 'Alt+Cmd+H': '다른 앱 가리기', 'Cmd+M': '최소화', 'Ctrl+Cmd+F': '전체 화면',
   'Cmd+C': '복사', 'Cmd+V': '붙여넣기', 'Cmd+X': '잘라내기', 'Cmd+A': '전체 선택', 'Cmd+Z': '실행 취소', 'Shift+Cmd+Z': '다시 실행', 'Shift+Alt+Cmd+V': '서식 없이 붙여넣기',
-  'Alt+Cmd+I': '대시보드 개발자 도구', 'Shift+Alt+Cmd+I': '앱 개발자 도구',
+  'Alt+Cmd+I': '대시보드 개발자 도구', 'Shift+Alt+Cmd+I': '앱 개발자 도구', 'Alt+Cmd+R': '폰 화면으로 보기',
   'Cmd+Left': '줄 처음으로 (터미널)', 'Cmd+Right': '줄 끝으로 (터미널)', 'Cmd+Backspace': '줄 지우기 (터미널)',
 };
 const keyOf = (a) => st.keys[a] || KEY_DEFAULT[a];
@@ -4729,6 +4773,7 @@ window.shell.onMenu((action, arg) => {
   else if (action === 'reload') reloadView(st.active);
   else if (action === 'print') savePdf(views[st.active]);
   else if (action === 'devtools') views[st.active]?.openDevTools();
+  else if (action === 'phoneView') togglePhone();
   else if (action === 'closeTab') { if (st.active) askCloseTab(st.active); }
   else if (action === 'tab') { const id = sideOrder()[arg]; if (id) activate(id); }
   else if (action === 'overview') toggleOverview();
