@@ -172,8 +172,9 @@ a:hover { text-decoration: underline; }
 .tbl tr:last-child td { border-bottom: 0; }
 .tbl tbody tr:hover td { background: var(--hover); }
 .tbl td.num, .tbl th.num { text-align: right; font-variant-numeric: tabular-nums; }   /* 개수·금액 칸. 날짜처럼 왼쪽에 둘 숫자는 <span class="num"> */
-.tbl-wrap { overflow-x: auto; }   /* 표는 이 안에 둔다: 좁으면 표만 옆으로 밀리고 페이지는 넓어지지 않는다 */
+.tbl-wrap { overflow-x: auto; }   /* 격자 표(.matrix)만 이 안에 둔다: 좁으면 표만 옆으로 밀리고 페이지는 넓어지지 않는다 */
 .tbl-wrap > .tbl { min-width: 480px; }   /* 칸이 찌그러지기 전에 밀리게. 칸 수에 맞춰 바꾼다 */
+.tbl.matrix th:first-child, .tbl.matrix td:first-child { position: sticky; left: 0; z-index: 1; background: var(--surface); }   /* 밀어도 줄 이름은 남는다 */
 
 /* 칩·배지 */
 .chip { display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 8px; border-radius: 999px; background: var(--surface-2); color: var(--ink-2); font-size: 11.5px; font-weight: 600; white-space: nowrap; }
@@ -266,7 +267,7 @@ details.fold[open] > summary::before, details.detail[open] > summary::before { t
   .btn, .btn.sm, .seg button, .nav, .row { min-height: 44px; }
   .tabs button { min-height: 40px; }
   .input { min-height: 44px; font-size: 16px; }   /* 16px보다 작으면 누를 때마다 iPhone이 화면을 확대한다 */
-  .chip, .tbl th, .nav .count, .legend, .heat-key, .chart-tip { font-size: 12px; }
+  .chip, .tbl th, .nav .count, .legend, .heat-key, .chart-tip, .chart-svg .tick, .n.new { font-size: 12px; }   /* 축 글자·개수도 폰에서는 12px */
   .desk-only { display: none !important; }   /* 키보드 단축키·끌어다 놓기처럼 폰에서 못 쓰는 안내 */
   details.fold > summary, .win-x { min-height: 44px; }
   .win-x { width: 44px; }
@@ -279,6 +280,20 @@ details.fold[open] > summary::before, details.detail[open] > summary::before { t
   .tabs::-webkit-scrollbar { display: none; }
   .tabs button { flex-shrink: 0; white-space: nowrap; }
   dialog.win { width: 100%; max-height: 88vh; margin: auto 0 0; border-width: 1px 0 0; border-radius: var(--r) var(--r) 0 0; }   /* 창은 아래에서 올라오는 시트로 */
+  /* 표 → 줄 카드(style-guide.md '폰'): 윗줄 = 이름(td.main) + 핵심 값(td.key), 아랫줄 = 나머지 칸을 · 로. 머리 칸은 숨기므로 값에 단위를 붙인다 */
+  .tbl.stack, .tbl.stack tbody { display: block; }
+  .tbl.stack thead { display: none; }
+  .tbl.stack tr { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 12px; padding: 11px 0; border-bottom: 1px solid var(--line-2); }
+  .tbl.stack tr:last-child { border-bottom: 0; }
+  .tbl.stack tr::after { content: ''; order: 3; flex-basis: 100%; }   /* 핵심 값 뒤에서 줄을 바꾼다 */
+  .tbl.stack td { display: block; padding: 0; border: 0; }
+  .tbl.stack td:empty { display: none; }
+  .tbl.stack td.main { order: 1; flex: 1 1 0; min-width: 0; color: var(--ink); font-weight: 600; }
+  .tbl.stack td.key { order: 2; margin-left: auto; font-weight: 600; }
+  .tbl.stack td:not(.main):not(.key) { order: 4; margin-top: 3px; font-size: 12px; color: var(--ink-3); }
+  .tbl.stack td:not(.main):not(.key):not(:empty) ~ td:not(.main):not(.key):not(:empty)::before { content: '·'; margin-right: 12px; }
+  .tbl.matrix th:first-child, .tbl.matrix td:first-child { max-width: 8.5em; white-space: normal; }   /* 줄 이름이 폭을 다 먹지 않게: 다음 칸이 반쯤 보여 더 있는 줄 안다 */
+  .row-title, .bl-name { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }   /* 한 줄 말줄임 대신 두 줄까지 */
   .win-body { padding-bottom: calc(20px + env(safe-area-inset-bottom)); }
 }
 
@@ -365,6 +380,7 @@ details.fold[open] > summary::before, details.detail[open] > summary::before { t
 /* 기록형 톤의 라벨: 고정폭 대문자 */
 [data-tone="paper"] .eyebrow, [data-tone="paper"] .label, [data-tone="paper"] .tbl th { font-size: 10.5px; font-weight: 600; letter-spacing: .1em; text-transform: uppercase; }
 [data-tone="paper"] .chip { border-radius: var(--r-sm); }
+@media (max-width: 600px), (pointer: coarse) { [data-tone="paper"] .eyebrow, [data-tone="paper"] .label, [data-tone="paper"] .tbl th { font-size: 12px; } }   /* 폰은 12px 아래로 내리지 않는다(위 기록형 크기가 '폰' 크기를 덮었다) */
 
 /* =====================================================================
    4. 가이드 페이지 전용 — 복사하지 않는다 (sg- 로 시작)
@@ -521,12 +537,23 @@ details.sg-code pre { margin-top: 8px; padding: 12px 14px; border-radius: var(--
       <div class="card span-12">
         <div class="card-head"><span class="card-title">표</span></div>
         <div class="sg-demo">
-          <div class="tbl-wrap"><table class="tbl">
-            <thead><tr><th>날짜</th><th>책</th><th>메모</th><th class="num">쪽</th></tr></thead>
+          <table class="tbl stack">
+            <thead><tr><th>날짜</th><th>책</th><th>메모</th><th class="num">읽은 쪽</th></tr></thead>
             <tbody>
-              <tr><td><span class="num">11-13</span></td><td>물고기는 존재하지 않는다</td><td>분류는 세계를 보는 방식이다</td><td class="num">42</td></tr>
-              <tr><td><span class="num">11-12</span></td><td>도둑맞은 집중력</td><td>—</td><td class="num">18</td></tr>
-              <tr><td><span class="num">11-11</span></td><td>물고기는 존재하지 않는다</td><td>데이비드 스타 조던의 집착</td><td class="num">1,036</td></tr>
+              <tr><td><span class="num">11-13</span></td><td class="main">물고기는 존재하지 않는다</td><td>분류는 세계를 보는 방식이다</td><td class="num key">42쪽</td></tr>
+              <tr><td><span class="num">11-12</span></td><td class="main">도둑맞은 집중력</td><td></td><td class="num key">18쪽</td></tr>
+              <tr><td><span class="num">11-11</span></td><td class="main">물고기는 존재하지 않는다</td><td>데이비드 스타 조던의 집착</td><td class="num key">1,036쪽</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <details class="sg-code"><summary>HTML 보기</summary><pre></pre></details>
+        <p class="hint" style="margin-top:10px">폰(600px 아래)에서는 줄 카드: 윗줄 = 이름(<code>td.main</code>) + 핵심 값(<code>td.key</code>), 아랫줄 = 나머지. 줄과 칸을 둘 다 읽어야 하는 격자 표만 아래처럼 옆으로 민다(첫 칸 고정).</p>
+        <div class="sg-demo" style="margin-top:10px">
+          <div class="tbl-wrap"><table class="tbl matrix">
+            <thead><tr><th>책</th><th class="num">6월</th><th class="num">7월</th><th class="num">8월</th><th class="num">9월</th><th class="num">10월</th><th class="num">11월</th></tr></thead>
+            <tbody>
+              <tr><td>물고기는 존재하지 않는다</td><td class="num">—</td><td class="num">—</td><td class="num">120</td><td class="num">310</td><td class="num">164</td><td class="num">42</td></tr>
+              <tr><td>도둑맞은 집중력</td><td class="num">88</td><td class="num">205</td><td class="num">—</td><td class="num">—</td><td class="num">—</td><td class="num">18</td></tr>
             </tbody>
           </table></div>
         </div>
