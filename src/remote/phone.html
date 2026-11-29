@@ -1277,6 +1277,9 @@ function tdraw() {
   const K = [['esc', 'esc'], ['⌃C', 'cc'], ['tab', 'tab'], ['⇧tab', 'stab'], ['↑', 'up'], ['↓', 'down'], ['←', 'left'], ['→', 'right'], ['1', '1'], ['2', '2'], ['3', '3'], ['⏎', 'enter'], ['⌫', 'bs'], ['붙여넣기', 'paste']];
   f.innerHTML = `${tnote ? `<p class="tnote">${esc(tnote)}</p>` : ''}<div class="keys" id="tkeys"${keysOpen ? '' : ' hidden'}>${K.map(([l, k]) => `<button data-key="${k}" aria-label="${esc(l)}">${esc(l)}</button>`).join('')}</div>
     <div class="tin"><button class="kb${keysOpen ? ' on' : ''}" id="tkb" aria-label="키 줄" aria-pressed="${keysOpen}">${KEYS_I}</button><textarea id="tinput" rows="1" placeholder="Claude에게 보낼 글" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false"></textarea><button class="cgo" id="tsend" aria-label="보내기">${SEND_I}</button></div>`;
+  const ta = $('tinput');
+  ta.value = draftOf(tcur, 't'); // 쓰던 글(위 '쓰던 글')
+  if (ta.value) growTa();
 }
 // 키 줄: 맥 터미널에 보내는 신호(화살표는 프로그램이 정한 방식대로)
 function keySeq(k) {
@@ -1295,17 +1298,17 @@ function tsend(data) { // 순서를 지켜 하나씩
 }
 const paste = (text) => (T?.modes?.bracketedPasteMode ? `\x1b[200~${text}\x1b[201~` : text.replace(/\r?\n/g, '\r'));
 async function sendInput() {
-  const ta = $('tinput');
+  const ta = $('tinput'), id = tcur;
   if (!ta) return;
   const text = ta.value;
   ta.value = ''; growTa();
   if (text) {
-    if (!(await tsend(paste(text)))) { if (!ta.value) { ta.value = text; growTa(); } return; } // 못 보냈으면(Face ID 취소 등) 글을 되돌리고 ↩도 보내지 않는다
+    if (!(await tsend(paste(text)))) { const t = tcur === id && $('tinput'); if (t && !t.value) { t.value = text; growTa(); } else if (!t && !draftOf(id, 't')) draftSet(id, 't', text); return; } // 못 보냈으면(Face ID 취소 등) 글을 되돌리고 ↩도 보내지 않는다
     await new Promise((r) => setTimeout(r, 120)); // 붙여넣기와 ↩를 떼어 보낸다(한 덩어리면 ↩가 글로 들어갈 수 있다)
   }
   tsend('\r');
 }
-function growTa() { const ta = $('tinput'); if (!ta) return; ta.style.height = '36px'; ta.style.height = Math.min(ta.scrollHeight, 132) + 'px'; }
+function growTa() { const ta = $('tinput'); if (!ta) return; draftSet(tcur, 't', ta.value); ta.style.height = '36px'; ta.style.height = Math.min(ta.scrollHeight, 132) + 'px'; }
 // 여기서 이어 하기: 폰 화면에 맞는 크기를 재서 터미널을 그 크기로.
 // 글자 크기를 바꾼 뒤 xterm이 칸 크기를 다시 재기까지 두 프레임 기다린다(바로 재면 옛 칸 크기로 잘못 쟀다)
 const frames = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
@@ -1617,11 +1620,28 @@ function logEv(x) {
     l.push(...keep);
   }
 }
-function cclose() { ces?.close(); ces = null; if (CH) CH.closed = true; }
+// 쓰던 글(2026-11-29 사용자 피드백: 채팅에서 화면 탭에 다녀오면 쓰던 글이 사라졌다. 탭을 떠나면 입력 줄까지 닫고 돌아올 때 새로 그려서).
+// 시스템마다 채팅·터미널 입력칸의 글을 들고 있다가 입력 줄을 그릴 때 채운다. 글은 저장해 iOS가 뒤에 둔 앱을 다시 띄워도 남고,
+// 넣어 둔 사진은 크니 이 화면이 열려 있는 동안만. 보내면 비운다
+const DRAFT_KEY = 'garden-drafts';
+const drafts = (() => { try { return JSON.parse(localStorage.getItem(DRAFT_KEY) || '{}') || {}; } catch { return {}; } })();
+const draftPics = {};
+let draftT = 0;
+const draftOf = (id, k) => drafts[`${id}:${k}`] || '';
+function draftSet(id, k, text) {
+  if (!id || draftOf(id, k) === text) return;
+  if (text) drafts[`${id}:${k}`] = text; else delete drafts[`${id}:${k}`];
+  clearTimeout(draftT);
+  draftT = setTimeout(draftStore, 400);
+}
+function draftStore() { clearTimeout(draftT); try { localStorage.setItem(DRAFT_KEY, JSON.stringify(drafts)); } catch {} }
+addEventListener('pagehide', draftStore);
+document.addEventListener('visibilitychange', () => { if (document.hidden) draftStore(); });
+function cclose() { ces?.close(); ces = null; if (CH) { CH.closed = true; draftPics[CH.sys] = CH.pics; } }
 async function openChat(id, want) {
   if (CH && CH.sys === id && !CH.closed && want === undefined && ces) { cfootDraw(); return; } // 이미 보고 있다
   cclose();
-  CH = { sys: id, sid: null, hk: null, live: null, convs: [], keys: new Set(), tools: new Map(), pending: [], cur: null, curText: '', stick: true, term: null, pics: [] };
+  CH = { sys: id, sid: null, hk: null, live: null, convs: [], keys: new Set(), tools: new Map(), pending: [], cur: null, curText: '', stick: true, term: null, pics: draftPics[id] || [] };
   $('cconvName').textContent = '대화';
   msgs().innerHTML = '<div class="cempty">불러오는 중…</div>';
   $('cfoot').innerHTML = '';
@@ -1724,7 +1744,8 @@ function cfootDraw() {
   if (!CH) return;
   const f = $('cfoot'), c = convOf(CH.sid), live = CH.live;
   const keep = f.querySelector('#cinput');
-  const text = keep?.value || '', focus = document.activeElement === keep;
+  if (keep) draftSet(CH.sys, 'c', keep.value); // 입력칸이 기다림 줄로 바뀌어도 글은 남는다
+  const focus = keep && document.activeElement === keep;
   let top = '';
   if (CH.sid && c?.term && !live) {
     const here = CH.term?.sid === CH.sid;
@@ -1743,7 +1764,7 @@ function cfootDraw() {
   const mine = live?.busy && live.by === 'me', perm = permOf(CH.sys), pm = PERMS.find(([k]) => k === perm);
   f.innerHTML = `${top}<div class="cpics" id="cpics">${picsHtml()}</div><div class="cin"><button class="cmodec${perm === 'plan' ? ' plan' : ''}" id="cperm"${mine ? ' disabled' : ''} aria-label="모드: ${esc(pm[1])}">${esc(pm[3])}</button><button class="cpicb" id="cpic" aria-label="사진 넣기">${PIC_I}</button><textarea id="cinput" rows="1" placeholder="${mine ? '이어서 보낼 말' : 'Claude에게'}"></textarea><button class="cgo stop" id="cstop" aria-label="멈추기" hidden>${STOP_I}</button><button class="cgo" id="csend" aria-label="보내기">${SEND_I}</button></div>`;
   const ta = $('cinput');
-  ta.value = text; growC();
+  ta.value = draftOf(CH.sys, 'c'); growC();
   if (focus) ta.focus();
   sendBtns();
   setCfh();
@@ -1808,7 +1829,7 @@ function viewPic(src) {
   document.body.append(v);
 }
 function setCfh() { document.documentElement.style.setProperty('--cfh', $('cfoot').offsetHeight + 'px'); }
-function growC() { const ta = $('cinput'); if (!ta) return; ta.style.height = '36px'; ta.style.height = Math.min(ta.scrollHeight, 160) + 'px'; sendBtns(); setCfh(); }
+function growC() { const ta = $('cinput'); if (!ta) return; draftSet(CH?.sys, 'c', ta.value); ta.style.height = '36px'; ta.style.height = Math.min(ta.scrollHeight, 160) + 'px'; sendBtns(); setCfh(); }
 async function csend() {
   const ta = $('cinput');
   if (!ta || !CH) return;
@@ -1828,7 +1849,7 @@ async function csend() {
   if (!CH) return;
   if (!r?.ok) {
     el.remove(); CH.pending = CH.pending.filter((x) => x !== p);
-    const t = $('cinput'); if (t && !t.value) t.value = text; if (pics.length && !CH.pics.length) { CH.pics = pics; picsDraw(); } growC();
+    const t = $('cinput'); if (t && !t.value) t.value = text; else if (!t && !draftOf(CH.sys, 'c')) draftSet(CH.sys, 'c', text); if (pics.length && !CH.pics.length) { CH.pics = pics; picsDraw(); } growC();
     add(esc(r?.why || '맥에 닿지 못했어요'), 'cnote warn');
     if (r?.term) { const c = convOf(CH.sid); if (c) c.term = true; cfootDraw(); }
     if (r?.busy) { CH.live = { ...(CH.live || {}), busy: true, by: r.by === '맥' ? 'mac' : r.by }; cfootDraw(); } // 다른 곳의 차례가 진행 중이었다: 기다림으로
