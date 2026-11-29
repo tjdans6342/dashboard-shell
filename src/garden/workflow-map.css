@@ -155,7 +155,8 @@
   @media (max-width: 600px) {
     .wm-canvas, .wm-tool[data-zoom], .wm-flow { display: none; }
     .wm-stack { display: block; position: fixed; inset: var(--wm-top) 0 0 0; overflow-y: auto; padding: 14px 16px calc(28px + env(safe-area-inset-bottom)); }
-    .wm-chip, .wm-stats i, .wm-list li em { font-size: 12px; }   /* 폰 글자는 12px 아래로 내리지 않는다 */
+    .wm-chip, .wm-stats i, .wm-list li em, .wm-step { font-size: 12px; }   /* 폰 글자는 12px 아래로 내리지 않는다(세부 단계 번호 포함, 2026-11-30 AI Native 점검) */
+    .wm-step { width: 20px; height: 20px; }
   }
 
   .wm-err { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); color: var(--ink-3); }
