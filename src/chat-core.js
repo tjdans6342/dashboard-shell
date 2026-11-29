@@ -259,7 +259,7 @@ function termSids() {
   for (const f of files) {
     let j;
     try { j = JSON.parse(fs.readFileSync(path.join(SESS_DIR(), f), 'utf8')); } catch { continue; }
-    if (j?.sessionId && j.entrypoint !== 'sdk-cli' && pidAlive(j.pid)) out.add(j.sessionId);
+    if (j?.sessionId && j.entrypoint !== 'sdk-cli' && !j.parkedJobId && pidAlive(j.pid)) out.add(j.sessionId); // 백그라운드로 보낸 창은 그 대화를 들고 있지 않다(백그라운드 세션 파일이 따로 있다)
   }
   return out;
 }
