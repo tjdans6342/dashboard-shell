@@ -1,7 +1,7 @@
 /* Garden 폰 점검 (style-guide.md '폰'). 393px 폭으로 연 화면에서 돌린다. 화면을 바꾸지 않고 읽기만 한다.
      Playwright: await page.addScriptTag({ path: '.garden/phone-check.js' }); console.log(await page.evaluate(() => phoneCheck()));
      브라우저 개발자 도구: 이 파일 내용을 콘솔에 붙여 넣고 phoneCheck()
-   찍은 그림만으로는 놓치는 것을 센다: 옆으로 밀리는 칸과 그 안에서 화면 밖에 있는 글(밀어야 보이는 금액·상태 등),
+   찍은 그림만으로는 놓치는 것을 센다: 옆으로 밀리는 칸과 그 안에서 화면 밖에 있는 글(밀어야 보이는 금액·상태 등), 칸 밖으로 잘린 단추,
    한 줄 말줄임(…)으로 잘린 글, 12px 아래 글, 44px 아래 누르는 곳, 16px 아래 입력칸, 마우스를 올려야만 보이는 것.
    결과는 고칠 거리 목록(글). 탭·창마다 열어 다시 돌린다 */
 function phoneCheck() {
@@ -27,6 +27,15 @@ function phoneCheck() {
     const pinned = el.querySelector('table') && [...el.querySelectorAll('td:first-child, th:first-child')].some((x) => getComputedStyle(x).position === 'sticky');
     out.push(`옆으로 밀리는 ${kind} ${where(el)}: 보이는 폭 ${el.clientWidth} / 전체 ${el.scrollWidth}px` +
       (hidden.length ? ` · 밀어야 보이는 글: ${some(hidden, 5)}` : '') + (kind === '표' && !pinned ? ' · 첫 칸이 고정되지 않았어요' : ''));
+  }
+
+  // 칸 밖으로 잘려 못 누르는 것: overflow hidden·clip이라 밀 수도 없다(2026-11-29 재생 속도 단추 마지막 칸)
+  for (const el of all) {
+    const cs = getComputedStyle(el);
+    if (!/(hidden|clip)/.test(cs.overflowX) || el.scrollWidth <= el.clientWidth + 4) continue;
+    const box = el.getBoundingClientRect();
+    const lost = [...el.querySelectorAll('button, a[href], [role=button], [role=tab], input, select')].filter((x) => { const r = x.getBoundingClientRect(); return r.width > 0 && r.right > box.right + 2; });
+    if (lost.length) out.push(`칸 밖으로 잘려 못 누르는 것 ${where(el)}: ${some(lost.map((x) => short(x.innerText || x.getAttribute('aria-label') || x.tagName, 10)))} (줄바꿈하거나 메뉴 하나로 모은다)`);
   }
 
   const cut = all.filter((el) => { const cs = getComputedStyle(el); return cs.textOverflow === 'ellipsis' && cs.whiteSpace === 'nowrap' && el.scrollWidth > el.clientWidth + 1; });
