@@ -133,6 +133,31 @@
   .wm-go { display: inline-flex; align-items: center; gap: 4px; margin-top: 12px; padding: 7px 12px; border-radius: var(--r-sm); border: 0; background: var(--ink); color: var(--surface); text-decoration: none; font: 600 12.5px var(--font); cursor: pointer; }
   .wm-go:disabled { opacity: .55; cursor: default; }
 
+  /* ── 폰(600px 아래): 캔버스 대신 구역 차례의 세로 목록. 칸마다 앞·다음 칸 이름, 누르면 같은 설명 창(style-guide '폰') */
+  .wm-stack { display: none; }
+  .wm-s-region { margin-bottom: 22px; }
+  .wm-s-region h2 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; margin: 4px 2px 10px; }
+  .wm-s-region h2 b { font-size: 16px; font-weight: 750; letter-spacing: -.02em; }
+  .wm-s-region h2 span { font-size: 12.5px; font-weight: 400; color: var(--ink-3); }
+  .wm-s-nodes { display: grid; gap: 8px; }
+  .wm-s-node { display: flex; flex-direction: column; gap: 3px; width: 100%; min-height: 44px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); text-align: left; cursor: pointer; transition: border-color var(--dur-fast) ease, opacity var(--dur) var(--ease); }
+  .wm-s-node.is-on { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
+  .wm-s-node.out { border-color: transparent; background: var(--surface-2); }
+  .wm-s-node.key { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
+  .wm-s-node.ghost { border: 1px dashed var(--ink-4); background: transparent; }
+  .wm-s-link { display: block; font-size: 12px; color: var(--ink-3); }
+  .wm-s-link i { margin-right: 6px; font-style: normal; font-weight: 650; color: var(--ink-2); }
+  .wm-s-link em { font-style: normal; color: var(--ink-2); }
+  .wm-stack[data-lens] .wm-s-node:not(.is-hl):not(.is-step) { opacity: .45; }
+  .wm-s-node.is-hl:not(.is-on) { border-color: var(--c1); box-shadow: inset 0 0 0 1px var(--c1); }
+  .wm-s-node.is-step:not(.is-on) { border-color: color-mix(in srgb, var(--c1) 55%, var(--line)); }
+  .wm-s-node.is-in { animation: wm-step-in var(--dur) var(--ease) both; }
+  @media (max-width: 600px) {
+    .wm-canvas, .wm-tool[data-zoom], .wm-flow { display: none; }
+    .wm-stack { display: block; position: fixed; inset: var(--wm-top) 0 0 0; overflow-y: auto; padding: 14px 16px calc(28px + env(safe-area-inset-bottom)); }
+    .wm-chip, .wm-stats i, .wm-list li em { font-size: 12px; }   /* 폰 글자는 12px 아래로 내리지 않는다 */
+  }
+
   .wm-err { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); color: var(--ink-3); }
   @media (max-width: 600px) {
     .wm-bar { gap: 8px; padding: 0 10px; }
@@ -143,4 +168,4 @@
     .wm-tool { min-width: 44px; height: 44px; font-size: 14px; }
     .wm-close { width: 44px; height: 44px; }
   }
-  @media (prefers-reduced-motion: reduce) { .wm-world.is-glide, .wm-panel { transition: none; } .wm-node.is-in { animation: none; } }
+  @media (prefers-reduced-motion: reduce) { .wm-world.is-glide, .wm-panel { transition: none; } .wm-node.is-in, .wm-s-node.is-in { animation: none; } }
