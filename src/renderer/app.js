@@ -2805,12 +2805,14 @@ function relTime(t) {
 }
 // 삭제가 7일 이내로 다가온 대화에만 남은 날짜를 표시한다 (이어서 대화하면 다시 늘어난다)
 const expiry = (f) => (f && f.left <= 7 ? `<span class="x" title="마지막 대화 후 보관 기간이 지나면 Claude Code가 기록을 지웁니다. 이어서 대화하면 다시 늘어납니다">${f.left ? `${f.left}일 후 삭제` : '곧 삭제'}</span>` : '');
-// 뒤에서 도는 대화·뒤에서 끝나고 아직 안 본 대화 표시
+// 일하는 대화(지금 보는 대화도)·뒤에서 끝나고 아직 안 본 대화 표시.
+// 지금 보는 대화에도 '작업 중'을 단다(2026-11-30 사용자 결정: 두 대화가 함께 도는데 목록엔 하나만 작업 중으로 보여 하나만 도는 줄 알았다)
 function convTag(c, sid) {
   const v = convOf(c.id, sid);
-  if (!v || v === c) return '';
-  if (convLive(v)) return v.list.querySelector('.cperm .cbtns') ? '<span class="run wait" title="허락·확인을 기다려요">기다림</span>' : '<span class="run" title="다른 대화를 보는 동안에도 계속 일해요">작업 중</span>';
-  return v.doneUnseen ? '<span class="fin">끝남</span>' : '';
+  if (!v) return '';
+  const here = v === c;
+  if (convLive(v)) return v.list.querySelector('.cperm .cbtns') ? '<span class="run wait" title="허락·확인을 기다려요">기다림</span>' : `<span class="run" title="${here ? '지금 보는 대화가 일하는 중이에요' : '다른 대화를 보는 동안에도 계속 일해요'}">작업 중</span>`;
+  return !here && v.doneUnseen ? '<span class="fin">끝남</span>' : '';
 }
 // 맥 밖에서 하는 중인 대화 표시: 폰이 가진 claude가 작업 중이면(열면 따라 보기만), 터미널에 열려 있으면(채팅에서 보내려면 옮기기)
 function whereTag(r) {
