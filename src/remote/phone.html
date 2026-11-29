@@ -372,7 +372,10 @@ html:has(#sys:not([hidden])){overscroll-behavior:none}
 /* 입력 줄(채팅·터미널 같은 모양): 둥근 한 덩어리 안에 [왼쪽 칩 | 입력칸 | 둥근 아이콘]. 엔터는 줄바꿈, 보내기는 ↑ 버튼만(2026-11-25 사용자 결정) */
 .cin,.tin{display:flex;align-items:flex-end;gap:6px;padding:4px;border-radius:23px;border:1px solid var(--line);background:var(--bg)}
 .cin:focus-within,.tin:focus-within{border-color:color-mix(in srgb,var(--ink) 28%,transparent)}
-.cin textarea,.tin textarea{flex:1;min-width:0;height:36px;max-height:160px;resize:none;padding:7px 4px 7px 6px;border:0;outline:0;background:transparent;color:var(--ink);font:16px/1.4 -apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo",sans-serif}
+.cin .ced,.tin textarea{flex:1;min-width:0;height:36px;max-height:160px;resize:none;padding:7px 4px 7px 6px;border:0;outline:0;background:transparent;color:var(--ink);font:16px/1.4 -apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo",sans-serif}
+.cin .ced{position:relative;height:auto;min-height:36px;overflow-y:auto;white-space:pre-wrap;overflow-wrap:anywhere;-webkit-user-select:text;user-select:text}
+.cin .ced.empty::before{content:attr(data-ph);position:absolute;left:6px;top:7px;color:var(--ink-3);pointer-events:none}
+.cin .ced img{display:none}
 .cmodec{flex:none;height:30px;margin:0 0 3px 2px;padding:0 10px;border-radius:15px;background:var(--press);font-size:13px;font-weight:600;color:var(--ink-2);white-space:nowrap}
 .cmodec.plan{color:var(--busy)}
 .cmodec:disabled{opacity:.45}
@@ -1762,10 +1765,11 @@ function cfootDraw() {
     return setCfh();
   }
   const mine = live?.busy && live.by === 'me', perm = permOf(CH.sys), pm = PERMS.find(([k]) => k === perm);
-  f.innerHTML = `${top}<div class="cpics" id="cpics">${picsHtml()}</div><div class="cin"><button class="cmodec${perm === 'plan' ? ' plan' : ''}" id="cperm"${mine ? ' disabled' : ''} aria-label="모드: ${esc(pm[1])}">${esc(pm[3])}</button><button class="cpicb" id="cpic" aria-label="사진 넣기">${PIC_I}</button><textarea id="cinput" rows="1" placeholder="${mine ? '이어서 보낼 말' : 'Claude에게'}"></textarea><button class="cgo stop" id="cstop" aria-label="멈추기" hidden>${STOP_I}</button><button class="cgo" id="csend" aria-label="보내기">${SEND_I}</button></div>`;
+  f.innerHTML = `${top}<div class="cpics" id="cpics">${picsHtml()}</div><div class="cin"><button class="cmodec${perm === 'plan' ? ' plan' : ''}" id="cperm"${mine ? ' disabled' : ''} aria-label="모드: ${esc(pm[1])}">${esc(pm[3])}</button><button class="cpicb" id="cpic" aria-label="사진 넣기">${PIC_I}</button><div class="ced empty" id="cinput" contenteditable="true" role="textbox" aria-multiline="true" aria-label="${mine ? '이어서 보낼 말' : 'Claude에게'}" data-ph="${mine ? '이어서 보낼 말' : 'Claude에게'}"></div><button class="cgo stop" id="cstop" aria-label="멈추기" hidden>${STOP_I}</button><button class="cgo" id="csend" aria-label="보내기">${SEND_I}</button></div>`;
   const ta = $('cinput');
+  cedMake(ta);
   ta.value = draftOf(CH.sys, 'c'); growC();
-  if (focus) ta.focus();
+  if (focus) cfocus();
   sendBtns();
   setCfh();
 }
@@ -1829,7 +1833,91 @@ function viewPic(src) {
   document.body.append(v);
 }
 function setCfh() { document.documentElement.style.setProperty('--cfh', $('cfoot').offsetHeight + 'px'); }
-function growC() { const ta = $('cinput'); if (!ta) return; draftSet(CH?.sys, 'c', ta.value); ta.style.height = '36px'; ta.style.height = Math.min(ta.scrollHeight, 160) + 'px'; sendBtns(); setCfh(); }
+function growC() {
+  const ta = $('cinput'); if (!ta) return;
+  cedImgs(ta);
+  const v = ta.value;
+  if (v === '\n' && !ta.textContent) ta.textContent = ''; // 다 지우면 남는 <br>
+  ta.classList.toggle('empty', !ta.textContent && !ta.querySelector('br'));
+  draftSet(CH?.sys, 'c', ta.value); sendBtns(); setCfh();
+}
+// 채팅 입력칸(2026-11-29 사용자 요청: 아이폰에서 복사한 사진을 붙여 넣기. GPT·Claude 앱은 된다):
+// iOS Safari는 textarea에서는 클립보드에 글이 있을 때만 '붙여넣기'를 띄운다(WebKit supportedPlainTextPasteboardTypes. 사진만 복사하면 메뉴에 없다).
+// 그래서 서식 있는 입력칸(contenteditable)으로 바꾸고 글자는 글자 그대로만 받는다: 붙여넣기는 사진·글을 따로 꺼내고, 줄바꿈은 줄 바꿈 문자로, 굵게 등은 막는다.
+// 다른 코드는 textarea처럼 value로 읽고 쓴다
+function cedMake(el) {
+  Object.defineProperty(el, 'value', { get: () => cedText(el), set: (v) => { el.textContent = v; el.classList.toggle('empty', !v); } });
+  el.addEventListener('beforeinput', (e) => {
+    if (e.inputType === 'insertParagraph') { e.preventDefault(); cedLine(); }
+    else if (/^format/.test(e.inputType)) e.preventDefault();
+  });
+  el.addEventListener('paste', (e) => {
+    const d = e.clipboardData; if (!d) return;
+    const files = [...(d.files || [])];
+    if (!files.length) for (const it of d.items || []) if (it.kind === 'file') { const f = it.getAsFile(); if (f) files.push(f); }
+    const pics = files.filter((f) => /^image\//.test(f.type) || /\.(heic|heif)$/i.test(f.name));
+    const text = d.getData('text/plain');
+    if (!pics.length && !text) return; // 그림이 <img>로 들어오면 cedImgs가 꺼낸다
+    e.preventDefault();
+    if (text && !(pics.length && /^\s*\S+:\/\/\S+\s*$/.test(text))) cedInsert(text); // 사이트의 그림을 복사하면 주소도 같이 온다
+    if (pics.length) cpics(pics);
+  });
+  el.addEventListener('drop', (e) => {
+    const pics = [...(e.dataTransfer?.files || [])].filter((f) => /^image\//.test(f.type));
+    if (!pics.length) return;
+    e.preventDefault(); cpics(pics);
+  });
+}
+function cpics(files) {
+  if (!CH) return;
+  if (CH.pics.length >= PICS_MAX) return add(`사진은 한 번에 ${PICS_MAX}장까지 보낼 수 있어요`, 'cnote');
+  addPics(files);
+}
+// 글: 글자·<br>·줄 덩어리(<div>, 받아쓰기 등이 만들 수 있다)를 줄바꿈으로
+function cedText(el) {
+  let s = '';
+  const walk = (n) => {
+    for (const c of n.childNodes) {
+      if (c.nodeType === 3) s += c.data;
+      else if (c.nodeName === 'BR') { if (c.nextSibling || c.parentNode === el || !/^(DIV|P)$/.test(c.parentNode.nodeName)) s += '\n'; }
+      else if (c.nodeType === 1 && c.nodeName !== 'IMG') {
+        const blk = /^(DIV|P|LI|BLOCKQUOTE|H[1-6])$/.test(c.nodeName);
+        if (blk && s && !s.endsWith('\n')) s += '\n';
+        walk(c);
+        if (blk && c.nextSibling && !s.endsWith('\n')) s += '\n';
+      }
+    }
+  };
+  walk(el);
+  return s.replace(/\u00a0/g, ' ');
+}
+function cedLine() { if (!document.execCommand('insertLineBreak')) cedRaw('\n'); }
+function cedInsert(text) {
+  text.replace(/\r\n?/g, '\n').split('\n').forEach((t, i) => { if (i) cedLine(); if (t && !document.execCommand('insertText', false, t)) cedRaw(t); });
+}
+function cedRaw(t) {
+  const sel = getSelection(); if (!sel.rangeCount) return;
+  const r = sel.getRangeAt(0); r.deleteContents();
+  const n = document.createTextNode(t); r.insertNode(n); r.setStartAfter(n); r.collapse(true);
+  sel.removeAllRanges(); sel.addRange(r);
+  $('cinput')?.dispatchEvent(new Event('input', { bubbles: true }));
+}
+// 붙여넣기 이벤트에 파일이 없어 그림이 그대로 들어온 때(blob:·data:): 사진으로 옮기고 칸에서는 뺀다
+function cedImgs(el) {
+  for (const im of el.querySelectorAll('img')) {
+    const src = im.getAttribute('src') || '';
+    im.remove();
+    if (!/^(blob|data):/.test(src)) continue;
+    fetch(src).then((r) => r.blob()).then((b) => { if (/^image\//.test(b.type)) cpics([new File([b], 'paste.' + (b.type.split('/')[1] || 'png'), { type: b.type })]); }).catch(() => {});
+  }
+}
+// 포커스 + 커서는 글 끝으로(contenteditable은 focus()만 하면 맨 앞에 선다)
+function cfocus() {
+  const el = $('cinput'); if (!el) return;
+  el.focus();
+  const r = document.createRange(); r.selectNodeContents(el); r.collapse(false);
+  const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r);
+}
 async function csend() {
   const ta = $('cinput');
   if (!ta || !CH) return;
@@ -1916,7 +2004,7 @@ async function answer(el, allow, extra = {}) {
   const t = el.dataset.tool;
   if (t === 'ExitPlanMode' && allow && permOf(CH.sys) === 'plan') { permSave(CH.sys, 'acceptEdits'); cfootDraw(); } // 맥과 같게: 계획대로 진행하면 편집 자동 수락으로
   b.outerHTML = `<div class="cdesc">${t === 'ExitPlanMode' ? (allow ? '진행함' : '계획을 더 다듬어요. 바꿀 점을 말해 주세요') : t === 'AskUserQuestion' ? (allow ? '답했어요' : '채팅으로 답해 주세요') : allow ? '허용함' : '거부함'}</div>`;
-  if (!allow && extra.message) $('cinput')?.focus();
+  if (!allow && extra.message) cfocus();
   think(true);
 }
 $('cmsgs').addEventListener('click', (e) => {
