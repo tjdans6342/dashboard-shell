@@ -1249,7 +1249,9 @@ ipcMain.handle('claude:status', async () => {
       if (!/^\d+\.json$/.test(f)) continue;
       try {
         const j = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8'));
-        if (j.pid && j.cwd && !skip.has(j.pid) && alive(j.pid)) list.push(j);
+        // parkedJobId = 그 창의 대화를 백그라운드(claude agents)로 보냈다: 그 창의 상태는 보낼 때(작업 중)에 멈춰 있어 뺀다(2026-11-29,
+        // 1시간 반 넘게 작업 중으로 남았다. Claude Code도 그 대화의 프로세스로 치지 않는다. 문 agent.js SESS_DIR 위와 같다)
+        if (j.pid && j.cwd && !j.parkedJobId && !skip.has(j.pid) && alive(j.pid)) list.push(j);
       } catch {}
     }
   } catch { return []; }

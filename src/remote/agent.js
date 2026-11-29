@@ -187,7 +187,7 @@ function termClaude() {
   for (const f of files) {
     let j;
     try { j = JSON.parse(fs.readFileSync(path.join(SESS_DIR, f), 'utf8')); } catch { continue; }
-    if (!j?.pid || !j.cwd || j.entrypoint === 'sdk-cli' || j.kind === 'bg' || !pidAlive(j.pid)) continue;
+    if (!j?.pid || !j.cwd || j.entrypoint === 'sdk-cli' || j.kind === 'bg' || j.parkedJobId || !pidAlive(j.pid)) continue; // parkedJobId: SESS_DIR 위
     const s = sys.filter((x) => j.cwd === x.cwd || j.cwd.startsWith(x.cwd + '/')).sort((a, b) => b.cwd.length - a.cwd.length)[0];
     if (!s) continue;
     const st = j.status === 'busy' ? 'busy' : j.status === 'waiting' ? 'wait' : 'idle', rank = { wait: 3, busy: 2, idle: 1 };
@@ -755,7 +755,7 @@ function usageRead() {
 function claudeBusyAnywhere() {
   let files = [];
   try { files = fs.readdirSync(SESS_DIR).filter((f) => /^\d+\.json$/.test(f)); } catch {}
-  return files.some((f) => { try { const j = JSON.parse(fs.readFileSync(path.join(SESS_DIR, f), 'utf8')); return (j.status === 'busy' || j.status === 'waiting') && pidAlive(j.pid); } catch { return false; } });
+  return files.some((f) => { try { const j = JSON.parse(fs.readFileSync(path.join(SESS_DIR, f), 'utf8')); return (j.status === 'busy' || j.status === 'waiting') && !j.parkedJobId && pidAlive(j.pid); } catch { return false; } });
 }
 const usageApi = {
   info: usageInfo,
@@ -798,7 +798,7 @@ function liveSessions(s) {
   for (const f of files) {
     let j;
     try { j = JSON.parse(fs.readFileSync(path.join(SESS_DIR, f), 'utf8')); } catch { continue; }
-    if (!j?.pid || !j.sessionId || !j.cwd || !pidAlive(j.pid) || !(j.status === 'busy' || j.status === 'waiting')) continue;
+    if (!j?.pid || !j.sessionId || !j.cwd || j.parkedJobId || !pidAlive(j.pid) || !(j.status === 'busy' || j.status === 'waiting')) continue;
     if (j.cwd !== s.cwd && !j.cwd.startsWith(s.cwd + '/')) continue;
     out.set(j.sessionId, j.entrypoint === 'sdk-cli' ? '채팅' : '터미널');
   }
@@ -955,6 +955,9 @@ const hasRole = (role) => [...conns].some((c) => (c.role || 'app') === role);
    채팅(claude -p)도 세션 파일에 작업 중·허락 기다림·쉼을 적는다(entrypoint sdk-cli, 2026-11-24 확인). .key 파일은 읽지 않는다.
    판단은 앱과 같게: 기다림 > 작업 중 > 끝남. '선택 기다림'(dialog open)은 사용자가 연 /usage 등도 같은 값이라 일하던 중에 뜬 것만 기다림.
    끝남 = 앱이 꺼진 동안 작업 중 → 쉼으로 바뀐 것(앱이 켜지면 앱이 맡는다) */
+/* 세션 파일의 parkedJobId = 그 창의 대화를 백그라운드(claude agents)로 보냈다. 그 창의 파일은 보낼 때의 상태(작업 중)에 멈춰 있고
+   대화는 백그라운드 세션의 파일이 이어 적는다. Claude Code도 이런 파일은 그 대화의 프로세스로 치지 않는다(2.1.332 코드 확인).
+   상태를 보는 곳은 모두 뺀다(2026-11-29: 이 파일이 1시간 반 넘게 '작업 중'으로 남아 메뉴 막대에 1이 붙어 있었다. 맥 main claude:status도 같다) */
 const SESS_DIR = process.env.GARDEN_CLAUDE_SESSIONS || path.join(os.homedir(), '.claude', 'sessions');
 const OFF_TICK = Number(process.env.GARDEN_OFF_TICK_MS) || 3000;
 const WAIT_WHY = { 'permission prompt': '허락 기다림', 'input needed': '답 기다림', 'dialog open': '선택 기다림', 'goal proposal': '확인 기다림' };
@@ -970,15 +973,23 @@ function offTray() {
   const ses = [], seen = new Set();
   let files = [];
   try { files = fs.readdirSync(SESS_DIR).filter((f) => /^\d+\.json$/.test(f)); } catch {}
+  // 한 대화를 claude 둘이 열고 있으면 대화마다 가장 바쁜 상태 하나로 본다(알림 pushTick과 같다). 파일마다 따로 보면 3초마다
+  // 쉼 ↔ 작업 중을 번갈아 끝남이 하나씩 쌓였다(2026-11-29 사용자 피드백: 메뉴 막대 ✓43이 계속 늘었다. 백그라운드로 보낸 창 + 그 백그라운드 세션)
+  const RANK = { wait: 2, busy: 1, idle: 0 }, byKey = new Map();
   for (const f of files) {
     let j;
     try { j = JSON.parse(fs.readFileSync(path.join(SESS_DIR, f), 'utf8')); } catch { continue; }
-    if (!j?.pid || !j.cwd || !pidAlive(j.pid)) continue;
+    if (!j?.pid || !j.cwd || j.parkedJobId || !pidAlive(j.pid)) continue; // 백그라운드로 보낸 창(SESS_DIR 위)
     const s = sysOf(j.cwd);
     if (!s) continue; // Garden 시스템의 Claude만(메뉴 막대와 같은 사용자 결정)
     const k = j.sessionId || 'pid:' + j.pid, prev = offPrev.get(k);
     let st = j.status === 'busy' ? 'busy' : j.status === 'waiting' ? 'wait' : 'idle';
     if (st === 'wait' && j.waitingFor === 'dialog open' && prev && prev !== 'busy' && prev !== 'wait') st = prev;
+    const had = byKey.get(k);
+    if (!had || RANK[st] > RANK[had.st]) byKey.set(k, { j, s, st });
+  }
+  for (const [k, { j, s, st }] of byKey) {
+    const prev = offPrev.get(k);
     seen.add(k);
     offPrev.set(k, st);
     const detail = j.entrypoint === 'sdk-cli' ? '채팅' : j.kind === 'bg' ? `세션 · ${j.name || '이름 없음'}` : `터미널${j.nameSource !== 'derived' && j.name ? ' · ' + j.name : ''}`;
@@ -1040,7 +1051,7 @@ function pushTick() {
   for (const f of files) {
     let j;
     try { j = JSON.parse(fs.readFileSync(path.join(SESS_DIR, f), 'utf8')); } catch { continue; }
-    if (!j?.pid || !j.cwd || !pidAlive(j.pid)) continue;
+    if (!j?.pid || !j.cwd || j.parkedJobId || !pidAlive(j.pid)) continue; // 백그라운드로 보낸 창(SESS_DIR 위)
     const s = sysOf(j.cwd);
     if (!s) continue;
     const k = j.sessionId || 'pid:' + j.pid, prev = pushPrev.get(k);

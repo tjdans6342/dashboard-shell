@@ -660,6 +660,20 @@ function req(port, { host, method = 'GET', path: p = '/', headers = {}, body }) 
   put({ status: 'busy', entrypoint: 'sdk-cli' });
   await sleep(700);
   check('채팅(claude -p)은 "채팅"으로', (await gate2.call('trayGet'))?.rows.some((r) => r.st === 'busy' && r.detail === '채팅'));
+  // 한 대화를 claude 둘이 열고 있을 때(작업 중 + 쉼): 파일마다 따로 보면 틱마다 쉼 ↔ 작업 중을 번갈아 끝남이 쌓였다(2026-11-29 메뉴 막대 ✓43)
+  const sf2 = path.join(sesDir, '424243.json');
+  fs.writeFileSync(sf2, JSON.stringify({ pid: process.pid, sessionId: 'test-ses', cwd: sysCwd, kind: 'bg', entrypoint: 'cli', status: 'idle', statusUpdatedAt: Date.now() }));
+  await sleep(700);
+  const ta = (await gate2.call('trayGet'))?.title;
+  await sleep(700);
+  const tb = (await gate2.call('trayGet'))?.title;
+  check('한 대화를 둘이 열면 가장 바쁜 것 하나로(끝남이 쌓이지 않음)', ta === '1 · ✓1' && tb === '1 · ✓1', [ta, tb]);
+  // 백그라운드로 보낸 창(parkedJobId)은 보낼 때의 작업 중에 멈춰 있다 → 빼고 백그라운드 세션의 상태로
+  put({ status: 'busy', parkedJobId: 'job-1' });
+  await sleep(700);
+  t = await gate2.call('trayGet');
+  check('백그라운드로 보낸 창의 멈춘 작업 중은 세지 않음', t && !t.rows.some((r) => r.st === 'busy') && t.title === '✓2', t);
+  fs.rmSync(sf2);
   fs.rmSync(sf);
   await sleep(700);
   check('세션이 끝나면 줄이 빠짐(끝남은 남음)', !(await gate2.call('trayGet'))?.rows.some((r) => r.st === 'busy'));
