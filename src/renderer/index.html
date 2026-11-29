@@ -9,12 +9,13 @@
 <body>
 <div class="app" id="app">
 <div class="col">
-<!-- 상단 바: 가운데 독(내 시스템). 왼쪽은 신호등·새 버전(화면 모드는 설정 안, 설정은 내 정원 머리·⌘,. 아이폰 연결은 메뉴 막대 Garden Gate로 옮겼다), 오른쪽은 지금 시스템(메모·할 일·파일·터미널) + 플랜 사용량.
+<!-- 상단 바: 가운데 독(내 시스템). 왼쪽은 신호등·새 버전(화면 모드는 설정 안, 설정은 내 정원 머리·⌘,. 아이폰 연결은 메뉴 막대 Garden Gate로 옮겼다), 오른쪽은 지금 시스템(폰 화면·메모·할 일·파일·터미널) + 플랜 사용량.
      검색은 ⌘K로만 (버튼은 뺐다). 빈 곳을 끌면 창 이동 -->
 <div class="titlebar">
   <nav class="dock" id="dock"></nav>
   <button class="upd" id="updateBtn" hidden title="새 버전이 설치됐어요. 누르면 앱을 다시 시작해요 (열린 탭·배치는 그대로)"><span class="dot"></span>새 버전 · 다시 시작</button>
   <div class="sp"></div>
+  <button class="tool" id="phoneView" data-tip="폰 화면으로 보기 ⌥⌘R" aria-label="폰 화면으로 보기"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="4.25" y="1.75" width="7.5" height="12.5" rx="1.9"/><path d="M7 11.75h2"/></svg></button>
   <button class="tool" id="openMemo" data-tip="메모" aria-label="메모"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.4 2.6a2.1 2.1 0 0 1 3 3l-9 9a2 2 0 0 1-.85.5l-2.9.85.85-2.9a2 2 0 0 1 .5-.85z"/></svg></button>
   <div class="logp memop" id="memoPop"><div class="lp-h" id="memoHead"></div><textarea id="memoIn" spellcheck="false" placeholder="이 시스템을 보다가 생각난 것을 적어 두세요"></textarea><div class="lp-f">이 시스템에만 · 적는 대로 저장돼요<span id="memoFileWrap"> · <button type="button" class="mm-f" id="memoReveal" data-tip="Finder에서 보기"></button></span></div></div>
   <button class="tool" id="openLog" data-tip="할 일 · 기록" aria-label="할 일 · 기록"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6.25"/><path d="M8 4.75V8l2.25 1.5"/></svg></button>
@@ -29,6 +30,8 @@
 <div class="main" id="main">
   <div class="view" id="view">
     <div class="empty" id="empty"></div>
+    <!-- 폰 화면으로 보기: 폰 폭으로 줄인 대시보드 위에 크기와 끄기 (app.js pvSync) -->
+    <div class="pvbar" id="pvBar" hidden><span id="pvSize"></span><button id="pvOff" type="button">맥 화면으로</button></div>
     <!-- ⌘F 찾기: 지금 대시보드 안 글자 (webview findInPage) -->
     <div class="find" id="find" hidden>
       <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg>

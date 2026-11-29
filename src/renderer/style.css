@@ -202,10 +202,20 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 .main.right{flex-direction:row}
 /* --dash-bg: 지금 보고 있는 대시보드의 배경색 (app.js가 읽어서 넣는다) */
 .main{--dash-bg:var(--panel)}
-.view{flex:1;min-height:0;min-width:0;position:relative;background:var(--dash-bg)}
+.view{--pv-top:max(44px,calc((100% - 852px) / 2 + 14px));flex:1;min-height:0;min-width:0;position:relative;background:var(--dash-bg)}
 /* webview는 display:none이면 렌더링이 깨질 수 있어 visibility로 숨긴다 */
 .view webview{position:absolute;inset:0;width:100%;height:100%;border:0;background:#fff;visibility:hidden}
 .view webview.on{visibility:visible}
+/* 폰 화면으로 보기(app.js applyPhone): 대시보드를 폰 폭(393px)으로 가운데에, 높이는 852px까지. 둘레는 대시보드 바탕을 조금 회색으로.
+   위치는 시스템마다 켠 webview에만(.phone): 다른 시스템 화면은 바꿀 때마다 크기가 바뀌어 다시 배치되지 않게 */
+.view.phone{background:color-mix(in srgb,var(--dash-bg) 90%,#808080);overflow:hidden}
+.view webview.phone{inset:auto;left:calc(50% - 196.5px);top:var(--pv-top);width:393px;height:min(calc(100% - var(--pv-top) - 16px),852px);border-radius:28px;overflow:hidden;
+  box-shadow:0 0 0 1px color-mix(in srgb,#808080 45%,transparent),0 10px 32px rgba(0,0,0,.16)}
+.pvbar{position:absolute;left:50%;top:calc(var(--pv-top,44px) - 34px);transform:translateX(-50%);display:flex;align-items:center;gap:8px;font-size:11.5px;color:#6e6e67;white-space:nowrap;font-variant-numeric:tabular-nums}
+.app[data-tone=dark] .pvbar{color:#a0a09a}
+.pvbar[hidden],.empty.on ~ .pvbar{display:none}
+.pvbar button{padding:2px 8px;border-radius:6px;border:1px solid color-mix(in srgb,currentColor 30%,transparent);color:inherit;font-size:11.5px}
+.pvbar button:hover{background:color-mix(in srgb,currentColor 12%,transparent)}
 .empty{position:absolute;inset:0;display:none;align-items:center;justify-content:center;background:var(--panel);text-align:center;z-index:1}
 .empty.on{display:flex}
 .empty h2{font-size:15px;margin:12px 0 4px;font-weight:600}
