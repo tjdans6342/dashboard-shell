@@ -326,7 +326,7 @@ const PHONE_PERMS = ['auto', 'manual', 'acceptEdits', 'plan'];
 const CHAT_SOCK = path.join(rDir, 'chat.sock');
 const CLAUDE_BIN = process.env.GARDEN_TEST_CLAUDE || 'claude'; // 시험: 가짜 claude
 const PHONE_CHAT_IDLE = 20 * 60e3;
-const { chatCommand, SID_RE, sessionFile, historyOf, stripTags, recentConvs, termSids, agentOut, taskSt, usageRows, harnessTurn, noteReport, findImage, sniffImage, logImage, IMG_EXT } = require('../chat-core');
+const { chatCommand, SID_RE, sessionFile, historyOf, stripTags, recentConvs, termSids, parkedConv, JOB_RE, agentOut, taskSt, usageRows, harnessTurn, noteReport, findImage, sniffImage, logImage, IMG_EXT } = require('../chat-core');
 const { logDirs, oneLine } = require('../claude-log');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const cSubs = new Map(); // 시스템 id → Set(fn(ev, d, end))
@@ -471,7 +471,7 @@ function chatTicker() {
 }
 const psRows = () => new Promise((res) => execFile('ps', ['-A', '-o', 'pid=,ppid='], (e, out) => res(e ? [] : String(out).trim().split('\n').map((l) => l.trim().split(/\s+/).map(Number)))));
 const sessInfo = (pid) => { try { return JSON.parse(fs.readFileSync(path.join(SESS_DIR, `${pid}.json`), 'utf8')); } catch { return null; } };
-// 그 시스템의 Garden 터미널에서 도는 claude(셸의 자손 중 세션 파일이 있는 것, main.js ptyClaude와 같게) → { pid, sid, status }
+// 그 시스템의 Garden 터미널에서 도는 claude(셸의 자손 중 세션 파일이 있는 것, main.js ptyClaude와 같게) → { pid, sid, status, job? }
 async function termClaudeIn(tid) {
   if (!fs.existsSync(TERM_SOCK)) return null;
   const t = ((await termCall('list').catch(() => null)) || []).find((x) => x.tid === tid);
@@ -481,10 +481,27 @@ async function termClaudeIn(tid) {
   const todo = [...(kids.get(t.pid) || [])];
   while (todo.length) {
     const pid = todo.shift(), j = sessInfo(pid);
-    if (j?.sessionId) return { pid, sid: j.sessionId, status: j.status || 'idle' };
+    if (j?.sessionId && !j.parkedJobId) return { pid, sid: j.sessionId, status: j.status || 'idle' };
+    // 대화를 백그라운드로 보낸 창: 그 대화(새 ID)와 상태는 백그라운드 세션 쪽(job, chat-core parkedConv)
+    if (j?.parkedJobId) { const bg = parkedConv(j.parkedJobId); return { pid, sid: bg?.sid || null, status: bg?.status || 'idle', job: j.parkedJobId }; }
     todo.push(...(kids.get(pid) || []));
   }
   return null;
+}
+// 백그라운드 세션(claude agents) 멈추기: `claude stop <id>`, 대화는 기록에 남는다. 멈췄으면 true
+function stopJob(job, cwd) {
+  return new Promise((resolve) => {
+    if (!JOB_RE.test(job || '')) return resolve(false);
+    let p;
+    try { p = spawn('/bin/zsh', ['-l', '-c', `exec ${CLAUDE_BIN} stop ${job}`], { cwd: cwd && fs.existsSync(cwd) ? cwd : os.homedir(), env: cleanEnv(), stdio: 'ignore' }); } catch { return resolve(false); }
+    const t = setTimeout(() => p.kill(), 20000);
+    p.on('error', () => { clearTimeout(t); resolve(false); });
+    p.on('exit', async () => {
+      clearTimeout(t);
+      for (let i = 0; i < 30 && parkedConv(job); i++) await sleep(100);
+      resolve(!parkedConv(job));
+    });
+  });
 }
 // 폰에서 보낸 사진(2026-11-27, 맥 채팅과 같은 모양): 글에 [Image #N]을 두고 그 뒤에 그림. 맥 화면·기록이 그 자리에 그림을 보인다.
 // 폰이 긴 변 1568px로 줄여 보낸다. 받는 쪽에서는 종류·앞 바이트·크기만 본다(호스트는 한 줄이 8MB를 넘으면 끊는다)
@@ -692,6 +709,7 @@ const chat = {
   async fromTerm(sys, dev) {
     const c = await termClaudeIn(sys);
     if (!c) return { ok: false, why: '터미널에서 도는 Claude가 없어요' };
+    if (c.job && !c.sid) return { ok: false, why: '이 대화를 맡은 백그라운드 세션이 끝났어요. 대화 목록에서 열어 주세요' };
     if (c.status !== 'idle') return { ok: false, why: c.status === 'busy' ? 'Claude가 작업 중이에요. 끝난 뒤에 옮길 수 있어요' : 'Claude가 답을 기다리고 있어요. 터미널에서 답한 뒤에 옮겨 주세요' };
     for (let round = 0; round < 3 && pidAlive(c.pid); round++) {
       await termCall('write', sys, '\x03');
@@ -700,6 +718,8 @@ const chat = {
       for (let i = 0; i < 15 && pidAlive(c.pid); i++) await sleep(100);
     }
     if (pidAlive(c.pid)) return { ok: false, why: '터미널의 Claude를 끄지 못했어요' };
+    // 백그라운드로 보낸 대화: 창을 꺼도 백그라운드 세션이 대화를 들고 있어 그것도 멈춘다(대화는 남는다, 맥 claude:stopJob과 같다)
+    if (c.job && !(await stopJob(c.job, systemOf(sys)?.cwd))) return { ok: false, why: `백그라운드 세션을 멈추지 못했어요. 터미널에서 claude stop ${c.job}` };
     log('외부 기기에서 대화를 채팅으로 옮김', sys, dev.name);
     return { ok: true, sid: c.sid };
   },

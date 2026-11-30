@@ -607,6 +607,25 @@ function req(port, { host, method = 'GET', path: p = '/', headers = {}, body }) 
     const ft = await post('/garden/chat/fromterm', {});
     check('터미널 → 채팅: ⌃C로 끄고 그 대화', ft?.ok === true && ft.sid === sid && !(() => { try { process.kill(kid, 0); return true; } catch { return false; } })(), ft);
     fs.rmSync(tsf, { force: true });
+    // 대화를 백그라운드(claude agents)로 보낸 창(2026-12-01): 창 파일의 sessionId는 갈라지기 전 옛 대화, 대화는 jobId가 같은 백그라운드 세션이 새 ID로 이어 간다
+    {
+      const isAlive = (p) => { try { process.kill(p, 0); return true; } catch { return false; } };
+      await tc.call('write', sys.id, 'sleep 60\r');
+      let win = null;
+      await until(() => { try { win = Number(execFileSync('pgrep', ['-P', String(shPid)], { encoding: 'utf8' }).trim().split('\n')[0]) || null; } catch {} return win && win !== kid ? win : null; });
+      const bgp = spawn('sleep', ['60'], { stdio: 'ignore' });
+      const { randomUUID } = require('crypto'), oldSid = randomUUID(), newSid = randomUUID(), job = newSid.slice(0, 8);
+      const winf = path.join(sesDir, `${win}.json`), bgf = path.join(sesDir, `${bgp.pid}.json`);
+      fs.writeFileSync(winf, JSON.stringify({ pid: win, sessionId: oldSid, cwd: sysCwdOf(sys.id), status: 'busy', entrypoint: 'cli', parkedJobId: job }));
+      fs.writeFileSync(bgf, JSON.stringify({ pid: bgp.pid, sessionId: newSid, jobId: job, kind: 'bg', cwd: sysCwdOf(sys.id), status: 'busy', entrypoint: 'cli' }));
+      check('백그라운드로 보낸 창: 터미널의 대화는 백그라운드 세션의 새 ID', (await req(st.doorPort, { host, path: '/garden/chat/term?sys=' + sys.id, headers: H })).json?.term?.sid === newSid);
+      check('백그라운드 세션이 작업 중이면 옮기지 않음(창 파일의 상태가 아니라)', (await post('/garden/chat/fromterm', {}))?.ok === false);
+      fs.writeFileSync(bgf, JSON.stringify({ pid: bgp.pid, sessionId: newSid, jobId: job, kind: 'bg', cwd: sysCwdOf(sys.id), status: 'idle', entrypoint: 'cli' }));
+      const fb = await post('/garden/chat/fromterm', {});
+      await sleep(200);
+      check('터미널 → 채팅: 창을 끄고 백그라운드 세션도 멈춘 뒤 새 ID의 대화', fb?.ok === true && fb.sid === newSid && !isAlive(win) && !isAlive(bgp.pid) && !fs.existsSync(bgf), [fb, isAlive(win), isAlive(bgp.pid)]);
+      fs.rmSync(winf, { force: true }); fs.rmSync(bgf, { force: true });
+    }
     const tt = await post('/garden/chat/toterm', { sid, cols: 50, rows: 20 });
     await sleep(400);
     const rep = (await tc.call('open', sys.id, {})).replay;

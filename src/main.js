@@ -1091,7 +1091,9 @@ function ptyClaude(id) {
     const pid = todo.shift();
     try {
       const info = JSON.parse(fs.readFileSync(path.join(os.homedir(), '.claude', 'sessions', `${pid}.json`), 'utf8'));
-      if (info.sessionId) return { pid, sessionId: info.sessionId, status: info.status || 'idle' };
+      if (info.sessionId && !info.parkedJobId) return { pid, sessionId: info.sessionId, status: info.status || 'idle' };
+      // 대화를 백그라운드로 보낸 창: 그 대화(새 ID)와 상태는 백그라운드 세션 쪽(job). 창을 꺼도 그 세션이 대화를 들고 있다
+      if (info.parkedJobId) { const bg = parkedConv(info.parkedJobId); return { pid, sessionId: bg?.sid || null, status: bg?.status || 'idle', job: info.parkedJobId }; }
     } catch {}
     todo.push(...(kids.get(pid) || []));
   }
@@ -1300,6 +1302,18 @@ ipcMain.handle('pty:exitClaude', async (_e, id, pid) => {
   }
   return !alive(pid);
 });
+// 백그라운드 세션(claude agents) 멈추기: 대화는 기록에 남는다(`claude stop <id>`, 2.1.332 시험에서 1초 안에 끝남). 대화를 채팅으로 옮길 때
+ipcMain.handle('claude:stopJob', (_e, id, job) => new Promise((resolve) => {
+  if (!JOB_RE.test(job || '')) return resolve(false);
+  const p = spawn('/bin/zsh', ['-l', '-c', `exec claude stop ${job}`], { cwd: cwdOf(id), env: shellEnv(), stdio: 'ignore' });
+  const t = setTimeout(() => p.kill(), 20000);
+  p.on('error', () => { clearTimeout(t); resolve(false); });
+  p.on('exit', async () => {
+    clearTimeout(t);
+    for (let i = 0; i < 30 && parkedConv(job); i++) await new Promise((r) => setTimeout(r, 100));
+    resolve(!parkedConv(job));
+  });
+}));
 ipcMain.handle('pty:fg', (_e, id) => (termPids.has(id) ? termCall('fg', id) : null));
 ipcMain.on('pty:resize', (_e, id, cols, rows) => { if (cols > 0 && rows > 0 && termPids.has(id) && !termHeld.has(id)) termCall('resize', id, cols, rows); });
 // 터미널 끄기(시스템 끄기·⌘W): 호스트의 셸을 끈다
@@ -1313,7 +1327,7 @@ ipcMain.on('pty:kill', (_e, id) => { termPids.delete(id); termCall('kill', id); 
 // 허용 목록에 없는 도구는 --permission-prompt-tool stdio로 control_request(can_use_tool)가 오고, 화면의 허용·거부 카드가 control_response로 답한다
 // 띄우는 명령·기록 읽기는 Garden Gate의 문(폰 채팅)과 함께 쓴다(chat-core.js)
 const { createMemos } = require('./memos');
-const { chatCommand, sessionFile, cleanupDays, tailTitle, historyOf, recentConvs, termSids, agentOut, harnessTurn, findImage } = require('./chat-core');
+const { chatCommand, sessionFile, cleanupDays, tailTitle, historyOf, recentConvs, termSids, parkedConv, JOB_RE, agentOut, harnessTurn, findImage } = require('./chat-core');
 const sysOfKey = (key) => String(key).replace(/~c\d+$/, '');
 /* 채팅 claude도 호스트가 든다(6-1c, 2026-11-24 사용자 결정): userData/remote/chat.sock의 호스트(터미널과 같은 termhost.js, 따로 띄운다).
    앱을 끄거나 다시 켜도 답하는 중인 대화는 호스트에서 계속 돈다. 다시 켜면 화면이 chat:live로 그 대화를 찾아 붙고,

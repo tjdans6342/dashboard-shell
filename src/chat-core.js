@@ -263,6 +263,22 @@ function termSids() {
   }
   return out;
 }
+// 터미널 창의 claude가 대화를 백그라운드(claude agents)로 보냈으면(창 세션 파일의 parkedJobId) 그 대화를 이어 가는 백그라운드 세션.
+// 창 파일의 sessionId는 보내기 전 대화라 더 늘지 않고, 대화는 jobId가 같은 백그라운드 세션이 새 ID로 이어 간다(Claude Code 2.1.332도
+// parkedJobId → jobId로 찾는다). 2026-12-01: '채팅으로 옮기기'가 창 파일의 옛 ID를 집어 갈라지기 전 사본을 채팅에 열었다
+// → { sid, status, pid } 또는 null(그 백그라운드 세션이 끝남)
+function parkedConv(jobId) {
+  if (!jobId) return null;
+  let files = [];
+  try { files = fs.readdirSync(SESS_DIR()).filter((f) => /^\d+\.json$/.test(f)); } catch {}
+  for (const f of files) {
+    let j;
+    try { j = JSON.parse(fs.readFileSync(path.join(SESS_DIR(), f), 'utf8')); } catch { continue; }
+    if (j?.jobId === jobId && j.sessionId && !j.parkedJobId && pidAlive(j.pid)) return { sid: j.sessionId, status: j.status || 'idle', pid: j.pid };
+  }
+  return null;
+}
+const JOB_RE = /^[\w-]{1,64}$/; // claude stop <id>에 넘기는 값(셸 명령에 들어간다)
 
 // 플랜 사용량(/usage 원문, 영어 고정 문구) → 한도별 줄. 맥 상단 바(renderer loadUsage)와 같은 규칙, 폰 첫 화면용(문이 쓴다)
 const USAGE_RE = /^Current (session|week)(?: \(([^)]+)\))?: (\d+)% used(?: · resets ([^(\n]+)(?:\(([^)\n]+)\))?)?/gm;
@@ -351,4 +367,4 @@ function logImage(sessionId, uuid, n) {
   return null;
 }
 
-module.exports = { CHAT_PERMS, CHAT_EFFORTS, SID_RE, AGENT_TOOLS, chatCommand, stripTags, sessionFile, cleanupDays, tailTitle, historyOf, recentConvs, termSids, agentOut, taskNote, taskSt, handbackOf, noteReport, harnessTurn, resumeInput, usageRows, findImage, sniffImage, logImage, IMG_EXT };
+module.exports = { CHAT_PERMS, CHAT_EFFORTS, SID_RE, AGENT_TOOLS, chatCommand, stripTags, sessionFile, cleanupDays, tailTitle, historyOf, recentConvs, termSids, parkedConv, JOB_RE, agentOut, taskNote, taskSt, handbackOf, noteReport, harnessTurn, resumeInput, usageRows, findImage, sniffImage, logImage, IMG_EXT };

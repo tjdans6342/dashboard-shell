@@ -12,6 +12,22 @@ if (a.includes('-p') && a[a.length - 1] === '/usage') {
   process.stdout.write(JSON.stringify({ type: 'result', subtype: 'success', result: 'Current session: 12% used · resets Nov 26 at 4:29pm (Asia/Seoul)\nCurrent week (all models): 71% used · resets Dec 3 at 12:59am (Asia/Seoul)\nCurrent week (Fable): 0% used · resets Dec 3 at 1am (Asia/Seoul)' }) + '\n');
   process.exit(0);
 }
+// 백그라운드 세션 멈추기(claude stop <id>): 세션 폴더(GARDEN_CLAUDE_SESSIONS)에서 jobId가 같은 세션의 프로세스를 끄고 파일을 지운다(진짜처럼)
+if (a[0] === 'stop') {
+  const dir = process.env.GARDEN_CLAUDE_SESSIONS || '/nonexistent';
+  for (const f of fs.existsSync(dir) ? fs.readdirSync(dir) : []) {
+    try {
+      const j = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8'));
+      if (j.jobId !== a[1]) continue;
+      try { process.kill(j.pid); } catch {}
+      fs.rmSync(path.join(dir, f), { force: true });
+      process.stdout.write(`stopped ${a[1]}\n`);
+      process.exit(0);
+    } catch {}
+  }
+  process.stderr.write(`no session ${a[1]}\n`);
+  process.exit(1);
+}
 const sid = ri >= 0 ? a[ri + 1] : crypto.randomUUID();
 const cwd = process.cwd().normalize('NFC'); // 진짜 claude처럼 모아 쓴 한글로(자식 프로세스의 cwd는 풀어 쓴 꼴로 온다)
 const dir = path.join(process.env.GARDEN_CLAUDE_PROJECTS || '/nonexistent', cwd.replace(/[^a-zA-Z0-9]/g, '-'));
