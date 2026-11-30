@@ -2767,7 +2767,11 @@ async function moveSession() {
   const id = st.active, info = await window.shell.ptyClaude(id);
   if (!info) { toast('터미널에 켜진 Claude가 없어요 · 채팅으로만 바꿉니다'); return setMode('chat'); }
   if (info.status === 'busy') return toast('Claude가 작업 중이에요 · 끝난 뒤 옮길 수 있어요');
+  if (info.job && !info.sessionId) return toast('이 대화를 맡은 백그라운드 세션이 끝났어요 · 대화 목록에서 열어 주세요');
+  if (info.job && info.status !== 'idle') return toast('Claude가 답을 기다리고 있어요 · 터미널에서 답한 뒤 옮길 수 있어요');
   if (!(await window.shell.ptyExitClaude(id, info.pid))) return toast('터미널의 Claude를 끄지 못했어요');
+  // 백그라운드로 보낸 대화: 창을 꺼도 백그라운드 세션이 대화를 들고 있어 그것도 멈춘다(대화는 남는다)
+  if (info.job && !(await window.shell.claudeStopJob(id, info.job))) return toast(`백그라운드 세션을 멈추지 못했어요 · 터미널에서 <b>claude stop ${esc(info.job)}</b>`);
   const has = (await window.shell.chatExists([info.sessionId])).length > 0;
   setMode('chat');
   if (!has) return toast('터미널 Claude를 껐어요 · 나눈 대화가 없어 새 대화로 시작합니다');

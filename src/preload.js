@@ -59,6 +59,7 @@ contextBridge.exposeInMainWorld('shell', {
   tasksSet: (id, name, state) => ipcRenderer.invoke('tasks:set', id, name, state),
   gardenLink: (id) => ipcRenderer.invoke('garden:link', id),
   ptyExitClaude: (id, pid) => ipcRenderer.invoke('pty:exitClaude', id, pid),
+  claudeStopJob: (id, job) => ipcRenderer.invoke('claude:stopJob', id, job),
   onPtyData: on('pty:data'),
   onPtyReplay: on('pty:replay'), // 다시 붙은 터미널의 지난 화면
   onTermHeld: on('term:held'),    // 폰이 이어 쓰는 터미널(원격 접속 6-2a)
