@@ -206,7 +206,8 @@ function icon(id, fallbackName) {
   return `<span class="ico" style="background:${letterBg(name)}">${esc(name.charAt(0).toUpperCase())}</span>`;
 }
 const now = () => Date.now();
-const clock = (t) => { const x = Math.max(0, Math.floor((now() - t) / 1000)); return x < 3600 ? `${Math.floor(x / 60)}:${String(x % 60).padStart(2, '0')}` : `${Math.floor(x / 3600)}시간+`; };
+// long: 1시간 넘게도 초까지(정기 작업은 몇 시간 돌 수 있다, 2026-12-04)
+const clock = (t, long) => { const x = Math.max(0, Math.floor((now() - t) / 1000)), p2 = (n) => String(n).padStart(2, '0'); return x < 3600 ? `${Math.floor(x / 60)}:${p2(x % 60)}` : long ? `${Math.floor(x / 3600)}:${p2(Math.floor(x / 60) % 60)}:${p2(x % 60)}` : `${Math.floor(x / 3600)}시간+`; };
 const agoM = (t) => { const m = Math.max(0, Math.floor((now() - t) / 60000)); return m < 1 ? '방금' : m < 60 ? `${m}분` : `${Math.floor(m / 60)}시간 ${m % 60}분`; };
 const ago = (t) => { const m = Math.max(0, Math.round((now() - t) / 60000)); return m < 1 ? '방금' : m < 60 ? `${m}분 전` : m < 1440 ? `${Math.round(m / 60)}시간 전` : `${Math.round(m / 1440)}일 전`; };
 const left = (t) => { const x = Math.max(0, Math.round((t - now()) / 1000)); return `${Math.floor(x / 60)}:${String(x % 60).padStart(2, '0')}`; };
@@ -293,11 +294,13 @@ function extHtml() {
 const SERVER = '<svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><rect x="2" y="2.5" width="12" height="4.5" rx="1.2"/><rect x="2" y="9" width="12" height="4.5" rx="1.2"/><path d="M5 4.75h.01M5 11.25h.01"/></svg>';
 const GEAR = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>'; // Garden 앱 '내 정원'의 설정 버튼과 같은 톱니
 /* 정기 작업: 패널에는 도는 중이거나 마지막 실행이 실패한 것만(나머지는 설정 창 '정기 작업') */
-const JOB_RES = { ok: '성공', fail: '실패', timeout: '30분 넘어 멈춤', stopped: '멈춤', deferred: '미룸' };
+const JOB_RES = { ok: '성공', fail: '실패', timeout: '시간 초과로 멈춤', stopped: '멈춤', deferred: '미룸' };
+// 시간 초과: 출력 없음(idle)·전체 제한(max), 2026-12-04 전 기록은 30분 고정
+const jobRes = (r) => (r.result !== 'timeout' ? JOB_RES[r.result] || r.result : r.limit === 'idle' ? `${r.limitMin}분 동안 출력이 없어 멈춤` : r.limit === 'max' ? `${r.limitMin >= 60 ? `${Math.round(r.limitMin / 6) / 10}시간` : `${r.limitMin}분`} 넘어 멈춤` : '30분 넘어 멈춤');
 const jobBad = (r) => r && (r.result === 'fail' || r.result === 'timeout');
 function jobsPanelHtml() {
   const rows = J.filter((j) => !j.off && (j.running || jobBad(j.runs[0]))).map((j) => {
-    const chip = j.running ? `<span class="st busy" data-since="${j.running.at}" data-pre="">${clock(j.running.at)}</span>` : `<span class="st bad">${esc(JOB_RES[j.runs[0].result])}</span>`;
+    const chip = j.running ? `<span class="st busy" data-since="${j.running.at}" data-long="1" data-pre="">${clock(j.running.at, 1)}</span>` : `<span class="st bad">${esc(j.runs[0].result === 'timeout' ? '시간 초과' : JOB_RES[j.runs[0].result])}</span>`;
     return `<div class="row" data-act-row="jobs">${icon(j.id, j.name)}<div class="t"><b>${esc(SYS[j.id]?.name || j.name)}</b><small>${j.running ? '정기 작업 중' : `정기 작업 · ${esc(ago(j.runs[0].at))}`}</small></div>${chip}</div>`;
   }).join('');
   return rows ? `<div class="sec"><div class="sh"><h4>정기 작업</h4></div>${rows}</div>` : '';
@@ -373,14 +376,14 @@ function paneGate() {
 }
 const jobOpen = new Set(); // 펼친 시스템(최근 실행)
 const when = (t) => { const d = new Date(t), hm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; return new Date().toDateString() === d.toDateString() ? hm : `${d.getMonth() + 1}/${d.getDate()} ${hm}`; };
-const dur = (ms) => (ms < 1000 ? '1초 안' : ms < 60e3 ? `${Math.round(ms / 1000)}초` : `${Math.floor(ms / 60e3)}분 ${Math.round((ms % 60e3) / 1000)}초`);
-const runText = (r) => (r.result === 'deferred' ? `미룸 · ${r.why || ''}` : `${JOB_RES[r.result] || r.result} · ${dur(r.ms || 0)}${r.notes ? ` · 알림 ${r.notes}개` : ''}`);
+const dur = (ms) => (ms < 1000 ? '1초 안' : ms < 60e3 ? `${Math.round(ms / 1000)}초` : ms < 3600e3 ? `${Math.floor(ms / 60e3)}분 ${Math.round((ms % 60e3) / 1000)}초` : `${Math.floor(ms / 3600e3)}시간 ${Math.floor(ms / 60e3) % 60}분`);
+const runText = (r) => (r.result === 'deferred' ? `미룸 · ${r.why || ''}` : `${jobRes(r)} · ${dur(r.ms || 0)}${r.notes ? ` · 알림 ${r.notes}개` : ''}`);
 function paneJobs() {
   if (!S) return gateDown();
   const rows = J.map((j) => {
     const r = j.runs[0], open = jobOpen.has(j.id);
     const sub = j.off ? '<small>꺼짐 · 돌지 않아요</small>'
-      : j.running ? `<small class="ok"><span data-since="${j.running.at}" data-pre="작업 중 · ">작업 중 · ${clock(j.running.at)}</span></small>`
+      : j.running ? `<small class="ok"><span data-since="${j.running.at}" data-long="1" data-pre="작업 중 · ">작업 중 · ${clock(j.running.at, 1)}</span></small>`
       : r ? `<small class="${jobBad(r) ? 'bad' : ''}">${esc(when(r.at))} · ${esc(runText(r))}</small>`
       : `<small>${j.waiting ? '곧 돌아요' : '아직 안 돌았어요'}</small>`;
     const runs = open ? `<div class="runs">${j.runs.map((x) => `<div class="r"><time>${esc(when(x.at))}</time><span class="${jobBad(x) ? 'bad' : ''}">${esc(runText(x))}</span></div>${x.tail ? `<pre>${esc(x.tail)}</pre>` : ''}`).join('') || '<div class="r">아직 기록이 없어요.</div>'}</div>` : '';
@@ -390,7 +393,7 @@ function paneJobs() {
   return `<h3><span>정기 작업</span><small>${J.length ? `${J.length}개 시스템` : ''}</small></h3>
     <div class="grp">${rows || '<div class="empty">정기 작업이 있는 시스템이 없어요.</div>'}</div>
     <p class="note">시스템 폴더 맨 위에 <code>jobs.mjs</code>가 있으면 Garden Gate가 1시간마다, 맥이 잠자기에서 깰 때, Gate가 켜지고 2분 뒤에 실행해요. 무엇을 언제 할지는 그 시스템이 정해요. 할 차례가 아니면 바로 끝나서 짧은 실행이 많아요.</p>
-    <p class="note">한 번에 하나씩 저전력 코어로 돌고, 30분이 넘으면 멈춰요. 맥이 뜨겁거나, 전원 없이 배터리가 20% 아래이거나, 저전력 모드이거나, 플랜 사용량이 90%를 넘으면 미뤘다가 풀리면 돌려요.</p>
+    <p class="note">한 번에 하나씩 저전력 코어로 돌아요. 출력 없이 10분이 지나면 멈춘 것으로 보고 끄고, 출력이 이어져도 3시간이 넘으면 꺼요. 맥이 뜨겁거나, 전원 없이 배터리가 20% 아래이거나, 저전력 모드이거나, 플랜 사용량이 90%를 넘으면 미뤘다가 풀리면 돌려요.</p>
     <p class="note">시스템이 알림을 보내면 맥 앞에 있을 땐 맥에, 없을 땐 알림을 켠 폰에 보내요. 끄면 그 시스템의 정기 작업은 돌지 않아요.</p>`;
 }
 const TAB_UI = { devices: ['외부 기기', DEVICES], systems: ['보일 시스템', GRID], log: ['접속 기록', LIST], jobs: ['정기 작업', REPEAT], gate: ['Garden Gate', () => MARK] };
@@ -414,7 +417,7 @@ async function showTab(t) {
 
 // 시간 글자만 1초마다(전체를 다시 그리지 않는다)
 setInterval(() => {
-  document.querySelectorAll('[data-since]').forEach((e) => { e.textContent = e.dataset.pre + clock(+e.dataset.since); });
+  document.querySelectorAll('[data-since]').forEach((e) => { e.textContent = e.dataset.pre + clock(+e.dataset.since, e.dataset.long); });
   document.querySelectorAll('[data-busy]').forEach((e) => { e.textContent = agoM(+e.dataset.busy); });
   document.querySelectorAll('[data-until]').forEach((e) => { if (+e.dataset.until <= now()) load(false); else e.textContent = left(+e.dataset.until); });
 }, 1000);

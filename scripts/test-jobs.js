@@ -1,6 +1,6 @@
 // 정기 작업 시험: node scripts/test-jobs.js
 // 가짜 시스템 폴더에 jobs.mjs를 두고 Gate의 실행기(src/remote/jobs.js)를 빠른 시계로 돌린다:
-// 켜진 직후·1시간마다(짧게)·맥이 깼을 때 실행, 한 번에 하나, 알림 줄, 실패·시간 초과·멈춤, 미루기, 끄기, 낮은 우선순위
+// 켜진 직후·1시간마다(짧게)·맥이 깼을 때 실행, 한 번에 하나, 알림 줄, 실패·시간 초과(출력 없음·전체 제한·잠든 동안은 안 셈)·멈춤, 미루기, 끄기, 낮은 우선순위
 'use strict';
 const fs = require('fs');
 const os = require('os');
@@ -30,9 +30,10 @@ console.log('@@garden ' + JSON.stringify({ status: fs.existsSync('clear') ? '' :
 `);
 // b: 실패(출력 끝을 남긴다)
 const B = mk('b', `console.error('무언가 잘못됐어요'); process.exit(3);`);
-// c: 오래 걸림(시간 초과), 자식 프로세스도 띄운다(함께 꺼져야 한다)
+// c: 한 줄 쓰고 조용히 멈춤(출력 없음으로 시간 초과), 자식 프로세스도 띄운다(함께 꺼져야 한다)
 const C = mk('c', `import { spawn } from 'node:child_process';
 import fs from 'node:fs';
+console.log('받는 중 2/5');
 const k = spawn('sleep', ['60'], { stdio: 'ignore' });
 fs.writeFileSync('child.txt', String(k.pid));
 setInterval(() => {}, 1000);
@@ -43,7 +44,7 @@ const D = mk('d', null);
 let systems = [A, B, C, D], deferWhy = null;
 const notes = [];
 const stateFile = path.join(dir, 'jobs.json');
-const opts = () => ({ systems: () => systems, env: () => ({ PATH: process.env.PATH }), stateFile, tickMs: 30, everyMs: 60 * 60e3, startDelay: 100, timeoutMs: 600, defer: () => deferWhy, notify: (s, n) => notes.push({ id: s.id, ...n }) });
+const opts = () => ({ systems: () => systems, env: () => ({ PATH: process.env.PATH }), stateFile, tickMs: 30, everyMs: 60 * 60e3, startDelay: 100, idleMs: 600, checkMs: 30, defer: () => deferWhy, notify: (s, n) => notes.push({ id: s.id, ...n }) });
 
 (async () => {
   let J = createJobs(opts());
@@ -67,9 +68,9 @@ const opts = () => ({ systems: () => systems, env: () => ({ PATH: process.env.PA
   const rb = J.info().find((x) => x.id === 'b').runs[0];
   check('b: 실패(끝 코드·출력 끝)', rb.result === 'fail' && rb.code === 3 && /무언가 잘못됐어요/.test(rb.tail), rb);
   const rc = J.info().find((x) => x.id === 'c').runs[0];
-  check('c: 시간 초과', rc.result === 'timeout' && rc.ms >= 600, rc);
+  check('c: 출력이 없어 시간 초과, 마지막 출력을 남김', rc.result === 'timeout' && rc.limit === 'idle' && rc.ms >= 600 && rc.ms < 3000 && /받는 중 2\/5/.test(rc.tail || '') && !('code' in rc), rc);
   const F1 = J.failures();
-  check('실패 목록: 실패(끝 코드·출력 끝)·시간 초과만, 성공한 a는 없음', F1.length === 2 && F1.find((x) => x.id === 'b')?.code === 3 && /무언가 잘못됐어요/.test(F1.find((x) => x.id === 'b').tail) && F1.find((x) => x.id === 'c')?.result === 'timeout' && !F1.some((x) => x.id === 'a'), F1);
+  check('실패 목록: 실패(끝 코드·출력 끝)·시간 초과(까닭)만, 성공한 a는 없음', F1.length === 2 && F1.find((x) => x.id === 'b')?.code === 3 && /무언가 잘못됐어요/.test(F1.find((x) => x.id === 'b').tail) && F1.find((x) => x.id === 'c')?.result === 'timeout' && F1.find((x) => x.id === 'c')?.limit === 'idle' && !F1.some((x) => x.id === 'a'), F1);
   const kid = +fs.readFileSync(path.join(C.cwd, 'child.txt'), 'utf8');
   await sleep(100);
   let kidAlive = true;
@@ -109,7 +110,7 @@ const opts = () => ({ systems: () => systems, env: () => ({ PATH: process.env.PA
   // 멈추기
   J.setOff('c', false);
   J.close();
-  J = createJobs({ ...opts(), startDelay: 0, timeoutMs: 30e3 });
+  J = createJobs({ ...opts(), startDelay: 0, idleMs: 30e3 });
   await until(() => J.running()?.id === 'c', 5000);
   check('멈추기', J.stop('c') === true);
   await until(() => J.info().find((x) => x.id === 'c').runs[0].result === 'stopped', 7000);
@@ -130,9 +131,55 @@ const opts = () => ({ systems: () => systems, env: () => ({ PATH: process.env.PA
   check('맥이 깨면 돎(wake)', fs.readFileSync(path.join(A.cwd, 'runs.txt'), 'utf8').trim().split('\n').at(-1) === 'wake a', fs.readFileSync(path.join(A.cwd, 'runs.txt'), 'utf8').slice(before.length));
   await until(() => !J2.running(), 8000);
   J2.close();
+  // 긴 작업: 출력이 이어지면 출력 없음 제한(0.6초)보다 오래 돌아도 끝까지, 계속 출력해도 전체 제한(2.5초)에서 끔
+  const E = mk('e', `let i = 0; const t = setInterval(() => { console.log('받는 중 ' + ++i); if (i === 15) { clearInterval(t); } }, 100);`);
+  const G = mk('g', `let i = 0; setInterval(() => console.error('도는 중 ' + ++i), 100);`);
+  systems = [E, G];
+  const J3 = createJobs({ ...opts(), startDelay: 0, maxMs: 2500 });
+  await until(() => J3.info().every((x) => x.runs.length), 10000);
+  const re = J3.info().find((x) => x.id === 'e').runs[0], rg = J3.info().find((x) => x.id === 'g').runs[0];
+  check('출력이 이어지면 출력 없음 제한보다 길어도 끝까지', re.result === 'ok' && re.ms >= 1400, re);
+  check('계속 출력해도 전체 제한에서 끔(표준 오류도 출력)', rg.result === 'timeout' && rg.limit === 'max' && rg.ms >= 2500 && rg.ms < 4000 && /도는 중/.test(rg.tail || ''), rg);
+  J3.close();
+  // 맥이 잠든 동안은 출력 없음에 넣지 않는다: 조용한 작업 중에 시계가 10분 건너뛰어도 바로 끄지 않고, 그 뒤 0.6초 조용하면 끈다
+  const H = mk('h', `setInterval(() => {}, 1000);`);
+  systems = [H];
+  const J4 = createJobs({ ...opts(), startDelay: 0, tickMs: 60e3 });
+  J4.tick();
+  await until(() => J4.running()?.id === 'h', 3000);
+  await sleep(300);
+  let off = 0;
+  Date.now = () => realNow() + off;
+  off = 10 * 60e3; // 타이머가 10분 동안 안 왔다 = 잠들었다 깸
+  await sleep(200);
+  check('잠들었다 깨도 바로 끄지 않음', J4.running()?.id === 'h');
+  await until(() => !J4.running(), 3000);
+  const rh = J4.info().find((x) => x.id === 'h').runs[0];
+  Date.now = realNow;
+  check('깬 뒤 조용하면 출력 없음으로 끔', rh?.result === 'timeout' && rh.limit === 'idle', rh);
+  J4.close();
+  // Gate가 꺼질 때: SIGTERM을 받은 스크립트는 진행을 저장하고 끝나고, 무시하는 스크립트는 4초 뒤 강제로. 둘 다 멈춤 기록이 남는다
+  const I = mk('i', `import fs from 'node:fs'; process.on('SIGTERM', () => { fs.writeFileSync('saved.txt', '3/12'); process.exit(0); }); setInterval(() => {}, 1000);`);
+  const K = mk('k', `import fs from 'node:fs'; process.on('SIGTERM', () => {}); fs.writeFileSync('pid.txt', String(process.pid)); setInterval(() => {}, 1000);`);
+  for (const [X, name] of [[I, 'SIGTERM을 받으면 저장할 틈'], [K, 'SIGTERM을 무시해도 강제로']]) {
+    systems = [X];
+    const J5 = createJobs({ ...opts(), startDelay: 0, tickMs: 60e3, idleMs: 30e3 });
+    J5.tick();
+    await until(() => J5.running()?.id === X.id && (X !== K || fs.existsSync(path.join(K.cwd, 'pid.txt'))), 3000);
+    await sleep(200);
+    const t0 = Date.now();
+    await J5.close();
+    const took = Date.now() - t0, rx = J5.info().find((x) => x.id === X.id).runs[0];
+    if (X === I) check(`끌 때 ${name}`, fs.readFileSync(path.join(I.cwd, 'saved.txt'), 'utf8') === '3/12' && took < 1500 && rx?.result === 'stopped', { took, rx });
+    else {
+      let alive = true;
+      try { process.kill(+fs.readFileSync(path.join(K.cwd, 'pid.txt'), 'utf8'), 0); } catch { alive = false; }
+      check(`끌 때 ${name}`, !alive && took >= 3900 && took < 5000 && rx?.result === 'stopped', { took, rx, alive });
+    }
+  }
   // 기록 파일 권한
   check('기록 파일은 나만 읽기(600)', (fs.statSync(stateFile).mode & 0o777) === 0o600, (fs.statSync(stateFile).mode & 0o777).toString(8));
-  try { execFileSync('pkill', ['-f', path.join(dir, 'c')]); } catch {}
+  for (const x of ['c', 'g', 'h', 'k']) try { execFileSync('pkill', ['-f', path.join(dir, x)]); } catch {}
   fs.rmSync(dir, { recursive: true, force: true });
   console.log(`통과 ${passed} · 실패 ${fails.length}`);
   process.exit(fails.length ? 1 : 0);
