@@ -393,7 +393,7 @@ function paneJobs() {
   return `<h3><span>정기 작업</span><small>${J.length ? `${J.length}개 시스템` : ''}</small></h3>
     <div class="grp">${rows || '<div class="empty">정기 작업이 있는 시스템이 없어요.</div>'}</div>
     <p class="note">시스템 폴더 맨 위에 <code>jobs.mjs</code>가 있으면 Garden Gate가 1시간마다, 맥이 잠자기에서 깰 때, Gate가 켜지고 2분 뒤에 실행해요. 무엇을 언제 할지는 그 시스템이 정해요. 할 차례가 아니면 바로 끝나서 짧은 실행이 많아요.</p>
-    <p class="note">한 번에 하나씩 저전력 코어로 돌고, 30분이 넘으면 멈춰요. 맥이 뜨겁거나, 전원 없이 배터리가 20% 아래이거나, 저전력 모드이거나, 플랜 사용량이 90%를 넘으면 미뤘다가 풀리면 돌려요.</p>
+    <p class="note">한 번에 하나씩 저전력 코어로 돌아요. 출력 없이 10분이 지나면 멈춘 것으로 보고 끄고, 출력이 이어져도 3시간이 넘으면 꺼요. 맥이 뜨겁거나, 전원 없이 배터리가 20% 아래이거나, 저전력 모드이거나, 플랜 사용량이 90%를 넘으면 미뤘다가 풀리면 돌려요.</p>
     <p class="note">시스템이 알림을 보내면 맥 앞에 있을 땐 맥에, 없을 땐 알림을 켠 폰에 보내요. 끄면 그 시스템의 정기 작업은 돌지 않아요.</p>`;
 }
 const TAB_UI = { devices: ['외부 기기', DEVICES], systems: ['보일 시스템', GRID], log: ['접속 기록', LIST], jobs: ['정기 작업', REPEAT], gate: ['Garden Gate', () => MARK] };
