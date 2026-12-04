@@ -1334,8 +1334,9 @@ async function shutdown() {
   log('끝냄');
   try {
     door.pairing.close();
-    jobs.close(); // 도는 정기 작업도 끈다(다시 켜지면 2분 뒤 다시 돈다)
+    const jobsDone = jobs.close(); // 도는 정기 작업도 끈다(SIGTERM, 4초 안에 안 끝나면 강제로. 다시 켜지면 2분 뒤 다시 돈다)
     await Promise.race([servers.stopAll(serverSystems().filter((s) => servers.owned.has(s.id)), 3000), new Promise((r) => setTimeout(r, 4000))]);
+    await jobsDone;
     await door.close();
   } catch (e) { log('끝내는 중 오류', e.message); }
   try { ctl.close(); fs.unlinkSync(sockFile); } catch {}
