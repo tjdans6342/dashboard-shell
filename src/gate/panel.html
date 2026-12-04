@@ -6,7 +6,7 @@
 <title>Garden Gate</title>
 <!-- Garden Gate 화면 두 가지(2026-11-24 사용자와 정함). Gate(src/gate/main.swift)의 WKWebView 안에서 돈다.
      1. 패널: 메뉴 막대 Garden 아이콘을 누르면 아이콘 아래에 뜬다(시안 design/gate-panel.html). 자주 쓰는 것만:
-        Claude 현황 · 외부 기기 연결 켜고 끄기 · 새 기기 연결 · 주소 복사 · Garden 열기
+        Claude 현황 · 정기 작업(접고 펴기) · 외부 기기 연결 켜고 끄기 · 새 기기 연결 · 주소 복사 · Garden 열기
      2. 설정 창(#settings:<칸>): 앱들의 설정 창처럼 따로 뜬다. 외부 기기(기기 목록·끊기) · 보일 시스템 · 접속 기록 · 정기 작업 · Garden Gate
         (사용자 결정: 접속 기록 같은 것을 패널 안에서 펼치니 복잡했다)
      '외부 기기 연결'(사용자가 정한 이름): 아이폰만이 아니라 내 Tailscale 계정의 기기라면 아이패드·안드로이드·노트북도 된다.
@@ -171,6 +171,7 @@ input.swc:checked{background:var(--ok)}input.swc:checked::after{transform:transl
 .runs .r .bad{color:var(--wait)}
 .runs pre{margin:2px 0 6px 96px;padding:6px 8px;border-radius:6px;background:var(--btn);font:11px/1.45 ui-monospace,Menlo,monospace;white-space:pre-wrap;word-break:break-all;max-height:140px;overflow:auto;-webkit-user-select:text;user-select:text}
 .row .st.bad{color:var(--wait);background:color-mix(in srgb,var(--wait) 12%,transparent)}
+.jl{margin-top:4px}
 </style>
 </head>
 <body>
@@ -293,17 +294,25 @@ function extHtml() {
 }
 const SERVER = '<svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><rect x="2" y="2.5" width="12" height="4.5" rx="1.2"/><rect x="2" y="9" width="12" height="4.5" rx="1.2"/><path d="M5 4.75h.01M5 11.25h.01"/></svg>';
 const GEAR = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>'; // Garden 앱 '내 정원'의 설정 버튼과 같은 톱니
-/* 정기 작업: 패널에는 도는 중이거나 마지막 실행이 실패한 것만(나머지는 설정 창 '정기 작업') */
 const JOB_RES = { ok: '성공', fail: '실패', timeout: '시간 초과로 멈춤', stopped: '멈춤', deferred: '미룸' };
 // 시간 초과: 출력 없음(idle)·전체 제한(max), 2026-12-04 전 기록은 30분 고정
 const jobRes = (r) => (r.result !== 'timeout' ? JOB_RES[r.result] || r.result : r.limit === 'idle' ? `${r.limitMin}분 동안 출력이 없어 멈춤` : r.limit === 'max' ? `${r.limitMin >= 60 ? `${Math.round(r.limitMin / 6) / 10}시간` : `${r.limitMin}분`} 넘어 멈춤` : '30분 넘어 멈춤');
 const jobBad = (r) => r && (r.result === 'fail' || r.result === 'timeout');
+/* 정기 작업(2026-12-04 사용자 요청: 몇 개 있는지 접었다 펼쳐 간단히 보게): 외부 기기 연결처럼 한 줄, 펼치면 시스템마다 마지막 실행·상태 한 줄.
+   접어 두어도 도는 중·마지막 실행이 실패한 것은 보인다(전엔 이것만 있었다). 끄기·멈추기·실행 기록은 설정 창 '정기 작업' */
+let jobsOpen = false;
+try { jobsOpen = localStorage.getItem('gate-jobs-open') === '1'; } catch {}
 function jobsPanelHtml() {
-  const rows = J.filter((j) => !j.off && (j.running || jobBad(j.runs[0]))).map((j) => {
-    const chip = j.running ? `<span class="st busy" data-since="${j.running.at}" data-long="1" data-pre="">${clock(j.running.at, 1)}</span>` : `<span class="st bad">${esc(j.runs[0].result === 'timeout' ? '시간 초과' : JOB_RES[j.runs[0].result])}</span>`;
-    return `<div class="row" data-act-row="jobs">${icon(j.id, j.name)}<div class="t"><b>${esc(SYS[j.id]?.name || j.name)}</b><small>${j.running ? '정기 작업 중' : `정기 작업 · ${esc(ago(j.runs[0].at))}`}</small></div>${chip}</div>`;
+  if (!J.length) return '';
+  const list = jobsOpen ? J : J.filter((j) => !j.off && (j.running || jobBad(j.runs[0])));
+  const rows = list.map((j) => {
+    const r = j.runs[0], bad = !j.off && !j.running && jobBad(r) ? (r.result === 'timeout' ? '시간 초과' : '실패') : '';
+    const chip = j.off ? '' : j.running ? `<span class="st busy" data-since="${j.running.at}" data-long="1" data-pre="">${clock(j.running.at, 1)}</span>` : bad ? `<span class="st bad">${bad}</span>` : '';
+    const last = j.off ? '꺼짐' : j.running ? '작업 중' : !r ? (j.waiting ? '곧 돌아요' : '아직 안 돌았어요') : r.result === 'deferred' ? `미룸 · ${r.why || ''}` : bad ? `${ago(r.at)} · ${r.result === 'timeout' ? jobRes(r) : `끝 코드 ${r.code ?? '-'}`}` : `${ago(r.at)} ${JOB_RES[r.result] || r.result}`;
+    const sub = [last, !j.off && j.status?.text].filter(Boolean).join(' · ');
+    return `<div class="row" data-act-row="jobs">${icon(j.id, j.name)}<div class="t"><b>${esc(SYS[j.id]?.name || j.name)}</b><small>${esc(sub)}</small></div>${chip}</div>`;
   }).join('');
-  return rows ? `<div class="sec"><div class="sh"><h4>정기 작업</h4></div>${rows}</div>` : '';
+  return `<div class="sec"><div class="ph"><button class="exp ${jobsOpen ? 'open' : ''}" data-act="jobsToggle" aria-expanded="${jobsOpen}">${REPEAT(18)}<b>정기 작업</b><small>${J.length}개</small><i>›</i></button></div>${rows ? `<div class="jl">${rows}</div>` : ''}</div>`;
 }
 function renderPanel() {
   const n = S?.servers || 0;
@@ -444,6 +453,7 @@ document.addEventListener('click', async (e) => {
   if (!t || t.disabled) return;
   const act = t.dataset.act;
   if (act === 'settings') { B('openSettings', t.dataset.tab || 'devices'); return; }
+  if (act === 'jobsToggle') { jobsOpen = !jobsOpen; try { localStorage.setItem('gate-jobs-open', jobsOpen ? '1' : '0'); } catch {} render(); return; }
   if (act === 'devToggle') { devOpen = !devOpen; try { localStorage.setItem('gate-dev-open', devOpen ? '1' : '0'); } catch {} render(); return; }
   if (act === 'openGarden') { B(act); return; }
   if (act === 'restart') { B(act); S = null; say('Garden Gate를 다시 켜는 중…'); return; }
