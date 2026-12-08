@@ -367,4 +367,17 @@ function logImage(sessionId, uuid, n) {
   return null;
 }
 
-module.exports = { CHAT_PERMS, CHAT_EFFORTS, SID_RE, AGENT_TOOLS, chatCommand, stripTags, sessionFile, cleanupDays, tailTitle, historyOf, recentConvs, termSids, parkedConv, JOB_RE, agentOut, taskNote, taskSt, handbackOf, noteReport, harnessTurn, resumeInput, usageRows, findImage, sniffImage, logImage, IMG_EXT };
+// 기록 줄 묶음(기록 파일에 새로 붙은 부분)에 사람이 보낸 말이 있는가: 같은 대화를 다른 곳(터미널 등)에서 이어 갔는지 볼 때(맥 main `chat:stale`).
+// 파일이 바뀐 것만으로는 알 수 없다: Claude Code는 차례 밖에서도 기록에 줄을 적는다(백그라운드 서브 에이전트가 도는 동안
+// data-flow-records·api-request-route 등, 2.1.33x). 도구 결과·작업 알림·서브 에이전트 보고·메타 줄은 사람 말이 아니다
+function humanIn(text) {
+  return String(text).split('\n').some((l) => {
+    if (!l.includes('"type":"user"')) return false;
+    let o;
+    try { o = JSON.parse(l); } catch { return false; } // 처음 줄은 중간부터 읽혔을 수 있다
+    const c = o.message?.content;
+    return o.type === 'user' && !o.isMeta && !o.isSidechain && !o.isCompactSummary && !harnessTurn(o) && !(Array.isArray(c) && c.length && c.every((b) => b?.type === 'tool_result'));
+  });
+}
+
+module.exports = { CHAT_PERMS, CHAT_EFFORTS, SID_RE, AGENT_TOOLS, chatCommand, stripTags, sessionFile, cleanupDays, tailTitle, historyOf, recentConvs, termSids, parkedConv, JOB_RE, agentOut, taskNote, taskSt, handbackOf, noteReport, harnessTurn, humanIn, resumeInput, usageRows, findImage, sniffImage, logImage, IMG_EXT };

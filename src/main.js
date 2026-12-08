@@ -1327,7 +1327,7 @@ ipcMain.on('pty:kill', (_e, id) => { termPids.delete(id); termCall('kill', id); 
 // 허용 목록에 없는 도구는 --permission-prompt-tool stdio로 control_request(can_use_tool)가 오고, 화면의 허용·거부 카드가 control_response로 답한다
 // 띄우는 명령·기록 읽기는 Garden Gate의 문(폰 채팅)과 함께 쓴다(chat-core.js)
 const { createMemos } = require('./memos');
-const { chatCommand, sessionFile, cleanupDays, tailTitle, historyOf, recentConvs, termSids, parkedConv, JOB_RE, agentOut, harnessTurn, findImage } = require('./chat-core');
+const { chatCommand, sessionFile, cleanupDays, tailTitle, historyOf, recentConvs, termSids, parkedConv, JOB_RE, agentOut, harnessTurn, humanIn, findImage } = require('./chat-core');
 const sysOfKey = (key) => String(key).replace(/~c\d+$/, '');
 /* 채팅 claude도 호스트가 든다(6-1c, 2026-11-24 사용자 결정): userData/remote/chat.sock의 호스트(터미널과 같은 termhost.js, 따로 띄운다).
    앱을 끄거나 다시 켜도 답하는 중인 대화는 호스트에서 계속 돈다. 다시 켜면 화면이 chat:live로 그 대화를 찾아 붙고,
@@ -1663,16 +1663,29 @@ ipcMain.handle('chat:trash', async (_e, sid) => {
   if (fs.existsSync(dir)) await shell.trashItem(dir).catch(() => {});
   return true;
 });
-// 같은 대화를 터미널 등 다른 곳에서 이어갔는지: 기록 파일이 이 앱이 마지막으로 본 뒤에 바뀌었으면
-// 띄워 둔 claude(예전 기억 그대로)를 내리고 true. 다음 메시지는 --resume으로 최신 기록부터 잇는다
-const chatSeen = new Map(); // 대화 키 → 기록 파일 수정 시각
-const mtimeOf = (sid) => { try { const f = sessionFile(sid); return f ? fs.statSync(f).mtimeMs : 0; } catch { return 0; } };
-const markSeen = (key, sid) => { const m = mtimeOf(sid); if (m) chatSeen.set(key, m); };
+// 같은 대화를 터미널 등 다른 곳에서 이어갔는지: 이 앱이 마지막으로 본 뒤 기록 파일에 사람이 보낸 말이 붙었으면
+// 띄워 둔 claude(예전 기억 그대로)를 내리고 true. 다음 메시지는 --resume으로 최신 기록부터 잇는다.
+// 예전엔 파일 수정 시각만 봐서, 백그라운드 서브 에이전트가 도는 동안 그 claude가 직접 적는 줄(data-flow-records 등)도
+// 다른 곳으로 알고 claude를 내렸다. 서브 에이전트가 함께 꺼져 말을 걸 때마다 '이어서'로 다시 시작했다(2026-12-08 사용자 피드백)
+const chatSeen = new Map(); // 대화 키 → 기록 파일 크기(기록은 뒤에 붙기만 한다)
+const sizeOf = (sid) => { try { const f = sessionFile(sid); return f ? fs.statSync(f).size : 0; } catch { return 0; } };
+const markSeen = (key, sid) => { const n = sizeOf(sid); if (n) chatSeen.set(key, n); };
 ipcMain.on('chat:seen', (_e, key, sid) => markSeen(key, sid));
-ipcMain.handle('chat:stale', (_e, key, sid) => {
-  const m = mtimeOf(sid), seen = chatSeen.get(key);
-  if (!m || seen == null || m <= seen + 2000) return false;
-  chatSeen.set(key, m);
+ipcMain.handle('chat:stale', async (_e, key, sid) => {
+  const f = sessionFile(sid), seen = chatSeen.get(key);
+  if (!f || seen == null) return false;
+  let size;
+  try { size = (await fs.promises.stat(f)).size; } catch { return false; }
+  if (size === seen) return false;
+  let moved = size < seen || size - seen > 8e6; // 줄었거나(다시 쓰임) 아주 많이 붙었으면 읽지 않고 다른 곳으로 본다
+  if (!moved) {
+    try {
+      const h = await fs.promises.open(f, 'r');
+      try { const b = Buffer.alloc(size - seen); await h.read(b, 0, b.length, seen); moved = humanIn(b.toString('utf8')); } finally { await h.close(); }
+    } catch { return false; }
+  }
+  chatSeen.set(key, size);
+  if (!moved) return false;
   const p = chats.get(key);
   if (p) { chats.delete(key); chatBusy.delete(key); chatTasks.delete(key); p.kill(); }
   return true;
