@@ -1707,10 +1707,12 @@ ipcMain.handle('chat:usage', () => new Promise((resolve) => {
   });
 }));
 // 컨텍스트 구성: 대화를 갈래로 열어(--fork-session) /context만 실행한다. 기록을 남기지 않아 원래 대화는 그대로 (모델 호출 없음, 약 6초)
+// sessionId가 null이면 대화 없이 실행해 자동 요약 창(분모)만 본다(약 3초). 채팅과 같은 폴더·설정으로: MCP를 빼면(--strict-mcp-config) 창이 400k → 1M으로 달라졌다(2.1.341)
 ipcMain.handle('chat:context', (_e, id, sessionId, model) => new Promise((resolve) => {
-  if (!/^[0-9a-f-]{36}$/.test(sessionId || '')) return resolve(null);
+  if (sessionId !== null && !/^[0-9a-f-]{36}$/.test(sessionId || '')) return resolve(null);
   const m = /^[\w.-]{1,40}$/.test(model || '') ? ` --model ${model}` : '';
-  const p = spawn('/bin/zsh', ['-l', '-c', `exec claude -p --resume ${sessionId} --fork-session --no-session-persistence --output-format json${m} /context`], { cwd: cwdOf(id), env: shellEnv(), stdio: ['ignore', 'pipe', 'ignore'] });
+  const from = sessionId ? ` --resume ${sessionId} --fork-session` : '';
+  const p = spawn('/bin/zsh', ['-l', '-c', `exec claude -p${from} --no-session-persistence --output-format json${m} /context`], { cwd: cwdOf(id), env: shellEnv(), stdio: ['ignore', 'pipe', 'ignore'] });
   helperPids.add(p.pid); p.on('exit', () => helperPids.delete(p.pid));
   let out = '';
   const timer = setTimeout(() => p.kill(), 30000);
