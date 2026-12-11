@@ -3206,19 +3206,46 @@ function dropQueue(c) {
   c.queue.splice(0).forEach((q) => q.el.remove());
 }
 
-/* 컨텍스트: 마지막 답 때 컨텍스트에 든 토큰 / 모델의 컨텍스트 크기(result의 modelUsage.contextWindow, 모델별로 기억) */
-const ctxWin = (() => { try { return JSON.parse(localStorage.getItem('ctx-win') || '{}'); } catch { return {}; } })();
-const ctxWinOf = (model) => model && (ctxWin[model] || ctxWin[model.replace(/\[.*\]$/, '')]);
+/* 컨텍스트: 마지막 답 때 컨텍스트에 든 토큰 / 자동 요약 창(Claude Code `/context`의 분모)
+   Claude Code 2.1.334부터(차례로 적용, 이 맥은 2.1.336 = 2026-12-05부터) 자동 요약은 모델의 전체 크기가 아니라 모델마다 정한 자동 요약 창(auto. Opus 5.5는 1M인데 400k) 근처에서 한다.
+   전체 크기(result의 modelUsage.contextWindow)로 나누면 36%에서 저절로 요약하는 것처럼 보였다(2026-12-10 사용자 피드백).
+   창은 그 시스템 폴더에서 대화 없이 /context를 돌려 읽는다(모델 호출 없음, 약 3초). 시스템·모델마다 Garden을 켤 때마다 한 번, 그 뒤 12시간마다 읽고 구성 카드를 열 때도 새로 읽는다. 모르면 전체 크기 */
+const ctxBoot = Date.now(); // 이번 실행에서 배운 창만 믿는다: /autocompact로 바꾼 뒤 다시 시작하면 맞게
+const ctxWin = (() => { try { return JSON.parse(localStorage.getItem('ctx-win') || '{}'); } catch { return {}; } })(); // 모델 → 전체 크기
+const ctxAuto = (() => { try { return JSON.parse(localStorage.getItem('ctx-auto') || '{}'); } catch { return {}; } })(); // '시스템|모델' → { win, at }
+const ctxAsked = {};
+const bareModel = (m) => m.replace(/\[.*\]$/, '');
+const autoWinOf = (c) => c.model && ctxAuto[`${c.id}|${bareModel(c.model)}`]?.win;
+const ctxWinOf = (c) => c.model && (autoWinOf(c) || ctxWin[c.model] || ctxWin[bareModel(c.model)]);
+// /context 결과에서 창을 배워 둔다. 해석한 결과를 돌려준다
+function learnCtxAuto(c, text) {
+  const d = text && parseContext(text), m = text?.match(/\*\*Model:\*\*\s*(\S+)/);
+  if (d && m && tokNum(d.win) > 0) {
+    ctxAuto[`${c.id}|${bareModel(m[1])}`] = { win: tokNum(d.win), at: Date.now() };
+    try { localStorage.setItem('ctx-auto', JSON.stringify(ctxAuto)); } catch {}
+  }
+  return d;
+}
+function probeCtxAuto(c) {
+  const k = `${c.id}|${bareModel(c.model)}`, day = 12 * 3600e3, a = ctxAuto[k];
+  // 컨텍스트가 기억한 창보다 크면 그사이 /autocompact로 창을 올린 것: 12시간을 기다리지 않고 다시 읽는다(10분에 한 번까지)
+  const over = a && c.ctx > a.win;
+  if ((!over && a?.at > ctxBoot && Date.now() - a.at < day) || Date.now() - (ctxAsked[k] || 0) < (over ? 600e3 : day)) return;
+  ctxAsked[k] = Date.now(); // 대화 모델과 기본 모델이 달라 못 배워도 12시간은 다시 묻지 않는다
+  window.shell.chatContext(c.id, null, chatOpts(c.id).model).then((text) => { if (learnCtxAuto(c, text)) drawCtx(c); });
+}
 const kTok = (n) => (n >= 1e6 ? +(n / 1e6).toFixed(1) + 'M' : Math.round(n / 1000) + 'k');
 function drawCtx(c) {
-  const b = c.host.querySelector('[data-cf="ctx"]'), win = ctxWinOf(c.model);
+  const b = c.host.querySelector('[data-cf="ctx"]');
+  if (c.ctx && c.model) probeCtxAuto(c);
+  const win = ctxWinOf(c);
   b.hidden = !(c.ctx && win);
   if (b.hidden) return;
   const pct = Math.min(100, Math.max(1, Math.round((c.ctx / win) * 100)));
   b.textContent = pct + '%';
   b.classList.toggle('warn', pct >= 70 && pct < 90);
   b.classList.toggle('danger', pct >= 90);
-  b.dataset.tip = `컨텍스트 ${kTok(c.ctx)} / ${kTok(win)} 토큰`;
+  b.dataset.tip = `컨텍스트 ${kTok(c.ctx)} / ${kTok(win)} 토큰${autoWinOf(c) ? ' (자동 요약 기준)' : ''}`;
 }
 // 누르면 /context처럼 무엇이 컨텍스트를 차지하는지. 대화와 따로 읽어 오고(chat:context), 같은 상태면 다시 읽지 않는다
 const CTX_CAT = {
@@ -3237,7 +3264,7 @@ function parseContext(text) {
 }
 function drawCtxPop(c) {
   const p = c.host.querySelector('.cupop[data-pop="ctx"]'), d = c.ctxInfo?.data;
-  const head = d ? `<b>${d.pct}%</b> · ${esc(d.used)} / ${esc(d.win)} 토큰` : c.ctx ? `${esc(c.host.querySelector('[data-cf="ctx"]').textContent)} · ${kTok(c.ctx)} / ${kTok(ctxWinOf(c.model))} 토큰` : '';
+  const head = d ? `<b>${d.pct}%</b> · ${esc(d.used)} / ${esc(d.win)} 토큰` : c.ctx ? `${esc(c.host.querySelector('[data-cf="ctx"]').textContent)} · ${kTok(c.ctx)} / ${kTok(ctxWinOf(c))} 토큰` : '';
   let body;
   if (!d) body = `<div class="cuempty">${c.ctxInfo?.loading ? '구성을 읽는 중…' : '구성을 읽지 못했어요'}</div>`;
   else {
@@ -3254,13 +3281,14 @@ function drawCtxPop(c) {
 }
 async function loadCtxInfo(c) {
   const key = `${c.sessionId}:${c.ctx}`;
-  if (c.ctxInfo?.loading || (c.ctxInfo?.key === key && c.ctxInfo.data)) return;
+  if (!c.sessionId || c.ctxInfo?.loading || (c.ctxInfo?.key === key && c.ctxInfo.data)) return;
   c.ctxInfo = { ...c.ctxInfo, key, loading: true };
   drawCtxPop(c);
   const text = await window.shell.chatContext(c.id, c.sessionId, chatOpts(c.id).model);
-  const data = text && parseContext(text);
+  const data = learnCtxAuto(c, text); // 자동 요약 창도 이 대화 그대로의 값으로 새로
   c.ctxInfo = { key, loading: false, data: data || (c.ctxInfo.key === key ? null : c.ctxInfo.data) };
   if (!data) c.ctxInfo.key = null; // 실패하면 다음에 열 때 다시
+  drawCtx(c);
   drawCtxPop(c);
 }
 function toggleCtx(c) {
@@ -3531,13 +3559,14 @@ function onChatEvent(key, o) {
     c.cur.raw += o.text;
     typeInto(c, c.cur, c.cur.raw);
   } else if (o.type === 'system' && o.subtype === 'status') {
-    if (o.status === 'compacting') c.compactNote = chatAdd(c, 'cnote', '대화를 요약하는 중…');
+    // 자동 요약 동안 Claude Code는 진행(요약 글자 수)을 담아 'compacting'을 여러 번 보낸다(2.1.33x) → 안내는 하나만(전엔 줄마다 쌓였다)
+    if (o.status === 'compacting' && !c.compactNote?.isConnected) c.compactNote = chatAdd(c, 'cnote', '대화를 요약하는 중…');
   } else if (o.type === 'system' && o.subtype === 'compact_boundary') {
     const m = o.compact_metadata || {};
     const k = (n) => (n >= 1000 ? (n / 1000).toFixed(1) + 'k' : n);
     const text = `대화를 요약했습니다${m.pre_tokens ? ` (${k(m.pre_tokens)} → ${k(m.post_tokens)} 토큰)` : ''}`;
     if (m.post_tokens) { c.ctx = m.post_tokens; drawCtx(c); }
-    if (c.compactNote) c.compactNote.textContent = text; else chatAdd(c, 'cnote', text);
+    if (c.compactNote?.isConnected) c.compactNote.textContent = text; else chatAdd(c, 'cnote', text);
     c.compactNote = null;
     c.afterCompact = true;
   } else if (o.type === 'conversation_reset') {
