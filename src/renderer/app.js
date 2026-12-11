@@ -140,7 +140,12 @@ function sessDone(o) {
   // 기록·할 일은 보고 있는 시스템이어도 갱신한다(아래 return은 끝남 알림만 건너뛴다)
   delete LOGS[id]; // 방금 끝난 줄이 로그에 들어가게
   organizeSoon(id); // 방금 끝난 요청을 할 일에 붙인다
-  if (sessSeen(o)) return;
+  if (sessSeen(o)) {
+    // 보던 시스템·대화라도 Garden이 앞에 없으면 말풍선은 띄운다(2026-12-11 사용자 피드백: 시켜 놓고 다른 앱으로 가면 끝나도 아무 알림이 없었다).
+    // 돌아오면 그 화면이 그대로 보이므로 '끝남 · 안 봄'(섬·메뉴 막대 ✓)으로는 남기지 않는다
+    if (!document.hasFocus()) bubbleSend(id, 'done', o);
+    return;
+  }
   (unseen[id] ||= []).push({ text: `${o.detail} · ${agoMin(o.since)} 걸림`, bg: o.bg, key: o.key });
   if (o.key && convs[o.key]) convs[o.key].doneUnseen = true;
   fresh[id] = Date.now();
