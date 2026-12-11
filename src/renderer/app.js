@@ -3226,8 +3226,10 @@ function learnCtxAuto(c, text) {
   return d;
 }
 function probeCtxAuto(c) {
-  const k = `${c.id}|${bareModel(c.model)}`, day = 12 * 3600e3;
-  if (Date.now() - (ctxAuto[k]?.at || 0) < day || Date.now() - (ctxAsked[k] || 0) < day) return;
+  const k = `${c.id}|${bareModel(c.model)}`, day = 12 * 3600e3, a = ctxAuto[k];
+  // 컨텍스트가 기억한 창보다 크면 그사이 /autocompact로 창을 올린 것: 12시간을 기다리지 않고 다시 읽는다(10분에 한 번까지)
+  const over = a && c.ctx > a.win;
+  if ((!over && Date.now() - (a?.at || 0) < day) || Date.now() - (ctxAsked[k] || 0) < (over ? 600e3 : day)) return;
   ctxAsked[k] = Date.now(); // 대화 모델과 기본 모델이 달라 못 배워도 12시간은 다시 묻지 않는다
   window.shell.chatContext(c.id, null, chatOpts(c.id).model).then((text) => { if (learnCtxAuto(c, text)) drawCtx(c); });
 }
