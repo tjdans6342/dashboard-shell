@@ -3207,9 +3207,10 @@ function dropQueue(c) {
 }
 
 /* 컨텍스트: 마지막 답 때 컨텍스트에 든 토큰 / 자동 요약 창(Claude Code `/context`의 분모)
-   Claude Code 2.1.336(2026-12-05)부터 자동 요약은 모델의 전체 크기가 아니라 모델마다 정한 자동 요약 창(auto. Opus 5.5는 1M인데 400k) 근처에서 한다.
+   Claude Code 2.1.334부터(차례로 적용, 이 맥은 2.1.336 = 2026-12-05부터) 자동 요약은 모델의 전체 크기가 아니라 모델마다 정한 자동 요약 창(auto. Opus 5.5는 1M인데 400k) 근처에서 한다.
    전체 크기(result의 modelUsage.contextWindow)로 나누면 36%에서 저절로 요약하는 것처럼 보였다(2026-12-10 사용자 피드백).
-   창은 그 시스템 폴더에서 대화 없이 /context를 돌려 읽는다(모델 호출 없음, 약 3초). 시스템·모델마다 12시간 기억하고 구성 카드를 열 때도 새로 읽는다. 모르면 전체 크기 */
+   창은 그 시스템 폴더에서 대화 없이 /context를 돌려 읽는다(모델 호출 없음, 약 3초). 시스템·모델마다 Garden을 켤 때마다 한 번, 그 뒤 12시간마다 읽고 구성 카드를 열 때도 새로 읽는다. 모르면 전체 크기 */
+const ctxBoot = Date.now(); // 이번 실행에서 배운 창만 믿는다: /autocompact로 바꾼 뒤 다시 시작하면 맞게
 const ctxWin = (() => { try { return JSON.parse(localStorage.getItem('ctx-win') || '{}'); } catch { return {}; } })(); // 모델 → 전체 크기
 const ctxAuto = (() => { try { return JSON.parse(localStorage.getItem('ctx-auto') || '{}'); } catch { return {}; } })(); // '시스템|모델' → { win, at }
 const ctxAsked = {};
@@ -3229,7 +3230,7 @@ function probeCtxAuto(c) {
   const k = `${c.id}|${bareModel(c.model)}`, day = 12 * 3600e3, a = ctxAuto[k];
   // 컨텍스트가 기억한 창보다 크면 그사이 /autocompact로 창을 올린 것: 12시간을 기다리지 않고 다시 읽는다(10분에 한 번까지)
   const over = a && c.ctx > a.win;
-  if ((!over && Date.now() - (a?.at || 0) < day) || Date.now() - (ctxAsked[k] || 0) < (over ? 600e3 : day)) return;
+  if ((!over && a?.at > ctxBoot && Date.now() - a.at < day) || Date.now() - (ctxAsked[k] || 0) < (over ? 600e3 : day)) return;
   ctxAsked[k] = Date.now(); // 대화 모델과 기본 모델이 달라 못 배워도 12시간은 다시 묻지 않는다
   window.shell.chatContext(c.id, null, chatOpts(c.id).model).then((text) => { if (learnCtxAuto(c, text)) drawCtx(c); });
 }
