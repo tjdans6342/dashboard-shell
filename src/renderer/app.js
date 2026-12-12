@@ -2615,8 +2615,9 @@ function touchSession(c, sid, title) {
 // 지난 대화를 말풍선으로 되살린다 (claude가 남긴 jsonl). 다음 메시지는 --resume으로 이어간다
 async function loadHistory(c) {
   const sid = c.sessionId;
-  const evs = await window.shell.chatHistory(sid);
+  const evs = await window.shell.chatHistory(sid).catch(() => false);
   if (c.sessionId !== sid) return;
+  if (evs === false) { c.cut = 0; c.list.innerHTML = `<div class="cempty">지난 대화를 화면에 불러오지 못했어요. 보내면 이 대화에 이어서 보내져요.</div>`; return; } // 기록은 그대로다(빈 화면으로 두면 대화가 사라진 줄 안다)
   window.shell.chatSeen(c.key, sid);
   if (!evs) {
     // 기록이 지워진 대화(Claude Code는 기본 30일 지난 기록을 지운다): 목록에서 빼고 새 대화로

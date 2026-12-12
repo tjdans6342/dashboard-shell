@@ -326,8 +326,8 @@ const PHONE_PERMS = ['auto', 'manual', 'acceptEdits', 'plan'];
 const CHAT_SOCK = path.join(rDir, 'chat.sock');
 const CLAUDE_BIN = process.env.GARDEN_TEST_CLAUDE || 'claude'; // 시험: 가짜 claude
 const PHONE_CHAT_IDLE = 20 * 60e3;
-const { chatCommand, SID_RE, sessionFile, historyOf, stripTags, recentConvs, termSids, parkedConv, JOB_RE, agentOut, taskSt, usageRows, harnessTurn, noteReport, findImage, sniffImage, logImage, IMG_EXT } = require('../chat-core');
-const { logDirs, oneLine } = require('../claude-log');
+const { chatCommand, SID_RE, sessionFile, historyOf, stripTags, recentConvs, termSids, parkedConv, JOB_RE, agentOut, taskSt, usageRows, harnessTurn, noteReport, findImage, sniffImage, logImage, IMG_EXT, LOG_MAX } = require('../chat-core');
+const { logDirs, logTail, oneLine } = require('../claude-log');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const cSubs = new Map(); // 시스템 id → Set(fn(ev, d, end))
 const cProc = new Map(); // 호스트 이름(hk) → { sys, sid, busy(차례 진행 중 또는 서브 에이전트가 돎), turn(차례), tasks(도는 서브 에이전트), by, dev, devName, answered, asks, buf, known }
@@ -569,7 +569,7 @@ const chat = {
     const inside = (x) => { const r = path.relative(root, x); return !!r && !r.startsWith('..') && !path.isAbsolute(r); };
     let logText = null;
     const inLog = (x) => {
-      if (logText == null) { const f = sid && sessionFile(sid); try { logText = f ? fs.readFileSync(f, 'utf8') : ''; } catch { logText = ''; } }
+      if (logText == null) { const f = sid && sessionFile(sid); try { logText = f ? logTail(f, LOG_MAX).text : ''; } catch { logText = ''; } } // 끝부분만: 수백 MB 기록은 통째로 글로 못 읽는다
       return !!logText && (logText.includes(x) || logText.includes(x.normalize('NFC')));
     };
     let f = await real(p), g = null;
