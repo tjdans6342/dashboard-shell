@@ -4,7 +4,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { logDirs, logAsk, harnessTurn } = require('./claude-log');
+const { logDirs, logTail, logAsk, harnessTurn } = require('./claude-log');
 
 const CHAT_PERMS = ['auto', 'manual', 'acceptEdits', 'plan', 'bypassPermissions'];
 const CHAT_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
@@ -110,16 +110,32 @@ function taskNote(s) {
 const resumeInput = (base, message) => ({ description: `${base?.description || '맡긴 일'} · 이어서`, subagent_type: base?.subagent_type, prompt: typeof message === 'string' ? message : '' });
 /** 저장된 대화를 말풍선용으로 줄인다. uuid = 기록 줄 id(실시간 출력의 uuid와 같다: 폰이 겹치지 않게 그린다)
  *  @param {string} sessionId  @param {{images?: boolean}} [o]  images: false면 그림(data:)을 빼고 수만 남긴다(폰) */
+const HIST_MAX = 400; // 말풍선으로 되살리는 것은 마지막 400개까지
+const LOG_MAX = 256 << 20; // 기록에서 찾을 때 읽는 끝부분(글자 수 한도 512MB 아래)
 function historyOf(sessionId, o = {}) {
   const file = sessionFile(sessionId);
   if (!file) return null;
+  // 기록 끝부터 읽는다: 보이는 것은 마지막 400개뿐인데 기록은 그림·도구 결과로 수백 MB가 되기도 한다
+  // (2026-12-13: 545MB 대화를 통째로 읽다 글자 수 한도에 걸려 채팅에 아무것도 안 보였다). 끝 16MB로 모자라면 넓혀 다시(256MB까지)
+  for (let max = 16 << 20; ; max *= 4) {
+    const t = logTail(file, max), h = historyText(t.text, o);
+    if (t.cut && h.out.length < HIST_MAX && max < LOG_MAX) continue;
+    const res = h.out.slice(-HIST_MAX);
+    if (t.cut || h.out.length > HIST_MAX) res.unshift({ role: 'note', text: '앞의 대화는 길어서 화면에서 생략했어요' });
+    if (h.title) res.push({ role: 'title', text: h.title }); // 채팅 목록·이름 칩도 터미널 /rename과 같은 이름으로
+    if (h.ctx) res.push({ role: 'ctx', tokens: h.ctx });
+    if (h.lastModel) res.push({ role: 'model', model: h.lastModel }); // 채팅 하단에 이 대화의 모델을 보여준다
+    return res;
+  }
+}
+function historyText(text, o) {
   const pics = (arr) => (o.images === false ? [] : arr);
   const out = [], names = new Map(); // names: 도구 id → 이름(에이전트 결과를 알아보려고)
   // 서브 에이전트: 도구 id → 맡긴 입력, 에이전트 id → 맡긴 입력(SendMessage로 이어서 시킨 것을 카드로),
   // 에이전트 id → 지금 실행 { id: 카드(도구) id, note: 그 실행의 끝남 줄 }, 에이전트 id → 끝남 줄보다 먼저 온 보고
   const agentIn = new Map(), agents = new Map(), runOf = new Map(), handed = new Map();
   let lastModel = null, ctx = 0, title = null; // ctx: 마지막 답 때 컨텍스트에 든 토큰 · title: 마지막 이름(/rename·Garden 이름 바꾸기)
-  for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
+  for (const line of text.split('\n')) {
     let o2;
     try { o2 = JSON.parse(line); } catch { continue; }
     const uuid = o2.uuid || null;
@@ -196,11 +212,7 @@ function historyOf(sessionId, o = {}) {
   }
   // 끝남 줄이 아직 기록에 없는 실행(보고만 먼저 적힘): 그 실행의 카드를 끝남으로
   for (const [task, report] of handed) { const run = runOf.get(task); if (run && !run.note) out.push({ role: 'task', id: run.id, task, st: 'done', report }); }
-  const res = out.slice(-400);
-  if (title) res.push({ role: 'title', text: title }); // 채팅 목록·이름 칩도 터미널 /rename과 같은 이름으로
-  if (ctx) res.push({ role: 'ctx', tokens: ctx });
-  if (lastModel) res.push({ role: 'model', model: lastModel }); // 채팅 하단에 이 대화의 모델을 보여준다
-  return res;
+  return { out, title, ctx, lastModel };
 }
 // 첫 요청: 이름이 없는 대화의 목록 이름(기록 앞 256KB)
 async function firstAsk(f) {
@@ -311,7 +323,7 @@ async function findImage(sessionId, cwd, name) {
   const file = sessionFile(sessionId);
   if (file) {
     try {
-      const hits = pathsInLog(await fs.promises.readFile(file, 'utf8'), name);
+      const hits = pathsInLog(logTail(file, 64 << 20).text, name); // 최근 64MB만: 기록이 수백 MB면 통째로 글로 못 읽는다
       for (const h of [...new Set(hits)].reverse()) for (let i = h.indexOf('/'); i >= 0; i = h.indexOf('/', i + 1)) if (await ok(h.slice(i))) return path.normalize(h.slice(i));
     } catch {}
   }
@@ -351,7 +363,7 @@ function logImage(sessionId, uuid, n) {
   try { st = fs.statSync(file); } catch { return null; }
   if (logHold?.file === file && logHold.mtime === st.mtimeMs && logHold.size === st.size) text = logHold.text;
   else {
-    try { text = fs.readFileSync(file, 'utf8'); } catch { return null; }
+    try { text = logTail(file, LOG_MAX).text; } catch { return null; } // 폰이 받는 기록(historyOf)도 끝부분뿐이다
     clearTimeout(logHold?.timer);
     logHold = { file, mtime: st.mtimeMs, size: st.size, text, timer: setTimeout(() => { logHold = null; }, 20000) };
     logHold.timer.unref?.();
@@ -380,4 +392,4 @@ function humanIn(text) {
   });
 }
 
-module.exports = { CHAT_PERMS, CHAT_EFFORTS, SID_RE, AGENT_TOOLS, chatCommand, stripTags, sessionFile, cleanupDays, tailTitle, historyOf, recentConvs, termSids, parkedConv, JOB_RE, agentOut, taskNote, taskSt, handbackOf, noteReport, harnessTurn, humanIn, resumeInput, usageRows, findImage, sniffImage, logImage, IMG_EXT };
+module.exports = { LOG_MAX, CHAT_PERMS, CHAT_EFFORTS, SID_RE, AGENT_TOOLS, chatCommand, stripTags, sessionFile, cleanupDays, tailTitle, historyOf, recentConvs, termSids, parkedConv, JOB_RE, agentOut, taskNote, taskSt, handbackOf, noteReport, harnessTurn, humanIn, resumeInput, usageRows, findImage, sniffImage, logImage, IMG_EXT };

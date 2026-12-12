@@ -39,18 +39,21 @@ function logTool(x) {
   if (m) return `${m[1].replace(/^claude_ai_|^claude-in-/, '')} · ${m[2].replace(/^browser_/, '').replace(/_/g, ' ')}`;
   return n;
 }
+// 기록 파일의 끝 max바이트를 글로(앞을 잘랐으면 첫 줄 조각은 버린다). 기록은 그림·도구 결과로 수백 MB가 되기도 해서
+// 통째로 글로 읽으면 V8 글자 수 한도(약 512MB)를 넘어 실패한다(2026-12-13: 545MB 대화가 맥 채팅에서 통째로 안 보였다)
+function logTail(file, max) {
+  const fd = fs.openSync(file, 'r');
+  try {
+    const size = fs.fstatSync(fd).size, start = Math.max(0, size - max), buf = Buffer.alloc(size - start);
+    for (let n = 0, r; n < buf.length; n += r) if (!(r = fs.readSync(fd, buf, n, buf.length - n, start + n))) break;
+    return { text: buf.toString('utf8', start ? buf.indexOf(10) + 1 : 0), cut: start > 0 };
+  } finally { fs.closeSync(fd); }
+}
 // 세션 하나: { sid, title(/rename), turns(오래된 것부터) }
 function logSession(file, since) {
   const sid = path.basename(file, '.jsonl');
   let txt = '';
-  try {
-    const size = fs.statSync(file).size, fd = fs.openSync(file, 'r');
-    const buf = Buffer.alloc(Math.min(size, LOG_TAIL));
-    fs.readSync(fd, buf, 0, buf.length, size - buf.length);
-    fs.closeSync(fd);
-    txt = buf.toString('utf8');
-    if (size > LOG_TAIL) txt = txt.slice(txt.indexOf('\n') + 1);
-  } catch { return null; }
+  try { txt = logTail(file, LOG_TAIL).text; } catch { return null; }
   const turns = [];
   let cur = null, title = '';
   for (const line of txt.split('\n')) {
@@ -88,7 +91,8 @@ function logDirs(cwd) {
     if (!n.startsWith(slug + '-')) continue;
     try {
       const d = path.join(base, n), f = fs.readdirSync(d).find((x) => x.endsWith('.jsonl'));
-      const head = f && fs.readFileSync(path.join(d, f), 'utf8').slice(0, 65536);
+      let head = ''; // 첫 cwd만 보면 되므로 앞 64KB만(기록 전체를 읽지 않는다)
+      if (f) { const fd = fs.openSync(path.join(d, f), 'r'); try { const b = Buffer.alloc(65536); head = b.toString('utf8', 0, fs.readSync(fd, b, 0, b.length, 0)); } finally { fs.closeSync(fd); } }
       const m = head && head.match(/"cwd":"((?:[^"\\]|\\.)*)"/);
       const c = m && JSON.parse(`"${m[1]}"`);
       if (c && c.startsWith(cwd + '/')) out.push(d);
@@ -110,4 +114,4 @@ function readLog(cwds, since = 0, limit = 10) {
   return out;
 }
 
-module.exports = { readLog, logSession, logDirs, oneLine, logAsk, harnessTurn };
+module.exports = { readLog, logSession, logDirs, logTail, oneLine, logAsk, harnessTurn };
