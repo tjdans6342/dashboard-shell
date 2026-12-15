@@ -297,6 +297,17 @@ html:has(#sys:not([hidden])){overscroll-behavior:none}
 .cu .b .pic{display:inline-block;vertical-align:bottom;max-width:100%;max-height:120px;margin:2px 0;border-radius:10px;background:var(--line)}
 .cu .b .picn{display:inline-block;padding:1px 8px;border-radius:8px;background:var(--line);font-size:13px;color:var(--ink-2)}
 .ca img.apic{display:block;max-width:100%;max-height:420px;margin:8px 0;border-radius:10px;border:1px solid var(--line)}
+/* 파일 보기(2026-12-15): 채팅 답의 경로를 누르면 맥의 그 파일을 위에 덮어 띄운다(시스템마다 파일 입구가 따로) */
+.ca code.cfile,.ca a.cflink{color:var(--busy);text-decoration:underline dotted;text-underline-offset:3px;cursor:pointer}
+.fview{position:fixed;inset:0;z-index:50;display:flex;flex-direction:column;background:var(--bg)}
+.fview[hidden]{display:none}
+.fview .fname{flex:1;min-width:0;display:flex;flex-direction:column;justify-content:center;line-height:1.25}
+.fview .fname b{font-size:16px;font-weight:650;letter-spacing:-.01em;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fview .fname small{font-size:12px;color:var(--ink-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fview .fname small:empty{display:none}
+.fbody{flex:1;position:relative;min-height:0}
+.fbody iframe{position:absolute;inset:0;width:100%;height:100%;border:0;background:#fff}
+.ftoast{position:fixed;left:50%;bottom:calc(var(--cfh,80px) + 14px);z-index:61;max-width:calc(100% - 40px);padding:10px 16px;border-radius:14px;background:var(--ink);color:var(--bg);font-size:14px;font-weight:550;transform:translateX(-50%);box-shadow:0 8px 24px rgba(0,0,0,.2);animation:menuIn .14s ease-out both}
 .pview{position:fixed;inset:0;z-index:60;display:flex;align-items:center;justify-content:center;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom);background:rgba(0,0,0,.92)}
 .pview img{max-width:100%;max-height:100%;object-fit:contain}
 .ca{margin:6px 2px 10px;word-break:break-word}
@@ -463,6 +474,14 @@ html.kb .cfoot,html.kb .tfoot{padding-bottom:8px}
         <input type="file" id="cfile" accept="image/*" multiple hidden>
       </div>
     </div>
+  </div>
+  <div class="fview" id="fview" hidden>
+    <header class="bar">
+      <button class="ib" id="fback" aria-label="닫기"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></button>
+      <div class="fname"><b id="fname"></b><small id="fdir"></small></div>
+      <button class="ib" id="freload" aria-label="새로고침"></button>
+    </header>
+    <div class="fbody" id="fbody"><div class="loading" id="fload">여는 중…</div></div>
   </div>
   <div class="menu" id="smenu" hidden></div>
   <div class="msheet" id="msheet" hidden></div>
@@ -813,6 +832,7 @@ async function openSys(id, o = {}) {
   const s = D?.systems?.[id], name = s?.name || D?.others?.[id]?.name || id;
   if (!s && !hasTerm(id) && !D?.claude?.some((r) => r.id === id)) return;
   if (sysId !== id) { tclose(); tcur = null; cclose(); if (M.id) memoClose(); if (TK.id) tasksClose(); }
+  if (!$('fview').hidden) closeFile(); // 알림 등으로 다른 화면으로 가면 파일 보기는 닫는다
   sysId = id;
   moreDot(); memoCheck(id);
   $('sysName').innerHTML = `${icon(id, name)}<span>${esc(name)}</span>`;
@@ -852,6 +872,7 @@ async function setTab(t, force, sid, page) {
   seen();
 }
 function goHome() {
+  if (!$('fview').hidden) closeFile();
   if (M.id) memoClose();
   if (TK.id) tasksClose();
   history.replaceState(null, '', location.pathname);
@@ -1422,14 +1443,27 @@ function apicTag(href, alt) {
   if (!CH || !h || /^[a-z]+:/i.test(h) && !/^file:/i.test(h)) return `<span class="cnote">[그림: ${esc(alt || h)}]</span>`;
   return `<img class="apic" src="/garden/chat/file?sys=${enc(CH.sys)}${CH.sid ? '&sid=' + enc(CH.sid) : ''}&p=${enc(h)}" alt="${esc(alt || base(h))}">`;
 }
-// 답 마크다운(맥 채팅과 같은 marked): 답 속 HTML은 글자 그대로, 웹 링크만 새 창
+// 파일 경로처럼 보이는 `코드`(맥 채팅 looksPath와 같은 규칙): ~/… ./… /a/b, 또는 확장자 있는 이름. /usage 같은 명령은 아님
+const FILE_EXT = /\.(md|mdx|txt|js|mjs|cjs|ts|tsx|jsx|py|json|jsonl|html?|css|scss|svg|png|jpe?g|gif|webp|pdf|sh|zsh|ya?ml|toml|ini|java|kt|swift|c|cc|cpp|h|hpp|go|rs|rb|php|sql|csv|tsv|xlsx?|docx?|pptx?|log)$/i;
+function looksPath(t) {
+  if (t.length > 300 || /[\n(){}<>=;,`'"|*$]/.test(t) || /^[a-z]+:\/\//i.test(t)) return false;
+  const p = t.replace(/:\d+(-\d+)?$/, '');
+  if (/^(~|\.{1,2})\//.test(p) || /^\/[^/\s]+\/./.test(p)) return true;
+  return !/\s/.test(p) && FILE_EXT.test(p);
+}
+// 답 마크다운(맥 채팅과 같은 marked): 답 속 HTML은 글자 그대로, 웹 링크는 새 창, 내 파일 경로는 눌러서 파일 보기
 function mdh(text) {
   if (!mdR && window.marked) {
     mdR = new marked.Marked({ gfm: true, breaks: true });
     mdR.use({ renderer: {
       html: ({ text }) => esc(text),
       code: ({ text }) => `<pre><code>${esc(text)}</code></pre>`,
-      link({ href, tokens }) { const inner = this.parser.parseInline(tokens); return /^https?:\/\//i.test(href || '') ? `<a href="${esc(href)}" target="_blank" rel="noopener noreferrer">${inner}</a>` : inner; },
+      link({ href, tokens }) {
+        const inner = this.parser.parseInline(tokens), h = String(href || '');
+        if (/^https?:\/\//i.test(h)) return `<a href="${esc(h)}" target="_blank" rel="noopener noreferrer">${inner}</a>`;
+        return h && !h.startsWith('#') && (!/^[a-z][\w+.-]*:/i.test(h) || /^file:/i.test(h)) ? `<a class="cflink" data-file="${esc(h)}">${inner}</a>` : inner; // 내 파일 = 파일 보기, javascript: 등은 글자만
+      },
+      codespan: ({ text }) => (looksPath(text) ? `<code class="cfile" data-file="${esc(text)}">${esc(text)}</code>` : `<code>${esc(text)}</code>`),
       image: ({ text, href }) => apicTag(href, text),
     } });
   }
@@ -1832,6 +1866,38 @@ function viewPic(src) {
   v.addEventListener('click', () => v.remove());
   document.body.append(v);
 }
+// 파일 보기(2026-12-15 사용자 요청: 채팅 답에 나온 HTML 등을 폰에서 못 열었다): 문이 경로를 그 시스템 파일 입구의 주소로 바꿔 주면
+// 위에 덮은 화면의 틀에 띄운다. 시스템 폴더 밖·숨김 파일은 문이 거절하고 까닭을 준다
+let fToastT = 0;
+function ftoast(text) {
+  document.querySelector('.ftoast')?.remove();
+  const t = document.createElement('div');
+  t.className = 'ftoast'; t.textContent = text;
+  document.body.append(t);
+  clearTimeout(fToastT); fToastT = setTimeout(() => t.remove(), 2600);
+}
+async function openFile(p) {
+  const id = sysId;
+  if (!id || !p) return;
+  const r = await getJ(`/garden/file/url?sys=${enc(id)}&p=${enc(p)}`);
+  if (sysId !== id) return;
+  if (!r?.ok) return ftoast(r?.why || '맥에 닿지 못했어요');
+  $('fname').textContent = r.name;
+  $('fdir').textContent = r.dir || '';
+  const body = $('fbody');
+  body.querySelector('iframe')?.remove();
+  $('fload').hidden = false;
+  const f = document.createElement('iframe');
+  f.title = r.name;
+  f.addEventListener('load', () => { $('fload').hidden = true; });
+  f.src = r.url;
+  body.append(f);
+  $('fview').hidden = false;
+}
+function closeFile() {
+  $('fview').hidden = true;
+  $('fbody').querySelector('iframe')?.remove(); // 소리·동영상이 남지 않게
+}
 function setCfh() { document.documentElement.style.setProperty('--cfh', $('cfoot').offsetHeight + 'px'); }
 function growC() {
   const ta = $('cinput'); if (!ta) return;
@@ -2054,7 +2120,14 @@ $('cfoot').addEventListener('click', (e) => {
 });
 $('cfile').addEventListener('change', (e) => { const fs = e.target.files; if (fs?.length) addPics(fs); e.target.value = ''; });
 // 사진·답 속 그림: 누르면 크게. 기록에 아직 안 적힌 사진(방금 온 메시지)은 한 번 더 부르고, 그래도 없으면 글자로
-$('cmsgs').addEventListener('click', (e) => { const im = e.target.closest('img.pic, img.apic'); if (im?.naturalWidth) viewPic(im.src); });
+$('cmsgs').addEventListener('click', (e) => {
+  const f = e.target.closest('[data-file]');
+  if (f && !getSelection()?.toString()) return openFile(f.dataset.file);
+  const im = e.target.closest('img.pic, img.apic'); if (im?.naturalWidth) viewPic(im.src);
+});
+$('fback').addEventListener('click', closeFile);
+$('freload').innerHTML = RELOAD_I;
+$('freload').addEventListener('click', () => { const f = $('fbody').querySelector('iframe'); if (f) { $('fload').hidden = false; f.src = f.src; } });
 $('cmsgs').addEventListener('error', (e) => {
   const im = e.target;
   if (!(im instanceof HTMLImageElement) || !im.matches('.pic, .apic')) return;
