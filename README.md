@@ -159,8 +159,9 @@ src/
   remote/jobs.js   정기 작업: 시스템의 jobs.mjs를 1시간마다·맥이 깰 때 실행(미루기·출력 없음 10분·전체 3시간 제한·알림 줄)
   gate/main.swift  Garden Gate: 메뉴 막대 앱(Garden.app 안쪽 로그인 항목). 문을 띄우고 지키며 메뉴 막대 아이콘과 패널을 그림
   gate/panel.html  Garden Gate 화면: 메뉴 막대 패널(Claude 현황·정기 작업·외부 기기 연결) + 설정 창(#settings: 기기·보일 시스템·접속 기록·정기 작업)
-  remote/door.js  문: 아이폰(Tailscale)에서 온 요청을 확인하고 시스템으로 넘김
-  remote/phone.html  외부 기기(폰)의 Garden 화면: 첫 화면(맥 상태·Claude 현황과 플랜 사용량·터미널·시스템 목록) + 시스템 [화면 | Claude] + Claude 안 채팅(사진 보내기·붙여넣기 포함)·터미널(보기·이어 쓰기·옮기기)
+  remote/door.js  문: 아이폰(Tailscale)에서 온 요청을 확인하고 시스템으로 넘김. 시스템마다 파일 입구(폰의 파일 보기, 시스템 폴더 안 파일만)
+  remote/phone.html  외부 기기(폰)의 Garden 화면: 첫 화면(맥 상태·Claude 현황과 플랜 사용량·터미널·시스템 목록) + 시스템 [화면 | Claude] + Claude 안 채팅(사진 보내기·붙여넣기, 답 속 파일 경로를 눌러 파일 보기 포함)·터미널(보기·이어 쓰기·옮기기)
+  md-page.js    마크다운·JSON 문서 페이지(맥 미리보기 창과 폰의 파일 보기가 함께 씀)
   chat-core.js  채팅 claude를 띄우는 명령·대화 기록 읽기·답 속 그림 찾기(맥 앱과 Garden Gate가 함께 씀)
   memos.js      시스템 메모 읽기·쓰기(설정 폴더 memos/, 사본 규칙. 맥 앱과 Garden Gate가 함께 씀)
   remote/webauthn.js  폰의 Face ID(패스키) 확인: 맥에 일을 시키기 전에

@@ -43,7 +43,7 @@ const log = (...a) => console.log(new Date().toISOString(), ...a);
 let BUILD = 0;
 try { BUILD = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', 'build.json'), 'utf8')).builtAt || 0; } catch {}
 
-let cfg = { enabled: false, doorPort: 47099, phonePorts: {}, served: [] }; // enabled = 폰 입구가 열려 있음
+let cfg = { enabled: false, doorPort: 47099, phonePorts: {}, filePorts: {}, served: [] }; // enabled = 폰 입구가 열려 있음, filePorts = 시스템마다 파일 입구(폰의 파일 보기)
 try { cfg = { ...cfg, ...JSON.parse(fs.readFileSync(cfgFile, 'utf8')) }; } catch {}
 const saveCfg = () => {
   const tmp = cfgFile + '.tmp';
@@ -61,6 +61,8 @@ const servers = createServers({ portsFile: path.join(userData, 'system-ports.jso
 const systemOf = (id) => settings.systems().find((s) => s.id === id);
 const serverSystems = () => settings.systems().filter((s) => s.kind === 'server' && s.exists);
 const phoneSystems = () => serverSystems().filter((s) => cfg.phonePorts[s.id]).map((s) => ({ id: s.id, name: s.name, port: cfg.phonePorts[s.id] }));
+// 파일 입구: 서버가 없는 시스템도(채팅 답의 브리프 등을 폰에서 본다). 문이 그 시스템 폴더 안 파일만 준다
+const fileSystems = () => settings.systems().filter((s) => s.exists && cfg.filePorts[s.id]).map((s) => ({ id: s.id, name: s.name, port: cfg.filePorts[s.id], root: s.cwd }));
 
 // 켜져 있으면 맥 쪽 포트를. 문이 켠 것·.server.json·그 시스템의 고정 포트에 누가 듣고 있으면 그것을 쓴다
 // (앱이 '아이폰 연결'을 켜기 전에 켠 서버가 아직 돌 수 있다: 같은 시스템을 두 번 띄우지 않게)
@@ -863,6 +865,7 @@ const door = createDoor({
   termAssets: TERM_ASSETS,
   host: () => ts.host,
   systems: phoneSystems,
+  files: fileSystems,
   ensure,
   macState: () => ({ mac, guard, mode: saving() ? 'save' : 'normal' }),
   homeInfo: () => homeInfo(),
@@ -887,8 +890,17 @@ const door = createDoor({
 });
 
 async function assignPorts() {
-  const used = new Set([443, cfg.doorPort, ...Object.values(cfg.phonePorts)]);
+  const used = new Set([443, cfg.doorPort, ...Object.values(cfg.phonePorts), ...Object.values(cfg.filePorts)]);
   let changed = false;
+  // 파일 입구는 47400번부터 시스템마다 하나(Tailscale Serve만 듣는 포트. 맥 안 서버 포트(47100~)와 겹치지 않게)
+  let next = 47400;
+  for (const s of settings.systems().filter((x) => x.exists)) {
+    if (cfg.filePorts[s.id]) continue;
+    while (used.has(next)) next++;
+    cfg.filePorts[s.id] = next;
+    used.add(next);
+    changed = true;
+  }
   for (const s of serverSystems()) {
     if (cfg.phonePorts[s.id]) continue;
     let p = servers.portMapFresh()[s.id] || null;
@@ -929,7 +941,7 @@ async function up() {
   else if (!ts.running || !ts.host) err = 'Tailscale이 꺼져 있어요. 메뉴 막대의 Tailscale에서 연결을 켜 주세요';
   else {
     await assignPorts();
-    const want = [443, ...phoneSystems().map((s) => s.port)];
+    const want = [443, ...phoneSystems().map((s) => s.port), ...fileSystems().map((s) => s.port)];
     const key = ts.host + '|' + want.join(',') + '|' + cfg.doorPort;
     if (!NO_SERVE && key !== reconciled) {
       const errs = await remote.reconcile(ts.host, want, `http://127.0.0.1:${cfg.doorPort}`, cfg.served);

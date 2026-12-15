@@ -78,8 +78,25 @@ function send(doorPort, { host = HOST, port = null, method = 'GET', path: p = '/
   let CHAT_CALLS = [];
   const FAKE_CHAT = { list: async () => ({ convs: [], term: null, hasTerm: false }), history: () => [], open: async () => ({ procs: [], events: [], off() {} }), send: async (sys, sid, text) => (CHAT_CALLS.push(['send', sys, text]), { ok: true, hk: 'h1' }), reply: async () => ({ ok: true, tool: 'Bash' }), stop: async (sys, hk) => (CHAT_CALLS.push(['stop', hk]), { ok: true }), procOf: (sys, hk) => (hk === 'mine' ? { dev: door.devices.list()[0].id } : hk === 'mac' ? { dev: null } : null), fromTerm: async () => ({ ok: true, sid: 'x' }), toTerm: async () => ({ ok: true }) };
   const FAKE_TERMS = { list: async () => [], open: async () => null, write: async () => ({ ok: true }), take: async () => ({ ok: true }), start: async () => ({ ok: true, started: true }), holder: () => TERM_HOLD };
+  // 파일 보기: 임시 폴더에 가짜 시스템 폴더(한글·#·공백 경로, 숨김 파일, 폴더 밖을 가리키는 링크)
+  const FROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'garden-files-test-'));
+  const rootA = path.join(FROOT, '알파 #시스템'), rootB = path.join(FROOT, 'beta');
+  const put = (f, d) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, d); };
+  put(path.join(rootA, 'docs', 'briefs', '안.html'), '<!doctype html><link rel="stylesheet" href="../../.garden/brief.css"><h1>브리프</h1>');
+  put(path.join(rootA, '.garden', 'brief.css'), 'body{color:red}');
+  put(path.join(rootA, '.env'), 'KEY=secret');
+  put(path.join(rootA, '.private', 'x.txt'), 'secret');
+  put(path.join(rootA, 'notes.md'), '# 제목\n\n본문 <b>굵게</b>');
+  put(path.join(rootA, 'data.json'), '{"a":1}');
+  put(path.join(rootA, 'blob.bin'), Buffer.from([1, 0, 2, 0, 3]));
+  put(path.join(rootA, 'code.py'), 'print(1)\n');
+  put(path.join(FROOT, 'outside.txt'), 'secret');
+  put(path.join(rootB, 'b.html'), '<p>beta</p>');
+  fs.symlinkSync(path.join(FROOT, 'outside.txt'), path.join(rootA, 'link-out'));
+  fs.symlinkSync(FROOT, path.join(rootA, 'dir-out'));
+  const FILES = [{ id: 'a', name: 'Alpha', port: 47401, root: rootA }, { id: 'b', name: 'Beta', port: 47402, root: rootB }];
   let PUSH_ON = null;
-  const door = createDoor({ dataDir, terms: FAKE_TERMS, chat: FAKE_CHAT, pushKey: () => 'BPUBKEY', onPushOn: (t) => { PUSH_ON = t; }, host: () => HOST, systems: () => SYS, holderOf: (id) => (HOLD && HOLD.id === id ? HOLD : null), claim: (id, devId, name, force) => { if (HOLD && HOLD.id === id && HOLD.who !== 'ext:' + devId && HOLD.viewing && !force) return { ok: false, ask: `${HOLD.name}에서 보고 있어요`, by: HOLD.name }; const changed = !!HOLD && HOLD.id === id && HOLD.who !== 'ext:' + devId; HOLD = { id, who: 'ext:' + devId, name }; return { ok: true, changed }; }, stop: async (id, confirm) => { if (id === 'b' && !confirm) return { ok: false, ask: ['맥에서 보고 있어요'] }; STOPPED = id; return { ok: true }; }, ensure: async (id) => (ENSURE_GUARD ? { guard: ENSURE_GUARD } : ENSURE_OFF ? { off: ENSURE_OFF } : macPorts[id] || null), macState: () => MAC, homeInfo: () => HOME_INFO, phonePage: path.join(__dirname, '..', 'src', 'remote', 'phone.html'), now: () => clock, onChange: (w, d) => events.push([w, d]), touchIcon: path.join(__dirname, '..', 'src', 'remote', 'touch-icon.png') });
+  const door = createDoor({ dataDir, files: () => FILES, terms: FAKE_TERMS, chat: FAKE_CHAT, pushKey: () => 'BPUBKEY', onPushOn: (t) => { PUSH_ON = t; }, host: () => HOST, systems: () => SYS, holderOf: (id) => (HOLD && HOLD.id === id ? HOLD : null), claim: (id, devId, name, force) => { if (HOLD && HOLD.id === id && HOLD.who !== 'ext:' + devId && HOLD.viewing && !force) return { ok: false, ask: `${HOLD.name}에서 보고 있어요`, by: HOLD.name }; const changed = !!HOLD && HOLD.id === id && HOLD.who !== 'ext:' + devId; HOLD = { id, who: 'ext:' + devId, name }; return { ok: true, changed }; }, stop: async (id, confirm) => { if (id === 'b' && !confirm) return { ok: false, ask: ['맥에서 보고 있어요'] }; STOPPED = id; return { ok: true }; }, ensure: async (id) => (ENSURE_GUARD ? { guard: ENSURE_GUARD } : ENSURE_OFF ? { off: ENSURE_OFF } : macPorts[id] || null), macState: () => MAC, homeInfo: () => HOME_INFO, phonePage: path.join(__dirname, '..', 'src', 'remote', 'phone.html'), now: () => clock, onChange: (w, d) => events.push([w, d]), touchIcon: path.join(__dirname, '..', 'src', 'remote', 'touch-icon.png') });
   const dp = await door.listen(0);
   const id = { 'tailscale-user-login': ME, 'x-forwarded-for': '100.70.0.1' };
   const self = (port) => `https://${HOST}${port ? ':' + port : ''}`;
@@ -266,6 +283,52 @@ function send(doorPort, { host = HOST, port = null, method = 'GET', path: p = '/
   door.hidden.set('b', false);
   check('숨기기를 풀면 다시 열림', (await send(dp, { port: 47002, headers: kc })).status === 200);
 
+  // 폰의 파일 보기(2026-12-15): 경로 → 그 시스템 파일 입구 주소, 시스템 폴더 안 파일만, 숨김·폴더 밖·링크로 빠져나가기는 거절
+  {
+    const furl = (sys, p, h = kc) => send(dp, { path: `/garden/file/url?sys=${encodeURIComponent(sys)}&p=${encodeURIComponent(p)}`, headers: h });
+    const fget = (port, p, h = {}) => send(dp, { port, path: p, headers: { ...kc, ...h } });
+    const u1 = await furl('a', 'docs/briefs/안.html');
+    check('파일 주소: 시스템마다 파일 입구 + 폴더 기준 경로', u1.json?.ok && u1.json.url === `${self(47401)}/docs/briefs/%EC%95%88.html` && u1.json.name === '안.html' && u1.json.dir === path.join('docs', 'briefs'), u1.json);
+    check('파일 주소: 끝의 :줄 번호는 떼고 #은 남김', (await furl('a', 'docs/briefs/안.html:12#s1')).json?.url === `${self(47401)}/docs/briefs/%EC%95%88.html#s1`);
+    check('파일 주소: 시스템 폴더 안 절대 경로·file:// 주소', (await furl('a', path.join(rootA, 'notes.md'))).json?.url === `${self(47401)}/notes.md` && (await furl('a', require('url').pathToFileURL(path.join(rootA, 'data.json')).href)).json?.url === `${self(47401)}/data.json`);
+    check('파일 주소: 폴더 이름의 #(# JSM처럼)은 경로로, 없는 파일 뒤 #은 페이지 안 위치로', (await furl('a', path.join(rootA, 'docs/briefs/안.html'))).json?.url === `${self(47401)}/docs/briefs/%EC%95%88.html` && (await furl('a', path.join(rootA, 'notes.md#끝'))).json?.url === `${self(47401)}/notes.md#끝`);
+    check('파일 주소: 브리프 모양(.garden)은 줌', (await furl('a', '.garden/brief.css')).json?.ok === true);
+    const why = async (p) => (await furl('a', p)).json;
+    check('파일 주소: ../로 폴더 밖 → 거절', /밖/.test((await why('../outside.txt'))?.why), await why('../outside.txt'));
+    check('파일 주소: 폴더 밖 절대 경로 → 거절', /밖/.test((await why(path.join(FROOT, 'outside.txt')))?.why));
+    check('파일 주소: 폴더 밖을 가리키는 링크 → 거절', /밖/.test((await why('link-out'))?.why) && /밖/.test((await why('dir-out/outside.txt'))?.why));
+    check('파일 주소: 숨김 파일(.env 등) → 거절', /숨김/.test((await why('.env'))?.why) && /숨김/.test((await why('.private/x.txt'))?.why));
+    check('파일 주소: 폴더·없는 파일·다른 주소 → 거절', /폴더/.test((await why('docs'))?.why) && /찾지/.test((await why('없음.html'))?.why) && (await why('javascript:alert(1)'))?.ok === false);
+    check('파일 주소: 등록 안 한 기기 → 403', (await furl('a', 'notes.md', id)).status === 403);
+    door.hidden.set('b', true);
+    check('파일 주소·파일 입구: 숨긴 시스템 → 404', (await furl('b', 'b.html')).status === 404 && (await fget(47402, '/b.html')).status === 404);
+    door.hidden.set('b', false);
+
+    const doc = await fget(47401, '/docs/briefs/%EC%95%88.html', { 'sec-fetch-dest': 'iframe' });
+    check('파일 입구: HTML을 그대로, 폰 화면 틀 안에서만', doc.status === 200 && /text\/html/.test(doc.headers['content-type']) && doc.body.includes('<h1>브리프</h1>') && doc.headers['content-security-policy'] === `frame-ancestors 'self' https://${HOST}` && doc.headers['x-content-type-options'] === 'nosniff', [doc.status, doc.headers]);
+    check('파일 입구: 상대 경로 CSS(.garden)도', (await fget(47401, '/.garden/brief.css', { 'sec-fetch-dest': 'style' })).headers['content-type'] === 'text/css; charset=utf-8');
+    check('파일 입구: 등록 안 한 기기 → 401', (await send(dp, { port: 47401, path: '/notes.md', headers: id })).status === 401);
+    check('파일 입구: 숨김 파일 → 404', (await fget(47401, '/.env')).status === 404 && (await fget(47401, '/.private/x.txt')).status === 404);
+    check('파일 입구: ../(%2e%2e·%2f)로 폴더 밖 → 404', (await fget(47401, '/%2e%2e/outside.txt')).status === 404 && (await fget(47401, '/docs/..%2f..%2f..%2foutside.txt')).status === 404 && (await fget(47401, '/../outside.txt')).status === 404);
+    check('파일 입구: 링크로 폴더 밖 → 404', (await fget(47401, '/link-out')).status === 404 && (await fget(47401, '/dir-out/outside.txt')).status === 404);
+    check('파일 입구: 다른 시스템 입구로는 그 시스템 파일만', (await fget(47402, '/notes.md')).status === 404 && (await fget(47402, '/b.html')).status === 200);
+    check('파일 입구: 보기만(POST → 405)', (await send(dp, { port: 47401, method: 'POST', path: '/notes.md', headers: { ...kc, origin: self(47401) } })).status === 405);
+    const md = await fget(47401, '/notes.md', { 'sec-fetch-dest': 'iframe' });
+    check('파일 입구: 마크다운은 열 때 문서로 그림', /text\/html/.test(md.headers['content-type']) && /<h1 id="제목">제목<\/h1>/.test(md.body) && md.body.includes('원본 보기') && md.headers['cache-control'] === 'no-store', md.body.slice(0, 200));
+    const mdRaw = await fget(47401, '/notes.md', { 'sec-fetch-dest': 'empty' });
+    check('파일 입구: 페이지가 읽을 때(fetch)는 원본', mdRaw.body.startsWith('# 제목') && /text\/plain/.test(mdRaw.headers['content-type']));
+    const js = await fget(47401, '/data.json', { 'sec-fetch-dest': 'iframe' }), jsRaw = await fget(47401, '/data.json', { 'sec-fetch-dest': 'empty' });
+    check('파일 입구: JSON은 열면 정리해서, 읽으면 원본', /class="json"/.test(js.body) && jsRaw.body === '{"a":1}' && /application\/json/.test(jsRaw.headers['content-type']));
+    check('파일 입구: 모르는 글 파일은 글자로, 그 밖은 내려받기 종류로', /text\/plain/.test((await fget(47401, '/code.py')).headers['content-type']) && (await fget(47401, '/blob.bin')).headers['content-type'] === 'application/octet-stream');
+    const rg = await fget(47401, '/data.json', { 'sec-fetch-dest': 'empty', range: 'bytes=0-3' });
+    check('파일 입구: 나눠 받기(Range)', rg.status === 206 && rg.body === '{"a"' && rg.headers['content-range'] === 'bytes 0-3/7', [rg.status, rg.body, rg.headers['content-range']]);
+    check('파일 입구: 안 바뀌었으면 304', (await fget(47401, '/data.json', { 'sec-fetch-dest': 'empty', 'if-modified-since': jsRaw.headers['last-modified'] })).status === 304);
+    await door.flushLog();
+    const logs = fs.readdirSync(path.join(dataDir, 'log')).map((f) => fs.readFileSync(path.join(dataDir, 'log', f), 'utf8')).join('');
+    check('파일 입구: 연 파일은 접속 기록에(파일 봄)', logs.includes('"ev":"file"') && logs.includes('"path":"/notes.md"'));
+    check('파일 입구: 없는 파일(favicon 등)은 막은 것으로 적지 않음', (await fget(47401, '/favicon.ico')).status === 404 && !(await door.flushLog(), fs.readdirSync(path.join(dataDir, 'log')).map((f) => fs.readFileSync(path.join(dataDir, 'log', f), 'utf8')).join('')).includes('favicon'));
+  }
+
   // 알림(6-4): 서비스 워커·구독은 등록 기기만, 받는 곳은 알려진 푸시 서버만
   {
     const P = { ...kc, origin: self(), 'content-type': 'application/json' };
@@ -395,6 +458,7 @@ function send(doorPort, { host = HOST, port = null, method = 'GET', path: p = '/
 
   A.srv.close(); B.srv.close();
   fs.rmSync(dataDir, { recursive: true, force: true });
+  fs.rmSync(FROOT, { recursive: true, force: true });
   console.log(`\n통과 ${passed} · 실패 ${fails.length}`);
   process.exit(fails.length ? 1 : 0);
 })().catch((e) => { console.error(e); process.exit(1); });

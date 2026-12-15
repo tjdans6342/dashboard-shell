@@ -14,7 +14,9 @@ const http = require('http');
 const fs = require('fs');
 const fsp = fs.promises;
 const path = require('path');
+const os = require('os');
 const crypto = require('crypto');
+const { mdBody, mdDoc, htmlEsc, MD_LIMIT } = require('../md-page');
 const webauthn = require('./webauthn');
 const webpush = require('./webpush');
 
@@ -55,6 +57,62 @@ const isNav = (req) => {
   const d = req.headers['sec-fetch-dest'];
   return d ? d === 'document' || d === 'iframe' : /text\/html/.test(req.headers.accept || '');
 };
+
+// ---------- 폰의 파일 보기(2026-12-15 사용자 요청: 채팅 답에 나온 HTML 등을 폰에서 못 열었다) ----------
+// 시스템마다 파일 입구(포트)가 따로다: 시스템 화면처럼 출처가 달라 한 시스템의 HTML이 다른 시스템의 파일을 읽지 못하고,
+// 페이지 안의 저장 공간·옆 파일 읽기(fetch)는 맥에서처럼 된다. 주소 = https://<이름>:<그 시스템의 파일 포트>/<시스템 폴더 기준 경로>라
+// HTML의 상대 경로 CSS·그림도 그대로 뜬다. 시스템 폴더 안만(심볼릭 링크로 밖을 가리키면 거절), 숨김(.env 등)은 거절하되 .garden(브리프 모양)은 준다
+const FILE_TYPES = {
+  html: 'text/html; charset=utf-8', htm: 'text/html; charset=utf-8', css: 'text/css; charset=utf-8', js: 'text/javascript; charset=utf-8', mjs: 'text/javascript; charset=utf-8', cjs: 'text/javascript; charset=utf-8',
+  json: 'application/json; charset=utf-8', map: 'application/json; charset=utf-8', xml: 'application/xml; charset=utf-8', csv: 'text/csv; charset=utf-8', tsv: 'text/tab-separated-values; charset=utf-8',
+  txt: 'text/plain; charset=utf-8', md: 'text/plain; charset=utf-8', markdown: 'text/plain; charset=utf-8', log: 'text/plain; charset=utf-8',
+  svg: 'image/svg+xml', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', avif: 'image/avif', ico: 'image/x-icon', bmp: 'image/bmp', heic: 'image/heic',
+  pdf: 'application/pdf', woff: 'font/woff', woff2: 'font/woff2', ttf: 'font/ttf', otf: 'font/otf', wasm: 'application/wasm',
+  mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm', mp3: 'audio/mpeg', m4a: 'audio/mp4', wav: 'audio/wav', ogg: 'audio/ogg',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+};
+const MD_PAGE = /\.(md|markdown|mdown|mkd|json)$/i; // 맥 미리보기 창처럼 문서로 그려 연다(페이지를 열 때만. fetch로 읽으면 원본)
+const hiddenIn = (rel) => rel.split(/[\\/]/).some((x) => x.startsWith('.') && x !== '.garden' && x !== '.' && x !== '..');
+// 시스템 폴더 안의 실제 파일(심볼릭 링크를 따라간 뒤에도 안인지 본다). 못 주면 { why }
+async function fileIn(root, abs) {
+  const top = await fsp.realpath(root).catch(() => null);
+  if (!top) return { why: '시스템 폴더를 찾지 못했어요' };
+  const real = await fsp.realpath(abs).catch(() => null);
+  if (!real) return { why: '파일을 찾지 못했어요' };
+  const rel = path.relative(top, real);
+  if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return { why: '시스템 폴더 밖 파일은 맥에서 열어 주세요' };
+  if (hiddenIn(rel)) return { why: '숨김 파일은 폰에서 열 수 없어요' };
+  const st = await fsp.stat(real).catch(() => null);
+  if (!st) return { why: '파일을 찾지 못했어요' };
+  if (!st.isFile()) return { why: '폴더는 맥에서 열어 주세요' };
+  return { real, rel, st };
+}
+// 채팅 답의 경로(맥 chat:openFile과 같은 규칙: 상대 경로 = 시스템 폴더, ~ = 홈, 끝의 :줄 번호는 뗀다, file:// 주소도) → 절대 경로 후보.
+// 경로 속 #은 폴더 이름일 수 있어('# JSM') 그대로인 경로가 먼저, 그다음 마지막 # 뒤를 페이지 안 위치로 본 것
+function fileWant(root, want) {
+  let p = String(want || '').trim().replace(/^<(.*)>$/, '$1');
+  const out = [];
+  const add = (x, hash = '') => {
+    x = x.replace(/:\d+(-\d+)?(:\d+)?$/, '');
+    if (!x) return;
+    if (x === '~' || x.startsWith('~/')) x = path.join(os.homedir(), x.slice(2));
+    else if (!path.isAbsolute(x)) x = path.join(root, x);
+    out.push({ abs: path.normalize(x), hash: /^#\S*$/.test(hash) ? hash : '' });
+  };
+  if (/^file:/i.test(p)) { try { const u = new URL(p); add(require('url').fileURLToPath(u), u.hash); } catch {} return out; }
+  if (/^[a-z][\w+.-]*:/i.test(p)) return out;
+  try { p = decodeURIComponent(p); } catch {}
+  add(p);
+  const h = p.lastIndexOf('#');
+  if (h > 0 && !p.slice(h).includes('/')) add(p.slice(0, h), p.slice(h));
+  return out;
+}
+const encRel = (rel) => rel.split(path.sep).map(encodeURIComponent).join('/');
+async function looksText(file) {
+  const fh = await fsp.open(file, 'r').catch(() => null);
+  if (!fh) return false;
+  try { const b = Buffer.alloc(4096); const { bytesRead } = await fh.read(b, 0, b.length, 0); return !b.subarray(0, bytesRead).includes(0); } finally { await fh.close(); }
+}
 
 // 맥 열 단계(macOS ProcessInfo.thermalState)와 안전장치 글. Garden Gate 화면도 같은 말을 쓴다
 const HEAT = { nominal: '열 정상', fair: '조금 따뜻함', serious: '뜨거움', critical: '아주 뜨거움' };
@@ -97,7 +155,7 @@ const guardText = (g) => `${g.why}. ${g.level === 'stop' ? '식을 때까지 외
  * @param {{info: () => object, tick: () => void, want: (ms: number) => Promise<object>}} [o.usage]  플랜 사용량(폰 첫 화면 CLAUDE 옆 링): 지금 값 · 첫 화면을 읽을 때 · 카드를 열 때
  */
 function createDoor(o) {
-  const { dataDir, host, systems, ensure, now = Date.now, onChange = () => {}, touchIcon, macState = () => ({ mac: null, guard: null }), homeInfo = () => null, phonePage = null, stop = async () => ({ ok: false, why: '끌 수 없어요' }), claim = () => ({ ok: true, changed: false }), holderOf = () => null, terms = null, chat = null, memo = null, tasks = null, termAssets = {}, verifyMs = () => 10 * 60e3, pushKey = () => null, onPushOn = () => {}, usage = null } = o;
+  const { dataDir, host, systems, ensure, now = Date.now, onChange = () => {}, touchIcon, macState = () => ({ mac: null, guard: null }), homeInfo = () => null, phonePage = null, stop = async () => ({ ok: false, why: '끌 수 없어요' }), claim = () => ({ ok: true, changed: false }), holderOf = () => null, terms = null, chat = null, memo = null, tasks = null, termAssets = {}, verifyMs = () => 10 * 60e3, pushKey = () => null, onPushOn = () => {}, usage = null, files = () => [] } = o;
   let iconBuf;
   const stateFile = path.join(dataDir, 'door.json');
   const logDir = path.join(dataDir, 'log');
@@ -533,6 +591,20 @@ ul{list-style:none;padding:0;margin:16px 0}li a{display:flex;min-height:48px;ali
         return json(res, 200, r);
       }
     }
+    // ---------- 폰의 파일 보기: 채팅 답의 경로 → 그 시스템 파일 입구의 주소(보기라 Face ID는 묻지 않는다) ----------
+    if (req.method === 'GET' && p === '/garden/file/url') {
+      if (!dev) return deny(req, res, ctx, 'device', 403, '등록하지 않은 기기예요');
+      const q = new URL(req.url, 'http://x').searchParams, id = q.get('sys');
+      const fsys = files().find((s) => s.id === id);
+      if (!fsys || state.hidden.includes(id)) return json(res, 404, { ok: false, why: '없는 시스템이에요' });
+      const ws = fileWant(fsys.root, q.get('p'));
+      if (!ws.length) return json(res, 200, { ok: false, why: '열 수 없는 주소예요' });
+      let f = null, w = null;
+      for (const x of ws) { w = x; f = await fileIn(fsys.root, x.abs); if (f.why !== '파일을 찾지 못했어요') break; }
+      if (f.why) return json(res, 200, { ok: false, why: f.why });
+      return json(res, 200, { ok: true, url: `${originOf(fsys.port)}/${encRel(f.rel)}${w.hash}`, name: path.basename(f.rel), dir: path.dirname(f.rel) === '.' ? '' : path.dirname(f.rel) });
+    }
+
     // ---------- 폰 채팅(원격 접속 6-2b): 맥 채팅과 같은 대화를 보고 이어 쓴다. 보기는 그대로, 보내기·허락·옮기기는 Face ID ----------
     if (p.startsWith('/garden/chat/')) {
       if (!dev) return deny(req, res, ctx, 'device', 403, '등록하지 않은 기기예요');
@@ -759,6 +831,46 @@ ul{list-style:none;padding:0;margin:16px 0}li a{display:flex;min-height:48px;ali
     req.pipe(up);
   }
 
+  // ---------- 파일 입구(시스템마다 포트 하나): 그 시스템 폴더의 파일을 보기만 ----------
+  async function sendFile(req, res, ctx, fsys, dev) {
+    if (!['GET', 'HEAD'].includes(req.method)) return deny(req, res, ctx, 'method', 405, '파일은 보기만 할 수 있어요');
+    let rel;
+    try { rel = String(req.url || '/').split(/[?#]/)[0].split('/').slice(1).map(decodeURIComponent); } catch { return deny(req, res, ctx, 'file', 400, '주소를 읽지 못했어요'); }
+    if (rel.some((x) => x.includes('\0')) || hiddenIn(rel.join('/'))) return deny(req, res, ctx, 'file', 404, '열 수 없는 파일이에요');
+    const f = await fileIn(fsys.root, path.join(fsys.root, ...rel));
+    if (f.why === '파일을 찾지 못했어요') { res.writeHead(404, { ...SEC, 'Content-Type': 'text/plain; charset=utf-8' }); return res.end(f.why); } // 없는 파일(favicon 등)은 막은 것으로 적지 않는다
+    if (f.why) return deny(req, res, ctx, 'file', 404, f.why);
+    const { real, st } = f, nav = isNav(req);
+    if (nav) log({ ev: 'file', sys: fsys.id, path: ctx.path, device: dev.id });
+    // 폰 화면(443)의 틀 안에서만 띄운다. 주소에 경로가 들어 있어 바깥 사이트로 가는 요청에는 출처만
+    const head = { 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'same-origin', 'Content-Security-Policy': `frame-ancestors 'self' https://${host()}` };
+    if (nav && MD_PAGE.test(real) && st.size <= MD_LIMIT(real)) {
+      const src = await fsp.readFile(real, 'utf8').catch(() => null);
+      if (src != null) {
+        const buf = Buffer.from(mdDoc({ file: real, body: mdBody(real, src), raw: htmlEsc(src) }), 'utf8');
+        res.writeHead(200, { ...head, 'Cache-Control': 'no-store', 'Content-Type': 'text/html; charset=utf-8', 'Content-Length': buf.length });
+        return res.end(req.method === 'HEAD' ? undefined : buf);
+      }
+    }
+    head['Cache-Control'] = 'no-cache'; // 늘 다시 묻고, 안 바뀌었으면 304
+    head['Last-Modified'] = new Date(st.mtimeMs).toUTCString();
+    const since = Date.parse(req.headers['if-modified-since'] || '');
+    if (since && Math.floor(st.mtimeMs / 1000) * 1000 <= since && !req.headers.range) { res.writeHead(304, head); return res.end(); }
+    const type = FILE_TYPES[path.extname(real).slice(1).toLowerCase()] || ((await looksText(real)) ? 'text/plain; charset=utf-8' : 'application/octet-stream');
+    let start = 0, end = st.size - 1, status = 200;
+    const m = /^bytes=(\d*)-(\d*)$/.exec(String(req.headers.range || '').trim());
+    if (m && (m[1] || m[2]) && st.size) { // 동영상·큰 PDF는 나눠 받는다
+      if (!m[1]) start = Math.max(0, st.size - Number(m[2]));
+      else { start = Number(m[1]); if (m[2]) end = Math.min(end, Number(m[2])); }
+      if (start > end) { res.writeHead(416, { ...head, 'Content-Range': `bytes */${st.size}` }); return res.end(); }
+      status = 206;
+      head['Content-Range'] = `bytes ${start}-${end}/${st.size}`;
+    }
+    res.writeHead(status, { ...head, 'Content-Type': type, 'Content-Length': Math.max(0, end - start + 1), 'Accept-Ranges': 'bytes' });
+    if (req.method === 'HEAD' || !st.size) return res.end();
+    fs.createReadStream(real, { start, end }).on('error', () => res.destroy()).pipe(res);
+  }
+
   // ---------- 요청 하나 ----------
   async function handle(req, res) {
     const ctx = { ip: String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || ''), path: String(req.url || '/').split('?')[0].slice(0, 200), login: null };
@@ -768,16 +880,19 @@ ul{list-style:none;padding:0;margin:16px 0}li a{display:flex;min-height:48px;ali
     if (!login) return deny(req, res, ctx, 'no-identity', 403, 'Tailscale을 거쳐 온 요청만 받아요');
     ctx.login = String(login);
     if (state.account && ctx.login !== state.account) return deny(req, res, ctx, 'account', 403, '등록된 Tailscale 계정이 아니에요');
-    const sys = hp.port ? systems().find((s) => s.port === hp.port) : null;
-    if (hp.port && !sys) return deny(req, res, ctx, 'port', 404, '없는 시스템이에요');
+    const fsys = hp.port ? files().find((s) => s.port === hp.port) : null; // 그 시스템의 파일 입구
+    const sys = hp.port && !fsys ? systems().find((s) => s.port === hp.port) : null;
+    if (hp.port && !sys && !fsys) return deny(req, res, ctx, 'port', 404, '없는 시스템이에요');
     if (req.method === 'OPTIONS') return deny(req, res, ctx, 'preflight', 403, '다른 화면에서 보낸 요청은 받지 않아요');
     if (!['GET', 'HEAD'].includes(req.method) && req.headers.origin !== originOf(hp.port)) {
       return deny(req, res, ctx, 'origin', 403, '다른 화면에서 보낸 요청은 받지 않아요');
     }
     const dev = deviceOf(req);
-    if (!sys) return doorRoute(req, res, ctx, dev);
+    if (!sys && !fsys) return doorRoute(req, res, ctx, dev);
     if (!dev) return deny(req, res, ctx, 'device', 401, '이 기기는 아직 등록되지 않았어요.', `<p><a href="${esc(originOf(null))}/">Garden 첫 화면에서 등록하기</a></p>`);
-    if (state.hidden.includes(sys.id)) return deny(req, res, ctx, 'hidden', 404, `${sys.name}은(는) 외부 기기에서 숨겨 두었어요`);
+    const one = sys || fsys;
+    if (state.hidden.includes(one.id)) return deny(req, res, ctx, 'hidden', 404, `${one.name}은(는) 외부 기기에서 숨겨 두었어요`);
+    if (fsys) return sendFile(req, res, ctx, fsys, dev);
     return proxy(req, res, ctx, sys, dev);
   }
 
