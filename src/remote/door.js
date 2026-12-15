@@ -312,7 +312,9 @@ ul{list-style:none;padding:0;margin:16px 0}li a{display:flex;min-height:48px;ali
       if (shell) {
         // 폰 화면(3단계): 대시보드는 이 화면 안의 틀(iframe)에 띄운다(홈 화면 앱은 다른 포트로 넘어가면 앱 밖 브라우저로 열어서)
         const csp = SEC['Content-Security-Policy'].replace("default-src 'none';", `default-src 'none'; frame-src https://${host()}:*; manifest-src 'self'; font-src 'self';`)
-          .replace("script-src 'unsafe-inline'", "script-src 'self' 'unsafe-inline'").replace("style-src 'unsafe-inline'", "style-src 'self' 'unsafe-inline'"); // 폰 터미널의 xterm·글꼴(/garden/x/)
+          .replace("script-src 'unsafe-inline'", "script-src 'self' 'unsafe-inline'").replace("style-src 'unsafe-inline'", "style-src 'self' 'unsafe-inline'") // 폰 터미널의 xterm·글꼴(/garden/x/)
+          // 채팅 사진: 고른·붙여 넣은 사진을 줄이려고 blob: 그림으로 읽는다(없으면 막혀 '이 사진은 읽지 못했어요', 2026-12-15 사용자 피드백). blob:은 이 화면의 스크립트만 만든다
+          .replace("img-src 'self' data:", "img-src 'self' data: blob:").replace("connect-src 'self'", "connect-src 'self' blob: data:");
         res.writeHead(200, { ...SEC, 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': csp });
         return res.end(shell);
       }
