@@ -141,6 +141,8 @@ function send(doorPort, { host = HOST, port = null, method = 'GET', path: p = '/
   check('등록 뒤 첫 화면 = 폰 화면', home.status === 200 && home.body.includes('id="home"'));
   check('연결 직후 주소(/?lock=1)도 폰 화면', (await send(dp, { path: '/?lock=1', headers: { ...kc, 'sec-fetch-dest': 'document' } })).body?.includes('id="home"'));
   check('폰 화면은 내 시스템 포트만 틀로 띄울 수 있음(CSP frame-src)', String(home.headers['content-security-policy']).includes(`frame-src https://${HOST}:*;`) && /frame-ancestors 'none'/.test(home.headers['content-security-policy']), home.headers['content-security-policy']);
+  check('폰 화면은 채팅 사진을 blob:으로 읽을 수 있음(CSP img-src·connect-src)', /img-src 'self' data: blob:/.test(home.headers['content-security-policy']) && /connect-src 'self' blob: data:/.test(home.headers['content-security-policy']), home.headers['content-security-policy']);
+  if (process.env.SHOW_CSP) console.log('CSP:', home.headers['content-security-policy']);
   const hd = await send(dp, { path: '/garden/home', headers: kc });
   check('/garden/home: 독 순서·그룹, 폰 주소', hd.status === 200 && JSON.stringify(hd.json?.sections) === '[{"name":"그룹","ids":["b","a"]}]' && hd.json?.systems?.a?.url === self(47001) + '/', hd.json);
   check('/garden/home: 아이콘은 그림(data:)·글자만', hd.json?.systems?.a?.icon?.emoji === '💰' && hd.json?.systems?.b?.icon === null);
