@@ -1389,9 +1389,19 @@ ipcMain.on('chat:send', (_e, key, content, sessionId, opts) => {
     }
     const fresh = !chatBusy.has(key); // 새 요청의 시작: 여기부터 다시 붙을 때 줄 출력(호스트의 pmark)
     chatBusy.add(key);
-    const w = chatProc(key, sessionId, opts || {});
-    if (fresh) { w.call('pmark'); w.call('pmeta', { busy: true, at: Date.now() }); }
-    w.write(JSON.stringify({ type: 'user', message: { role: 'user', content } }) + '\n');
+    const had = chats.get(key);
+    const line = JSON.stringify({ type: 'user', message: { role: 'user', content } }) + '\n';
+    const put = (w) => {
+      if (fresh) { w.call('pmark'); w.call('pmeta', { busy: true, at: Date.now() }); }
+      return w.write(line);
+    };
+    // 띄워 둔 claude가 호스트에 없으면(끝난 소식을 놓쳤다) 메시지가 조용히 버려졌다(2026-12-17): 새로 띄워 다시 보낸다
+    if ((await put(chatProc(key, sessionId, opts || {}))) !== true && had && chats.get(key) === had) {
+      chats.delete(key);
+      chatByHost.delete(had.hk);
+      chatLine.delete(had.hk);
+      await put(chatProc(key, sessionId, opts || {}));
+    }
   }).catch(() => {});
   chatSendQ.set(key, job);
   job.finally(() => { if (chatSendQ.get(key) === job) chatSendQ.delete(key); });

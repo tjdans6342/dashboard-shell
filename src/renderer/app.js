@@ -3107,10 +3107,52 @@ async function chatSend(x) {
   else c.pendingTitle = text || '이미지';
   c.follow = null; // 폰의 차례가 끝나 쉬는 중이었으면 main이 그것을 끄고 맥 쪽에서 잇는다
   window.shell.chatSend(c.key, content, c.sessionId, chatOpts(id));
+  deliverArm(c, { content, text, imgs, um });
+}
+/* 보낸 메시지가 Claude에 닿았는지(2026-12-17 사용자 피드백: 사진 둘을 넣은 메시지가 말풍선으로만 남았다. Claude 기록에도,
+   Claude Code가 받은 그림을 두는 폴더에도 없었고, 생각 중 표시만 돌아 중지하자 Claude는 받은 적이 없다고 답했다. 어디서 끊겼는지는 남은 것이 없어 못 찾았다).
+   claude는 메시지를 받으면 바로 무엇이든 내보낸다(622MB 기록을 이어 열어도 0.4초). 30초 동안 아무것도 없으면
+   그 claude를 내리고 새로 띄워 한 번 더 보내고, 그래도 없으면 메시지를 입력창에 돌려놓는다 */
+const DELIVER_MS = 30000;
+function deliverArm(c, d) {
+  clearTimeout(c.deliver?.timer);
+  c.deliver = d;
+  d.timer = setTimeout(() => deliverMiss(c), DELIVER_MS);
+}
+function deliverOk(c) {
+  if (!c.deliver) return;
+  clearTimeout(c.deliver.timer);
+  c.deliver = null;
+}
+function deliverMiss(c) {
+  const d = c.deliver;
+  if (!d || convs[c.key] !== c || !c.sending) return deliverOk(c);
+  window.shell.chatStop(c.key);
+  if (!d.retried) {
+    d.retried = true;
+    chatAdd(c, 'cnote', 'Claude가 메시지를 받지 않아 새로 띄워 다시 보냈어요');
+    const think = c.list.querySelector('.cthink');
+    if (think) c.list.append(think);
+    window.shell.chatSend(c.key, d.content, c.sessionId, chatOpts(c.id));
+    return deliverArm(c, d);
+  }
+  deliverOk(c);
+  endPerms(c);
+  c.cur = null;
+  setSending(c, false);
+  if (d.um?.nextElementSibling?.classList.contains('cact')) d.um.nextElementSibling.remove(); // 닿지 않은 말풍선은 거둔다(기록에도 없다)
+  d.um?.remove();
+  c.input.value = [d.text, c.input.value].filter(Boolean).join('\n');
+  c.attach.push(...d.imgs);
+  drawAttach(c);
+  growInput(c);
+  chatAdd(c, 'cnote warn', 'Claude에 전달되지 않았어요 · 메시지를 입력창에 돌려놨어요. 다시 보내 주세요');
+  unqueue(c);
 }
 function chatStop(x) {
   const c = x?.key ? x : chats[x];
   if (!c) return;
+  deliverOk(c);
   window.shell.chatStop(c.key);
   endPerms(c);
   c.cur = null;
@@ -3511,6 +3553,7 @@ function toolLabel(t) {
 function onChatEvent(key, o) {
   const c = convs[key];
   if (!c) return;
+  deliverOk(c); // claude가 살아서 받고 있다
   const id = c.id;
   if (id !== st.active) markBusy(id);
   if (o.isReplay) {
@@ -3976,6 +4019,7 @@ function onChatAnswered(key, rq, by) {
 function onChatExit(key, code, err, current) {
   const c = convs[key];
   if (!c || current === false) return; // 화면에서 끈 것 (중지·바로 보내기·옵션 바꾸기)
+  deliverOk(c);
   endPerms(c);
   if (!c.sending) return;
   c.cur = null;
