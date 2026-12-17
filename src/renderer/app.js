@@ -1225,6 +1225,7 @@ async function openOverview() {
   setTimeout(() => $('ovIn').classList.remove('enter'), 700);
   $('ov').classList.remove('closing');
   $('ov').classList.add('on');
+  window.shell.previewHold(true); // 미리보기 창(핀을 꽂은 창은 Garden 창 위에 늘 뜬다)이 전체 보기를 가리지 않게
   $('ovIn').focus({ preventScroll: true }); // 대시보드(webview)에 포커스가 있으면 방향키·esc가 그쪽으로 간다
   $('app').classList.add('ov-on');
   renderSide();
@@ -1233,7 +1234,8 @@ async function openOverview() {
 // immediate: 다른 시스템으로 갈 때는 바로 닫는다 (애니메이션 없이)
 function closeOverview(immediate) {
   if (!ovOpen()) return;
-  const done = () => { $('ov').classList.remove('on', 'closing'); $('app').classList.remove('ov-on'); };
+  // 미리보기 창은 한 박자 뒤에 되살린다: 바로 이어 다른 시스템을 열면(activate) 그 시스템의 창만 뜨게
+  const done = () => { $('ov').classList.remove('on', 'closing'); $('app').classList.remove('ov-on'); setTimeout(() => window.shell.previewHold(ovOpen())); };
   if (immediate || reduceMotion.matches) return done();
   $('ov').classList.add('closing');
   setTimeout(done, 200);
@@ -4897,8 +4899,12 @@ function pvToggle(id, b, tuck) {
 // 다른 시스템의 창: 그 시스템으로 간 뒤(숨어 있던 창이 다시 뜬다) 그 창을 앞으로·펼치기
 function pvOpen(id, b) {
   const p = PV_LIST.find((x) => x.id === id);
-  if (p?.sys && p.sys !== st.active && byId[p.sys]) { closeOverview(true); activate(p.sys); }
-  pvToggle(id, b);
+  const away = p?.sys && p.sys !== st.active && byId[p.sys];
+  if (!away && !ovOpen()) return pvToggle(id, b);
+  closeOverview(true);
+  if (away) activate(p.sys);
+  // 전체 보기에서 누르면 숨겨 둔 창들이 다시 뜬 뒤에(closeOverview가 미룬 알림 다음). 독을 다시 그렸으면 새 아이콘 자리로
+  setTimeout(() => pvToggle(id, $('dock').querySelector(`.pv[data-id="${id}"]`) || b));
 }
 // 창의 노란 버튼·⌘M: 그 창 아이콘(목록에 숨어 있으면 '+N') 자리로 접는다
 window.shell.onPreviewTuck((id) => {

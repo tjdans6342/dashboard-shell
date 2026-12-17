@@ -106,6 +106,7 @@ contextBridge.exposeInMainWorld('shell', {
   previewToggle: (id, r, tuck) => ipcRenderer.send('preview:toggle', id, r, tuck),
   onPreviewTuck: on('preview-tuck'),
   previewSys: (id) => ipcRenderer.send('preview:sys', id),
+  previewHold: (on) => ipcRenderer.send('preview:hold', !!on), // 전체 보기 동안 미리보기 창 숨기기
   previewClose: (id) => ipcRenderer.send('preview:close', id),
   previewPin: (id) => ipcRenderer.send('preview:pin', id),
   openLink: (url, ext) => ipcRenderer.send('view:open', url, !!ext), // ext: 웹 주소를 기본 브라우저로(⌘클릭)

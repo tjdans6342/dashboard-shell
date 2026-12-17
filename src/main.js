@@ -203,15 +203,20 @@ const previews = new Set();
    상단 바 아이콘은 독의 그 시스템 아이콘 옆에, 다른 시스템으로 가면 그 창들은 숨고(_away) 돌아오면 다시 뜬다.
    사용자가 접은 창(아이콘으로 접기)은 돌아와도 접힌 그대로. curSys = 지금 보는 시스템(렌더러가 알린다) */
 let curSys = null;
-ipcMain.on('preview:sys', (_e, id) => {
-  curSys = id;
+/* 전체 보기(⌘↑) 동안은 모든 미리보기 창을 숨긴다(2026-12-17 사용자 피드백: 핀을 꽂은 창은 Garden 창의 자식이라
+   전체 보기 위에 그대로 떠 있었다). 닫으면 그때 보는 시스템의 창만 다시 뜬다 */
+let ovHold = false;
+function pvSync() {
   for (const w of previews) {
-    if (w.isDestroyed() || w._sys == null) continue;
-    if (w._sys !== id) { if (w.isVisible() && !w.isMinimized()) { w._away = true; w.hide(); } }
+    if (w.isDestroyed()) continue;
+    const here = !ovHold && (w._sys == null || w._sys === curSys);
+    if (!here) { if (w.isVisible() && !w.isMinimized()) { w._away = true; w.hide(); } }
     else if (w._away) { w._away = false; w.showInactive(); }
   }
   sendPreviews();
-});
+}
+ipcMain.on('preview:sys', (_e, id) => { curSys = id; pvSync(); });
+ipcMain.on('preview:hold', (_e, on) => { ovHold = !!on; pvSync(); });
 const PRINT_SIGNAL = '__garden_print__';
 const NAV_SIGNAL = '__garden_nav__';
 const isPreview = (contents) => [...previews].some((w) => !w.isDestroyed() && w._wc === contents);
