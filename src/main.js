@@ -206,12 +206,13 @@ let curSys = null;
 /* 전체 보기(⌘↑) 동안은 모든 미리보기 창을 숨긴다(2026-12-17 사용자 피드백: 핀을 꽂은 창은 Garden 창의 자식이라
    전체 보기 위에 그대로 떠 있었다). 닫으면 그때 보는 시스템의 창만 다시 뜬다 */
 let ovHold = false;
+let pvSeq = 0; // 핀 창을 올린 차례(pvRaise)
 function pvSync() {
   for (const w of previews) {
     if (w.isDestroyed()) continue;
     const here = !ovHold && (w._sys == null || w._sys === curSys);
     if (!here) { if (w.isVisible() && !w.isMinimized()) { w._away = true; w.hide(); } }
-    else if (w._away) { w._away = false; w.showInactive(); }
+    else if (w._away) { w._away = false; w.showInactive(); w._top = ++pvSeq; }
   }
   sendPreviews();
 }
@@ -360,8 +361,27 @@ function pvPin(w, on = !w._pinned) {
   w._pinned = on;
   pvDragDone(w, true);
   w.setParentWindow(on && win && !win.isDestroyed() ? win : null);
+  if (on) w._top = ++pvSeq; // 다시 붙이면 핀 창들 중 맨 위로 간다
   pvHeadSync(w);
   sendPreviews();
+}
+/* 핀 창들의 앞뒤(2026-12-17 사용자 피드백: 창이 많을 때 상단 바 아이콘을 눌러도 뒤의 창이 바로 앞에 안 오고 왔다갔다했다).
+   macOS는 자식 창(핀)을 붙인 차례대로 겹쳐 두고 focus()로는 그 차례를 바꾸지 않는다(포커스만 가고 뒤에 남는다, Electron 45로 확인).
+   그래서 포커스를 받으면 moveTop으로 올리고(부모에 붙은 채, Garden을 다시 눌러도 그 차례 그대로), 올린 차례를 _top으로 센다.
+   다시 보이는 창(show·showInactive)도 맨 위로 가서 같이 센다 */
+function pvRaise(w) {
+  if (w.isDestroyed()) return;
+  w._top = ++pvSeq;
+  if (w.getParentWindow()) w.moveTop();
+}
+/* 지금 맨 앞에 보이는 창인가(아이콘을 누르면 접을 창). 상단 바를 누르는 순간 Garden 창이 먼저 포커스를 가져가
+   미리보기 창의 isFocused()는 이미 거짓이다. 핀 창은 Garden 창보다 늘 위라 '가장 나중에 올라온 보이는 핀 창'이 맨 앞,
+   핀이 없는 창은 누르기 직전까지 포커스가 있었으면(Garden을 누르면 그 뒤로 가지만 사람이 본 것은 맨 앞이던 창) */
+function pvIsFront(w) {
+  if (!w.isVisible() || w.isMinimized()) return false;
+  if (!w.getParentWindow()) return w.isFocused() || Date.now() - (w._blurAt || 0) < 800;
+  // 핀 창은 포커스로 보지 않는다: 다른 시스템에서 돌아와 다시 뜬 창들(showInactive)이 포커스를 가진 창 위에 올 수 있다
+  return ![...previews].some((o) => o !== w && !o.isDestroyed() && o.getParentWindow() && o.isVisible() && !o.isMinimized() && (o._top || 0) > (w._top || 0));
 }
 // 핀 꽂은 창 끌기(2026-11-27 사용자 피드백: 핀을 꽂은 채 끌면 부드럽지 않고 뚝뚝 끊겼다. 핀을 빼면 부드럽다).
 // 자식 창(addChildWindow)은 부모와 함께 움직이게 묶여 있어 끌 때도 그 묶음을 맞추느라 보통 창처럼 매끄럽게 끌리지 않는다.
@@ -441,6 +461,8 @@ function openPreview(url, sys = curSys) {
   for (const ev of ['resize', 'enter-full-screen', 'leave-full-screen']) w.on(ev, layout);
   wc.on('enter-html-full-screen', () => { w._htmlFull = true; });
   wc.on('leave-html-full-screen', () => { w._htmlFull = false; });
+  w.on('focus', () => pvRaise(w)); // 핀 창은 포커스만으로 앞에 오지 않는다(pvRaise)
+  w.on('blur', () => { w._blurAt = Date.now(); });
   w.on('focus', () => { (w._editing || (w._finding && w._headIn) ? w.webContents : wc).focus(); w.webContents.executeJavaScript('active(true); 0').catch(() => {}); }); // 주소를 고치는 중이면 머리 줄에. 찾는 중이면 마지막으로 쓰던 쪽에
   w.webContents.on('focus', () => { w._headIn = true; });
   wc.on('focus', () => { w._headIn = false; });
@@ -647,7 +669,8 @@ async function expandPreview(w, icon) {
   await pvFly(w._snap, pvViewRect(w), icon, false, show);
 }
 // r: 상단 바 아이콘의 창 안 위치(CSS px). tuck = 창의 노란 버튼(앞에 있든 없든 접기)
-ipcMain.on('preview:toggle', (_e, id, r, tuck) => {
+// raise = 앞으로 가져오기만(다른 시스템·전체 보기에서 눌러 숨어 있던 창들이 막 다시 뜬 때: 맨 위라도 접지 않는다)
+ipcMain.on('preview:toggle', (_e, id, r, tuck, raise) => {
   const w = [...previews].find((p) => p.id === id);
   if (!w || w.isDestroyed() || !win) return;
   const c = win.getContentBounds();
@@ -657,8 +680,8 @@ ipcMain.on('preview:toggle', (_e, id, r, tuck) => {
   if (tuck) { if (w.isVisible() && !w.isMinimized()) { pvBusy = true; tuckPreview(w, icon).catch(() => {}).finally(done); } }
   else if (w.isMinimized()) { w.restore(); w.focus(); }
   else if (!w.isVisible()) { pvBusy = true; expandPreview(w, icon).catch(() => {}).finally(done); }
-  else if (w.isFocused()) { pvBusy = true; tuckPreview(w, icon).catch(() => {}).finally(done); }
-  else w.focus();
+  else if (!raise && pvIsFront(w)) { pvBusy = true; tuckPreview(w, icon).catch(() => {}).finally(done); }
+  else { pvRaise(w); w.focus(); }
 });
 ipcMain.on('preview:pin', (_e, id) => { const w = [...previews].find((p) => p.id === id); if (w && !w.isDestroyed()) pvPin(w); });
 ipcMain.on('preview:close', (_e, id) => { const w = [...previews].find((p) => p.id === id); if (w && !w.isDestroyed()) w.close(); });

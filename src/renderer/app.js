@@ -4892,9 +4892,9 @@ function drawPreviews(list) {
   placePreviews();
 }
 window.shell.onPreviews(drawPreviews);
-function pvToggle(id, b, tuck) {
+function pvToggle(id, b, tuck, raise) {
   const r = b.getBoundingClientRect(), z = parseFloat(getComputedStyle(document.querySelector('.titlebar')).zoom) || 1;
-  window.shell.previewToggle(id, { x: r.x * z, y: r.y * z, w: r.width * z, h: r.height * z }, tuck);
+  window.shell.previewToggle(id, { x: r.x * z, y: r.y * z, w: r.width * z, h: r.height * z }, tuck, raise);
 }
 // 다른 시스템의 창: 그 시스템으로 간 뒤(숨어 있던 창이 다시 뜬다) 그 창을 앞으로·펼치기
 function pvOpen(id, b) {
@@ -4904,7 +4904,7 @@ function pvOpen(id, b) {
   closeOverview(true);
   if (away) activate(p.sys);
   // 전체 보기에서 누르면 숨겨 둔 창들이 다시 뜬 뒤에(closeOverview가 미룬 알림 다음). 독을 다시 그렸으면 새 아이콘 자리로
-  setTimeout(() => pvToggle(id, $('dock').querySelector(`.pv[data-id="${id}"]`) || b));
+  setTimeout(() => pvToggle(id, $('dock').querySelector(`.pv[data-id="${id}"]`) || b, false, true));
 }
 // 창의 노란 버튼·⌘M: 그 창 아이콘(목록에 숨어 있으면 '+N') 자리로 접는다
 window.shell.onPreviewTuck((id) => {

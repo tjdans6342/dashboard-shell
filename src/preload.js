@@ -103,7 +103,7 @@ contextBridge.exposeInMainWorld('shell', {
   setTheme: (mode) => ipcRenderer.send('theme:set', mode),
   onMenu: on('menu'),
   onPreviews: on('previews'),
-  previewToggle: (id, r, tuck) => ipcRenderer.send('preview:toggle', id, r, tuck),
+  previewToggle: (id, r, tuck, raise) => ipcRenderer.send('preview:toggle', id, r, !!tuck, !!raise),
   onPreviewTuck: on('preview-tuck'),
   previewSys: (id) => ipcRenderer.send('preview:sys', id),
   previewHold: (on) => ipcRenderer.send('preview:hold', !!on), // 전체 보기 동안 미리보기 창 숨기기
