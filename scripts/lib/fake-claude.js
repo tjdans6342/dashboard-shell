@@ -9,7 +9,7 @@ const crypto = require('crypto');
 const a = process.argv.slice(2), ri = a.indexOf('--resume');
 // 플랜 사용량(문이 폰 첫 화면용으로 읽는다): claude -p … --output-format json /usage → 결과 한 번(진짜 2.1.33x와 같은 문구)
 if (a.includes('-p') && a[a.length - 1] === '/usage') {
-  process.stdout.write(JSON.stringify({ type: 'result', subtype: 'success', result: 'Current session: 12% used · resets Nov 26 at 4:29pm (Asia/Seoul)\nCurrent week (all models): 71% used · resets Dec 3 at 12:59am (Asia/Seoul)\nCurrent week (Fable): 0% used · resets Dec 3 at 1am (Asia/Seoul)' }) + '\n');
+  process.stdout.write(JSON.stringify({ type: 'result', subtype: 'success', result: 'Current session: 12% used · 2h 59m of 5h · resets Nov 26 at 4:29pm (Asia/Seoul)\nCurrent week (all models): 71% used · day 4 of 7 · resets Dec 3 at 12:59am (Asia/Seoul)\nCurrent week (Fable): 0% used · resets Dec 3 at 1am (Asia/Seoul)' }) + '\n');
   process.exit(0);
 }
 // 백그라운드 세션 멈추기(claude stop <id>): 세션 폴더(GARDEN_CLAUDE_SESSIONS)에서 jobId가 같은 세션의 프로세스를 끄고 파일을 지운다(진짜처럼)

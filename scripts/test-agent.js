@@ -165,7 +165,8 @@ function req(port, { host, method = 'GET', path: p = '/', headers = {}, body }) 
   // 플랜 사용량(폰 CLAUDE 옆 링): 값이 없으면 문이 읽고(가짜 claude /usage), 카드를 열면 끝날 때까지 기다려 답한다
   check('폰 첫 화면 데이터: 사용량 칸(처음엔 문이 읽는 중)', hm?.usage && Array.isArray(hm.usage.rows) && hm.usage.loading === true, hm?.usage);
   const us = (await req(st.doorPort, { host, path: '/garden/usage?fresh=30000', headers: { ...id, cookie: key } })).json;
-  check('사용량: 한도별 줄 · 초기화 시각을 한국어로', us?.rows?.length === 3 && us.rows[0].kind === 'session' && us.rows[0].pct === 12 && us.rows[0].reset === '11월 26일 16:29' && us.rows[1].sub === 'all models' && us.rows[1].pct === 71 && us.rows[2].reset === '12월 3일 01:00' && !us.loading && us.at > 0, us);
+  // 2.1.34x 꼴: '% used'와 'resets' 사이에 지난 시간('2h 59m of 5h') 항목이 있다. 맥 앱이 넘기는 아래 값은 그 전 꼴
+  check('사용량: 한도별 줄 · 초기화 시각을 한국어로', us?.rows?.length === 3 && us.rows[0].kind === 'session' && us.rows[0].pct === 12 && us.rows[0].reset === '11월 26일 16:29' && us.rows[1].sub === 'all models' && us.rows[1].pct === 71 && us.rows[1].reset === '12월 3일 00:59' && us.rows[2].reset === '12월 3일 01:00' && !us.loading && us.at > 0, us);
   await app.call('usage', 'Current session: 40% used · resets Nov 26 at 4:29pm (Asia/Seoul)');
   const us2 = (await req(st.doorPort, { host, path: '/garden/usage?fresh=30000', headers: { ...id, cookie: key } })).json;
   check('사용량: 맥 앱이 읽은 값을 넘기면 그 값(30초 안이면 다시 읽지 않음)', us2?.rows?.length === 1 && us2.rows[0].pct === 40 && !us2.loading, us2);

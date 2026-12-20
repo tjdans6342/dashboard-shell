@@ -293,7 +293,8 @@ function parkedConv(jobId) {
 const JOB_RE = /^[\w-]{1,64}$/; // claude stop <id>에 넘기는 값(셸 명령에 들어간다)
 
 // 플랜 사용량(/usage 원문, 영어 고정 문구) → 한도별 줄. 맥 상단 바(renderer loadUsage)와 같은 규칙, 폰 첫 화면용(문이 쓴다)
-const USAGE_RE = /^Current (session|week)(?: \(([^)]+)\))?: (\d+)% used(?: · resets ([^(\n]+)(?:\(([^)\n]+)\))?)?/gm;
+// '% used'와 'resets' 사이의 항목('2h 59m of 5h' 등, 2.1.34x에서 생김)은 건너뛴다(2026-12-20: 5시간 한도의 초기화 시각을 못 읽었다)
+const USAGE_RE = /^Current (session|week)(?: \(([^)]+)\))?: (\d+)% used(?: · (?!resets )[^·\n]*[^·\s])*(?: · resets ([^(\n]+)(?:\(([^)\n]+)\))?)?/gm;
 const MONTHS = { Jan: 1, Feb: 2, Mar: 3, Apr: 4, May: 5, Jun: 6, Jul: 7, Aug: 8, Sep: 9, Oct: 10, Nov: 11, Dec: 12 };
 function koReset(s) {
   const m = s.match(/(\w{3}) (\d+) at (\d+)(?::(\d+))?\s*(am|pm)/i);
