@@ -3453,9 +3453,9 @@ function koReset(s) {
 const bar = (label, pct, note) => `<div class="cbar"><span class="l">${esc(label)}</span><span class="b"><i style="width:${Math.min(100, +pct)}%"></i></span><span class="v">${pct}%</span><span class="r">${esc(note || '')}</span></div>`;
 const rawBox = (text, label = '원문 보기') => `<details class="craw"><summary>${label}</summary><div>${md(text)}</div></details>`;
 function cmdCard(text) {
-  const usage = [...text.matchAll(/^Current (session|week)(?: \(([^)]+)\))?: (\d+)% used(?: · resets ([^(\n]+))?/gm)];
+  const usage = [...text.matchAll(USAGE_RE)];
   if (usage.length) {
-    const label = (k, sub) => (k === 'session' ? '현재 세션' : `이번 주 · ${sub === 'all models' ? '전체 모델' : sub || ''}`);
+    const label = (k, sub) => (k === 'session' ? '5시간 한도' : sub === 'all models' ? '주간 한도' : `주간 · ${sub || ''}`);
     return `<div class="ctitle">사용량</div>${usage.map((r) => bar(label(r[1], r[2]), r[3], r[4] ? koReset(r[4]) + ' 초기화' : '')).join('')}${rawBox(text)}`;
   }
   const ctx = text.match(/\*\*Tokens:\*\*\s*([\d.]+[km]?)\s*\/\s*([\d.]+[km]?)\s*\((\d+)%\)/i);
@@ -3896,9 +3896,19 @@ function planCard(c, o) {
    (어디서든: 시스템 밖 폴더·Garden 밖·채팅 포함. 사용량은 이때만 오른다), 카드를 열 때(갖고 있던 값을 바로 보이고 뒤에서 다시 읽어 바뀌면 막대가 자란다).
    시계로 계속 돌리지 않는다: 읽을 때마다 zsh -l과 claude를 띄운다 */
 const usage = { at: 0, tried: 0, rows: [], loading: false };
-const USAGE_RE = /^Current (session|week)(?: \(([^)]+)\))?: (\d+)% used(?: · resets ([^(\n]+)(?:\(([^)\n]+)\))?)?/gm;
+// 'Current session: 70% used · 2h 59m of 5h · resets Dec 20 at 2:30pm (Asia/Seoul)': '% used'와 'resets' 사이의 항목(지난 시간 등)은 건너뛴다.
+// 2.1.34x에서 그 항목이 생겨 5시간 한도의 초기화 시각을 못 읽었다(2026-12-20 사용자 피드백). 폰은 chat-core.js의 같은 식
+const USAGE_RE = /^Current (session|week)(?: \(([^)]+)\))?: (\d+)% used(?: · (?!resets )[^·\n]*[^·\s])*(?: · resets ([^(\n]+)(?:\(([^)\n]+)\))?)?/gm;
 const usageOpen = () => $('usagePop').classList.contains('on');
-const usageName = (r, short) => (r.kind === 'session' ? (short ? '세션' : '세션 한도') : r.sub === 'all models' ? (short ? '주간' : '주간 · 모든 모델') : short ? `주간(${r.sub})` : `주간 · ${r.sub || ''}`);
+const usageName = (r, short) => (r.kind === 'session' ? (short ? '5시간' : '5시간 한도') : r.sub === 'all models' ? (short ? '주간' : '주간 한도') : short ? `주간(${r.sub})` : `주간 · ${r.sub || ''}`);
+// 모델별 주간 한도(Fable 등)는 줄을 따로 두지 않고 주간 한도에 올리면 보인다(2026-12-20 사용자 결정: 잘 안 쓰는 모델이 같은 무게로 나와
+// 5시간·주간 한도가 묻혔다). 70%를 넘으면 그때는 줄로(링이 주황인데 카드에 까닭이 안 보이지 않게)
+function usageSplit(rows) {
+  const week = rows.find((r) => r.kind === 'week' && r.sub === 'all models');
+  const side = week ? rows.filter((r) => r.kind === 'week' && r !== week && r.pct < 70) : [];
+  const tip = side.map((r) => `${r.sub} 주간 ${r.pct}%${r.reset ? ` · ${r.reset} 초기화` : ''}`).join('\n');
+  return { rows: rows.filter((r) => !side.includes(r)), week, tip };
+}
 async function loadUsage() {
   if (usage.loading) return;
   usage.loading = true;
@@ -3930,7 +3940,7 @@ function drawUsageBtn() {
   b.classList.toggle('warn', lv === 'warn');
   b.classList.toggle('full', lv === 'full');
   b.innerHTML = `<svg width="16" height="16" viewBox="0 0 16 16"><circle cx="8" cy="8" r="${R}" class="trk"/>${pct > 0 ? `<circle cx="8" cy="8" r="${R}" class="val" stroke-dasharray="${((L * Math.min(100, pct)) / 100).toFixed(2)} ${L.toFixed(2)}" transform="rotate(-90 8 8)"/>` : ''}</svg>`;
-  b.dataset.tip = usage.rows.length ? `플랜 사용량 · ${usage.rows.map((r) => `${usageName(r, true)} ${r.pct}%`).join(' · ')}`
+  b.dataset.tip = usage.rows.length ? `플랜 사용량 · ${usageSplit(usage.rows).rows.map((r) => `${usageName(r, true)} ${r.pct}%`).join(' · ')}`
     : usage.loading ? '플랜 사용량 · 확인하는 중…' : usage.failed ? '플랜 사용량 · 읽지 못했어요' : '플랜 사용량';
 }
 function drawUsage() {
@@ -3940,10 +3950,11 @@ function drawUsage() {
   p.querySelectorAll('.us-row').forEach((r) => { was[r.dataset.k] = r.querySelector('.us-bar i').style.width; });
   const when = ago == null ? '' : ago < 1 ? '방금' : ago + '분 전';
   const foot = usage.loading ? '확인하는 중…' : usage.failed ? `다시 읽지 못했어요${when ? ` · ${when} 값` : ''}` : when ? `${when} 확인` : '';
+  const sp = usageSplit(usage.rows);
   p.innerHTML = `<div class="lp-h"><b>플랜 사용량 한도</b></div>
-    <div class="us-b">${usage.rows.length ? usage.rows.map((r) => {
+    <div class="us-b">${sp.rows.length ? sp.rows.map((r) => {
       const k = r.kind + r.sub;
-      return `<div class="us-row ${usageLevel(r.pct)}" data-k="${esc(k)}"><div class="us-top"><span>${esc(usageName(r))}</span><span class="us-v">${r.reset ? esc(r.reset) + ' 초기화 · ' : ''}<b>${r.pct}%</b></span></div><div class="us-bar"><i style="width:${was[k] || Math.min(100, r.pct) + '%'}" data-w="${Math.min(100, r.pct)}"></i></div></div>`;
+      return `<div class="us-row ${usageLevel(r.pct)}" data-k="${esc(k)}"${r === sp.week && sp.tip ? ` data-tip="${esc(sp.tip)}"` : ''}><div class="us-top"><span>${esc(usageName(r))}</span><span class="us-v">${r.reset ? esc(r.reset) + ' 초기화 · ' : ''}<b>${r.pct}%</b></span></div><div class="us-bar"><i style="width:${was[k] || Math.min(100, r.pct) + '%'}" data-w="${Math.min(100, r.pct)}"></i></div></div>`;
     }).join('') : `<div class="us-e">${usage.loading ? '확인하는 중…' : '사용량을 읽지 못했어요. Claude Code에 로그인돼 있는지 확인해 주세요'}</div>`}</div>
     <div class="lp-f">Garden 안팎의 모든 Claude 대화 공통${foot ? ' · ' + foot : ''}</div>`;
   void p.offsetWidth; // 예전 길이를 한 번 그려 둬야 새 길이로 넘어가는 움직임이 보인다
