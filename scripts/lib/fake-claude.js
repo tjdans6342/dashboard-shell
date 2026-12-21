@@ -12,6 +12,14 @@ if (a.includes('-p') && a[a.length - 1] === '/usage') {
   process.stdout.write(JSON.stringify({ type: 'result', subtype: 'success', result: 'Current session: 12% used · 2h 59m of 5h · resets Nov 26 at 4:29pm (Asia/Seoul)\nCurrent week (all models): 71% used · day 4 of 7 · resets Dec 3 at 12:59am (Asia/Seoul)\nCurrent week (Fable): 0% used · resets Dec 3 at 1am (Asia/Seoul)' }) + '\n');
   process.exit(0);
 }
+// 컨텍스트 창(문이 폰 채팅의 컨텍스트 % 분모로 읽는다): claude -p … --model <m> --output-format json /context → 진짜 2.1.34x와 같은 머리.
+// 몇 번 불렸는지 보려고 기록 폴더에 한 줄씩 남긴다(시스템 폴더에는 쓰지 않는다)
+if (a.includes('-p') && a[a.length - 1] === '/context') {
+  const mi = a.indexOf('--model'), model = mi >= 0 ? a[mi + 1] : 'fake';
+  if (process.env.GARDEN_CLAUDE_PROJECTS) fs.appendFileSync(path.join(process.env.GARDEN_CLAUDE_PROJECTS, '.ctx-calls'), model + '\n');
+  process.stdout.write(JSON.stringify({ type: 'result', subtype: 'success', result: `## Context Usage\n\n**Model:** ${model}  \n**Tokens:** 12.3k / 400k (3%)\n\n### Estimated usage by category\n` }) + '\n');
+  process.exit(0);
+}
 // 백그라운드 세션 멈추기(claude stop <id>): 세션 폴더(GARDEN_CLAUDE_SESSIONS)에서 jobId가 같은 세션의 프로세스를 끄고 파일을 지운다(진짜처럼)
 if (a[0] === 'stop') {
   const dir = process.env.GARDEN_CLAUDE_SESSIONS || '/nonexistent';
@@ -39,7 +47,7 @@ let inited = false, waiting = null, buf = '';
 function reply(text) {
   const uuid = crypto.randomUUID(), id = 'msg_' + uuid.slice(0, 8);
   for (const ch of [text.slice(0, 2), text.slice(2)]) out({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text: ch } }, session_id: sid });
-  const m = { role: 'assistant', id, model: 'fake', content: [{ type: 'text', text }] };
+  const m = { role: 'assistant', id, model: 'fake', content: [{ type: 'text', text }], usage: { input_tokens: 5, cache_read_input_tokens: 1000, cache_creation_input_tokens: 200, output_tokens: 9 } };
   rec({ type: 'assistant', uuid, message: m });
   out({ type: 'assistant', uuid, message: m, session_id: sid, parent_tool_use_id: null });
   out({ type: 'result', subtype: 'success', is_error: false, session_id: sid, result: text });
