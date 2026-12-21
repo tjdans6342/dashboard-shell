@@ -303,6 +303,14 @@ function koReset(s) {
   return `${MONTHS[m[1]]}월 ${m[2]}일 ${String(h).padStart(2, '0')}:${m[4] || '00'}`;
 }
 const usageRows = (text) => [...String(text || '').matchAll(USAGE_RE)].map((r) => ({ kind: r[1], sub: r[2] || '', pct: +r[3], reset: r[4] ? koReset(r[4].trim()) : '' }));
+// /context 결과(`**Model:** claude-opus-5-5` · `**Tokens:** 32.4k / 400k (8%)`)에서 모델과 컨텍스트 % 분모(자동 요약 창)를 꺼낸다.
+// 폰 채팅의 컨텍스트 %(맥 화면은 chat-core를 못 불러와 parseContext를 따로 둔다)
+const tokNum = (t) => parseFloat(t) * ({ k: 1e3, m: 1e6 }[t.slice(-1).toLowerCase()] || 1);
+function contextWin(text) {
+  const t = String(text || ''), tok = t.match(/\*\*Tokens:\*\*\s*([\d.]+[km]?)\s*\/\s*([\d.]+[km]?)/i), m = t.match(/\*\*Model:\*\*\s*(\S+)/);
+  const win = tok ? Math.round(tokNum(tok[2])) : 0;
+  return win > 0 ? { model: m ? m[1].replace(/\[.*\]$/, '') : null, win } : null;
+}
 
 // 답 속 그림의 경로가 틀렸을 때(예: 문서 초안이라 나중 자리 기준 'assets/x.svg'로 적고 실제 파일은 /tmp에 만든 경우) 같은 이름의 실제 파일을 찾는다:
 // 1) 그 대화 기록에 나온 절대 경로 중 있는 것(나중 것 우선) 2) 시스템 폴더 안(깊이 6, node_modules·.git 제외)
@@ -393,4 +401,4 @@ function humanIn(text) {
   });
 }
 
-module.exports = { LOG_MAX, CHAT_PERMS, CHAT_EFFORTS, SID_RE, AGENT_TOOLS, chatCommand, stripTags, sessionFile, cleanupDays, tailTitle, historyOf, recentConvs, termSids, parkedConv, JOB_RE, agentOut, taskNote, taskSt, handbackOf, noteReport, harnessTurn, humanIn, resumeInput, usageRows, findImage, sniffImage, logImage, IMG_EXT };
+module.exports = { LOG_MAX, CHAT_PERMS, CHAT_EFFORTS, SID_RE, AGENT_TOOLS, chatCommand, stripTags, sessionFile, cleanupDays, tailTitle, historyOf, recentConvs, termSids, parkedConv, JOB_RE, agentOut, taskNote, taskSt, handbackOf, noteReport, harnessTurn, humanIn, resumeInput, usageRows, contextWin, findImage, sniffImage, logImage, IMG_EXT };

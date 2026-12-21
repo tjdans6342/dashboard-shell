@@ -618,6 +618,8 @@ ul{list-style:none;padding:0;margin:16px 0}li a{display:flex;min-height:48px;ali
         return json(res, 200, { ...r, convs: r.convs.map((c) => ({ ...c, live: c.live ? st(c.live) : null })) });
       }
       if (req.method === 'GET' && p === '/garden/chat/term') return json(res, 200, { term: await chat.termOf(sid).catch(() => null) });
+      // 컨텍스트 % 분모(자동 요약 창): 보기라 Face ID는 묻지 않는다. 처음엔 /context를 돌려 약 3초
+      if (req.method === 'GET' && p === '/garden/chat/ctx') return json(res, 200, { win: (await chat.ctxWin?.(sid, q.get('model'), Number(q.get('tokens')) || 0).catch(() => null)) || null });
       if (req.method === 'GET' && p === '/garden/chat/history') {
         const h = chat.history(sid, q.get('sid'));
         return h ? json(res, 200, { items: h }) : json(res, 404, { ok: false, why: '대화 기록이 없어요' });

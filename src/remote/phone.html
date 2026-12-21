@@ -113,8 +113,8 @@ h2 .w{color:var(--wait)}h2 .b{color:var(--busy)}h2 .d{color:var(--ok)}
 .uring::after{content:"";position:absolute;inset:-6px}
 .uring:active,.uring.open{background:var(--press)}
 .uring svg{display:block}
-.uring .trk{fill:none;stroke:color-mix(in srgb,currentColor 26%,transparent);stroke-width:2.2}
-.uring .val{fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round}
+.uring .trk,.cuse .trk{fill:none;stroke:color-mix(in srgb,currentColor 26%,transparent);stroke-width:2.2}
+.uring .val,.cuse .val{fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round}
 .uring.warn{color:var(--uwarn)}.uring.full{color:var(--ufull)}
 .uring.loading svg{animation:ringspin 1.2s linear infinite}
 .uring.loading .trk{stroke-dasharray:10 34}
@@ -133,7 +133,7 @@ h2 .w{color:var(--wait)}h2 .b{color:var(--busy)}h2 .d{color:var(--ok)}
 .urow.more{cursor:pointer}.urow.more .ut>span:first-child{text-decoration:underline dotted var(--ink-3);text-underline-offset:4px}
 .usub{margin-top:8px;font-size:13px;line-height:1.5;color:var(--ink-3);font-variant-numeric:tabular-nums}
 .uf{margin:4px -14px 0;padding:9px 14px 10px;font-size:12px;color:var(--ink-3);border-top:1px solid var(--line)}
-@media (prefers-reduced-motion:reduce){.uring.loading svg,.ucard{animation:none}.ubar i{transition:none}}
+@media (prefers-reduced-motion:reduce){.uring.loading svg,.cuse.loading svg,.ucard,.cucard{animation:none}.ubar i{transition:none}}
 .foot{margin:24px 4px 0;font-size:12px;color:var(--ink-3);text-align:center}
 .sw{position:relative;flex:none;width:51px;height:31px;border-radius:16px;background:var(--line);transition:background .2s}
 .sw::after{content:"";position:absolute;top:2px;left:2px;width:27px;height:27px;border-radius:50%;background:#fff;box-shadow:0 2px 5px rgba(0,0,0,.2);transition:transform .2s}
@@ -288,6 +288,21 @@ html:has(#sys:not([hidden])){overscroll-behavior:none}
 .cconv svg{flex:none;width:16px;height:16px;color:var(--ink-3)}
 .cmove{right:10px;padding:0 13px}
 .cconv:active,.cmove:active{background:var(--press)}
+/* 채팅 위 사용량(2026-12-21): 대화 이름 칩 안의 컨텍스트 %, 오른쪽 위 플랜 사용량 링 → 누르면 카드 */
+.cconv .cctx{flex:none;margin-left:6px;font-size:13px;font-weight:600;color:var(--ink-3);font-variant-numeric:tabular-nums}
+.cconv .cctx.warn{color:var(--uwarn)}.cconv .cctx.full{color:var(--ufull)}
+.cuse{position:absolute;z-index:4;top:8px;right:8px;width:32px;height:32px;display:flex;align-items:center;justify-content:center;border-radius:16px;color:var(--ink-3);
+  background:color-mix(in srgb,var(--surface) 86%,transparent);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);box-shadow:0 2px 10px rgba(0,0,0,.08),0 0 0 .5px var(--line)}
+.cuse::after{content:"";position:absolute;inset:-6px}
+.cuse:active,.cuse.open{background:var(--press)}
+.cuse svg{display:block}
+.cuse.warn{color:var(--uwarn)}.cuse.full{color:var(--ufull)}
+.cuse.loading svg{animation:ringspin 1.2s linear infinite}
+.cucard{position:absolute;z-index:5;top:46px;right:8px;width:min(360px,calc(100% - 16px));max-height:calc(100% - 56px);overflow-y:auto;border-radius:16px;background:var(--surface);
+  box-shadow:0 8px 28px rgba(0,0,0,.16),0 0 0 .5px var(--line);animation:miIn .18s ease-out both}
+.cucard .ucard{margin:0;border-radius:0;background:none;box-shadow:none}
+.cucard .ucard+.ucard{border-top:1px solid var(--line)}
+.ucard>b small{margin-left:6px;font-size:13px;font-weight:400;color:var(--ink-3)}
 .tpane{position:relative}
 .cmsgs{flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:50px 12px 18px;font-size:15px;line-height:1.55}
 .cmsgs .cempty{margin:40px 16px;text-align:center;color:var(--ink-3);font-size:14px}
@@ -469,7 +484,9 @@ html.kb .cfoot,html.kb .tfoot{padding-bottom:8px}
         <div class="tfoot" id="tfoot"></div>
       </div>
       <div class="chpane" id="chpane" hidden>
-        <button class="cconv" id="cconv" aria-label="대화 목록"><span id="cconvName">대화</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 10l5 5 5-5"/></svg></button>
+        <button class="cconv" id="cconv" aria-label="대화 목록"><span id="cconvName">대화</span><b class="cctx" id="cctx" hidden></b><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 10l5 5 5-5"/></svg></button>
+        <button class="cuse" id="cuse" aria-label="사용량" aria-expanded="false"></button>
+        <div class="cucard" id="cucard" hidden></div>
         <div class="cmsgs" id="cmsgs"></div>
         <button class="cdown" id="cdown" aria-label="맨 아래로" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M6 13l6 6 6-6"/></svg></button>
         <div class="cfoot" id="cfoot"></div>
@@ -499,6 +516,8 @@ const HEAT = { nominal: '열 정상', fair: '조금 따뜻함', serious: '뜨거
 const guardText = (g) => `${g.why}. ${g.level === 'stop' ? '식을 때까지 시스템을 열지 않아요' : '꺼져 있는 시스템은 지금 새로 켜지 않아요'}`;
 let D = null, lost = false, cur = null, note = '', infoOpen = false, infoAnim = false;
 let U = null, uOpen = false, uAnim = false, uLoad = null, uSide = false; // 플랜 사용량(문이 주는 값), 카드 열림, 읽는 중, 모델별 주간 한도 펼침
+let cuOpen = false, uSoonAt = 0; // 채팅 위 사용량 카드 열림, 채팅에서 마지막으로 사용량을 새로 받은 때
+const ctxWins = {}, ctxAsk = {}, ctxFail = {}; // '시스템|모델' → 자동 요약 창 · 마지막으로 물은 시각 · 문이 못 읽음
 
 // 시스템 아이콘: 맥 Garden과 같은 규칙(직접 정한 글자 → 파비콘 → 이름 색 글자)
 function letterBg(name) { let h = 0; for (const c of name) h = (h * 31 + c.charCodeAt(0)) % 360; return `linear-gradient(135deg,hsl(${h} 52% 58%),hsl(${(h + 28) % 360} 52% 46%))`; }
@@ -625,18 +644,19 @@ function usageSplit(rows) {
   const side = week ? rows.filter((r) => r.kind === 'week' && r !== week && r.pct < 70) : [];
   return { rows: rows.filter((r) => !side.includes(r)), week, side };
 }
+const ringSvg = (pct, R = 7, L = 2 * Math.PI * 7) => `<svg width="18" height="18" viewBox="0 0 18 18"><circle cx="9" cy="9" r="${R}" class="trk"/>${pct > 0 ? `<circle cx="9" cy="9" r="${R}" class="val" stroke-dasharray="${((L * Math.min(100, pct)) / 100).toFixed(2)} ${L.toFixed(2)}" transform="rotate(-90 9 9)"/>` : ''}</svg>`;
 function usageBtn() {
   const u = D.usage;
   if (!u) return ''; // 옛 문
-  const pct = u.rows.length ? Math.max(...u.rows.map((r) => r.pct)) : 0, R = 7, L = 2 * Math.PI * R;
+  const pct = u.rows.length ? Math.max(...u.rows.map((r) => r.pct)) : 0;
   const loading = !u.rows.length && (u.loading || uLoad || !u.failed);
   const label = u.rows.length ? `플랜 사용량: ${usageSplit(u.rows).rows.map((r) => `${usageName(r, true)} ${r.pct}%`).join(', ')}` : '플랜 사용량';
-  return `<button class="uring ${usageLv(pct)}${loading ? ' loading' : ''}${uOpen ? ' open' : ''}" data-act="usage" aria-expanded="${uOpen}" aria-label="${esc(label)}"><svg width="18" height="18" viewBox="0 0 18 18"><circle cx="9" cy="9" r="${R}" class="trk"/>${pct > 0 ? `<circle cx="9" cy="9" r="${R}" class="val" stroke-dasharray="${((L * Math.min(100, pct)) / 100).toFixed(2)} ${L.toFixed(2)}" transform="rotate(-90 9 9)"/>` : ''}</svg></button>`;
+  return `<button class="uring ${usageLv(pct)}${loading ? ' loading' : ''}${uOpen ? ' open' : ''}" data-act="usage" aria-expanded="${uOpen}" aria-label="${esc(label)}">${ringSvg(pct)}</button>`;
 }
 let uWas = {}; // 막대는 예전 길이에서 새 길이로 자라게(render가 다시 그리기 전에 잰다)
-function usageCard() {
-  const u = D.usage;
-  if (!uOpen || !u) return '';
+function usageCard() { return uOpen && D.usage ? usageCardHtml(D.usage, uWas, uAnim) : ''; }
+// 첫 화면 카드와 채팅 위 카드가 함께 쓴다. was: 예전 막대 길이(자라게), anim: 펼치며 나타나기
+function usageCardHtml(u, was = {}, anim = false) {
   const loading = !!(u.loading || uLoad), ago = u.at ? Math.round((now() - u.at) / 60000) : null;
   const when = ago == null ? '' : ago < 1 ? '방금' : ago + '분 전';
   const foot = loading ? '확인하는 중…' : u.failed ? `다시 읽지 못했어요${when ? ` · ${when} 값` : ''}` : when ? `${when} 확인` : '';
@@ -644,9 +664,9 @@ function usageCard() {
   const rows = sp.rows.length ? sp.rows.map((r) => {
     const k = r.kind + r.sub, w = Math.min(100, r.pct), more = r === sp.week && sp.side.length;
     const sub = more && uSide ? `<div class="usub">${sp.side.map((x) => `${esc(x.sub)} 주간 ${x.pct}%${x.reset ? ` · ${esc(x.reset)} 초기화` : ''}`).join('<br>')}</div>` : '';
-    return `<div class="urow ${usageLv(r.pct)}${more ? ' more' : ''}" data-k="${esc(k)}"${more ? ' data-act="uside"' : ''}><div class="ut"><span>${esc(usageName(r))}</span><span class="uv">${r.reset ? esc(r.reset) + ' 초기화 · ' : ''}<b>${r.pct}%</b></span></div><div class="ubar"><i style="width:${uWas[k] || w + '%'}" data-w="${w}"></i></div>${sub}</div>`;
+    return `<div class="urow ${usageLv(r.pct)}${more ? ' more' : ''}" data-k="${esc(k)}"${more ? ' data-act="uside"' : ''}><div class="ut"><span>${esc(usageName(r))}</span><span class="uv">${r.reset ? esc(r.reset) + ' 초기화 · ' : ''}<b>${r.pct}%</b></span></div><div class="ubar"><i style="width:${was[k] || w + '%'}" data-w="${w}"></i></div>${sub}</div>`;
   }).join('') : `<div class="ue">${loading || !u.failed ? '확인하는 중…' : '사용량을 읽지 못했어요. 맥의 Claude Code에 로그인돼 있는지 확인해 주세요'}</div>`;
-  return `<div class="ucard${uAnim ? ' anim' : ''}"><b>플랜 사용량 한도</b>${rows}<p class="uf">Garden 안팎의 모든 Claude 대화 공통${foot ? ' · ' + foot : ''}</p></div>`;
+  return `<div class="ucard${anim ? ' anim' : ''}"><b>플랜 사용량 한도</b>${rows}<p class="uf">Garden 안팎의 모든 Claude 대화 공통${foot ? ' · ' + foot : ''}</p></div>`;
 }
 function usageFetch(ms) {
   if (uLoad) return uLoad;
@@ -721,6 +741,7 @@ function render() {
     <p class="foot">${esc(D.device)}에서 보고 있어요</p>`;
   const bars = $('home').querySelectorAll('.ubar i');
   if (bars.length) { void $('home').offsetWidth; bars.forEach((i) => { i.style.width = i.dataset.w + '%'; }); } // 예전 길이를 한 번 그린 뒤 새 길이로
+  if (CH && inChat()) cstatDraw(); // 채팅 위 링·카드도 같은 값(사용량을 다시 읽었을 때·모델별 한도를 펼칠 때)
 }
 
 /* ---------- 알림(웹 푸시, 원격 접속 6-4) ----------
@@ -1610,12 +1631,15 @@ function renderHist(it) {
   else if (it.role === 'task') agentSet(it.id, { st: it.st, report: it.report, tokens: it.tokens, tools: it.tools, ms: it.ms });
   else if (it.role === 'note' || it.role === 'out') add(esc(it.text), 'cnote');
   else if (it.role === 'title' && CH.sid) { const c = convOf(CH.sid); if (c) c.title = it.text; $('cconvName').textContent = it.text; }
+  else if (it.role === 'ctx') CH.ctx = it.tokens;
+  else if (it.role === 'model') CH.model = it.model;
 }
 // 실시간 출력 한 개(지금 보는 대화의 것만)
 function handleEv(o, hk) {
   if (o.type === 'delta') { think(false); return delta(o.text); }
   if (o.type === 'assistant') {
     think(false);
+    if (o.model && o.model !== '<synthetic>') { if (o.ctx > 0) CH.ctx = o.ctx; CH.model = o.model; cstatDraw(); }
     o.content.forEach((b, i) => { if (b.type === 'text' && b.text.trim()) addAi(b.text, `${o.uuid}:${i}`); else if (b.type === 'tool_use') addTool(b.id, b.name, b.input, true); });
     return;
   }
@@ -1641,15 +1665,17 @@ function handleEv(o, hk) {
     think(false);
     if (CH.cur) { const el = CH.cur; CH.cur = null; el.classList.remove('streaming'); el.innerHTML = mdh(CH.curText); }
     if (o.err && o.text) add(esc(o.text), 'cnote warn');
+    usageSoon(); // 한 차례가 끝났다: 사용량은 Claude가 일할 때만 오른다
     return;
   }
+  if (o.type === 'init' && o.model && !CH.model) { CH.model = o.model; cstatDraw(); }
   if (o.type === 'init' && o.sid && !CH.sid) {
     CH.sid = o.sid;
     lastSidSave(CH.sys, o.sid);
     if (!convOf(o.sid)) CH.convs.unshift({ sid: o.sid, title: CH.title, at: Date.now(), live: null, term: false });
     return;
   }
-  if (o.type === 'note') add(esc(o.text), 'cnote');
+  if (o.type === 'note') { add(esc(o.text), 'cnote'); if (o.ctx) { CH.ctx = o.ctx; cstatDraw(); } }
 }
 const isMine = (x) => !!CH && (x.hk === CH.hk || (!!x.sid && x.sid === CH.sid));
 function logEv(x) {
@@ -1689,7 +1715,9 @@ function cclose() { ces?.close(); ces = null; if (CH) { CH.closed = true; draftP
 async function openChat(id, want) {
   if (CH && CH.sys === id && !CH.closed && want === undefined && ces) { cfootDraw(); return; } // 이미 보고 있다
   cclose();
-  CH = { sys: id, sid: null, hk: null, live: null, convs: [], keys: new Set(), tools: new Map(), pending: [], cur: null, curText: '', stick: true, term: null, pics: draftPics[id] || [] };
+  CH = { sys: id, sid: null, hk: null, live: null, convs: [], keys: new Set(), tools: new Map(), pending: [], cur: null, curText: '', stick: true, term: null, pics: draftPics[id] || [], ctx: null, model: null };
+  cuOpen = false; cstatDraw();
+  usageSoon();
   $('cconvName').textContent = '대화';
   msgs().innerHTML = '<div class="cempty">불러오는 중…</div>';
   $('cfoot').innerHTML = '';
@@ -1707,7 +1735,7 @@ async function openChat(id, want) {
 }
 async function showConv(sid) {
   const id = CH.sys;
-  Object.assign(CH, { sid, hk: null, live: null, keys: new Set(), tools: new Map(), pending: [], cur: null, curText: '', stick: true });
+  Object.assign(CH, { sid, hk: null, live: null, keys: new Set(), tools: new Map(), pending: [], cur: null, curText: '', stick: true, ctx: null, model: null });
   lastSidSave(id, sid);
   const c = convOf(sid);
   CH.title = c?.title || '새 대화';
@@ -1716,6 +1744,7 @@ async function showConv(sid) {
   if (!CH.hk && c?.live) { CH.hk = c.live.hk; CH.live = c.live; }
   msgs().innerHTML = sid ? '<div class="cempty">불러오는 중…</div>' : '<div class="cempty">새 대화예요. 아래에 쓰면 이 시스템 폴더에서 Claude가 시작해요</div>';
   cfootDraw();
+  cstatDraw();
   if (!sid) return;
   const h = await getJ(`/garden/chat/history?sys=${enc(id)}&sid=${enc(sid)}`);
   if (CH?.sid !== sid) return;
@@ -1726,6 +1755,7 @@ async function showConv(sid) {
   for (const el of CH.tools.values()) if (!el.dataset.done && !CH.live?.busy) el.classList.remove('run');
   toBottom(true);
   cfootDraw();
+  cstatDraw();
 }
 function cconnect() {
   if (!CH || !inChat()) return;
@@ -2170,6 +2200,58 @@ $('csheet').addEventListener('click', (e) => {
   if (r) { $('csheet').hidden = true; if (r.dataset.sid !== (CH?.sid || '')) showConv(r.dataset.sid || null); return; }
   if (e.target === $('csheet')) $('csheet').hidden = true;
 });
+/* 채팅 위 사용량(2026-12-21 사용자 요청: 폰 채팅에는 맥 채팅처럼 사용량 같은 것이 안 보였다).
+   대화 이름 칩 안 = 이 대화의 컨텍스트 %(맥 채팅 하단 모델 옆 숫자와 같은 셈: 마지막 답 때 든 토큰 / 자동 요약 창. 창은 문이 /context로 읽는다),
+   오른쪽 위 링 = 플랜 사용량(맥 상단 바·폰 첫 화면과 같은 값). 링을 누르면 이 대화(모델·컨텍스트) + 플랜 사용량 한도 카드 */
+const bareM = (m) => String(m || '').replace(/\[.*\]$/, '');
+const modelName = (m) => { const x = String(m || '').match(/claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?!\d)/); return x ? `${x[1][0].toUpperCase()}${x[1].slice(1)} ${x[2]}${x[3] ? '.' + x[3] : ''}` : m || ''; };
+function ctxNow() {
+  if (!CH?.ctx || !CH.model) return null;
+  const k = CH.sys + '|' + bareM(CH.model), win = ctxWins[k];
+  // 모르면 묻고(1분에 한 번까지, 문도 기억한다), 기억한 창보다 커졌으면 다시(그사이 /autocompact로 창을 올림)
+  if ((!win || CH.ctx > win) && now() - (ctxAsk[k] || 0) > 60e3) {
+    ctxAsk[k] = now();
+    getJ(`/garden/chat/ctx?sys=${enc(CH.sys)}&model=${enc(bareM(CH.model))}&tokens=${CH.ctx}`).then((r) => {
+      if (r?.win) { ctxWins[k] = r.win; delete ctxFail[k]; } else if (!ctxWins[k]) ctxFail[k] = true;
+      cstatDraw();
+    });
+  }
+  return win ? { pct: Math.min(100, Math.max(1, Math.round((CH.ctx / win) * 100))), used: CH.ctx, win } : null;
+}
+function ctxCardHtml(c) {
+  const name = modelName(CH.model), fail = CH.model && ctxFail[CH.sys + '|' + bareM(CH.model)];
+  const body = c ? `<div class="urow ${usageLv(c.pct)}"><div class="ut"><span>컨텍스트</span><span class="uv">${kTok(c.used)} / ${kTok(c.win)} 토큰 · <b>${c.pct}%</b></span></div><div class="ubar"><i style="width:${c.pct}%"></i></div></div>`
+    : `<div class="ue">${!CH.sid || !CH.ctx ? '첫 답이 오면 보여요' : fail ? `${kTok(CH.ctx)} 토큰 · 전체 크기를 읽지 못했어요` : '확인하는 중…'}</div>`;
+  return `<div class="ucard"><b>이 대화${name ? `<small>${esc(name)}</small>` : ''}</b>${body}<p class="uf">${c ? '가득 차기 전에 Claude가 대화를 요약해요' : '이 대화가 차지한 컨텍스트'}</p></div>`;
+}
+function cstatDraw() {
+  if (!CH) return;
+  const c = ctxNow(), n = $('cctx');
+  n.hidden = !c;
+  if (c) { n.textContent = c.pct + '%'; n.className = 'cctx ' + usageLv(c.pct); }
+  $('cconv').setAttribute('aria-label', `대화 목록${c ? ` · 컨텍스트 ${c.pct}%` : ''}`);
+  const u = U || D?.usage, b = $('cuse');
+  const pct = u?.rows?.length ? Math.max(...u.rows.map((r) => r.pct)) : 0;
+  b.className = `cuse ${usageLv(pct)}${!u?.rows?.length && (uLoad || u?.loading) ? ' loading' : ''}${cuOpen ? ' open' : ''}`;
+  b.innerHTML = ringSvg(pct);
+  b.setAttribute('aria-expanded', String(cuOpen));
+  b.setAttribute('aria-label', u?.rows?.length ? `사용량: ${usageSplit(u.rows).rows.map((r) => `${usageName(r, true)} ${r.pct}%`).join(', ')}` : '사용량');
+  const card = $('cucard');
+  card.hidden = !cuOpen;
+  if (cuOpen) card.innerHTML = ctxCardHtml(c) + (u ? usageCardHtml(u) : '');
+}
+// 플랜 사용량을 새로: 채팅을 열 때·한 차례가 끝날 때. 문이 5분 안에 읽은 값이면 그대로 받는다(1분에 한 번까지)
+function usageSoon() {
+  if (now() - uSoonAt < 60e3) return;
+  uSoonAt = now();
+  usageFetch(5 * 60e3);
+}
+$('cuse').addEventListener('click', () => {
+  cuOpen = !cuOpen;
+  cstatDraw();
+  if (cuOpen && !(U?.at && now() - U.at < 30e3)) usageFetch(30e3); // 열 때마다 다시 읽는다(방금 읽었으면 그대로, 첫 화면 카드와 같다)
+});
+document.addEventListener('pointerdown', (e) => { if (cuOpen && !e.target.closest('#cucard, #cuse')) { cuOpen = false; cstatDraw(); } });
 $('cconv').addEventListener('click', async () => {
   if (!CH) return;
   const L = await getJ('/garden/chat/list?sys=' + enc(CH.sys)); // 열 때마다 새로(다른 곳에서 시작한 대화)

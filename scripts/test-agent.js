@@ -389,6 +389,7 @@ function req(port, { host, method = 'GET', path: p = '/', headers = {}, body }) 
     await until(() => E('result').length);
     const sid = E('init')[0]?.o.sid;
     check('흐름: init(세션)·내 말 다시 알림·글자 조각·답·끝', !!sid && E('user')[0]?.o.replay && E('delta').length === 2 && E('assistant')[0]?.o.content[0].text === '안녕하세요 첫 말' && E('result').length === 1, es.evs.map(([e, d]) => e + ':' + (d.o?.type || d.busy)));
+    check('흐름: 답에 모델·컨텍스트 토큰(폰 채팅의 컨텍스트 %)', E('assistant')[0]?.o.ctx === 1205 && E('assistant')[0]?.o.model === 'fake', E('assistant')[0]?.o);
     const busyEv = es.evs.filter(([e, d]) => e === 'state' && d.hk === s1.hk).map(([, d]) => d.busy);
     check('흐름: 작업 중 → 쉼(by me)', busyEv[0] === true && busyEv.at(-1) === false && es.evs.find(([e, d]) => e === 'state' && d.hk === s1.hk)?.[1].by === 'me', busyEv);
     const l1 = (await req(st.doorPort, { host, path: '/garden/chat/list?sys=' + sys.id, headers: H })).json;
@@ -415,6 +416,16 @@ function req(port, { host, method = 'GET', path: p = '/', headers = {}, body }) 
     const aUuid = E('assistant')[0]?.o.uuid;
     check('기록: 같은 uuid(실시간과 겹치지 않게)', h1?.items?.some((x) => x.role === 'user' && x.text === '첫 말') && h1.items.some((x) => x.role === 'ai' && x.uuid === aUuid && x.i === 0), h1);
     check('다른 시스템으로 이 대화 기록 → 404', (await req(st.doorPort, { host, path: `/garden/chat/history?sys=${other}&sid=${sid}`, headers: H })).status === 404);
+    // 컨텍스트 % 분모(자동 요약 창): 그 시스템 폴더에서 /context를 그 모델로 한 번 읽고 기억한다
+    check('기록: 마지막 컨텍스트 토큰·모델', h1?.items?.some((x) => x.role === 'ctx' && x.tokens === 1205) && h1.items.some((x) => x.role === 'model' && x.model === 'fake'), h1?.items?.slice(-3));
+    {
+      const cw = async (m, hd = H) => req(st.doorPort, { host, path: `/garden/chat/ctx?sys=${sys.id}&model=${m}&tokens=1205`, headers: hd });
+      const c1 = (await cw('fake')).json, c2 = (await cw('fake')).json, cf = path.join(projDir, '.ctx-calls');
+      const calls = fs.existsSync(cf) ? fs.readFileSync(cf, 'utf8').trim().split('\n') : [];
+      check('컨텍스트 창: /context(--model)로 읽고 두 번째는 기억한 값', c1?.win === 400000 && c2?.win === 400000 && calls.length === 1 && calls[0] === 'fake', { c1, c2, calls });
+      check('컨텍스트 창: 모델 이름이 아니면 띄우지 않음', (await cw(encodeURIComponent('x;touch y'))).json?.win === null && fs.readFileSync(cf, 'utf8').trim().split('\n').length === 1);
+      check('컨텍스트 창: 등록하지 않은 기기는 못 봄', (await cw('fake', id)).status === 403);
+    }
     // 허락: 원래 도구 입력으로만 답한다
     const s2 = await post('/garden/chat/send', { sid, text: 'perm 해 줘' });
     check('같은 대화에 이어 보내기 → 같은 프로세스', s2?.ok && s2.hk === s1.hk, s2);

@@ -328,7 +328,7 @@ const PHONE_PERMS = ['auto', 'manual', 'acceptEdits', 'plan'];
 const CHAT_SOCK = path.join(rDir, 'chat.sock');
 const CLAUDE_BIN = process.env.GARDEN_TEST_CLAUDE || 'claude'; // 시험: 가짜 claude
 const PHONE_CHAT_IDLE = 20 * 60e3;
-const { chatCommand, SID_RE, sessionFile, historyOf, stripTags, recentConvs, termSids, parkedConv, JOB_RE, agentOut, taskSt, usageRows, harnessTurn, noteReport, findImage, sniffImage, logImage, IMG_EXT, LOG_MAX } = require('../chat-core');
+const { chatCommand, SID_RE, sessionFile, historyOf, stripTags, recentConvs, termSids, parkedConv, JOB_RE, agentOut, taskSt, usageRows, contextWin, harnessTurn, noteReport, findImage, sniffImage, logImage, IMG_EXT, LOG_MAX } = require('../chat-core');
 const { logDirs, logTail, oneLine } = require('../claude-log');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const cSubs = new Map(); // 시스템 id → Set(fn(ev, d, end))
@@ -382,7 +382,8 @@ function slim(o) {
   }
   if (o.type === 'assistant') {
     if (o.parent_tool_use_id) return null;
-    return { type: 'assistant', uuid: o.uuid || null, model: o.message?.model || null, content: (o.message?.content || []).map((b) => (b.type === 'text' ? { type: 'text', text: b.text } : b.type === 'tool_use' ? { type: 'tool_use', id: b.id, name: b.name, input: slimInput(b.name, b.input) } : { type: 'other' })) };
+    const u = o.message?.usage; // 컨텍스트에 든 토큰(폰 채팅의 컨텍스트 %, 맥 채팅과 같은 셈)
+    return { type: 'assistant', uuid: o.uuid || null, model: o.message?.model || null, ctx: u ? (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0) : null, content: (o.message?.content || []).map((b) => (b.type === 'text' ? { type: 'text', text: b.text } : b.type === 'tool_use' ? { type: 'tool_use', id: b.id, name: b.name, input: slimInput(b.name, b.input) } : { type: 'other' })) };
   }
   if (o.type === 'user') {
     if (o.parent_tool_use_id || harnessTurn(o)) return null; // 서브 에이전트 보고·작업 알림은 내 말풍선이 아니다(보고는 task로)
@@ -403,7 +404,7 @@ function slim(o) {
   if (o.type === 'control_cancel_request') return { type: 'cancel', rq: o.request_id };
   if (o.type === 'result') return { type: 'result', err: !!o.is_error, sub: o.subtype || null, sid: o.session_id || null, text: o.is_error ? String(o.result || '').slice(0, 500) : '' };
   if (o.type === 'system' && o.subtype === 'init') return { type: 'init', sid: o.session_id || null, model: o.model || null };
-  if (o.type === 'system' && o.subtype === 'compact_boundary') return { type: 'note', text: '대화를 요약했습니다' };
+  if (o.type === 'system' && o.subtype === 'compact_boundary') return { type: 'note', text: '대화를 요약했습니다', ctx: o.compact_metadata?.post_tokens || null };
   // 서브 에이전트 카드(6-2b 마무리): 시작(백그라운드인지) · 지금 하는 일·도구 수·토큰 · 끝(보고)
   // (서브 에이전트만: 백그라운드로 띄운 셸(개발 서버 등)도 task_started가 오는데 끝나지 않을 수 있다. 끝남 소식에는 종류가 없어 모두 보낸다)
   if (o.type === 'system' && /^task_(started|progress|notification)$/.test(o.subtype || '') && o.tool_use_id && (o.subagent_type || o.subtype === 'task_notification')) {
@@ -530,7 +531,37 @@ function userContent(text, imgs) {
 }
 const belongs = (s, sid) => { const f = SID_RE.test(sid || '') && sessionFile(sid); return !!f && logDirs(s.cwd).includes(path.dirname(f)); };
 async function waitGone(hk) { for (let i = 0; i < 30 && cProc.has(hk); i++) { await sleep(100); if (i % 5 === 4) await chatPlist(); } }
+/* 폰 채팅의 컨텍스트 % 분모(2026-12-21 사용자 요청: 폰 채팅에는 맥처럼 컨텍스트 %·사용량이 안 보였다): 맥 채팅과 같은 자동 요약 창.
+   그 시스템 폴더에서 대화 없이 /context(모델 호출 없음, 약 3초)를 그 모델로 돌려 읽고 12시간 기억한다.
+   못 읽었으면 10분은 다시 띄우지 않고, 컨텍스트가 기억한 창보다 크면(그사이 /autocompact로 창을 올림) 10분에 한 번까지 다시 읽는다 */
+const ctxWins = new Map(); // '시스템|모델' → { win, at, tried, run }
+function ctxWinOf(sys, model, tokens) {
+  const s = systemOf(sys);
+  model = String(model || '').replace(/\[.*\]$/, '');
+  if (!s?.exists || !/^[\w.-]{1,60}$/.test(model)) return Promise.resolve(null);
+  const k = sys + '|' + model, e = ctxWins.get(k) || ctxWins.set(k, { win: 0, at: 0, tried: 0, run: null }).get(k);
+  if (e.run) return e.run;
+  const over = e.win && tokens > e.win;
+  if (e.win && !over && Date.now() - e.at < 12 * 3600e3) return Promise.resolve(e.win);
+  if (Date.now() - e.tried < 10 * 60e3) return Promise.resolve(e.win || null);
+  e.tried = Date.now();
+  e.run = new Promise((resolve) => {
+    let out = '', p;
+    try { p = spawn('/bin/zsh', ['-l', '-c', `exec ${CLAUDE_BIN} -p --no-session-persistence --output-format json --model ${model} /context`], { cwd: s.cwd, env: cleanEnv(), stdio: ['ignore', 'pipe', 'ignore'] }); } catch { return resolve(null); }
+    const timer = setTimeout(() => p.kill(), 30e3);
+    p.stdout.on('data', (d) => { out += d; });
+    p.on('error', () => resolve(null));
+    p.on('close', () => { clearTimeout(timer); try { resolve(String(JSON.parse(out).result || '')); } catch { resolve(null); } });
+  }).then((text) => {
+    const d = contextWin(text);
+    e.run = null;
+    if (d && (!d.model || d.model === model)) { e.win = d.win; e.at = Date.now(); } else log(`컨텍스트 창을 읽지 못함 (${model})`);
+    return e.win || null;
+  });
+  return e.run;
+}
 const chat = {
+  ctxWin: ctxWinOf,
   // 그 시스템의 최근 대화(기록 파일, 최근 30개) + 지금 도는 것 + 그 시스템 터미널의 claude
   async list(sys) {
     const s = systemOf(sys);
