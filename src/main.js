@@ -721,6 +721,29 @@ ipcMain.handle('chat:openFile', async (_e, p, base, finder) => {
   else shell.showItemInFolder(p);
   return true;
 });
+/* 채팅 말풍선의 그림(보낸 사진·도구 결과)은 기록에서 꺼낸 data: 주소라 파일이 없다(2026-12-21 사용자 요청: 눌러서 크게 보고 싶다).
+   누르는 순간 임시 폴더에 파일로 써서 답 속 그림처럼 미리보기 창으로 연다. 따로 모아 두지 않는다:
+   같은 그림은 같은 폴더(내용 해시)라 다시 눌러도 늘지 않고, 오래 안 쓴 임시 파일은 macOS가 지운다 */
+const PIC_EXT = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp' };
+ipcMain.handle('chat:openPic', async (_e, url, n) => {
+  url = String(url || '');
+  const m = /^data:(image\/(?:png|jpeg|gif|webp));base64,/.exec(url);
+  if (!m || url.length > 40e6) return false;
+  const buf = Buffer.from(url.slice(m[0].length), 'base64');
+  if (!buf.length) return false;
+  const hash = require('crypto').createHash('sha1').update(buf).digest('hex').slice(0, 16);
+  const dir = path.join(app.getPath('temp'), 'garden-pics', hash);
+  const num = String(n ?? '').replace(/\D/g, '').slice(0, 4);
+  const file = path.join(dir, `그림${num ? ` ${num}` : ''}.${PIC_EXT[m[1]]}`);
+  try {
+    if (!fs.existsSync(file)) {
+      await fs.promises.mkdir(dir, { recursive: true });
+      await fs.promises.writeFile(file, buf);
+    }
+  } catch { return false; }
+  openLink(pathToFileURL(file).href);
+  return true;
+});
 
 // 파일 패널: 시스템 폴더를 비동기로 훑는다(큰 폴더는 빼고 최대 4000개, 깊이 8). main을 멈추지 않게 동기로 읽지 않는다.
 // 숨김(.으로 시작)은 hidden일 때만(패널 머리의 숨김 파일 버튼, 2026-11-16 사용자 요청). 그때도 .git·캐시처럼 크고 볼 일 없는 것은 뺀다.
