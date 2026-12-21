@@ -1303,7 +1303,7 @@ const chatc = createTermClient({
 function chatHandle(key, hk, ready) {
   const w = { key, hk, pid: null, q: Promise.resolve(ready).then((r) => { if (r?.pid) w.pid = r.pid; }).catch(() => {}) };
   w.call = (m, ...a) => { w.q = w.q.then(() => chatc.call(m, hk, ...a)).catch(() => {}); return w.q; };
-  w.write = (str) => w.call('pwrite', str);
+  w.write = (str) => { w.q = w.q.then(() => chatc.pwrite(hk, str)).catch(() => {}); return w.q; }; // 긴 줄은 나눠서(사진 여러 장)
   w.kill = () => { chatc.call('pkill', hk).catch(() => {}); };
   return w;
 }
@@ -1418,8 +1418,10 @@ ipcMain.on('chat:send', (_e, key, content, sessionId, opts) => {
       if (fresh) { w.call('pmark'); w.call('pmeta', { busy: true, at: Date.now() }); }
       return w.write(line);
     };
-    // 띄워 둔 claude가 호스트에 없으면(끝난 소식을 놓쳤다) 메시지가 조용히 버려졌다(2026-12-17): 새로 띄워 다시 보낸다
+    // 띄워 둔 claude가 호스트에 없으면(끝난 소식을 놓쳤다) 메시지가 조용히 버려졌다(2026-12-17): 새로 띄워 다시 보낸다.
+    // 쓰다 끊긴 것이면 옛 claude는 호스트에 남아 있으니 끈다(2026-12-22: 같은 대화의 claude가 셋 떠 있었다)
     if ((await put(chatProc(key, sessionId, opts || {}))) !== true && had && chats.get(key) === had) {
+      had.kill();
       chats.delete(key);
       chatByHost.delete(had.hk);
       chatLine.delete(had.hk);

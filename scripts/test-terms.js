@@ -96,6 +96,18 @@ const until = async (f, ms = 4000) => { for (let t = 0; t < ms; t += 50) { if (a
   check('끄면 끝남 알림', await until(() => exits.some(([w, k]) => w === 'P' && k === 'c1')), exits);
   check('끄면 목록에서 빠짐', (await P.call('plist')).length === 0);
 
+  // 8MB 넘는 한 줄(사진 여러 장이 든 채팅 메시지, 2026-12-22): 그대로 보내면 호스트가 연결을 끊어 사라지고, pwrite는 나눠 보내 그대로 닿는다
+  await P.call('popen', 'c3', { file: '/bin/cat', args: [], cwd: dir, env: process.env });
+  const big = 'a'.repeat((1 << 20) - 1) + '🙂' + 'b'.repeat(9 * 1024 * 1024) + '한\n'; // 이모지가 1MB 경계에 걸친다
+  check('그대로 한 줄로 보내면 끊김', await P.call('pwrite', 'c3', big).then(() => false, () => true));
+  check('끊긴 줄은 프로세스에 닿지 않음', !pouts.some(([k]) => k === 'c3'));
+  check('나눠 쓰면 성공', (await P.pwrite('c3', big)) === true);
+  const got = () => pouts.filter(([k]) => k === 'c3').map(([, d]) => d).join('');
+  check('나눠 쓴 글이 그대로 나옴(이모지·한글 포함)', (await until(() => got().length >= big.length, 8000)) && got() === big, got().length);
+  check('없는 프로세스면 false', (await P.pwrite('nope', 'x\n')) === false);
+  await P.call('pkill', 'c3');
+  await until(() => exits.some(([w, k]) => w === 'P' && k === 'c3'));
+
   // 끄기
   await C.call('kill', 'a');
   await C.call('kill', 'b');

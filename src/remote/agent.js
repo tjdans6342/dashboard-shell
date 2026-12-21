@@ -700,7 +700,7 @@ const chat = {
       await chatc.call('pmeta', hk, { busy: true, at: Date.now() }).catch(() => {});
       cEmit(sys, 'state', chatStateOf(hk, p));
     }
-    await chatc.call('pwrite', hk, JSON.stringify({ type: 'user', message: { role: 'user', content: userContent(text.trim() ? text : '', imgs) } }) + '\n');
+    await chatc.pwrite(hk, JSON.stringify({ type: 'user', message: { role: 'user', content: userContent(text.trim() ? text : '', imgs) } }) + '\n'); // 긴 줄은 나눠서(termclient)
     if (p.sid) broadcast({ ev: 'chat-phone', d: { sid: p.sid } }, 'app'); // 맥에 같은 대화가 열려 있으면 따라 보게
     return { ok: true, hk };
   },

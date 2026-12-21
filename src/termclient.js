@@ -108,6 +108,20 @@ function createTermClient({ sockPath, hostPath = path.join(__dirname, 'remote', 
     if (!sock && !(await connect())) throw new Error('터미널 호스트에 닿지 못했어요');
     return rawAt(true, m, ...a);
   }
+  // 파이프 프로세스에 긴 글 쓰기: 1MB씩 나눠 차례로. 호스트는 요청 한 줄이 8MB를 넘으면 연결을 끊는데(termhost.js),
+  // 사진 여러 장이 든 채팅 메시지가 그 한도를 넘어 Claude에 닿지 않고 사라졌다(2026-12-22). 호스트는 거의 안 바꾸는 쪽이라 여기서 나눈다.
+  // 이모지(서로게이트 쌍)는 가르지 않는다. 중간에 실패하면 나머지는 보내지 않고 false(또는 끊김 오류)
+  async function pwrite(key, str, size = 1 << 20) {
+    str = String(str);
+    for (let i = 0; i < str.length;) {
+      let j = Math.min(str.length, i + size);
+      const h = str.charCodeAt(j - 1);
+      if (j < str.length && h >= 0xd800 && h <= 0xdbff) j--;
+      if ((await call('pwrite', key, str.slice(i, j))) !== true) return false;
+      i = j;
+    }
+    return true;
+  }
   // 붙은 것을 끊는다(호스트와 그 안의 터미널은 그대로. 붙은 곳이 없으면 호스트가 쉴 수 있게)
   function close() {
     const s = sock;
@@ -116,7 +130,7 @@ function createTermClient({ sockPath, hostPath = path.join(__dirname, 'remote', 
     wait.clear();
     s?.destroy();
   }
-  return { call, callAt, connect, close, ready: () => !!sock, info: () => info };
+  return { call, callAt, pwrite, connect, close, ready: () => !!sock, info: () => info };
 }
 
 module.exports = { createTermClient, HOST_VERSION };
