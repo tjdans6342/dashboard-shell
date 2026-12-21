@@ -2878,7 +2878,8 @@ function insertText(c, text) {
   growInput(c);
 }
 
-/* 이미지 첨부: 긴 변 1568px 이하로 줄여 base64로 보낸다 */
+/* 이미지 첨부: 긴 변 1568px 이하로 줄여 base64로 보낸다. 사진 같은 PNG는 그대로면 장당 3~5MB라
+   1.6MB(base64)를 넘으면 JPEG로(폰과 같은 규칙: 화면 캡처는 PNG로 남아 글자가 또렷하다. 2026-12-22 사진 세 장 메시지가 Claude에 닿지 않았다) */
 async function addImage(c, file) {
   try {
     const url = URL.createObjectURL(file);
@@ -2889,10 +2890,18 @@ async function addImage(c, file) {
     const cv = document.createElement('canvas');
     cv.width = Math.round(img.naturalWidth * k);
     cv.height = Math.round(img.naturalHeight * k);
-    cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+    const g = cv.getContext('2d');
+    g.drawImage(img, 0, 0, cv.width, cv.height);
+    let type = file.type === 'image/jpeg' ? 'image/jpeg' : 'image/png';
+    let dataUrl = cv.toDataURL(type, 0.9);
+    if (type === 'image/png' && dataUrl.length > 1.6e6) { // JPEG는 투명이 없어 흰 바탕
+      g.globalCompositeOperation = 'destination-over';
+      g.fillStyle = '#fff';
+      g.fillRect(0, 0, cv.width, cv.height);
+      type = 'image/jpeg';
+      dataUrl = cv.toDataURL(type, 0.85);
+    }
     URL.revokeObjectURL(url);
-    const type = file.type === 'image/jpeg' ? 'image/jpeg' : 'image/png';
-    const dataUrl = cv.toDataURL(type, 0.9);
     // Claude Code처럼 커서 자리에 [Image #N]을 넣어 글 사이에서 가리킬 수 있게 한다
     const n = (c.imgSeq = (c.imgSeq || 0) + 1);
     c.attach.push({ n, media_type: type, data: dataUrl.split(',')[1], url: dataUrl });
@@ -3118,7 +3127,8 @@ async function chatSend(x) {
 }
 /* 보낸 메시지가 Claude에 닿았는지(2026-12-17 사용자 피드백: 사진 둘을 넣은 메시지가 말풍선으로만 남았다. Claude 기록에도,
    Claude Code가 받은 그림을 두는 폴더에도 없었고, 생각 중 표시만 돌아 중지하자 Claude는 받은 적이 없다고 답했다. 어디서 끊겼는지는 남은 것이 없어 못 찾았다).
-   claude는 메시지를 받으면 바로 무엇이든 내보낸다(622MB 기록을 이어 열어도 0.4초). 30초 동안 아무것도 없으면
+   claude는 메시지를 받으면 바로 무엇이든 내보낸다(622MB 기록을 이어 열어도 0.4초. 시작 훅 소식은 받기 전에도 나와 onChatEvent에서 뺀다).
+   2026-12-22 원인: 사진 여러 장이 든 줄이 8MB를 넘어 채팅 호스트가 끊었다(main이 이제 나눠 쓴다). 30초 동안 아무것도 없으면
    그 claude를 내리고 새로 띄워 한 번 더 보내고, 그래도 없으면 메시지를 입력창에 돌려놓는다 */
 const DELIVER_MS = 30000;
 function deliverArm(c, d) {
@@ -3560,7 +3570,9 @@ function toolLabel(t) {
 function onChatEvent(key, o) {
   const c = convs[key];
   if (!c) return;
-  deliverOk(c); // claude가 살아서 받고 있다
+  // claude가 살아서 받고 있다. 새로 띄운 claude는 메시지를 받기 전에도 시작 훅·명령 목록·제목 소식을 내보내고
+  // 쉬는 claude도 명령 목록 소식을 낸다: 그것만으로는 닿은 것으로 보지 않는다(2026-12-22: 닿지 않은 사진 메시지를 닿은 것으로 봐 감시가 꺼졌다)
+  if (!(o.type === 'system' && (o.hook_event === 'SessionStart' || o.subtype === 'commands_changed' || o.subtype === 'session_title_changed'))) deliverOk(c);
   const id = c.id;
   if (id !== st.active) markBusy(id);
   if (o.isReplay) {
