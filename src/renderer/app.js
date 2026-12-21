@@ -2529,8 +2529,8 @@ function newConv(s, sid, o = {}) {
     }
     const m = e.target.closest('[data-model]');
     if (m && !c.sending) { c.input.value = `/model ${m.dataset.model}`; chatSend(c); }
-     const pic = e.target.closest('img.cpic');
-    if (pic && /^file:/.test(pic.src)) window.shell.openLink(pic.src);
+    const pic = e.target.closest('img.cpic, .cinl img, .cthumbs img');
+    if (pic) openChatPic(pic);
     mdClick(e, chatBase(c));
   });
   // 경로가 틀린 그림은 같은 이름의 실제 파일을 한 번 찾아보고(그 대화에 나온 경로 → 시스템 폴더), 없으면 깨진 아이콘 대신 경로를 글로
@@ -2909,6 +2909,7 @@ function drawAttach(c) {
   c.attach = c.attach.filter((a) => c.input.value.includes(imgToken(a.n)));
   c.strip.innerHTML = c.attach.map((a) => `<span class="cimg"><img src="${a.url}"><i>#${a.n}</i><button data-n="${a.n}" title="빼기 (글 속 표시도 지운다)"><svg viewBox="0 0 8 8"><path d="M1 1l6 6M7 1L1 7"/></svg></button></span>`).join('');
   c.strip.classList.toggle('on', c.attach.length > 0);
+  c.strip.querySelectorAll('.cimg img').forEach((im) => { im.onclick = () => openChatPic(im); });
   c.strip.querySelectorAll('button').forEach((b) => {
     b.onclick = () => {
       c.input.value = c.input.value.replace(new RegExp(`\\s?\\[Image #${b.dataset.n}\\]\\s?`), ' ').replace(/^ /, '');
@@ -2933,6 +2934,12 @@ function chatContent(text, imgs) {
   }
   if (buf.trim()) out.push({ type: 'text', text: buf });
   return out.some((b) => b.type === 'image') ? out : text;
+}
+// 채팅 속 그림을 누르면 미리보기 창으로(2026-12-21 사용자 요청): 파일 그림은 그 파일,
+// 보낸 사진·도구 결과는 data: 주소라 main이 임시 파일로 써서 연다
+function openChatPic(img) {
+  if (/^file:/.test(img.src)) window.shell.openLink(img.src);
+  else if (/^data:image\//.test(img.src)) window.shell.openPic(img.src, img.parentElement?.querySelector('i')?.textContent);
 }
 // 말풍선: [Image #N] 자리에 그 이미지를 작게
 function userBubble(text, imgUrl) {

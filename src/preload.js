@@ -77,6 +77,7 @@ contextBridge.exposeInMainWorld('shell', {
   chatFiles: (id) => ipcRenderer.invoke('chat:files', id),
   chatHistory: (sessionId) => ipcRenderer.invoke('chat:history', sessionId),
   findImage: (sessionId, cwd, want) => ipcRenderer.invoke('chat:findImage', sessionId, cwd, want),
+  openPic: (url, n) => ipcRenderer.invoke('chat:openPic', url, n), // 말풍선 속 data: 그림을 미리보기 창으로
   chatExists: (ids) => ipcRenderer.invoke('chat:exists', ids),
   chatList: (id, keep) => ipcRenderer.invoke('chat:list', id, keep),
   chatRename: (sessionId, title) => ipcRenderer.invoke('chat:rename', sessionId, title),
