@@ -490,8 +490,12 @@ html.kb .cfoot,html.kb .tfoot{padding-bottom:8px}
 html.guest #home{max-width:760px;margin:0 auto}
 html.guest .cmsgs{padding-left:max(12px,calc(50% - 400px));padding-right:max(12px,calc(50% - 400px))}
 html.guest .cfoot{padding-left:max(10px,calc(50% - 400px));padding-right:max(10px,calc(50% - 400px))}
-html.guest .ccard .cbtns{display:none}
-html.guest .ccard.wait::after{content:'PC에서는 답할 수 없어요 · 폰이나 맥에서 답해 주세요';display:block;margin-top:10px;font-size:13px;color:var(--ink-3)}
+/* PC: 도구 허락 카드는 버튼 대신 '폰에서'(질문·계획 카드는 PC에서 답한다) */
+html.guest .ccard:not([data-tool="AskUserQuestion"]):not([data-tool="ExitPlanMode"]) .cbtns{display:none}
+html.guest .ccard.wait:not([data-tool="AskUserQuestion"]):not([data-tool="ExitPlanMode"])::after{content:'PC에서는 허락할 수 없어요 · Garden을 연 폰에서 허락해 주세요';display:block;margin-top:10px;font-size:13px;font-weight:600;color:var(--wait)}
+.chpane.view.answer .ccard .cbtns{display:flex}
+.cpcstop{flex:none;margin-left:auto;min-height:40px;padding:0 16px;border-radius:11px;background:var(--press);font-weight:600;font-size:14px}
+.gidle{position:fixed;left:50%;bottom:calc(var(--cfh,0px) + 16px);transform:translateX(-50%);z-index:8;max-width:calc(100% - 24px);padding:10px 16px;border-radius:12px;background:var(--ink);color:var(--bg);font-size:14px;font-weight:600;box-shadow:0 6px 24px rgba(0,0,0,.18)}
 </style>
 </head>
 <body>
@@ -1861,17 +1865,13 @@ function syncLive() {
 // 모드(맥 채팅 하단과 같은 말, '권한 무시'는 폰에서 못 고른다): 시스템마다 기억
 const PERMS = [['auto', '자동', 'Claude가 권한 결정을 처리해요', '자동'], ['manual', '수동', '변경하기 전에 항상 확인해요', '수동'], ['acceptEdits', '편집 자동 수락', '파일 편집은 자동으로 수락해요', '편집 수락'], ['plan', '계획', '변경하기 전에 계획부터 세워요', '계획']]; // 넷째 = 입력 줄 칩의 짧은 이름
 const SEND_I = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M6 11l6-6 6 6"/></svg>';
-const permOf = (id) => { try { const v = JSON.parse(localStorage.getItem('garden-chat-perm') || '{}')[id]; return PERMS.some(([k]) => k === v) ? v : 'acceptEdits'; } catch { return 'acceptEdits'; } };
+const permOf = (id) => { try { const v = JSON.parse(localStorage.getItem('garden-chat-perm') || '{}')[id]; return PERMS.some(([k]) => k === v) && !(GUEST && v === 'auto') ? v : 'acceptEdits'; } catch { return 'acceptEdits'; } }; // PC 접속은 자동 모드가 없다
 function permSave(id, v) { try { const o = JSON.parse(localStorage.getItem('garden-chat-perm') || '{}'); o[id] = v; localStorage.setItem('garden-chat-perm', JSON.stringify(o)); } catch {} }
 const CHECK_I = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
 // 아래: 입력칸 · 멈춤 · 보기 모드(다른 곳이 가진 대화) · 터미널에서 열린 대화
 function cfootDraw() {
   if (!CH) return;
   const f = $('cfoot'), c = convOf(CH.sid), live = CH.live;
-  if (GUEST) { // PC 접속 1단계: 읽기만
-    f.innerHTML = `<div class="cwait">${PC_W}<span><b>PC에서는 읽기만 돼요</b><small>${live?.busy ? `${live.by === 'mac' ? '맥' : esc(live.by)}에서 진행 중이에요 · ` : ''}보내기·허락은 폰이나 맥에서 해 주세요</small></span></div>`;
-    return setCfh();
-  }
   const keep = f.querySelector('#cinput');
   if (keep) draftSet(CH.sys, 'c', keep.value); // 입력칸이 기다림 줄로 바뀌어도 글은 남는다
   const focus = keep && document.activeElement === keep;
@@ -1885,9 +1885,11 @@ function cfootDraw() {
   // 대화를 두꺼운 옅은 테두리로 감싸고, 입력칸·허락 버튼 대신 한 줄. 끝나면 풀리고 여기서 보내면 이어 쓴다
   const view = !!live?.busy && live.by !== 'me';
   $('chpane').classList.toggle('view', view);
+  $('chpane').classList.toggle('answer', view && !!live.answer); // PC 접속을 연 폰: PC가 시킨 일의 허락은 여기서(카드 버튼을 보인다)
   if (view) {
     const who = live.by === 'mac' ? '맥' : live.by;
-    f.innerHTML = `<div class="cwait">${live.by === 'mac' ? LAPTOP_W : PHONE_W}<span><b>${esc(who)}</b>에서 진행 중이에요<small>끝나면 이어서 쓸 수 있어요</small></span></div>`;
+    f.innerHTML = live.answer ? `<div class="cwait">${PC_W}<span><b>PC</b>에서 진행 중이에요<small>Claude가 묻는 허락은 여기서 해요</small></span><button class="cpcstop" id="cpcstop">멈추기</button></div>`
+      : `<div class="cwait">${live.by === 'mac' ? LAPTOP_W : live.pc ? PC_W : PHONE_W}<span><b>${esc(who)}</b>에서 진행 중이에요<small>끝나면 이어서 쓸 수 있어요</small></span></div>`;
     return setCfh();
   }
   const mine = live?.busy && live.by === 'me', perm = permOf(CH.sys), pm = PERMS.find(([k]) => k === perm);
@@ -2110,7 +2112,7 @@ async function csend() {
 function permSheet() {
   if (!CH) return;
   const cur = permOf(CH.sys);
-  $('csheet').innerHTML = `<div class="sh" role="dialog" aria-label="모드"><div class="grab"></div><h3>모드</h3><div class="list">${PERMS.map(([k, n, d]) => `<button class="row" data-perm="${k}"><span class="ck">${k === cur ? CHECK_I : ''}</span><span class="t"><b>${esc(n)}</b><small class="d">${esc(d)}</small></span></button>`).join('')}</div><p class="cnote">'권한 무시'는 폰에서 쓸 수 없어요</p></div>`;
+  $('csheet').innerHTML = `<div class="sh" role="dialog" aria-label="모드"><div class="grab"></div><h3>모드</h3><div class="list">${PERMS.filter(([k]) => !(GUEST && k === 'auto')).map(([k, n, d]) => `<button class="row" data-perm="${k}"><span class="ck">${k === cur ? CHECK_I : ''}</span><span class="t"><b>${esc(n)}</b><small class="d">${esc(d)}</small></span></button>`).join('')}</div><p class="cnote">${GUEST ? 'PC에서는 자동·권한 무시를 쓸 수 없어요. Claude가 묻는 허락은 폰에서 해요' : "'권한 무시'는 폰에서 쓸 수 없어요"}</p></div>`;
   $('csheet').hidden = false;
 }
 async function cstop() {
@@ -2203,6 +2205,7 @@ $('cfoot').addEventListener('mousedown', (e) => { if (e.target.closest(CKEEP)) e
 $('cfoot').addEventListener('click', (e) => {
   if (e.target.closest('#csend')) return csend();
   if (e.target.closest('#cstop')) return cstop();
+  if (e.target.closest('#cpcstop')) return cstop(); // PC가 띄운 claude를 폰에서 멈춤(Face ID)
   if (e.target.closest('#cfromterm')) return fromTerm();
   if (e.target.closest('#cperm')) return permSheet();
   if (e.target.closest('#cpic')) { if (CH && CH.pics.length >= PICS_MAX) return add(`사진은 한 번에 ${PICS_MAX}장까지 보낼 수 있어요`, 'cnote'); return $('cfile').click(); }
@@ -2237,7 +2240,7 @@ function convSheet() {
     const tag = c.live?.wait ? '<span class="st wait">기다림</span>' : c.live?.busy ? '<span class="st busy">작업 중</span>' : c.term ? `<span class="tb" aria-label="터미널에서 열림">${TERM_S}</span>` : '';
     return `<button class="row${c.sid === CH.sid ? ' on' : ''}" data-sid="${esc(c.sid)}"><span class="t"><b>${esc(c.title)}</b><small>${agoT(c.at)}${c.term ? ' · 터미널에서 열림' : ''}</small></span>${tag}</button>`;
   }).join('');
-  $('csheet').innerHTML = `<div class="sh" role="dialog" aria-label="대화 목록"><div class="grab"></div><h3>대화</h3><div class="list">${GUEST ? '' : `<button class="row" data-sid=""><span class="nw">${PLUS_I}</span><span class="t"><b>새 대화</b></span></button>`}${rows}</div></div>`;
+  $('csheet').innerHTML = `<div class="sh" role="dialog" aria-label="대화 목록"><div class="grab"></div><h3>대화</h3><div class="list"><button class="row" data-sid=""><span class="nw">${PLUS_I}</span><span class="t"><b>새 대화</b></span></button>${rows}</div></div>`;
   $('csheet').hidden = false;
 }
 $('csheet').addEventListener('click', (e) => {
@@ -2357,16 +2360,16 @@ const sysNames = (ids) => (ids || []).map((id) => D?.systems?.[id]?.name || id).
 function pcTop() {
   if (GUEST) {
     const p = D.pc;
-    return p ? `<div class="pcbar"><span class="pci">${PC_I}</span><span><b>PC 접속 · 보기만</b><small>${esc(p.by || '폰')}에서 열었어요 · 길어도 ${durT(p.max - now())} 뒤 끝나요 · 15분 동안 안 쓰면 끝나요</small></span><button data-gact="leave">끝내기</button></div>` : '';
+    return p ? `<div class="pcbar"><span class="pci">${PC_I}</span><span><b>PC 접속</b><small>${esc(p.by || '폰')}에서 열었어요 · Claude가 묻는 허락은 그 폰에서 · 길어도 ${durT(p.max - now())} 뒤 끝나요 · 15분 동안 안 쓰면 끝나요</small></span><button data-gact="leave">끝내기</button></div>` : '';
   }
   const g = D.guest;
   if (!g) return '';
-  if (g.session) return `<div class="pcbar live"><span class="pci">${PC_I}</span><span><b>PC 접속 중 · 보기만</b><small>${esc(g.session.name)} · ${agoM(g.session.start) === '방금' ? '방금 들어옴' : agoM(g.session.start) + '째'} · ${esc(sysNames(g.systems))}</small></span><button data-gact="end">끝내기</button></div>`;
+  if (g.session) return `<div class="pcbar live"><span class="pci">${PC_I}</span><span><b>PC 접속 중</b><small>${esc(g.session.name)} · ${agoM(g.session.start) === '방금' ? '방금 들어옴' : agoM(g.session.start) + '째'} · ${esc(sysNames(g.systems))}</small></span><button data-gact="end">끝내기</button></div>`;
   return `<button class="pcbar" data-gact="sheet"><span class="pci">${PC_I}</span><span><b>PC를 기다리는 중</b><small>${g.mine ? '눌러서 PC 화면의 숫자 넣기' : esc(g.byName) + '에서 열었어요'} · ${mmss(g.until - now())} 남음</small></span><span class="chev">›</span></button>`;
 }
 function pcSection() {
   if (GUEST || D.guest) return '';
-  return `<h2><span>PC 접속</span></h2><div class="list"><button class="row" data-gact="sheet"><span class="pci">${PC_I}</span><span class="t"><b>PC에서 열기</b><small>PC방처럼 설치할 수 없는 곳에서 잠깐 · 보기만</small></span><span class="chev">›</span></button></div>`;
+  return `<h2><span>PC 접속</span></h2><div class="list"><button class="row" data-gact="sheet"><span class="pci">${PC_I}</span><span class="t"><b>PC에서 열기</b><small>PC방처럼 설치할 수 없는 곳에서 잠깐</small></span><span class="chev">›</span></button></div>`;
 }
 function gsheetOpen() {
   if (GUEST) return;
@@ -2409,7 +2412,7 @@ function gdraw() {
   if (G.step === 'pick') {
     const ids = (D?.sections || []).flatMap((x) => x.ids);
     const rows = ids.map((id) => `<button class="row${G.pick.has(id) ? ' on' : ''}" data-gpick="${esc(id)}">${icon(id)}<span class="t"><b>${esc(D.systems[id]?.name || id)}</b></span><span class="ck">${G.pick.has(id) ? CHECK_I : ''}</span></button>`).join('');
-    body = `<h3>PC에서 열기</h3><p class="gp">PC방처럼 Tailscale을 깔 수 없는 곳에서 <b>설치 없이</b> 잠깐 들어가요. 지금은 <b>보기만</b> 돼요(시스템 화면·채팅 읽기, 터미널 없음).</p>
+    body = `<h3>PC에서 열기</h3><p class="gp">PC방처럼 Tailscale을 깔 수 없는 곳에서 <b>설치 없이</b> 잠깐 들어가요. 시스템 화면은 보기만 하고, 채팅은 보낼 수 있어요. <b>Claude가 묻는 허락은 이 폰에서</b> 해요. 터미널은 없어요.</p>
       <div class="list">${rows || '<div class="empty">외부 기기에서 보이는 시스템이 없어요.</div>'}</div>
       <p class="gp sm">여는 동안만 인터넷 주소가 열리고, PC에서 15분 동안 안 쓰거나 3시간이 지나면 저절로 끝나요.</p>
       <p class="gerr">${esc(G.msg)}</p><button class="gbig" data-gact="open"${G.pick.size && !G.busy ? '' : ' disabled'}>Face ID로 열기</button><button class="glink" data-gact="close">취소</button>`;
@@ -2421,7 +2424,7 @@ function gdraw() {
   } else if (G.step === 'peek') {
     const pk = G.peek || {};
     body = `<h3>이 PC를 들일까요?</h3><div class="list"><div class="row"><span class="pci">${PC_I}</span><span class="t"><b>${esc(pk.name || 'PC')}</b><small>IP ${esc(pk.ip || '알 수 없음')} · ${esc(sinceT(pk.at || now()))} 숫자를 띄웠어요</small></span></div></div>
-      <p class="gp">볼 시스템: ${esc(sysNames(g?.systems))} · 보기만</p><p class="gerr">${esc(G.msg)}</p>
+      <p class="gp">볼 시스템: ${esc(sysNames(g?.systems))}</p><p class="gerr">${esc(G.msg)}</p>
       <button class="gbig" data-gact="admit"${G.busy ? ' disabled' : ''}>Face ID로 들이기</button><button class="glink" data-gact="back">아니에요</button>`;
   }
   const box = $('gbody'), keep = box.scrollTop;
@@ -2491,8 +2494,18 @@ if (GUEST) {
     gAct = t;
     postJ('/garden/guest/alive').then((r) => { if (r && !r.ok) location.replace('/'); });
   };
-  for (const k of ['pointerdown', 'keydown', 'wheel', 'touchstart']) addEventListener(k, act, { capture: true, passive: true });
-  addEventListener('message', (e) => { const f = $('frame').querySelector('iframe'); if (f && e.source === f.contentWindow && e.data?.garden === 'active') act(); });
+  let lastIn = now();
+  const touch = () => { lastIn = now(); document.querySelector('.gidle')?.remove(); act(); };
+  for (const k of ['pointerdown', 'keydown', 'wheel', 'touchstart']) addEventListener(k, touch, { capture: true, passive: true });
+  addEventListener('message', (e) => { const f = $('frame').querySelector('iframe'); if (f && e.source === f.contentWindow && e.data?.garden === 'active') touch(); });
+  // 13분 동안 손대지 않으면 '곧 끝나요'(Claude 답을 기다리며 가만히 있다가 끊기지 않게)
+  setInterval(() => {
+    if (now() - lastIn < 13 * 60e3 || document.querySelector('.gidle')) return;
+    const b = document.createElement('div');
+    b.className = 'gidle';
+    b.textContent = '2분 뒤 PC 접속이 끝나요 · 마우스를 움직이면 이어져요';
+    document.body.append(b);
+  }, 15e3);
   setInterval(async () => { const o = await getJ('/garden/guest/wait'); if (o && o.state !== 'in') location.replace('/'); }, 10000);
   setInterval(() => { if (!$('home').hidden && D) render(); }, 30000); // 남은 시간
 }

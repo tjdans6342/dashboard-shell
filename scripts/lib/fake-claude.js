@@ -129,6 +129,7 @@ function onLine(o) {
     return out({ type: 'control_request', request_id: waiting, request: { subtype: 'can_use_tool', tool_name: 'Bash', input: { command: 'echo 원래명령', description: '시험' } } });
   }
   if (/slow/.test(text)) return setTimeout(() => reply('천천히'), 1500);
+  if (/showargs/.test(text)) return reply('ARGS ' + JSON.stringify(a)); // 띄울 때 받은 인자(PC 접속 채팅의 --settings ask 확인)
   if (/handback/.test(text)) return handbackRun(uuid, /resume/.test(text));
   if (/agent/.test(text)) return agentRun(uuid);
   reply('안녕하세요 ' + text);

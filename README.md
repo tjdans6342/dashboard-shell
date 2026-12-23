@@ -159,7 +159,7 @@ src/
   remote/jobs.js   정기 작업: 시스템의 jobs.mjs를 1시간마다·맥이 깰 때 실행(미루기·출력 없음 10분·전체 3시간 제한·알림 줄)
   gate/main.swift  Garden Gate: 메뉴 막대 앱(Garden.app 안쪽 로그인 항목). 문을 띄우고 지키며 메뉴 막대 아이콘과 패널을 그림
   gate/panel.html  Garden Gate 화면: 메뉴 막대 패널(Claude 현황·정기 작업·외부 기기 연결) + 설정 창(#settings: 기기·보일 시스템·접속 기록·정기 작업)
-  remote/door.js  문: 아이폰(Tailscale)에서 온 요청을 확인하고 시스템으로 넘김. 시스템마다 파일 입구(폰의 파일 보기, 시스템 폴더 안 파일만). PC 접속(설치 없이 잠깐, 보기만)의 손님 입구
+  remote/door.js  문: 아이폰(Tailscale)에서 온 요청을 확인하고 시스템으로 넘김. 시스템마다 파일 입구(폰의 파일 보기, 시스템 폴더 안 파일만). PC 접속(설치 없이 잠깐)의 손님 입구
   remote/phone.html  외부 기기(폰)의 Garden 화면: 첫 화면(맥 상태·Claude 현황과 플랜 사용량·터미널·시스템 목록) + 시스템 [화면 | Claude] + Claude 안 채팅(사진 보내기·붙여넣기, 답 속 파일 경로를 눌러 파일 보기 포함)·터미널(보기·이어 쓰기·옮기기)
   md-page.js    마크다운·JSON 문서 페이지(맥 미리보기 창과 폰의 파일 보기가 함께 씀)
   chat-core.js  채팅 claude를 띄우는 명령·대화 기록 읽기·답 속 그림 찾기(맥 앱과 Garden Gate가 함께 씀)
@@ -192,7 +192,7 @@ scripts/
 - [x] 터미널 토글·크기·위치 전환, 창 크기·위치 복원
 - [x] 루트 폴더 자동 탐색, 설정 저장·복원
 - [x] 서버형 대시보드(`.server.json`·고정 URL) 연결
-- [ ] 아이폰에서 접속 (설계: [`docs/remote-access.md`](docs/remote-access.md)). 1·2단계 끝, 5단계(덮개 닫고 쓰기) 중: Garden Gate가 늘 켜져 앱 없이도 폰에서 열림, 맥이 뜨거우면 외부 기기 요청을 줄이는 안전장치, 외부 기기 연결(아이폰·아이패드·노트북 등 내 Tailscale 기기)은 메뉴 막대 Garden 아이콘 패널에서. PC방처럼 Tailscale을 깔 수 없는 곳은 폰의 'PC에서 열기'(쓰는 동안만 공개 주소, PC 화면의 숫자를 폰에 넣어 들임, 지금은 보기만)
+- [ ] 아이폰에서 접속 (설계: [`docs/remote-access.md`](docs/remote-access.md)). 1·2단계 끝, 5단계(덮개 닫고 쓰기) 중: Garden Gate가 늘 켜져 앱 없이도 폰에서 열림, 맥이 뜨거우면 외부 기기 요청을 줄이는 안전장치, 외부 기기 연결(아이폰·아이패드·노트북 등 내 Tailscale 기기)은 메뉴 막대 Garden 아이콘 패널에서. PC방처럼 Tailscale을 깔 수 없는 곳은 폰의 'PC에서 열기'(쓰는 동안만 공개 주소, PC 화면의 숫자를 폰에 넣어 들임. 시스템 화면은 보기만, 채팅은 보내고 Claude가 묻는 허락은 폰에서)
 
 ## 기술
 

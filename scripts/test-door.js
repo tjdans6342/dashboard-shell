@@ -76,7 +76,7 @@ function send(doorPort, { host = HOST, port = null, method = 'GET', path: p = '/
   let STOPPED = null, HOLD = null; // 한 시스템은 한 곳에서만: 가짜 '잡은 곳'
   let TERM_HOLD = null; // 폰 터미널: 가짜 '이어 쓰는 기기'
   let CHAT_CALLS = [];
-  const FAKE_CHAT = { list: async () => ({ convs: [], term: null, hasTerm: false }), history: () => [], open: async () => ({ procs: [], events: [], off() {} }), send: async (sys, sid, text) => (CHAT_CALLS.push(['send', sys, text]), { ok: true, hk: 'h1' }), reply: async () => ({ ok: true, tool: 'Bash' }), stop: async (sys, hk) => (CHAT_CALLS.push(['stop', hk]), { ok: true }), procOf: (sys, hk) => (hk === 'mine' ? { dev: door.devices.list()[0].id } : hk === 'mac' ? { dev: null } : null), fromTerm: async () => ({ ok: true, sid: 'x' }), toTerm: async () => ({ ok: true }) };
+  const FAKE_CHAT = { list: async () => ({ convs: [], term: null, hasTerm: false }), history: () => [], open: async () => ({ procs: [], events: [], off() {} }), send: async (sys, sid, text, dev, perm) => (CHAT_CALLS.push(['send', sys, text, dev.id, perm]), { ok: true, hk: 'h1' }), reply: async (sys, hk, rq, allow, answers, message, dev, opener) => (CHAT_CALLS.push(['reply', hk, dev.id, opener]), { ok: true, tool: 'Bash' }), stop: async (sys, hk, dev, opener) => (CHAT_CALLS.push(['stop', hk, dev.id, opener]), { ok: true }), procOf: (sys, hk) => (hk === 'mine' ? { dev: door.devices.list()[0].id } : hk === 'mac' ? { dev: null } : hk === 'pcown' ? { dev: 'guest' } : null), fromTerm: async () => ({ ok: true, sid: 'x' }), toTerm: async () => ({ ok: true }) };
   const FAKE_TERMS = { list: async () => [], open: async () => null, write: async () => ({ ok: true }), take: async () => ({ ok: true }), start: async () => ({ ok: true, started: true }), holder: () => TERM_HOLD };
   // 파일 보기: 임시 폴더에 가짜 시스템 폴더(한글·#·공백 경로, 숨김 파일, 폴더 밖을 가리키는 링크)
   const FROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'garden-files-test-'));
@@ -473,9 +473,18 @@ function send(doorPort, { host = HOST, port = null, method = 'GET', path: p = '/
     const wr = await gsend({ port: 10000, method: 'POST', path: '/api/x', headers: { ...PC, origin: G10, 'content-type': 'application/json' }, body: '{}' });
     check('PC 접속 1단계는 보기만: 시스템 화면의 저장 → 403·서버에 안 닿음', wr.status === 403 && A.seen.length === n1, wr.status);
     check('PC 채팅: 고른 시스템은 읽기, 안 고른 시스템은 404', (await gsend({ path: '/garden/chat/list?sys=a', headers: PC })).status === 200 && (await gsend({ path: '/garden/chat/list?sys=b', headers: PC })).status === 404);
+    // PC 접속 2단계: 보내기(자동·권한 무시 모드는 안 됨, Face ID 없이: 들일 때 폰에서 받았다), 멈추기는 PC가 띄운 것만, 옮기기는 없음. 도구 허락 거절은 agent가 한다
+    const pcp = (path, b) => gsend({ method: 'POST', path, headers: { ...PC, origin: G8, 'content-type': 'application/json' }, body: JSON.stringify(b || {}) });
     const cs0 = CHAT_CALLS.length;
-    const cs = await gsend({ method: 'POST', path: '/garden/chat/send?sys=a', headers: { ...PC, origin: G8, 'content-type': 'application/json' }, body: JSON.stringify({ text: 'rm -rf' }) });
-    check('PC 채팅 보내기·허락·멈추기 → 403(읽기만)·맥에 안 닿음', cs.status === 403 && (await gsend({ method: 'POST', path: '/garden/chat/reply?sys=a', headers: { ...PC, origin: G8 }, body: '{}' })).status === 403 && (await gsend({ method: 'POST', path: '/garden/chat/stop?sys=a', headers: { ...PC, origin: G8 }, body: '{}' })).status === 403 && CHAT_CALLS.length === cs0);
+    const cs = await pcp('/garden/chat/send?sys=a', { text: '안녕' });
+    check('PC 채팅 보내기 → 맥 안쪽(chat.send)까지 · PC(guest)로 · 기본 모드 편집 자동 수락', cs.status === 200 && cs.json?.ok === true && JSON.stringify(CHAT_CALLS.at(-1)) === JSON.stringify(['send', 'a', '안녕', 'guest', 'acceptEdits']), [cs.status, CHAT_CALLS.at(-1)]);
+    check('PC 채팅: 자동·권한 무시 모드 → 400(맥에 안 닿음)', (await pcp('/garden/chat/send?sys=a', { text: 'x', perm: 'auto' })).status === 400 && (await pcp('/garden/chat/send?sys=a', { text: 'x', perm: 'bypassPermissions' })).status === 400 && CHAT_CALLS.length === cs0 + 1);
+    check('PC 채팅: 안 고른 시스템에 보내기 → 404', (await pcp('/garden/chat/send?sys=b', { text: 'x' })).status === 404);
+    check('PC 채팅: 남이 띄운 대화는 못 멈춤, PC가 띄운 것은 멈춤', (await pcp('/garden/chat/stop?sys=a', { hk: 'mine' })).status === 403 && (await pcp('/garden/chat/stop?sys=a', { hk: 'pcown' })).json?.ok === true && JSON.stringify(CHAT_CALLS.at(-1)) === JSON.stringify(['stop', 'pcown', 'guest', false]));
+    check('PC 채팅: 대화 옮기기 → 403', (await pcp('/garden/chat/toterm?sys=a', { sid: 'x' })).status === 403 && (await pcp('/garden/chat/fromterm?sys=a', {})).status === 403);
+    const rp0 = await pcp('/garden/chat/reply?sys=a', { hk: 'pcown', rq: 'r', allow: true });
+    check('PC 채팅: 허락 답은 PC(guest)로 넘기고 폰 몫(opener)이 아님(도구 허락은 agent가 거절)', rp0.status === 200 && JSON.stringify(CHAT_CALLS.at(-1)) === JSON.stringify(['reply', 'pcown', 'guest', false]), CHAT_CALLS.at(-1));
+    check('PC를 연 폰의 허락 답은 opener로 넘김(PC가 띄운 claude에 답할 수 있게)', (await post('/garden/chat/reply?sys=a', { hk: 'pcown', rq: 'r', allow: true })).json?.ok === true && JSON.stringify(CHAT_CALLS.at(-1)) === JSON.stringify(['reply', 'pcown', door.devices.list()[0].id, true]), CHAT_CALLS.at(-1));
     const none = ['/garden/term/stream?sys=a', '/garden/memo?sys=a', '/garden/push/key', '/sw.js', '/garden/pair/open', '/garden/guest'];
     const noneR = await Promise.all(none.map((x) => gsend({ path: x, headers: PC })));
     check('PC에는 폰 입구의 길이 없음(터미널·메모·알림·기기 연결·PC 접속 열기)', noneR.every((r) => r.status === 404), noneR.map((r) => r.status));

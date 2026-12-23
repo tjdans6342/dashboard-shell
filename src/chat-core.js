@@ -18,6 +18,8 @@ function chatCommand(opts = {}, sessionId = null, bin = 'claude') {
   let args = `${bin} -p --input-format stream-json --output-format stream-json --verbose --include-partial-messages --replay-user-messages --permission-mode ${perm} --permission-prompt-tool stdio`;
   if (/^[\w.-]{1,40}$/.test(opts.model || '')) args += ` --model ${opts.model}`;
   if (CHAT_EFFORTS.includes(opts.effort)) args += ` --effort ${opts.effort}`;
+  // PC 접속(손님)의 채팅: 미리 허락해 둔 규칙(allow)도 묻게(ask가 allow를 이긴다, 2.1.34x 실제 claude로 확인). 허락은 폰에서 받는다
+  if (Array.isArray(opts.ask) && opts.ask.length) args += ` --settings '${JSON.stringify({ permissions: { ask: opts.ask } }).replace(/'/g, "'\\''")}'`;
   return args + (SID_RE.test(sessionId || '') ? ` --resume ${sessionId}` : '');
 }
 
