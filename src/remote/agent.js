@@ -325,6 +325,15 @@ const TERM_ASSETS = (() => {
    답하는 중인 claude는 가진 쪽(meta.by·dev)만 보내고 허락하고 멈춘다. 끝나 쉬는 중이면 먼저 보내는 쪽이 그것을 끄고 자기 쪽에서 --resume.
    모드는 폰에서 고른다(자동·수동·편집 자동 수락·계획, '권한 무시'는 안 된다. meta.perm), 허락에 답할 때 도구 입력은 문이 받은 원래 것만 쓴다(질문 카드의 답만 덧붙임) */
 const PHONE_PERMS = ['auto', 'manual', 'acceptEdits', 'plan'];
+// PC 접속(손님)의 채팅: 자동(분류기가 허락)·권한 무시는 안 되고, 미리 허락해 둔 규칙도 묻게 띄운다(허락은 폰에서). 2026-12-23 사용자와 정함
+const GUEST_PERMS = ['acceptEdits', 'plan', 'manual'];
+function guestAsk(s) {
+  const out = new Set();
+  for (const f of [path.join(os.homedir(), '.claude', 'settings.json'), path.join(s.cwd, '.claude', 'settings.json'), path.join(s.cwd, '.claude', 'settings.local.json')]) {
+    try { for (const r of JSON.parse(fs.readFileSync(f, 'utf8'))?.permissions?.allow || []) if (typeof r === 'string' && r.length < 300) out.add(r); } catch {}
+  }
+  return [...out].slice(0, 200);
+}
 const CHAT_SOCK = path.join(rDir, 'chat.sock');
 const CLAUDE_BIN = process.env.GARDEN_TEST_CLAUDE || 'claude'; // 시험: 가짜 claude
 const PHONE_CHAT_IDLE = 20 * 60e3;
@@ -658,7 +667,8 @@ const chat = {
     return { procs, events: events.filter((e) => !answered(e.hk, e.o)), off };
   },
   async send(sys, sid, text, dev, perm = 'acceptEdits', images = []) {
-    if (!PHONE_PERMS.includes(perm)) return { ok: false, why: '폰에서는 이 모드를 쓸 수 없어요' };
+    const pc = dev.id === 'guest'; // PC 접속(손님)
+    if (!(pc ? GUEST_PERMS : PHONE_PERMS).includes(perm)) return { ok: false, why: pc ? 'PC에서는 이 모드를 쓸 수 없어요' : '폰에서는 이 모드를 쓸 수 없어요' };
     const s = systemOf(sys);
     if (!s?.exists) return { ok: false, why: '없는 시스템이에요' };
     text = String(text || '').slice(0, 32000);
@@ -689,7 +699,7 @@ const chat = {
       hk = `${key}#${Date.now().toString(36)}`;
       const meta = { key, sys, sessionId: sid || null, busy: false, by: 'phone', dev: dev.id, devName: dev.name, perm };
       procOf(hk, meta);
-      const r = await chatClient().call('popen', hk, { file: '/bin/zsh', args: ['-l', '-c', 'exec ' + chatCommand({ perm }, sid, CLAUDE_BIN)], cwd: s.cwd, env: termEnv(sys, false), meta }).catch(() => null);
+      const r = await chatClient().call('popen', hk, { file: '/bin/zsh', args: ['-l', '-c', 'exec ' + chatCommand({ perm, ask: pc ? guestAsk(s) : null }, sid, CLAUDE_BIN)], cwd: s.cwd, env: termEnv(sys, false), meta }).catch(() => null);
       if (!r?.pid) { cProc.delete(hk); return { ok: false, why: 'Claude를 켜지 못했어요' }; }
       log('외부 기기에서 채팅을 켬', sys, dev.name);
     }
@@ -704,13 +714,15 @@ const chat = {
     if (p.sid) broadcast({ ev: 'chat-phone', d: { sid: p.sid } }, 'app'); // 맥에 같은 대화가 열려 있으면 따라 보게
     return { ok: true, hk };
   },
-  // 허락·질문·계획에 답한다. 도구 입력은 문이 받은 원래 것(폰이 바꿔 보내지 못하게), 질문 카드는 답만 덧붙인다
-  async reply(sys, hk, rq, allow, answers, message, dev) {
+  // 허락·질문·계획에 답한다. 도구 입력은 문이 받은 원래 것(폰이 바꿔 보내지 못하게), 질문 카드는 답만 덧붙인다.
+  // opener = PC 접속을 연 폰: PC가 띄운 claude의 허락은 그 폰이 한다. PC는 질문·계획 카드만(도구 허락은 못 한다)
+  async reply(sys, hk, rq, allow, answers, message, dev, opener = false) {
     const p = cProc.get(hk);
     if (!p || p.sys !== sys) return { ok: false, why: '이 대화는 이미 끝났어요' };
-    if (p.by !== 'phone' || p.dev !== dev.id) return { ok: false, why: '다른 곳에서 진행 중인 차례예요. 그쪽에서 답할 수 있어요' };
+    if (p.by !== 'phone' || (p.dev !== dev.id && !(opener && p.dev === 'guest'))) return { ok: false, why: '다른 곳에서 진행 중인 차례예요. 그쪽에서 답할 수 있어요' };
     const a = p.asks.get(rq);
     if (!a || p.answered.has(rq)) return { ok: false, why: '이미 답했거나 끝난 요청이에요' };
+    if (dev.id === 'guest' && a.tool !== 'AskUserQuestion' && a.tool !== 'ExitPlanMode') return { ok: false, why: 'PC에서는 허락할 수 없어요. 폰에서 허락해 주세요' };
     let input = a.input;
     if (allow && a.tool === 'AskUserQuestion') {
       const ans = {};
@@ -729,10 +741,10 @@ const chat = {
   // 그 시스템 Garden 터미널의 claude만(가볍게, 폰 터미널 줄의 '채팅으로 옮기기'가 3초마다 묻는다)
   async termOf(sys) { const c = await termClaudeIn(sys).catch(() => null); return c ? { sid: c.sid, status: c.status } : null; },
   procOf: (sys, hk) => { const p = cProc.get(hk); return p && p.sys === sys ? chatStateOf(hk, p) : null; },
-  async stop(sys, hk, dev) {
+  async stop(sys, hk, dev, opener = false) {
     const p = cProc.get(hk);
     if (!p || p.sys !== sys) return { ok: false, why: '이미 끝났어요' };
-    if (p.by !== 'phone' || p.dev !== dev.id) return { ok: false, why: '다른 곳에서 진행 중인 차례예요' };
+    if (p.by !== 'phone' || (p.dev !== dev.id && !(opener && p.dev === 'guest'))) return { ok: false, why: '다른 곳에서 진행 중인 차례예요' };
     await chatc.call('pkill', hk).catch(() => {});
     return { ok: true };
   },
@@ -963,6 +975,14 @@ function guestEvent(ev, info) {
   if (ev === 'open') { if (gFunnel.state === 'error') gFunnel = { state: 'off' }; guestSync(); }
   if (ev === 'end') {
     for (const [id, h] of holder) if (h.who === 'ext:guest') holder.delete(id);
+    // PC가 띄운 채팅 claude는 연 폰이 이어받는다(하던 일은 끊지 않고, 남은 허락·멈추기는 폰에서)
+    const name = door.devices.list().find((d) => d.id === info?.by)?.name || '폰';
+    for (const [hk, p] of cProc) {
+      if (p.dev !== 'guest') continue;
+      Object.assign(p, { dev: info?.by || null, devName: name });
+      chatc?.call('pmeta', hk, { dev: p.dev, devName: name }).catch(() => {});
+      if (p.sys) cEmit(p.sys, 'state', chatStateOf(hk, p));
+    }
     guestSync();
   }
   const t = door.pushTargets().find((x) => x.id === info?.by);
@@ -1194,7 +1214,8 @@ function pushTick() {
     const fromPhone = chat ? [...cProc.values()].some((p) => p.sid === j.sessionId && p.by === 'phone') : tHold.has(s.id);
     if (!fromPhone && attended()) continue; // 맥에서 시킨 일은 맥 앞에 아무도 없을 때만
     const mins = prev.busyAt ? Math.round((Date.now() - prev.busyAt) / 60e3) : 0;
-    const body = ev === 'wait' ? WAIT_SAY[WAIT_WHY[j.waitingFor]] || '기다려요' : `끝났어요${mins >= 1 ? ` · ${mins}분` : ''}`;
+    const pcRun = chat && [...cProc.values()].some((p) => p.sid === j.sessionId && p.dev === 'guest'); // PC 접속에서 시킨 일: 허락은 폰에서
+    const body = ev === 'wait' ? (pcRun ? `PC에서 시킨 일이 ${WAIT_SAY[WAIT_WHY[j.waitingFor]] || '기다려요'} · 눌러서 답해 주세요` : WAIT_SAY[WAIT_WHY[j.waitingFor]] || '기다려요') : `끝났어요${mins >= 1 ? ` · ${mins}분` : ''}`;
     const url = chat && SID_RE.test(j.sessionId || '') ? `/#${encodeURIComponent(s.id)}:chat:${j.sessionId}` : `/#${encodeURIComponent(s.id)}:${chat ? 'chat' : 'term'}`;
     for (const t of targets) if (!door.lookingAt(t.id, s.id, 15e3)) pushOne(t, { title: s.name, body, tag: k, url });
   }

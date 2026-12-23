@@ -670,6 +670,48 @@ function req(port, { host, method = 'GET', path: p = '/', headers = {}, body }) 
     check('채팅 → 터미널: 채팅 claude를 내리고 셸에 claude --resume', tt?.ok === true && rep.includes(`claude --resume ${sid}`) && !(await cc.call('plist')).some((x) => x.meta.sessionId === sid), [tt, rep.slice(-120)]);
     const rows = (await app.call('logRows')).map((r) => r.ev);
     check('기록: 채팅 보기·보냄·허락·옮김', ['chat', 'chat-send', 'chat-reply', 'chat-move'].every((e) => rows.includes(e)), rows.slice(0, 12));
+    // PC 접속 2단계(2026-12-23): PC가 채팅을 보내고, Claude가 묻는 도구 허락은 PC를 연 폰만 한다. PC 접속이 끝나면 그 claude는 그 폰이 이어받는다
+    {
+      const gopen = await req(st.doorPort, { host, method: 'POST', path: '/garden/guest/open', headers: P, body: JSON.stringify({ systems: [sys.id] }) });
+      await sleep(300);
+      const gport = JSON.parse(fs.readFileSync(path.join(ud, 'remote', 'config.json'), 'utf8')).guestPort;
+      const pcUA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+      const pcH = (more = {}) => ({ 'x-forwarded-for': '203.0.113.9', 'user-agent': pcUA, ...more });
+      const pe = await req(gport, { host: `${host}:8443`, path: '/', headers: pcH({ 'sec-fetch-dest': 'document' }) });
+      const code = /id="code">(\d{3}) (\d{3})</.exec(pe.buf.toString());
+      const rq0 = [].concat(pe.headers['set-cookie'] || [])[0]?.split(';')[0];
+      const adm = await post('/garden/guest/admit', { code: code && code[1] + code[2] });
+      const gw = await req(gport, { host: `${host}:8443`, path: '/garden/guest/wait', headers: pcH({ cookie: rq0 }) });
+      const gk = [].concat(gw.headers['set-cookie'] || []).find((c) => c.startsWith('garden_guest='))?.split(';')[0];
+      const PCH = pcH({ cookie: gk, origin: `https://${host}:8443`, 'content-type': 'application/json' });
+      const pcPost = async (p, b) => (await req(gport, { host: `${host}:8443`, method: 'POST', path: p + '?sys=' + sys.id, headers: PCH, body: JSON.stringify(b) })).json;
+      check('PC 접속 열고 들임(채팅 시험)', gopen.status === 200 && adm?.ok === true && !!gk, [gopen.status, adm]);
+      check('PC는 자동·권한 무시 모드로 못 보냄', (await pcPost('/garden/chat/send', { sid: null, text: 'x', perm: 'auto' }))?.ok === false && (await pcPost('/garden/chat/send', { sid: null, text: 'x', perm: 'bypassPermissions' }))?.ok === false);
+      const a1 = await pcPost('/garden/chat/send', { sid: null, text: 'showargs' });
+      const EV = (hk, t) => es.evs.filter(([e, d]) => e === 'e' && d.hk === hk && d.o.type === t).map(([, d]) => d.o);
+      await until(() => EV(a1?.hk, 'assistant').length);
+      const argText = EV(a1?.hk, 'assistant')[0]?.content?.[0]?.text || '';
+      let userAllow = [];
+      try { userAllow = JSON.parse(fs.readFileSync(path.join(os.homedir(), '.claude', 'settings.json'), 'utf8'))?.permissions?.allow || []; } catch {}
+      check('PC가 새 대화를 보냄 → PC가 띄운 claude', a1?.ok === true && /~p\d+#/.test(a1.hk), a1);
+      check('PC 채팅은 미리 허락해 둔 규칙도 묻게 띄움(--settings ask)', !userAllow.length || (argText.includes('--settings') && userAllow.every((r) => argText.includes(JSON.stringify(r).slice(1, -1).replace(/"/g, '\\"')))), argText.slice(0, 300));
+      const pcSid = EV(a1?.hk, 'init')[0]?.sid;
+      const a2 = await pcPost('/garden/chat/send', { sid: pcSid, text: 'perm 해 줘' });
+      await until(() => EV(a2?.hk, 'ask').length);
+      const pask = EV(a2?.hk, 'ask')[0];
+      const stP = es.evs.filter(([e, d]) => e === 'state' && d.hk === a2?.hk).at(-1)?.[1];
+      check('PC 채팅의 허락 요청이 폰에도 옴 · 폰에는 PC가 띄운 것(by PC)이고 폰이 답할 수 있음', !!pask?.rq && a2.hk === a1.hk && stP?.by === 'PC' && stP.pc === true && stP.answer === true, stP);
+      check('PC는 도구 허락을 못 함', (await pcPost('/garden/chat/reply', { hk: a2.hk, rq: pask?.rq, allow: true }))?.ok === false);
+      check('PC는 대화를 옮기지 못함', (await pcPost('/garden/chat/toterm', { sid: pcSid }))?.ok === false);
+      const prp = await post('/garden/chat/reply', { hk: a2.hk, rq: pask?.rq, allow: true });
+      await until(() => EV(a2.hk, 'assistant').some((o) => /허락됨/.test(o.content?.[0]?.text || '')));
+      check('PC를 연 폰이 허락 → Claude가 이어 감', prp?.ok === true && EV(a2.hk, 'assistant').some((o) => /허락됨:echo 원래명령/.test(o.content?.[0]?.text || '')), prp);
+      await until(() => !es.evs.filter(([e, d]) => e === 'state' && d.hk === a2.hk).at(-1)?.[1].busy);
+      await app.call('guestEnd');
+      await sleep(300);
+      const lv = (await req(st.doorPort, { host, path: '/garden/chat/list?sys=' + sys.id, headers: H })).json;
+      check('PC 접속이 끝나면 PC가 띄운 claude는 그 폰이 이어받음(by me)', lv?.convs?.find((c) => c.sid === pcSid)?.live?.by === 'me', lv?.convs?.find((c) => c.sid === pcSid));
+    }
     es.close();
     await tc.call('kill', sys.id);
     for (const x of await cc.call('plist')) await cc.call('pkill', x.key);

@@ -518,7 +518,8 @@ ul{list-style:none;padding:0;margin:16px 0}li a{display:flex;min-height:48px;ali
     const known = only ? only.includes(sid) && systems().some((s) => s.id === sid) : systems().some((s) => s.id === sid) || (await terms?.list?.().catch(() => []))?.some((t) => t.sys === sid);
     if (!chat || !sid || !known || state.hidden.includes(sid)) return json(res, 404, { ok: false, why: '없는 시스템이에요' });
     const rel = (d) => (d.by !== 'phone' ? 'mac' : d.dev === dev.id ? 'me' : d.devName || '다른 기기');
-    const st = (d) => (d && !d.gone ? { hk: d.hk, sid: d.sid, busy: d.busy, wait: !!d.wait, by: rel(d) } : d);
+    // pc = PC 접속이 띄운 claude, answer = 이 폰이 그 PC 접속을 열어 허락·멈추기를 할 수 있음
+    const st = (d) => (d && !d.gone ? { hk: d.hk, sid: d.sid, busy: d.busy, wait: !!d.wait, by: rel(d), ...(d.dev === 'guest' ? { pc: true, answer: !only && guest?.by === dev.id } : {}) } : d);
     if (req.method === 'GET' && p === '/garden/chat/list') {
       const r = await chat.list(sid).catch(() => null);
       if (!r) return json(res, 404, { ok: false, why: '없는 시스템이에요' });
@@ -560,25 +561,30 @@ ul{list-style:none;padding:0;margin:16px 0}li a{display:flex;min-height:48px;ali
       return res.end(r.data);
     }
     if (req.method === 'POST' && ['/garden/chat/send', '/garden/chat/reply', '/garden/chat/stop', '/garden/chat/fromterm', '/garden/chat/toterm'].includes(p)) {
-      if (only) return json(res, 403, { ok: false, why: 'PC에서는 아직 읽기만 돼요. 보내기·허락은 폰이나 맥에서 해 주세요' }); // PC 접속 1단계
+      // PC 접속(2단계, 2026-12-23): 보내기·멈추기(PC가 띄운 것만)·질문/계획 카드에 답하기만. 도구 허락은 폰에서(agent reply가 다시 막는다), 대화 옮기기는 없다
+      if (only && (p === '/garden/chat/fromterm' || p === '/garden/chat/toterm')) return json(res, 403, { ok: false, why: 'PC에서는 대화를 옮길 수 없어요' });
       let body = null;
       try { body = JSON.parse((await readBody(req, p === '/garden/chat/send' ? 8 * 1024 * 1024 : 64 * 1024)).toString('utf8') || '{}'); } catch { return json(res, 400, { ok: false, why: '읽지 못했어요' }); }
-      // 내가 띄운 대화를 멈추는 것만 묻지 않는다(급할 때). 나머지는 맥에 일을 시키는 것이라 Face ID
+      // 내가 띄운 대화를 멈추는 것만 묻지 않는다(급할 때). 나머지는 맥에 일을 시키는 것이라 Face ID.
+      // PC는 들일 때 폰에서 Face ID를 받았다(PC에는 패스키가 없다). opener = PC 접속을 연 폰: PC가 띄운 claude의 허락·멈추기를 그 폰이 한다
       const own = p === '/garden/chat/stop' && chat.procOf(sid, String(body.hk || ''))?.dev === dev.id;
-      if (!own && !unlocked(dev)) return json(res, 401, { ok: false, verify: true, why: 'Face ID로 확인해 주세요' });
+      const opener = !only && guest?.by === dev.id;
+      if (only) { if (p === '/garden/chat/stop' && !own) return json(res, 403, { ok: false, why: '다른 곳에서 진행 중인 차례예요' }); }
+      else if (!own && !unlocked(dev)) return json(res, 401, { ok: false, verify: true, why: 'Face ID로 확인해 주세요' });
       const fail = () => ({ ok: false, why: '맥에 닿지 못했어요' });
       if (p === '/garden/chat/send') {
         if (body.perm === 'bypassPermissions') return json(res, 400, { ok: false, why: '폰에서는 권한 무시 모드를 쓸 수 없어요' });
+        if (only && !['acceptEdits', 'plan', 'manual'].includes(String(body.perm || 'acceptEdits'))) return json(res, 400, { ok: false, why: 'PC에서는 이 모드를 쓸 수 없어요' }); // 자동(분류기가 허락)도 안 된다
         const r = await chat.send(sid, body.sid ? String(body.sid) : null, body.text, dev, body.perm ? String(body.perm) : 'acceptEdits', Array.isArray(body.images) ? body.images : []).catch(fail);
         if (r.ok) log({ ev: 'chat-send', sys: sid, device: dev.id, ...(body.images?.length ? { pics: body.images.length } : {}) });
         return json(res, 200, r);
       }
       if (p === '/garden/chat/reply') {
-        const r = await chat.reply(sid, String(body.hk || ''), String(body.rq || ''), !!body.allow, body.answers, body.message, dev).catch(fail);
+        const r = await chat.reply(sid, String(body.hk || ''), String(body.rq || ''), !!body.allow, body.answers, body.message, dev, opener).catch(fail);
         if (r.ok) log({ ev: 'chat-reply', sys: sid, device: dev.id, tool: r.tool, allow: !!body.allow });
         return json(res, 200, r);
       }
-      if (p === '/garden/chat/stop') return json(res, 200, await chat.stop(sid, String(body.hk || ''), dev).catch(fail));
+      if (p === '/garden/chat/stop') return json(res, 200, await chat.stop(sid, String(body.hk || ''), dev, opener).catch(fail));
       if (p === '/garden/chat/fromterm') {
         const r = await chat.fromTerm(sid, dev).catch(fail);
         if (r.ok) log({ ev: 'chat-move', sys: sid, device: dev.id, to: 'chat' });
@@ -1153,7 +1159,7 @@ ul{list-style:none;padding:0;margin:16px 0}li a{display:flex;min-height:48px;ali
       return json(res, 200, await tasks.view(id).catch(() => ({ ok: false, why: '할 일을 읽지 못했어요' })));
     }
     if ((req.method === 'GET' || req.method === 'HEAD') && p.startsWith('/garden/x/')) return sendAsset(req, res, p);
-    if (p.startsWith('/garden/chat/')) { if (p === '/garden/chat/stream') s.last = now(); return chatRoute(req, res, ctx, p, GDEV, only); }
+    if (p.startsWith('/garden/chat/')) { if (p === '/garden/chat/stream' || req.method === 'POST') s.last = now(); return chatRoute(req, res, ctx, p, GDEV, only); }
     if (req.method === 'GET' && p === '/garden/file/url') return json(res, 200, { ok: false, why: 'PC에서는 아직 파일을 열 수 없어요. 폰이나 맥에서 열어 주세요' });
     if ((req.method === 'GET' || req.method === 'HEAD') && ICON_PATH.test(p)) return sendIcon(req, res);
     if (req.method === 'GET' && isNav(req)) { res.writeHead(302, { ...SEC, Location: '/' }); return res.end(); }
