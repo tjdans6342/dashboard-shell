@@ -484,6 +484,14 @@ function send(doorPort, { host = HOST, port = null, method = 'GET', path: p = '/
     check('PC 채팅: 대화 옮기기 → 403', (await pcp('/garden/chat/toterm?sys=a', { sid: 'x' })).status === 403 && (await pcp('/garden/chat/fromterm?sys=a', {})).status === 403);
     const rp0 = await pcp('/garden/chat/reply?sys=a', { hk: 'pcown', rq: 'r', allow: true });
     check('PC 채팅: 허락 답은 PC(guest)로 넘기고 폰 몫(opener)이 아님(도구 허락은 agent가 거절)', rp0.status === 200 && JSON.stringify(CHAT_CALLS.at(-1)) === JSON.stringify(['reply', 'pcown', 'guest', false]), CHAT_CALLS.at(-1));
+    // PC의 자동 모드(2026-12-23): 연 폰이 Face ID로 켜야 PC에서 고를 수 있고, 끄면 다시 안 된다. 권한 무시는 늘 안 된다
+    check('자동 모드 켜기는 등록 기기만', (await send(dp, { method: 'POST', path: '/garden/guest/auto', headers: { ...id, origin: self(), 'content-type': 'application/json' }, body: JSON.stringify({ on: true }) })).status === 403);
+    const au = await post('/garden/guest/auto', { on: true });
+    check('PC를 연 폰이 자동 모드를 켬 → 폰·PC 정보에 켜짐', au.json?.ok === true && au.json.guest?.auto === true && (await gsend({ path: '/garden/home', headers: PC })).json?.pc?.auto === true, au.json);
+    check('자동 모드를 켜면 PC가 자동 모드로 보냄(권한 무시는 여전히 안 됨)', (await pcp('/garden/chat/send?sys=a', { text: 'y', perm: 'auto' })).json?.ok === true && CHAT_CALLS.at(-1)?.[4] === 'auto' && (await pcp('/garden/chat/send?sys=a', { text: 'x', perm: 'bypassPermissions' })).status === 400);
+    check('PC가 자동 모드를 켜지는 못함', (await pcp('/garden/guest/auto?sys=a', { on: true })).status === 404);
+    const ao = await post('/garden/guest/auto', { on: false });
+    check('자동 모드 끄기(Face ID 없이) → PC는 다시 자동 모드로 못 보냄', ao.json?.ok === true && ao.json.guest?.auto === false && (await pcp('/garden/chat/send?sys=a', { text: 'x', perm: 'auto' })).status === 400);
     check('PC를 연 폰의 허락 답은 opener로 넘김(PC가 띄운 claude에 답할 수 있게)', (await post('/garden/chat/reply?sys=a', { hk: 'pcown', rq: 'r', allow: true })).json?.ok === true && JSON.stringify(CHAT_CALLS.at(-1)) === JSON.stringify(['reply', 'pcown', door.devices.list()[0].id, true]), CHAT_CALLS.at(-1));
     const none = ['/garden/term/stream?sys=a', '/garden/memo?sys=a', '/garden/push/key', '/sw.js', '/garden/pair/open', '/garden/guest'];
     const noneR = await Promise.all(none.map((x) => gsend({ path: x, headers: PC })));

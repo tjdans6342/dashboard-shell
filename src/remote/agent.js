@@ -668,7 +668,7 @@ const chat = {
   },
   async send(sys, sid, text, dev, perm = 'acceptEdits', images = []) {
     const pc = dev.id === 'guest'; // PC 접속(손님)
-    if (!(pc ? GUEST_PERMS : PHONE_PERMS).includes(perm)) return { ok: false, why: pc ? 'PC에서는 이 모드를 쓸 수 없어요' : '폰에서는 이 모드를 쓸 수 없어요' };
+    if (!(pc ? [...GUEST_PERMS, ...(door.guest.autoOk() ? ['auto'] : [])] : PHONE_PERMS).includes(perm)) return { ok: false, why: pc ? 'PC에서는 이 모드를 쓸 수 없어요' : '폰에서는 이 모드를 쓸 수 없어요' }; // PC의 자동 모드는 폰이 허락했을 때만
     const s = systemOf(sys);
     if (!s?.exists) return { ok: false, why: '없는 시스템이에요' };
     text = String(text || '').slice(0, 32000);
