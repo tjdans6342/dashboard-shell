@@ -707,6 +707,14 @@ function req(port, { host, method = 'GET', path: p = '/', headers = {}, body }) 
       await until(() => EV(a2.hk, 'assistant').some((o) => /허락됨/.test(o.content?.[0]?.text || '')));
       check('PC를 연 폰이 허락 → Claude가 이어 감', prp?.ok === true && EV(a2.hk, 'assistant').some((o) => /허락됨:echo 원래명령/.test(o.content?.[0]?.text || '')), prp);
       await until(() => !es.evs.filter(([e, d]) => e === 'state' && d.hk === a2.hk).at(-1)?.[1].busy);
+      // PC의 자동 모드: 폰이 켜야 그 모드로 띄운다(끄면 다시 안 됨)
+      check('PC: 폰이 허락하기 전에는 자동 모드로 못 보냄', (await pcPost('/garden/chat/send', { sid: pcSid, text: 'x', perm: 'auto' }))?.ok === false);
+      const au = await post('/garden/guest/auto', { on: true });
+      const a3 = await pcPost('/garden/chat/send', { sid: pcSid, text: '자동으로', perm: 'auto' });
+      await until(() => EV(a3?.hk, 'result').length);
+      check('PC: 폰이 자동 모드를 켜면 그 모드로 다시 띄움', au?.ok === true && a3?.ok === true && (await cc.call('plist')).find((x) => x.key === a3.hk)?.meta.perm === 'auto', [au, a3]);
+      await post('/garden/guest/auto', { on: false });
+      check('PC: 자동 모드를 끄면 다시 못 보냄', (await pcPost('/garden/chat/send', { sid: pcSid, text: 'x', perm: 'auto' }))?.ok === false);
       await app.call('guestEnd');
       await sleep(300);
       const lv = (await req(st.doorPort, { host, path: '/garden/chat/list?sys=' + sys.id, headers: H })).json;

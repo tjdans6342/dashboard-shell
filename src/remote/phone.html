@@ -495,6 +495,35 @@ html.guest .ccard:not([data-tool="AskUserQuestion"]):not([data-tool="ExitPlanMod
 html.guest .ccard.wait:not([data-tool="AskUserQuestion"]):not([data-tool="ExitPlanMode"])::after{content:'PC에서는 허락할 수 없어요 · Garden을 연 폰에서 허락해 주세요';display:block;margin-top:10px;font-size:13px;font-weight:600;color:var(--wait)}
 .chpane.view.answer .ccard .cbtns{display:flex}
 .cpcstop{flex:none;margin-left:auto;min-height:40px;padding:0 16px;border-radius:11px;background:var(--press);font-weight:600;font-size:14px}
+/* PC 넓은 화면(1000px 이상, 2026-12-23 사용자 요청: 폰 화면을 그대로 늘린 느낌이었다): 맥 Garden처럼 왼쪽 시스템 목록 · 대시보드 · 오른쪽 채팅을 나란히.
+   상단 [화면 | Claude]의 Claude를 누르면 대시보드 오른쪽에 채팅이 붙고, 다시 누르면 접힌다 */
+html.wide #home{position:fixed;left:0;top:0;bottom:0;width:320px;max-width:none;margin:0;overflow-y:auto;padding:14px 12px 24px;border-right:1px solid var(--line);background:var(--bg)}
+html.wide #home[hidden]{display:block!important}
+html.wide #home .top h1{font-size:21px}
+html.wide #home .row.sel{background:var(--press)}
+html.wide #home .row{min-height:52px}
+html.wide #sys{left:320px}
+html.wide #sys[hidden]{display:none!important}
+html.wide #back{display:none}
+html.wide .sysw{display:grid;grid-template-columns:minmax(0,1fr) 440px;grid-template-rows:auto minmax(0,1fr);height:100%;transform:none!important}
+html.wide .sysw>.bar{grid-column:1/-1}
+html.wide .frame{grid-column:1;grid-row:2}
+html.wide .cpane{grid-column:2;grid-row:2;border-left:1px solid var(--line)}
+html.wide #sys:not(.tmode) .frame{grid-column:1/-1}
+html.wide #sys.tmode #frame[hidden]{display:block!important}
+html.wide #sys.nodash #frame{display:none!important}
+html.wide #sys.nodash .cpane{grid-column:1/-1;border-left:0}
+html.wide #sys.tmode .bar .name{flex:1}
+html.wide #sys.tmode .bar .name > span:not(.ico){display:inline}
+html.wide #sys.tmode .bar .bsp{display:none}
+html.wide .seg2{display:none!important}
+html.wide #seg button{width:auto;padding:0 12px;gap:6px;display:flex;align-items:center}
+html.wide #seg button::after{font-size:13px;font-weight:600}
+html.wide #seg [data-tab=dash]::after{content:'화면'}
+html.wide #seg [data-tab=claude]::after{content:'채팅'}
+html.wide.nosys body::after{content:'왼쪽에서 시스템을 골라 주세요';position:fixed;left:320px;right:0;top:45%;text-align:center;color:var(--ink-3);font-size:15px}
+.pcauto{display:inline-flex;align-items:center;gap:6px;margin-top:6px;min-height:30px;padding:0 10px;border-radius:9px;background:var(--press);font-size:12.5px;font-weight:600;color:var(--ink-2)}
+.pcauto.on{background:color-mix(in srgb,var(--wait) 16%,transparent);color:var(--wait)}
 .gidle{position:fixed;left:50%;bottom:calc(var(--cfh,0px) + 16px);transform:translateX(-50%);z-index:8;max-width:calc(100% - 24px);padding:10px 16px;border-radius:12px;background:var(--ink);color:var(--bg);font-size:14px;font-weight:600;box-shadow:0 6px 24px rgba(0,0,0,.18)}
 </style>
 </head>
@@ -552,6 +581,10 @@ const $ = (id) => document.getElementById(id);
 const GUEST = /*__GUEST__*/false;
 if (GUEST) document.documentElement.classList.add('guest');
 if (GUEST) document.querySelector('#seg2 [data-cm=term]').hidden = true; // PC 접속에는 터미널이 없다
+// PC 넓은 화면: 왼쪽 목록 · 대시보드 · 오른쪽 채팅(1000px 이상). 폰 화면은 그대로
+const wideMq = matchMedia('(min-width: 1000px)');
+const wide = () => GUEST && wideMq.matches;
+function wideSync() { document.documentElement.classList.toggle('wide', wide()); document.documentElement.classList.toggle('nosys', wide() && !sysId); }
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const MARK = '<svg viewBox="0 0 16 16"><rect width="16" height="16" rx="4" fill="#ecebe6"/><rect x="3" y="3" width="4.2" height="4.2" rx="1.1" fill="#2b2b28"/><rect x="8.8" y="3" width="4.2" height="4.2" rx="1.1" fill="#2b2b28"/><rect x="3" y="8.8" width="4.2" height="4.2" rx="1.1" fill="#2b2b28"/><path d="M10.9 13.3v-2.6M10.9 10.9c0-1.2.8-1.8 1.8-1.8 0 1.2-.8 1.8-1.8 1.8zm0 .5c0-1-.6-1.4-1.4-1.4 0 1 .6 1.4 1.4 1.4z" stroke="#3f8a52" stroke-width=".8" fill="#3f8a52"/></svg>';
 const HEAT = { nominal: '열 정상', fair: '조금 따뜻함', serious: '뜨거움', critical: '아주 뜨거움' };
@@ -780,11 +813,15 @@ function render() {
     ${D.guard ? `<div class="banner">${esc(guardText(D.guard))}</div>` : ''}
     ${note ? `<div class="banner off">${esc(note)}</div>` : ''}${pcTop()}
     ${claudeHtml()}${jobFailsHtml()}${systemsHtml()}${pcSection()}
-    <p class="foot">${GUEST ? 'PC에서 보기만 하고 있어요' : `${esc(D.device)}에서 보고 있어요`}</p>`;
+    <p class="foot">${GUEST ? 'PC에서 보고 있어요' : `${esc(D.device)}에서 보고 있어요`}</p>`;
   const bars = $('home').querySelectorAll('.ubar i');
   if (bars.length) { void $('home').offsetWidth; bars.forEach((i) => { i.style.width = i.dataset.w + '%'; }); } // 예전 길이를 한 번 그린 뒤 새 길이로
   if (CH && inChat()) cstatDraw(); // 채팅 위 링·카드도 같은 값(사용량을 다시 읽었을 때·모델별 한도를 펼칠 때)
+  markSel();
 }
+// 넓은 화면의 왼쪽 목록: 지금 보는 시스템 줄을 칠한다(Claude 줄은 빼고)
+function markSel() { if (!wide()) return; document.querySelectorAll('#home .list [data-open]').forEach((b) => b.classList.toggle('sel', b.dataset.open === sysId)); }
+function openFirst() { const id = D?.sections?.[0]?.ids?.[0]; if (id && !sysId) openSys(id); }
 
 /* ---------- 알림(웹 푸시, 원격 접속 6-4) ----------
    Claude가 허락을 기다리거나 일을 끝내면 알림(폰에서 시킨 일은 늘, 맥에서 시킨 일은 맥 앞에 아무도 없을 때). 홈 화면 Garden 앱에서만 된다(iOS 16.4+).
@@ -877,7 +914,7 @@ function frameTo(s, page) {
 // 화면 탭이 보이는 동안 3초마다 "보는 중"을 알린다: 문은 마지막으로 본 뒤 30분 동안 그 서버를 켜 둔다(요청 없이 읽기만 해도).
 // 답으로 아직 이 기기가 잡고 있는지 온다: 맥으로 넘어갔으면 넘겨받기 화면으로(옛 화면이 맥에서 고친 것을 덮어쓰지 않게)
 async function seen() {
-  if (!cur || $('sys').hidden || tab !== 'dash' || document.hidden) return;
+  if (!cur || $('sys').hidden || (tab !== 'dash' && !wide()) || document.hidden) return;
   const id = cur;
   let r = null;
   try { r = await (await fetch('/garden/seen?sys=' + encodeURIComponent(id), { method: 'POST', keepalive: true })).json(); } catch {}
@@ -911,8 +948,10 @@ async function openSys(id, o = {}) {
   moreDot(); memoCheck(id);
   $('sysName').innerHTML = `${icon(id, name)}<span>${esc(name)}</span>`;
   $('seg').querySelector('[data-tab=dash]').hidden = !s; // 폰에 화면이 없는 시스템은 Claude만
+  $('sys').classList.toggle('nodash', !s);
   $('home').hidden = true;
   $('sys').hidden = false;
+  wideSync(); markSel();
   return setTab(o.tab || (s ? 'dash' : 'claude'), o.force, o.sid, o.page);
 }
 // t = 'dash' | 'claude' | 'chat' | 'term'(Claude 안의 채팅·터미널로 바로)
@@ -938,12 +977,17 @@ async function setTab(t, force, sid, page) {
   measureBar();
   if (t === 'claude') { prepVerify(); look(); } // 누르는 순간 바로 Face ID를 부를 수 있게 미리 · 보고 있음(알림 안 보냄)
   if (inTerm()) { cclose(); $('cmove').hidden = true; csubTerm(); return openTerm(id); }
-  if (inChat()) { tclose(); $('cmove').hidden = true; return openChat(id, sid); }
+  if (inChat()) { tclose(); $('cmove').hidden = true; if (wide() && s) loadDash(id, force, page); return openChat(id, sid); } // 넓은 화면은 대시보드 옆에 채팅
   tclose(); cclose(); // 터미널·채팅 흐름은 그 탭에 있을 때만(돌아오면 지난 화면부터 다시 받는다)
+  return loadDash(id, force, page);
+}
+async function loadDash(id, force, page) {
+  const s = D?.systems?.[id];
+  if (!s) return;
   // PC 접속은 시스템 화면이 한 주소(10000)를 같이 쓴다: 다른 시스템으로 바꾸기 전에 옛 화면을 먼저 내려 그 요청이 새 시스템으로 가지 않게
   if (GUEST && cur !== id) { $('frame').querySelector('iframe')?.remove(); cur = null; }
   const c = await claimSys(id, !!force);
-  if (sysId !== id || tab !== 'dash') return;
+  if (sysId !== id || (tab !== 'dash' && !wide())) return;
   if (c && !c.ok && c.ask) return taken(id, c.by, c.viewing !== false);
   if (cur !== id || c?.changed || page) { cur = id; frameTo(s, page); } // 같은 시스템으로 돌아오면 그대로, 다른 곳에서 쓰다 넘어왔거나 알림이 그 자리를 주면 새로 읽기
   seen();
@@ -957,6 +1001,7 @@ function goHome() {
   if (GUEST) { $('frame').querySelector('iframe')?.remove(); cur = null; } // 위와 같은 까닭
   closeMenu();
   sysId = null;
+  wideSync();
   $('sys').hidden = true;
   $('sys').classList.remove('hide', 'tmode');
   $('home').hidden = false;
@@ -964,12 +1009,17 @@ function goHome() {
   load();
 }
 $('back').addEventListener('click', goHome);
-$('seg').addEventListener('click', (e) => { const b = e.target.closest('[data-tab]'); if (b && b.dataset.tab !== tab) setTab(b.dataset.tab); });
+$('seg').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-tab]');
+  if (!b) return;
+  if (b.dataset.tab !== tab) return setTab(b.dataset.tab);
+  if (wide() && tab === 'claude' && D?.systems?.[sysId]) setTab('dash'); // 넓은 화면: 채팅을 다시 누르면 접는다
+});
 $('seg2').addEventListener('click', (e) => { const b = e.target.closest('[data-cm]'); if (b && b.dataset.cm !== cmode) setTab(b.dataset.cm); });
 // 대시보드를 내리면 위 바를 숨기고, 올리거나 맨 위면 보인다(틀 안 시스템 화면이 알린다)
 addEventListener('message', (e) => {
   const f = $('frame').querySelector('iframe');
-  if (!f || e.source !== f.contentWindow || e.data?.garden !== 'scroll' || tab !== 'dash' || $('sys').hidden) return;
+  if (!f || e.source !== f.contentWindow || e.data?.garden !== 'scroll' || tab !== 'dash' || $('sys').hidden || wide()) return; // 넓은 화면은 위 바를 숨기지 않는다
   const hide = e.data.d === 'down';
   if (hide) closeMenu();
   $('sys').classList.toggle('hide', hide);
@@ -1865,7 +1915,7 @@ function syncLive() {
 // 모드(맥 채팅 하단과 같은 말, '권한 무시'는 폰에서 못 고른다): 시스템마다 기억
 const PERMS = [['auto', '자동', 'Claude가 권한 결정을 처리해요', '자동'], ['manual', '수동', '변경하기 전에 항상 확인해요', '수동'], ['acceptEdits', '편집 자동 수락', '파일 편집은 자동으로 수락해요', '편집 수락'], ['plan', '계획', '변경하기 전에 계획부터 세워요', '계획']]; // 넷째 = 입력 줄 칩의 짧은 이름
 const SEND_I = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M6 11l6-6 6 6"/></svg>';
-const permOf = (id) => { try { const v = JSON.parse(localStorage.getItem('garden-chat-perm') || '{}')[id]; return PERMS.some(([k]) => k === v) && !(GUEST && v === 'auto') ? v : 'acceptEdits'; } catch { return 'acceptEdits'; } }; // PC 접속은 자동 모드가 없다
+const permOf = (id) => { try { const v = JSON.parse(localStorage.getItem('garden-chat-perm') || '{}')[id]; return PERMS.some(([k]) => k === v) && !(GUEST && v === 'auto' && !D?.pc?.auto) ? v : 'acceptEdits'; } catch { return 'acceptEdits'; } }; // PC 접속의 자동 모드는 연 폰이 허락했을 때만
 function permSave(id, v) { try { const o = JSON.parse(localStorage.getItem('garden-chat-perm') || '{}'); o[id] = v; localStorage.setItem('garden-chat-perm', JSON.stringify(o)); } catch {} }
 const CHECK_I = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
 // 아래: 입력칸 · 멈춤 · 보기 모드(다른 곳이 가진 대화) · 터미널에서 열린 대화
@@ -2112,7 +2162,7 @@ async function csend() {
 function permSheet() {
   if (!CH) return;
   const cur = permOf(CH.sys);
-  $('csheet').innerHTML = `<div class="sh" role="dialog" aria-label="모드"><div class="grab"></div><h3>모드</h3><div class="list">${PERMS.filter(([k]) => !(GUEST && k === 'auto')).map(([k, n, d]) => `<button class="row" data-perm="${k}"><span class="ck">${k === cur ? CHECK_I : ''}</span><span class="t"><b>${esc(n)}</b><small class="d">${esc(d)}</small></span></button>`).join('')}</div><p class="cnote">${GUEST ? 'PC에서는 자동·권한 무시를 쓸 수 없어요. Claude가 묻는 허락은 폰에서 해요' : "'권한 무시'는 폰에서 쓸 수 없어요"}</p></div>`;
+  $('csheet').innerHTML = `<div class="sh" role="dialog" aria-label="모드"><div class="grab"></div><h3>모드</h3><div class="list">${PERMS.filter(([k]) => !(GUEST && k === 'auto' && !D?.pc?.auto)).map(([k, n, d]) => `<button class="row" data-perm="${k}"><span class="ck">${k === cur ? CHECK_I : ''}</span><span class="t"><b>${esc(n)}</b><small class="d">${esc(d)}</small></span></button>`).join('')}</div><p class="cnote">${GUEST ? (D?.pc?.auto ? '자동 모드는 PC 접속을 연 폰에서 허락해서 쓸 수 있어요. 권한 무시는 안 돼요' : '자동 모드는 PC 접속을 연 폰에서 허락하면 써요. 그 밖의 허락은 폰에서 해요') : "'권한 무시'는 폰에서 쓸 수 없어요"}</p></div>`;
   $('csheet').hidden = false;
 }
 async function cstop() {
@@ -2360,11 +2410,15 @@ const sysNames = (ids) => (ids || []).map((id) => D?.systems?.[id]?.name || id).
 function pcTop() {
   if (GUEST) {
     const p = D.pc;
-    return p ? `<div class="pcbar"><span class="pci">${PC_I}</span><span><b>PC 접속</b><small>${esc(p.by || '폰')}에서 열었어요 · Claude가 묻는 허락은 그 폰에서 · 길어도 ${durT(p.max - now())} 뒤 끝나요 · 15분 동안 안 쓰면 끝나요</small></span><button data-gact="leave">끝내기</button></div>` : '';
+    return p ? `<div class="pcbar"><span class="pci">${PC_I}</span><span><b>PC 접속</b><small>${esc(p.by || '폰')}에서 열었어요</small><small>허락은 그 폰에서 · 길어도 ${durT(p.max - now())}</small></span><button data-gact="leave">끝내기</button></div>` : '';
   }
   const g = D.guest;
   if (!g) return '';
-  if (g.session) return `<div class="pcbar live"><span class="pci">${PC_I}</span><span><b>PC 접속 중</b><small>${esc(g.session.name)} · ${agoM(g.session.start) === '방금' ? '방금 들어옴' : agoM(g.session.start) + '째'} · ${esc(sysNames(g.systems))}</small></span><button data-gact="end">끝내기</button></div>`;
+  if (g.session) {
+    if (g.mine) prepVerify(); // 자동 모드를 켤 때 누르는 순간 바로 Face ID
+    const auto = g.mine || g.auto ? `<button class="pcauto${g.auto ? ' on' : ''}" data-gact="auto" aria-pressed="${!!g.auto}">PC 자동 모드 · ${g.auto ? '켜짐' : '꺼짐'}</button>` : '';
+    return `<div class="pcbar live"><span class="pci">${PC_I}</span><span><b>PC 접속 중</b><small>${esc(g.session.name)} · ${agoM(g.session.start) === '방금' ? '방금 들어옴' : agoM(g.session.start) + '째'} · ${esc(sysNames(g.systems))}</small>${auto}</span><button data-gact="end">끝내기</button></div>`;
+  }
   return `<button class="pcbar" data-gact="sheet"><span class="pci">${PC_I}</span><span><b>PC를 기다리는 중</b><small>${g.mine ? '눌러서 PC 화면의 숫자 넣기' : esc(g.byName) + '에서 열었어요'} · ${mmss(g.until - now())} 남음</small></span><span class="chev">›</span></button>`;
 }
 function pcSection() {
@@ -2484,6 +2538,15 @@ document.addEventListener('click', async (e) => {
     return load();
   }
   if (a === 'leave') { await postJ('/garden/guest/leave', {}); location.replace('/'); }
+  if (a === 'auto') {
+    const on = !D?.guest?.auto;
+    if (on && !(await askSheet('PC에서 자동 모드를 쓸까요?', ['자동 모드에서는 Claude Code가 허락을 스스로 정해서, 명령 실행 허락이 폰으로 오지 않아요.', 'PC방 컴퓨터에 나쁜 프로그램이 있으면 그 판단만 남아요. 이 PC 접속이 끝나면 다시 꺼져요.'], '켜기', true))) return;
+    const r = on ? await guarded('/garden/guest/auto', { on: true }, 'PC의 자동 모드를 켜기 전에 확인해요') : await postJ('/garden/guest/auto', { on: false });
+    if (r && 'guest' in r) D.guest = r.guest;
+    if (r && !r.ok && r.why) note = r.why;
+    render();
+    note = '';
+  }
 });
 // PC: 사람이 쓰는 중(마우스·키, 틀 안 시스템 화면도)을 20초에 한 번 알린다. 끝났으면(다른 곳에서 끝냄·시간) 닫힘 화면으로
 if (GUEST) {
@@ -2511,13 +2574,16 @@ if (GUEST) {
 }
 
 // 첫 화면이 보이는 동안만 10초마다 다시 읽는다(시스템 화면·다른 앱일 때는 쉰다)
-setInterval(() => { if (!$('home').hidden && !document.hidden) load(); }, 10000);
+setInterval(() => { if ((!$('home').hidden || wide()) && !document.hidden) load(); }, 10000); // 넓은 화면은 왼쪽 목록이 늘 보인다
 document.addEventListener('visibilitychange', () => { if (document.hidden) return; if (tab === 'claude' && !$('sys').hidden) prepVerify(); if (!$('home').hidden) load(); else if (inTerm()) { tconnect(); csubTerm(); } else if (inChat()) { if (!ces || ces.readyState === EventSource.CLOSED) cconnect(); } else seen(); });
 
 (async () => {
   await load();
   // 시스템 화면에서 다시 읽으면 그 시스템(#시스템, Claude면 #시스템:chat·#시스템:term, 알림으로 열면 #시스템:chat:대화)을 다시 연다
   openHash(location.hash);
+  wideSync();
+  if (wide()) openFirst(); // 넓은 화면은 첫 시스템을 바로 연다(가운데가 비지 않게)
+  wideMq.addEventListener?.('change', () => { wideSync(); if (wide()) { openFirst(); markSel(); } });
   pushInit();
   // 막 연결했으면(등록 화면 → /?lock=1) 그 자리에서 Face ID 사용을 묻는다: 처음 터미널을 쓸 때 따로 '설정'하는 단계가 없게
   if (new URLSearchParams(location.search).has('lock')) {

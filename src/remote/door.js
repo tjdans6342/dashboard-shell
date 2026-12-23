@@ -330,7 +330,7 @@ function createDoor(o) {
   function guestInfo(dev) {
     if (!guest) return null;
     const s = guest.session;
-    return { mine: guest.by === dev.id, byName: guest.byName, url: originOf(GUEST_APP), until: guest.until, systems: guest.systems, left: GUEST_TRIES - guest.tries, funnel: guestFunnel(),
+    return { mine: guest.by === dev.id, byName: guest.byName, url: originOf(GUEST_APP), until: guest.until, systems: guest.systems, left: GUEST_TRIES - guest.tries, funnel: guestFunnel(), auto: !!guest.auto,
       waiting: s ? 0 : guest.reqs.size, session: s ? { name: s.name, ip: s.ip, start: s.start, last: s.last, end: guestEnds(s), cur: s.cur } : null };
   }
   function guestOpen(dev, ids) {
@@ -338,7 +338,7 @@ function createDoor(o) {
     const vis = new Set(systems().filter((s) => !state.hidden.includes(s.id)).map((s) => s.id));
     const pick = [...new Set((Array.isArray(ids) ? ids : []).map(String))].filter((id) => vis.has(id));
     if (!pick.length) return { ok: false, why: 'PC에서 볼 시스템을 하나 이상 골라 주세요' };
-    guest = { by: dev.id, byName: dev.name, systems: pick, opened: now(), until: now() + GUEST_WAIT_MS, tries: 0, reqs: new Map(), session: null };
+    guest = { by: dev.id, byName: dev.name, systems: pick, opened: now(), until: now() + GUEST_WAIT_MS, tries: 0, reqs: new Map(), session: null, auto: false }; // auto = 폰이 이 접속 동안 PC의 자동 모드를 허락함
     log({ ev: 'guest-open', device: dev.id, systems: pick });
     onGuest('open', guestEv());
     onChange('guest', null);
@@ -574,7 +574,8 @@ ul{list-style:none;padding:0;margin:16px 0}li a{display:flex;min-height:48px;ali
       const fail = () => ({ ok: false, why: '맥에 닿지 못했어요' });
       if (p === '/garden/chat/send') {
         if (body.perm === 'bypassPermissions') return json(res, 400, { ok: false, why: '폰에서는 권한 무시 모드를 쓸 수 없어요' });
-        if (only && !['acceptEdits', 'plan', 'manual'].includes(String(body.perm || 'acceptEdits'))) return json(res, 400, { ok: false, why: 'PC에서는 이 모드를 쓸 수 없어요' }); // 자동(분류기가 허락)도 안 된다
+        // 자동(Claude Code가 허락을 스스로 정함)은 폰이 이 접속에 허락했을 때만(그동안 허락이 폰으로 오지 않는다)
+        if (only && !['acceptEdits', 'plan', 'manual', ...(guest?.auto ? ['auto'] : [])].includes(String(body.perm || 'acceptEdits'))) return json(res, 400, { ok: false, why: body.perm === 'auto' ? '자동 모드는 PC 접속을 연 폰에서 허락해야 써요' : 'PC에서는 이 모드를 쓸 수 없어요' });
         const r = await chat.send(sid, body.sid ? String(body.sid) : null, body.text, dev, body.perm ? String(body.perm) : 'acceptEdits', Array.isArray(body.images) ? body.images : []).catch(fail);
         if (r.ok) log({ ev: 'chat-send', sys: sid, device: dev.id, ...(body.images?.length ? { pics: body.images.length } : {}) });
         return json(res, 200, r);
@@ -843,6 +844,16 @@ ul{list-style:none;padding:0;margin:16px 0}li a{display:flex;min-height:48px;ali
       // 인터넷 주소를 여는 일·PC를 들이는 일은 맥 접근을 넓히는 것이라 Face ID
       if ((p === '/garden/guest/open' || p === '/garden/guest/admit') && !unlocked(dev)) return json(res, 401, { ok: false, verify: true, why: 'Face ID로 확인해 주세요' });
       if (p === '/garden/guest/open') { const r = guestOpen(dev, body.systems); return done(r.ok ? 200 : 400, r); }
+      // PC의 자동 모드: 켜기는 연 폰이 Face ID로(접근을 넓히는 일), 끄기는 어느 등록 기기에서든 바로. 접속이 끝나면 함께 꺼진다(새로 열면 꺼진 채로)
+      if (p === '/garden/guest/auto') {
+        if (!guest?.session) return done(409, { ok: false, why: '들어와 있는 PC가 없어요' });
+        if (body.on) {
+          if (guest.by !== dev.id) return done(403, { ok: false, why: 'PC 접속을 연 폰에서만 켤 수 있어요' });
+          if (!unlocked(dev)) return json(res, 401, { ok: false, verify: true, why: 'Face ID로 확인해 주세요' });
+        }
+        if (guest.auto !== !!body.on) { guest.auto = !!body.on; log({ ev: 'guest-auto', on: guest.auto, device: dev.id }); onChange('guest', null); }
+        return done(200, { ok: true });
+      }
       if (p === '/garden/guest/retry') { if (guest?.by === dev.id && !guest.session) onGuest('open', guestEv()); return done(200, { ok: !!guest }); } // Tailscale에서 Funnel을 허락한 뒤 다시
       if (p === '/garden/guest/peek') { const f = guestFind(dev, body.code); if (!f.hit) return done(f.status, f.body); const r = f.hit[1]; return done(200, { ok: true, name: r.name, ip: r.ip, at: r.at }); }
       if (p === '/garden/guest/admit') { const r = guestAdmit(dev, body.code); return done(r.status, r.body); }
@@ -1132,7 +1143,7 @@ ul{list-style:none;padding:0;margin:16px 0}li a{display:flex;min-height:48px;ali
     // 사람이 쓰는 중(마우스·키·틀 안 화면): 15분 안 쓰면 끝나는 기준. 첫 화면·보는 중 신호처럼 저절로 도는 요청은 세지 않는다
     if (req.method === 'POST' && p === '/garden/guest/alive') { s.last = now(); return json(res, 200, { ok: true, end: guestEnds(s) }); }
     if (req.method === 'POST' && p === '/garden/guest/leave') { guestEnd('pc'); return json(res, 200, { ok: true }); }
-    if (req.method === 'GET' && p === '/garden/home') return json(res, 200, { ...(await homeJson(GDEV, only)), pc: { name: s.name, by: guest.byName, start: s.start, end: guestEnds(s), max: s.start + GUEST_MAX_MS } });
+    if (req.method === 'GET' && p === '/garden/home') return json(res, 200, { ...(await homeJson(GDEV, only)), pc: { name: s.name, by: guest.byName, start: s.start, end: guestEnds(s), max: s.start + GUEST_MAX_MS, auto: !!guest.auto } });
     if (req.method === 'GET' && p === '/garden/usage') {
       if (!usage) return json(res, 404, { error: '없어요' });
       return json(res, 200, await usage.want(Math.max(30e3, Number(q.get('fresh')) || 0)));
@@ -1193,6 +1204,7 @@ ul{list-style:none;padding:0;margin:16px 0}li a{display:flex;min-height:48px;ali
     guest: {
       state: () => (guest ? { by: guest.byName, until: guest.until, systems: guest.systems, session: guest.session ? { name: guest.session.name, ip: guest.session.ip, start: guest.session.start, last: guest.session.last, end: guestEnds(guest.session) } : null } : null),
       isOpen: () => !!guest,
+      autoOk: () => !!guest?.session && !!guest.auto,
       end: (why) => guestEnd(why),
       tick: guestTick,
       listen: (port) => new Promise((resolve, reject) => {
