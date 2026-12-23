@@ -1021,19 +1021,30 @@ window.addEventListener('focus', () => {
   setTimeout(() => ids.forEach((id) => { if (islLive(id)) islOpen(id); }), 400);
 });
 
-/* 전체 보기 '오늘 한 일': 모든 시스템의 오늘 로그(요청 → 마지막 답). 열 때 읽는다 */
+/* 전체 보기 '오늘 한 일': 오늘 손댄 대화(세션)별로. 열 때 읽는다(대화 기록 파일이라 Garden 밖 터미널도 들어간다).
+   2026-12-24 사용자 요청: 요청 한 줄씩이라 어떤 세션들을 했는지가 안 보였다. 세션 한 줄 = 마지막 시각 · 시스템 · 종류 · 세션 이름 ·
+   마지막 요청 · 오늘 요청 수. 누르면 오늘 요청들(요청 → 마지막 답)이 펼쳐지고, 그 아래 '그 대화로'(채팅이면 그 대화, 터미널이면 claude --resume) */
 let ovAllWork = false, OVLOG = null;
+const ovFold = {}; // 세션 id → 펼침
 function workToday() {
   if (!OVLOG?.length) return '';
-  const rows = OVLOG;
-  const more = rows.length > 8 ? `<button class="ov-more" id="ovMore">${ovAllWork ? '접기' : `${rows.length - 8}개 더 보기`}</button>` : '';
-  return `<section class="ov-log"><div class="gh">오늘 한 일<span>${rows.length}개</span>${more}</div>${(ovAllWork ? rows : rows.slice(0, 8)).map((w) => `<button class="ov-w" data-go="${w.id}"><time>${hhmm(w.at)}</time>${iconHtml(byId[w.id])}<b>${esc(byId[w.id].name)}</b><span class="wd">${esc(w.ask)}${w.reply ? ` <i>→ ${esc(w.reply)}</i>` : ''}</span><em>${durTxt(w.end - w.at)}</em></button>`).join('')}</section>`;
+  const ses = OVLOG, asks = ses.reduce((n, x) => n + x.turns.length, 0);
+  const more = ses.length > 8 ? `<button class="ov-more" id="ovMore">${ovAllWork ? '접기' : `${ses.length - 8}개 더 보기`}</button>` : '';
+  const rows = (ovAllWork ? ses : ses.slice(0, 8)).map((x) => {
+    const lab = sessLabel(x.id, x), last = x.turns[x.turns.length - 1], on = (CL[x.id]?.sids || []).includes(x.sid), open = !!ovFold[x.sid];
+    const list = !open ? '' : [...x.turns].reverse().map((t) => `<span class="ovs-t"><time>${hhmm(t.at)}</time><span class="wd">${esc(t.ask)}${t.reply ? ` <i>→ ${esc(t.reply)}</i>` : ''}</span><em>${durTxt(t.end - t.at)}</em></span>`).join('')
+      + `<span class="ovs-a"><button class="ovs-go" data-ovgo="${x.id}" data-sid="${esc(x.sid)}">그 대화로 ›</button></span>`;
+    return `<div class="ovs${open ? ' open' : ''}${on ? ' live' : ''}"><button class="ov-w ovs-h" data-ovs="${esc(x.sid)}" aria-expanded="${open}"><time>${on ? '지금' : hhmm(last.end || last.at)}</time>${iconHtml(byId[x.id])}<b>${esc(byId[x.id].name)}</b><span class="ovs-k">${esc(lab.kind)}</span><span class="wd"><span class="ovs-n">${esc(lab.name)}</span>${last.ask && last.ask !== lab.name ? ` <i>· ${esc(last.ask)}</i>` : ''}</span><em>요청 ${x.turns.length}</em></button>${list}</div>`;
+  }).join('');
+  return `<section class="ov-log"><div class="gh">오늘 한 일<span>세션 ${ses.length}개 · 요청 ${asks}개</span>${more}</div>${rows}</section>`;
 }
+function ovLogRedraw() { const old = $('ovIn')?.querySelector('.ov-log'); if (old) old.outerHTML = workToday() || ''; }
 async function loadOvLog() {
   const list = SYSTEMS.filter((x) => x.exists && x.cwd);
   try {
     const r = await window.shell.claudeLog(list.map((x) => x.cwd), new Date().setHours(0, 0, 0, 0), 50);
-    OVLOG = list.flatMap((x) => (r[x.cwd] || []).flatMap((ses) => ses.turns.map((w) => ({ ...w, id: x.id })))).sort((a, b) => b.at - a.at);
+    // 세션마다 한 줄, 마지막으로 손댄 것부터(한 세션의 오늘 요청은 오래된 것부터 turns에)
+    OVLOG = list.flatMap((x) => (r[x.cwd] || []).map((ses) => ({ ...ses, id: x.id }))).sort((a, b) => b.turns[b.turns.length - 1].at - a.turns[a.turns.length - 1].at);
   } catch { OVLOG = []; }
   const old = $('ovIn')?.querySelector('.ov-log');
   if (!ovOpen()) return;
@@ -1245,7 +1256,11 @@ $('ov').addEventListener('click', (e) => {
   if (e.target.closest('#ovAdd')) return addMenu();
   if (e.target.closest('#ovSet')) return openSettings();
   if (e.target.closest('#ovHid')) { ovShowHidden = !ovShowHidden; return renderOverview(); }
-  if (e.target.closest('#ovMore')) { ovAllWork = !ovAllWork; return renderOverview(); }
+  if (e.target.closest('#ovMore')) { ovAllWork = !ovAllWork; return ovLogRedraw(); }
+  const ovs = e.target.closest('[data-ovs]');
+  if (ovs) { ovFold[ovs.dataset.ovs] = !ovFold[ovs.dataset.ovs]; return ovLogRedraw(); } // 세션 줄: 오늘 요청 펼치기
+  const ovgo = e.target.closest('[data-ovgo]');
+  if (ovgo && byId[ovgo.dataset.ovgo]) { closeOverview(true); activate(ovgo.dataset.ovgo); return goSession(ovgo.dataset.ovgo, ovgo.dataset.sid); }
   const sm = e.target.closest('[data-sum]');
   if (sm) return ovJump(sm.dataset.sum);
   const go = e.target.closest('[data-go]');
