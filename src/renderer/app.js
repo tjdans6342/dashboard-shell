@@ -1026,11 +1026,12 @@ window.addEventListener('focus', () => {
    마지막 요청 · 오늘 요청 수. 누르면 오늘 요청들(요청 → 마지막 답)이 펼쳐지고, 그 아래 '그 대화로'(채팅이면 그 대화, 터미널이면 claude --resume) */
 let ovAllWork = false, OVLOG = null;
 const ovFold = {}; // 세션 id → 펼침
+const OV_LOG_N = 5; // 맨 위라 처음엔 5개만(시스템 카드가 첫 화면에 남게), 나머지는 '더 보기'
 function workToday() {
   if (!OVLOG?.length) return '';
   const ses = OVLOG, asks = ses.reduce((n, x) => n + x.turns.length, 0);
-  const more = ses.length > 8 ? `<button class="ov-more" id="ovMore">${ovAllWork ? '접기' : `${ses.length - 8}개 더 보기`}</button>` : '';
-  const rows = (ovAllWork ? ses : ses.slice(0, 8)).map((x) => {
+  const more = ses.length > OV_LOG_N ? `<button class="ov-more" id="ovMore">${ovAllWork ? '접기' : `${ses.length - OV_LOG_N}개 더 보기`}</button>` : '';
+  const rows = (ovAllWork ? ses : ses.slice(0, OV_LOG_N)).map((x) => {
     const lab = sessLabel(x.id, x), last = x.turns[x.turns.length - 1], on = (CL[x.id]?.sids || []).includes(x.sid), open = !!ovFold[x.sid];
     const list = !open ? '' : [...x.turns].reverse().map((t) => `<span class="ovs-t"><time>${hhmm(t.at)}</time><span class="wd">${esc(t.ask)}${t.reply ? ` <i>→ ${esc(t.reply)}</i>` : ''}</span><em>${durTxt(t.end - t.at)}</em></span>`).join('')
       + `<span class="ovs-a"><button class="ovs-go" data-ovgo="${x.id}" data-sid="${esc(x.sid)}">그 대화로 ›</button></span>`;
@@ -1195,7 +1196,7 @@ function ovPatch() {
 }
 function renderOverview() {
   ovSigLast = ovSig();
-  let i = 0, html = '', loose = [];
+  let i = 0, html = workToday(), loose = []; // 오늘 한 일은 맨 위(2026-12-24 사용자 요청: 카드보다 더 자주 본다)
   const group = (title, ids, cls, attrs = '', tint) => {
     if (!ids.length && cls !== 'folder' && cls !== 'loose') return '';
     const style = tint ? ` style="--tint:${tint}"` : '';
@@ -1217,7 +1218,6 @@ function renderOverview() {
   const out = SYSTEMS.filter((s) => !inTree(s.id) && !st.open.includes(s.id));
   const shelf = out.filter((s) => !s.hidden), hid = out.filter((s) => s.hidden);
   const chipOf = (s) => `<button class="ov-chip ${isOn(s.id) ? '' : 'off'} ${s.id === ovSel ? 'sel' : ''}" data-id="${s.id}">${iconHtml(s)}<span>${esc(s.name)}</span></button>`;
-  html += workToday(); // 보관함은 화면 아래로 붙으므로 그 앞에
   html += `<section class="ov-shelf"><div class="gh">보관함<span>독에 놓지 않은 시스템</span>${hid.length ? `<button class="ov-hid" id="ovHid">숨김 ${hid.length} ${ovShowHidden ? '닫기' : '보기'}</button>` : ''}</div>
     <div class="ov-chips">${shelf.map(chipOf).join('')}${ovShowHidden ? hid.map((s) => chipOf(s).replace('ov-chip', 'ov-chip hidden')).join('') : ''}<span class="ov-empty drop-only">여기에 놓으면 독에서 빼기</span></div></section>`;
   const on = SYSTEMS.filter((s) => isOn(s.id)).length;
