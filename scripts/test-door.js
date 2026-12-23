@@ -96,7 +96,8 @@ function send(doorPort, { host = HOST, port = null, method = 'GET', path: p = '/
   fs.symlinkSync(FROOT, path.join(rootA, 'dir-out'));
   const FILES = [{ id: 'a', name: 'Alpha', port: 47401, root: rootA }, { id: 'b', name: 'Beta', port: 47402, root: rootB }];
   let PUSH_ON = null;
-  const door = createDoor({ dataDir, files: () => FILES, terms: FAKE_TERMS, chat: FAKE_CHAT, pushKey: () => 'BPUBKEY', onPushOn: (t) => { PUSH_ON = t; }, host: () => HOST, systems: () => SYS, holderOf: (id) => (HOLD && HOLD.id === id ? HOLD : null), claim: (id, devId, name, force) => { if (HOLD && HOLD.id === id && HOLD.who !== 'ext:' + devId && HOLD.viewing && !force) return { ok: false, ask: `${HOLD.name}에서 보고 있어요`, by: HOLD.name }; const changed = !!HOLD && HOLD.id === id && HOLD.who !== 'ext:' + devId; HOLD = { id, who: 'ext:' + devId, name }; return { ok: true, changed }; }, stop: async (id, confirm) => { if (id === 'b' && !confirm) return { ok: false, ask: ['맥에서 보고 있어요'] }; STOPPED = id; return { ok: true }; }, ensure: async (id) => (ENSURE_GUARD ? { guard: ENSURE_GUARD } : ENSURE_OFF ? { off: ENSURE_OFF } : macPorts[id] || null), macState: () => MAC, homeInfo: () => HOME_INFO, phonePage: path.join(__dirname, '..', 'src', 'remote', 'phone.html'), now: () => clock, onChange: (w, d) => events.push([w, d]), touchIcon: path.join(__dirname, '..', 'src', 'remote', 'touch-icon.png') });
+  const GUEST_EV = []; // PC 접속: 문이 밖(agent)에 알린 것
+  const door = createDoor({ onGuest: (ev, info) => GUEST_EV.push([ev, info]), dataDir, files: () => FILES, terms: FAKE_TERMS, chat: FAKE_CHAT, pushKey: () => 'BPUBKEY', onPushOn: (t) => { PUSH_ON = t; }, host: () => HOST, systems: () => SYS, holderOf: (id) => (HOLD && HOLD.id === id ? HOLD : null), claim: (id, devId, name, force) => { if (HOLD && HOLD.id === id && HOLD.who !== 'ext:' + devId && HOLD.viewing && !force) return { ok: false, ask: `${HOLD.name}에서 보고 있어요`, by: HOLD.name }; const changed = !!HOLD && HOLD.id === id && HOLD.who !== 'ext:' + devId; HOLD = { id, who: 'ext:' + devId, name }; return { ok: true, changed }; }, stop: async (id, confirm) => { if (id === 'b' && !confirm) return { ok: false, ask: ['맥에서 보고 있어요'] }; STOPPED = id; return { ok: true }; }, ensure: async (id) => (ENSURE_GUARD ? { guard: ENSURE_GUARD } : ENSURE_OFF ? { off: ENSURE_OFF } : macPorts[id] || null), macState: () => MAC, homeInfo: () => HOME_INFO, phonePage: path.join(__dirname, '..', 'src', 'remote', 'phone.html'), now: () => clock, onChange: (w, d) => events.push([w, d]), touchIcon: path.join(__dirname, '..', 'src', 'remote', 'touch-icon.png') });
   const dp = await door.listen(0);
   const id = { 'tailscale-user-login': ME, 'x-forwarded-for': '100.70.0.1' };
   const self = (port) => `https://${HOST}${port ? ':' + port : ''}`;
@@ -396,6 +397,132 @@ function send(doorPort, { host = HOST, port = null, method = 'GET', path: p = '/
     check('확인한 뒤에는 채팅 보내기가 문 안쪽(chat.send)까지', (await post('/garden/chat/send?sys=a', { text: '안녕' })).json?.ok === true && CHAT_CALLS.some(([m, s2, t]) => m === 'send' && s2 === 'a' && t === '안녕'));
     check('확인 요청은 등록 기기만', (await send(dp, { method: 'POST', path: '/garden/verify/options', headers: { ...id, origin: self(), 'content-type': 'application/json' } })).status === 403);
     check('다른 화면에서 보낸 확인은 거절(origin)', (await send(dp, { method: 'POST', path: '/garden/verify', headers: { ...P, origin: 'https://evil.example' }, body: '{}' })).status === 403);
+
+    // ---------- PC 접속(손님 입구, 2026-12-23): 폰이 Face ID로 열고, PC 화면의 숫자를 폰에 넣어 그 브라우저만 들인다. 보기만 ----------
+    const gp = await door.guest.listen(0);
+    const G8 = `https://${HOST}:8443`, G10 = `https://${HOST}:10000`;
+    const PCUA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+    const pcH = (ip = '203.0.113.5', extra = {}) => ({ 'x-forwarded-for': ip, 'user-agent': PCUA, 'tailscale-funnel-request': '?1', ...extra });
+    const gsend = (o = {}) => send(gp, { ...o, port: o.port || 8443 });
+    const cookieVal = (r, name) => { const c = [].concat(r.headers['set-cookie'] || []).find((x) => x.startsWith(name + '=')); return c ? c.split(';')[0].slice(name.length + 1) : null; };
+    const setc = (r, name) => [].concat(r.headers['set-cookie'] || []).find((x) => x.startsWith(name + '=')) || '';
+    const enter = async (ip, ck = '') => { const r = await gsend({ headers: { ...pcH(ip), 'sec-fetch-dest': 'document', ...(ck ? { cookie: ck } : {}) } }); const m = /id="code">(\d{3}) (\d{3})</.exec(r.body); return { r, code: m ? m[1] + m[2] : null, req: cookieVal(r, 'garden_guest_req') }; };
+    const verifyNow = async () => (await post('/garden/verify', fp.get(pk, await opts(), origin))).json?.ok === true;
+    // 처음부터 끝까지: 폰이 열고 → PC가 숫자 → 폰이 들임 → PC가 열쇠를 받음
+    const admitFlow = async (ip = '203.0.113.5', systems = ['a']) => {
+      await post('/garden/guest/open', { systems });
+      const e = await enter(ip);
+      await post('/garden/guest/admit', { code: e.code });
+      const w = await gsend({ path: '/garden/guest/wait', headers: { ...pcH(ip), cookie: `garden_guest_req=${e.req}` } });
+      return { key: cookieVal(w, 'garden_guest'), e, w };
+    };
+
+    check('PC 접속: 처음엔 닫혀 있음(폰 정보 null)', (await send(dp, { path: '/garden/guest', headers: kc })).json?.guest === null);
+    const closed0 = await gsend({ headers: { ...pcH(), 'sec-fetch-dest': 'document' } });
+    check('PC 접속: 닫혀 있으면 손님 입구는 닫힘 화면(숫자 없음·열쇠 없음)', closed0.status === 403 && closed0.body.includes('닫혀 있어요') && !closed0.headers['set-cookie'], closed0.status);
+    check('PC 접속: 닫혀 있을 때 묻기 → closed', (await gsend({ path: '/garden/guest/wait', headers: pcH() })).json?.state === 'closed');
+    check('PC 접속: 다른 주소(Host) → 421', (await gsend({ host: 'evil.example', headers: pcH() })).status === 421);
+    check('PC 접속: 손님 입구는 8443·10000만(443 주소는 404)', (await send(gp, { headers: pcH() })).status === 404 && (await send(gp, { port: 47001, headers: pcH() })).status === 404);
+    clock += 11 * 60e3;
+    check('PC 접속 열기는 Face ID 확인 필요(10분 지나면 401)', (await post('/garden/guest/open', { systems: ['a'] })).status === 401 && !door.guest.isOpen());
+    check('(다시 Face ID)', await verifyNow());
+    check('PC 접속: 볼 시스템 없이 열기 → 400', (await post('/garden/guest/open', { systems: [] })).status === 400 && (await post('/garden/guest/open', { systems: ['nope'] })).status === 400 && !door.guest.isOpen());
+    check('PC 접속 열기는 시스템 화면(다른 포트)에서 못 함(origin)', (await send(dp, { method: 'POST', path: '/garden/guest/open', headers: { ...P, origin: self(47001) }, body: JSON.stringify({ systems: ['a'] }) })).status === 403);
+    const op = await post('/garden/guest/open', { systems: ['a', 'nope'] });
+    check('PC 접속 열기 → 주소(8443)·고른 시스템만·밖에 알림(Funnel 열기)', op.json?.ok === true && op.json.guest?.url === G8 && JSON.stringify(op.json.guest.systems) === '["a"]' && GUEST_EV.at(-1)?.[0] === 'open', op.json);
+    const e1 = await enter();
+    const reqC = setc(e1.r, 'garden_guest_req');
+    check('PC가 들어오면 숫자 6자리 화면 · 기다림 열쇠(창 닫으면 사라짐: HttpOnly·Secure·SameSite=Strict, Max-Age 없음)', e1.r.status === 200 && /^\d{6}$/.test(e1.code || '') && /HttpOnly/.test(reqC) && /Secure/.test(reqC) && /SameSite=Strict/.test(reqC) && !/Max-Age/i.test(reqC), [e1.r.status, reqC]);
+    check('숫자 화면은 다른 사이트 틀에 못 넣음', /frame-ancestors 'none'/.test(e1.r.headers['content-security-policy'] || ''));
+    const e1b = await enter('203.0.113.5', `garden_guest_req=${e1.req}`);
+    check('같은 브라우저로 다시 열면 같은 숫자', e1b.code === e1.code && !e1b.r.headers['set-cookie']);
+    const e1c = await enter('198.51.100.9', `garden_guest_req=${e1.req}`);
+    check('기다림 열쇠를 다른 IP에서 쓰면 새 숫자(그 열쇠로는 못 들어옴)', e1c.code && e1c.code !== e1.code);
+    check('PC 묻기 → 기다림·같은 숫자', (await gsend({ path: '/garden/guest/wait', headers: { ...pcH(), cookie: `garden_guest_req=${e1.req}` } })).json?.code === e1.code);
+    check('들어오기 전 PC의 다른 요청 → 401(첫 화면 데이터·채팅·시스템 화면)', (await gsend({ path: '/garden/home', headers: pcH() })).status === 401 && (await gsend({ path: '/garden/chat/list?sys=a', headers: pcH() })).status === 401 && (await gsend({ port: 10000, headers: { ...pcH(), 'sec-fetch-dest': 'document' } })).status === 401);
+    const ph = await send(dp, { path: '/garden/home', headers: kc });
+    check('폰 첫 화면에 기다리는 중(PC 화면 수)', ph.json?.guest?.mine === true && ph.json.guest.waiting === 2 && !ph.json.guest.session, ph.json?.guest);
+    const wrong = e1.code === '000000' ? '000001' : '000000';
+    const pw = await post('/garden/guest/peek', { code: wrong });
+    check('폰에서 틀린 숫자 → 400·남은 횟수', pw.status === 400 && pw.json?.left === 4, pw.json);
+    const pk1 = await post('/garden/guest/peek', { code: e1.code });
+    check('폰에서 맞는 숫자 → 그 PC(브라우저 이름·IP)를 보여 줌, 아직 안 들임', pk1.json?.ok === true && pk1.json.name === 'Windows · Chrome' && pk1.json.ip === '203.0.113.5' && !door.guest.state().session, pk1.json);
+    check('PC 들이기는 등록 기기만', (await send(dp, { method: 'POST', path: '/garden/guest/admit', headers: { ...id, origin: self(), 'content-type': 'application/json' }, body: JSON.stringify({ code: e1.code }) })).status === 403);
+    const ad = await post('/garden/guest/admit', { code: e1.code });
+    check('폰에서 들이기 → 접속 시작·밖에 알림(in)', ad.json?.ok === true && door.guest.state()?.session?.name === 'Windows · Chrome' && GUEST_EV.at(-1)?.[0] === 'in', ad.json);
+    check('다른 PC 화면(다른 숫자)은 이제 못 들어옴', (await gsend({ path: '/garden/guest/wait', headers: { ...pcH('198.51.100.9'), cookie: `garden_guest_req=${e1.req}` } })).json?.state === 'taken');
+    const w1 = await gsend({ path: '/garden/guest/wait', headers: { ...pcH(), cookie: `garden_guest_req=${e1.req}` } });
+    const gk = cookieVal(w1, 'garden_guest'), gkc = setc(w1, 'garden_guest');
+    check('PC가 다음에 물을 때 접속 열쇠를 받음(창 닫으면 사라지는 쿠키)', w1.json?.state === 'in' && /^[\w-]{40,}$/.test(gk || '') && /HttpOnly/.test(gkc) && /SameSite=Strict/.test(gkc) && !/Max-Age/i.test(gkc), [w1.json, gkc]);
+    check('열쇠는 한 번만 받음', !cookieVal(await gsend({ path: '/garden/guest/wait', headers: { ...pcH(), cookie: `garden_guest_req=${e1.req}` } }), 'garden_guest'));
+    const PC = pcH('203.0.113.5', { cookie: `garden_guest=${gk}` });
+    const shell = await gsend({ headers: { ...PC, 'sec-fetch-dest': 'document' } });
+    check('들어온 PC = 폰 화면을 보기만으로(GUEST)·시스템 화면은 10000만 틀로', shell.status === 200 && shell.body.includes('const GUEST = true;') && shell.body.includes('id="home"') && String(shell.headers['content-security-policy']).includes(`frame-src ${G10};`), shell.headers['content-security-policy']);
+    const ghd = await gsend({ path: '/garden/home', headers: PC });
+    check('PC 첫 화면 데이터: 고른 시스템만·주소는 10000·터미널 없음', ghd.status === 200 && Object.keys(ghd.json?.systems || {}).join() === 'a' && ghd.json.systems.a.url === G10 + '/' && ghd.json.terms.length === 0 && ghd.json.claude.every((r) => r.id === 'a') && ghd.json.pc?.name === 'Windows · Chrome', ghd.json);
+    check('PC에서 고르지 않은 시스템은 잡을 수 없음', (await gsend({ method: 'POST', path: '/garden/claim?sys=b', headers: { ...PC, origin: G8 } })).status === 404);
+    check('PC 요청도 다른 화면(출처)에서는 막음', (await gsend({ method: 'POST', path: '/garden/claim?sys=a', headers: { ...PC, origin: G10 } })).status === 403);
+    HOLD = null;
+    const cl = await gsend({ method: 'POST', path: '/garden/claim?sys=a', headers: { ...PC, origin: G8 } });
+    check('PC가 시스템을 고름(잡음) → PC로 잡힘', cl.json?.ok === true && HOLD?.who === 'ext:guest' && HOLD.name === 'PC', [cl.json, HOLD]);
+    const n0 = A.seen.length;
+    const pg = await gsend({ port: 10000, path: '/page', headers: { ...PC, 'sec-fetch-dest': 'iframe' } });
+    check('PC의 시스템 화면(10000) → 고른 시스템으로 넘김·이 맥 주소로·열쇠·Funnel 표시는 안 넘김', pg.status === 200 && pg.body.includes('대시보드') && A.seen.length === n0 + 1 && A.seen.at(-1).headers.host === `localhost:${A.port}` && !A.seen.at(-1).headers.cookie?.includes('garden_guest') && !A.seen.at(-1).headers['tailscale-funnel-request'], [pg.status, A.seen.at(-1)?.headers]);
+    check('PC 시스템 화면은 손님 입구(8443) 틀에서만 · 쓰는 중 신호를 손님 입구로', String(pg.headers['content-security-policy']).includes(`frame-ancestors 'self' ${G8}`) && pg.body.includes(JSON.stringify(G8)) && pg.body.includes("garden:'active'"), pg.headers['content-security-policy']);
+    const n1 = A.seen.length;
+    const wr = await gsend({ port: 10000, method: 'POST', path: '/api/x', headers: { ...PC, origin: G10, 'content-type': 'application/json' }, body: '{}' });
+    check('PC 접속 1단계는 보기만: 시스템 화면의 저장 → 403·서버에 안 닿음', wr.status === 403 && A.seen.length === n1, wr.status);
+    check('PC 채팅: 고른 시스템은 읽기, 안 고른 시스템은 404', (await gsend({ path: '/garden/chat/list?sys=a', headers: PC })).status === 200 && (await gsend({ path: '/garden/chat/list?sys=b', headers: PC })).status === 404);
+    const cs0 = CHAT_CALLS.length;
+    const cs = await gsend({ method: 'POST', path: '/garden/chat/send?sys=a', headers: { ...PC, origin: G8, 'content-type': 'application/json' }, body: JSON.stringify({ text: 'rm -rf' }) });
+    check('PC 채팅 보내기·허락·멈추기 → 403(읽기만)·맥에 안 닿음', cs.status === 403 && (await gsend({ method: 'POST', path: '/garden/chat/reply?sys=a', headers: { ...PC, origin: G8 }, body: '{}' })).status === 403 && (await gsend({ method: 'POST', path: '/garden/chat/stop?sys=a', headers: { ...PC, origin: G8 }, body: '{}' })).status === 403 && CHAT_CALLS.length === cs0);
+    const none = ['/garden/term/stream?sys=a', '/garden/memo?sys=a', '/garden/push/key', '/sw.js', '/garden/pair/open', '/garden/guest'];
+    const noneR = await Promise.all(none.map((x) => gsend({ path: x, headers: PC })));
+    check('PC에는 폰 입구의 길이 없음(터미널·메모·알림·기기 연결·PC 접속 열기)', noneR.every((r) => r.status === 404), noneR.map((r) => r.status));
+    check('PC에서 Face ID·터미널 입력·PC 접속 열기 POST → 404', (await gsend({ method: 'POST', path: '/garden/verify/options', headers: { ...PC, origin: G8 } })).status === 404 && (await gsend({ method: 'POST', path: '/garden/term/input?sys=a', headers: { ...PC, origin: G8 }, body: '{}' })).status === 404 && (await gsend({ method: 'POST', path: '/garden/guest/open', headers: { ...PC, origin: G8 }, body: '{}' })).status === 404);
+    check('PC에서 파일 열기는 아직 안 됨(이유와 함께)', (await gsend({ path: '/garden/file/url?sys=a&p=notes.md', headers: PC })).json?.ok === false);
+    const pc2 = await enter('198.51.100.20');
+    check('들어와 있는 동안 다른 PC → "다른 PC가 쓰는 중"(숫자 없음)', pc2.r.status === 409 && !pc2.code);
+    const ph2 = await send(dp, { path: '/garden/home', headers: kc });
+    check('폰 첫 화면에 PC 접속 중(이름·IP·끝나는 시각)', ph2.json?.guest?.session?.name === 'Windows · Chrome' && ph2.json.guest.session.ip === '203.0.113.5' && ph2.json.guest.session.end > clock, ph2.json?.guest);
+    // 시간: 사람이 쓰는 신호(alive)가 없으면 15분, 길어도 3시간
+    clock += 10 * 60e3;
+    for (let i = 0; i < 3; i++) await gsend({ path: '/garden/home', headers: PC }); // 저절로 도는 요청은 쓰는 중으로 치지 않는다
+    clock += 6 * 60e3;
+    door.guest.tick();
+    check('PC 접속: 15분 동안 안 쓰면 끝(첫 화면 읽기는 쓰는 것이 아님)', !door.guest.isOpen() && GUEST_EV.at(-1)?.[0] === 'end' && GUEST_EV.at(-1)[1].why === 'idle', GUEST_EV.at(-1));
+    check('끝난 뒤 그 열쇠로는 못 들어옴(닫힘 화면)', (await gsend({ path: '/garden/home', headers: PC })).status === 401 && (await gsend({ headers: { ...PC, 'sec-fetch-dest': 'document' } })).body.includes('닫혀 있어요'));
+    check('(다시 Face ID)', await verifyNow());
+    let f2 = await admitFlow();
+    const PC2 = pcH('203.0.113.5', { cookie: `garden_guest=${f2.key}` });
+    for (let i = 0; i < 19; i++) { clock += 10 * 60e3; await gsend({ method: 'POST', path: '/garden/guest/alive', headers: { ...PC2, origin: G8 } }); door.guest.tick(); }
+    check('PC 접속: 쓰는 중이어도 3시간이면 끝', !door.guest.isOpen() && GUEST_EV.at(-1)?.[1]?.why === 'max', GUEST_EV.at(-1));
+    check('(다시 Face ID)', await verifyNow());
+    f2 = await admitFlow();
+    const stolen = await gsend({ path: '/garden/home', headers: pcH('192.0.2.77', { cookie: `garden_guest=${f2.key}` }) });
+    check('PC 접속 열쇠를 다른 IP에서 쓰면 → 그 자리에서 끝(훔친 것으로)', stolen.status === 401 && !door.guest.isOpen() && GUEST_EV.at(-1)?.[1]?.why === 'mismatch', [stolen.status, GUEST_EV.at(-1)]);
+    f2 = await admitFlow();
+    const ua2 = await gsend({ path: '/garden/home', headers: { ...pcH('203.0.113.5', { cookie: `garden_guest=${f2.key}` }), 'user-agent': 'curl/8' } });
+    check('다른 브라우저(UA)에서 써도 → 끝', ua2.status === 401 && !door.guest.isOpen());
+    await post('/garden/guest/open', { systems: ['a'] });
+    clock += 11 * 60e3;
+    door.guest.tick();
+    check('PC 접속: 10분 안에 아무도 안 들어오면 닫힘', !door.guest.isOpen() && GUEST_EV.at(-1)?.[1]?.why === 'wait');
+    check('(다시 Face ID)', await verifyNow());
+    await post('/garden/guest/open', { systems: ['a'] });
+    await enter();
+    const tr = [];
+    for (let i = 0; i < 5; i++) tr.push((await post('/garden/guest/peek', { code: 'abc' })).status);
+    check('폰에서 숫자를 5번 틀리면 닫힘', tr.join() === '400,400,400,400,403' && !door.guest.isOpen() && GUEST_EV.at(-1)?.[1]?.why === 'tries', tr);
+    f2 = await admitFlow();
+    const lv = await gsend({ method: 'POST', path: '/garden/guest/leave', headers: { ...pcH('203.0.113.5', { cookie: `garden_guest=${f2.key}` }), origin: G8 } });
+    check("PC에서 '끝내기' → 끝", lv.json?.ok === true && !door.guest.isOpen() && GUEST_EV.at(-1)?.[1]?.why === 'pc');
+    await admitFlow();
+    check("폰에서 '끝내기' → 끝(Face ID 없이)", (await post('/garden/guest/end', {})).json?.ok === true && !door.guest.isOpen() && GUEST_EV.at(-1)?.[1]?.why === 'phone');
+    await admitFlow();
+    door.guest.end('mac');
+    check('맥(Gate)에서 끝내기 → 끝', !door.guest.isOpen() && GUEST_EV.at(-1)?.[1]?.why === 'mac' && GUEST_EV.at(-1)[1].had === true);
+    await door.guest.close();
   }
 
   // 5번 틀리면 닫힘·시간 지남·다른 계정
@@ -444,7 +571,7 @@ function send(doorPort, { host = HOST, port = null, method = 'GET', path: p = '/
   await door.flushLog();
   const lines = fs.readdirSync(path.join(dataDir, 'log')).flatMap((f) => fs.readFileSync(path.join(dataDir, 'log', f), 'utf8').trim().split('\n')).map((l) => JSON.parse(l));
   const evs = new Set(lines.map((l) => l.ev + (l.reason ? ':' + l.reason : '')));
-  for (const e of ['stop', 'deny:held', 'deny:off', 'deny:guard', 'deny:host', 'deny:no-identity', 'deny:account', 'deny:origin', 'deny:device', 'deny:hidden', 'pair-open', 'paired', 'pair-wrong', 'pair-close', 'open', 'save', 'expire', 'revoke']) check(`기록: ${e}`, evs.has(e), [...evs]);
+  for (const e of ['guest-open', 'guest-req', 'guest-wrong', 'guest-in', 'guest-mismatch', 'guest-end', 'deny:guest-write', 'deny:guest', 'stop', 'deny:held', 'deny:off', 'deny:guard', 'deny:host', 'deny:no-identity', 'deny:account', 'deny:origin', 'deny:device', 'deny:hidden', 'pair-open', 'paired', 'pair-wrong', 'pair-close', 'open', 'save', 'expire', 'revoke']) check(`기록: ${e}`, evs.has(e), [...evs]);
   check('기록에 열쇠가 남지 않음', !JSON.stringify(lines).includes(key));
   check('답을 기다리다 떠난 저장은 "응답 전에 떠남"(막음이 아님)', lines.some((l) => l.ev === 'left' && l.sys === 'a' && l.method === 'POST' && l.path === '/api/slow') && !lines.some((l) => l.ev === 'deny' && l.path === '/api/slow'), lines.filter((l) => l.path === '/api/slow'));
   check('서버에 정말 못 닿은 것은 그대로 막음(upstream)', lines.some((l) => l.ev === 'deny' && l.reason === 'upstream' && l.path === '/api/x'));

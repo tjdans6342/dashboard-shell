@@ -363,6 +363,32 @@ function req(port, { host, method = 'GET', path: p = '/', headers = {}, body }) 
     await sleep(200);
     await tc.call('quit').catch(() => {});
     tc.close();
+
+    // PC 접속(2026-12-23): 폰이 Face ID로 열면 문이 손님 입구를 듣고(시험에서는 Funnel을 건드리지 않는다), PC를 들이고, 끝내면 바로 닫는다
+    const gopen = (await req(st.doorPort, { host, method: 'POST', path: '/garden/guest/open', headers: P, body: JSON.stringify({ systems: [sys.id] }) })).json;
+    await sleep(300);
+    const gs1 = await app.call('state');
+    const gport = JSON.parse(fs.readFileSync(path.join(ud, 'remote', 'config.json'), 'utf8')).guestPort;
+    check('PC 접속 열기 → 문이 손님 입구를 들음 · Gate 상태에 기다리는 중', gopen?.ok === true && !!gs1.guest && !gs1.guest.session && gs1.guest.funnel?.state === 'on' && gport > 0, [gopen, gs1.guest, gport]);
+    const pcUA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+    const pcH = (more = {}) => ({ 'x-forwarded-for': '203.0.113.5', 'user-agent': pcUA, ...more });
+    const pe = await req(gport, { host: `${host}:8443`, path: '/', headers: pcH({ 'sec-fetch-dest': 'document' }) });
+    const code = /id="code">(\d{3}) (\d{3})</.exec(pe.buf.toString());
+    const rq = [].concat(pe.headers['set-cookie'] || [])[0]?.split(';')[0];
+    const ga = (await req(st.doorPort, { host, method: 'POST', path: '/garden/guest/admit', headers: P, body: JSON.stringify({ code: code && code[1] + code[2] }) })).json;
+    const gw = await req(gport, { host: `${host}:8443`, path: '/garden/guest/wait', headers: pcH({ cookie: rq }) });
+    const gkey = [].concat(gw.headers['set-cookie'] || []).find((c) => c.startsWith('garden_guest='))?.split(';')[0];
+    const ghome = (await req(gport, { host: `${host}:8443`, path: '/garden/home', headers: pcH({ cookie: gkey }) })).json;
+    check('PC가 숫자를 띄우고 폰이 들이면 PC 첫 화면(고른 시스템만, 주소는 10000)', !!code && ga?.ok === true && !!gkey && Object.keys(ghome?.systems || {}).join() === sys.id && ghome.systems[sys.id].url === `https://${host}:10000/`, [ga, ghome && Object.keys(ghome.systems)]);
+    const gcl = (await req(gport, { host: `${host}:8443`, method: 'POST', path: `/garden/claim?sys=${encodeURIComponent(sys.id)}&force=1`, headers: pcH({ cookie: gkey, origin: `https://${host}:8443` }) })).json;
+    const ghold = await app.call('holders');
+    check('PC가 시스템을 고르면(폰이 잡고 있어 여기서 열기) 맥 독에 PC가 잡은 것으로', gcl?.ok === true && ghold[sys.id] === 'PC', [gcl, ghold]);
+    const gst = (await app.call('state')).guest;
+    check('Gate 상태에 PC 접속 중(브라우저 이름)', gst?.session?.name === 'Windows · Chrome', gst);
+    const ge = await app.call('guestEnd');
+    await sleep(300);
+    const gone = await req(gport, { host: `${host}:8443`, path: '/', headers: pcH() }).then(() => false, () => true);
+    check('맥(Gate)에서 끝내기 → 손님 입구도 닫힘(연결 안 됨)·PC가 잡은 시스템을 놓음', !ge.guest && gone && !(await app.call('holders'))[sys.id], [ge.guest, gone]);
   }
 
   // 폰 채팅(6-2b): 진짜 채팅 호스트에 가짜 claude(scripts/lib/fake-claude.js)를 띄워 폰처럼 보고·보내고·허락하고·옮긴다
