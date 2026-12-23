@@ -1,4 +1,4 @@
-// 아이폰 연결의 바깥쪽: Tailscale 상태 읽기, Serve 설정 넣고 빼기(맥 주인 확인은 Garden Gate가 직접 한다).
+// 아이폰 연결의 바깥쪽: Tailscale 상태 읽기, Serve 설정 넣고 빼기, PC 접속 동안만 Funnel(맥 주인 확인은 Garden Gate가 직접 한다).
 // 문(door.js)은 맥 안의 일만 하고, 이 파일이 Tailscale·macOS와 이야기한다. 설계는 docs/remote-access.md
 'use strict';
 const { execFile } = require('child_process');
@@ -72,4 +72,33 @@ async function removeAll(host, ports) {
   return errors;
 }
 
-module.exports = { TS, status, served, reconcile, removeAll };
+// ---------- PC 접속(손님 입구, 2026-12-23 사용자 결정): 쓰는 동안만 인터넷에 여는 공개 주소(Funnel) ----------
+// 우리 손님 입구(target)를 가리키는 포트만 건드린다. 다른 것이 그 포트를 쓰고 있으면 열지 않는다(덮어쓰지 않게).
+// Funnel을 tailnet에서 허락하지 않았으면 Tailscale이 허락할 주소(login.tailscale.com/…)를 알려 준다 → 폰에 그대로 보인다
+const ENABLE_URL = /https:\/\/login\.tailscale\.com\/\S+/;
+async function funnelOff(host, ports, target) {
+  const cur = await served(host);
+  const errors = [];
+  for (const p of ports) {
+    if (cur[p] !== target) continue;
+    const r = await run(TS, ['funnel', `--https=${p}`, 'off']);
+    if (!r.ok) errors.push(`${p}: ${(r.err || r.out).split('\n')[0]}`);
+  }
+  return errors;
+}
+async function funnelOn(host, ports, target) {
+  const cur = await served(host);
+  const busy = ports.find((p) => cur[p] && cur[p] !== target);
+  if (busy) return { ok: false, why: `${busy}번 포트를 다른 곳에서 쓰고 있어요` };
+  for (const p of ports) {
+    // 허락하지 않은 tailnet이면 기다리며 멈출 수 있어 오래 두지 않는다(끊기면 그때까지의 출력에서 허락 주소를 찾는다)
+    const r = await run(TS, ['funnel', '--bg', `--https=${p}`, target], 15000);
+    if (r.ok) continue;
+    const text = `${r.out}\n${r.err}`, enable = ENABLE_URL.exec(text)?.[0]?.replace(/[).,]+$/, '') || null;
+    await funnelOff(host, ports, target); // 반만 열린 채로 두지 않는다
+    return { ok: false, why: enable || /not enabled|funnel.*(disabled|not allowed)/i.test(text) ? 'Tailscale에서 Funnel을 한 번 허락해야 해요' : text.trim().split('\n')[0].slice(0, 200) || 'Funnel을 열지 못했어요', enable };
+  }
+  return { ok: true };
+}
+
+module.exports = { TS, status, served, reconcile, removeAll, funnelOn, funnelOff };

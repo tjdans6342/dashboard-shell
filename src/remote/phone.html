@@ -459,6 +459,39 @@ html.kb .cfoot,html.kb .tfoot{padding-bottom:8px}
 /* xterm 기본 CSS는 스크롤 영역을 검게 칠한다(양옆 검은 띠) → 맥 앱처럼 투명, 스크롤바 없이 */
 .tx .xterm-viewport{background:transparent!important;scrollbar-width:none}
 .tx .xterm-viewport::-webkit-scrollbar{display:none}
+/* PC 접속(손님 입구, 2026-12-23): 폰의 'PC에서 열기'와, PC에서 같은 화면을 보기만으로(html.guest) */
+.pcbar{display:flex;align-items:center;gap:12px;width:100%;margin:12px 0 0;padding:11px 14px;border-radius:14px;background:var(--surface);box-shadow:inset 0 0 0 1px var(--line);text-align:left}
+.pcbar.live{box-shadow:inset 0 0 0 1.5px var(--busy)}
+.pcbar>span:not(.pci):not(.chev){flex:1;min-width:0}
+.pcbar b{display:block;font-size:15px;font-weight:600}
+.pcbar small{display:block;font-size:13px;color:var(--ink-3);margin-top:1px}
+.pcbar>button{flex:none;min-height:40px;padding:0 16px;border-radius:11px;background:var(--press);font-weight:600;font-size:14px}
+.pci{flex:none;width:34px;height:34px;border-radius:9px;display:flex;align-items:center;justify-content:center;background:var(--press);color:var(--ink-2)}
+.pci svg{width:20px;height:20px}
+.pcbar.live .pci{color:var(--busy)}
+#gsheet{z-index:4} /* Face ID 확인 창(.ask)이 위에 뜨게 */
+#gsheet .sh{max-width:560px;margin:0 auto}
+#gbody{overflow-y:auto;min-height:0}
+.gp{margin:4px 4px 10px;font-size:14px;color:var(--ink-2);line-height:1.5}
+.gp.sm{font-size:13px;color:var(--ink-3)}
+.gurl{margin:0 0 6px;padding:12px;border-radius:12px;background:var(--surface);box-shadow:inset 0 0 0 1px var(--line);font:600 13.5px/1.45 ui-monospace,Menlo,monospace;overflow-wrap:anywhere;user-select:all;-webkit-user-select:all;color:var(--ink)}
+.gst{display:flex;align-items:center;gap:8px;margin:0 4px 12px;font-size:13px;color:var(--ink-3)}
+.gst i{width:8px;height:8px;border-radius:50%;background:var(--ink-3);flex:none}
+.gst.on i{background:var(--ok)}.gst.bad{color:var(--wait)}.gst.bad i{background:var(--wait)}
+.gst a{color:inherit;font-weight:600}
+.gpin{display:block;width:100%;font:700 30px/1 ui-monospace,Menlo,monospace;letter-spacing:.25em;text-align:center;padding:14px 8px;border-radius:14px;border:1px solid var(--line);background:var(--surface);color:var(--ink);margin:0 0 8px}
+.gerr{min-height:18px;margin:0 4px 8px;font-size:13px;font-weight:600;color:var(--wait)}
+.gbig{display:block;width:100%;min-height:50px;border-radius:13px;background:var(--ink);color:var(--bg);font-weight:600;font-size:16px;margin:4px 0 6px}
+.gbig:disabled{opacity:.35}
+.glink{display:block;width:100%;min-height:44px;font-size:14px;color:var(--ink-2)}
+#gsheet .list{margin-bottom:10px;max-height:46vh}
+#gsheet .row .ck{width:24px;height:24px;border-radius:7px;box-shadow:inset 0 0 0 1.5px var(--line);display:flex;align-items:center;justify-content:center}
+#gsheet .row.on .ck{background:var(--ink);color:var(--bg);box-shadow:none}
+html.guest #home{max-width:760px;margin:0 auto}
+html.guest .cmsgs{padding-left:max(12px,calc(50% - 400px));padding-right:max(12px,calc(50% - 400px))}
+html.guest .cfoot{padding-left:max(10px,calc(50% - 400px));padding-right:max(10px,calc(50% - 400px))}
+html.guest .ccard .cbtns{display:none}
+html.guest .ccard.wait::after{content:'PC에서는 답할 수 없어요 · 폰이나 맥에서 답해 주세요';display:block;margin-top:10px;font-size:13px;color:var(--ink-3)}
 </style>
 </head>
 <body>
@@ -507,9 +540,14 @@ html.kb .cfoot,html.kb .tfoot{padding-bottom:8px}
   <div class="msheet" id="tsheet" hidden></div>
   <div class="sheet" id="csheet" hidden></div>
 </section>
+<div class="sheet" id="gsheet" hidden></div>
 <script>
 'use strict';
 const $ = (id) => document.getElementById(id);
+// PC 접속(손님 입구)이면 문이 true로 바꿔 준다: 같은 화면을 보기만으로(고른 시스템, 터미널·메모·보내기·Face ID·알림 없음)
+const GUEST = /*__GUEST__*/false;
+if (GUEST) document.documentElement.classList.add('guest');
+if (GUEST) document.querySelector('#seg2 [data-cm=term]').hidden = true; // PC 접속에는 터미널이 없다
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const MARK = '<svg viewBox="0 0 16 16"><rect width="16" height="16" rx="4" fill="#ecebe6"/><rect x="3" y="3" width="4.2" height="4.2" rx="1.1" fill="#2b2b28"/><rect x="8.8" y="3" width="4.2" height="4.2" rx="1.1" fill="#2b2b28"/><rect x="3" y="8.8" width="4.2" height="4.2" rx="1.1" fill="#2b2b28"/><path d="M10.9 13.3v-2.6M10.9 10.9c0-1.2.8-1.8 1.8-1.8 0 1.2-.8 1.8-1.8 1.8zm0 .5c0-1-.6-1.4-1.4-1.4 0 1 .6 1.4 1.4 1.4z" stroke="#3f8a52" stroke-width=".8" fill="#3f8a52"/></svg>';
 const HEAT = { nominal: '열 정상', fair: '조금 따뜻함', serious: '뜨거움', critical: '아주 뜨거움' };
@@ -612,7 +650,7 @@ function macText(m) {
 async function load() {
   try {
     const r = await fetch('/garden/home', { cache: 'no-store' });
-    if (r.status === 403) { location.replace('/'); return; } // 열쇠가 끝났으면 등록 화면으로
+    if (r.status === 403 || (GUEST && r.status === 401)) { location.replace('/'); return; } // 열쇠가 끝났으면 등록 화면으로(PC 접속이 끝났으면 닫힘 화면)
     if (!r.ok) throw new Error(r.status);
     D = await r.json(); lost = false;
     if (D.usage) { if (U && (U.at || 0) > (D.usage.at || 0)) D.usage = U; else U = D.usage; } // 카드를 열어 막 읽은 값이 더 새것이면 그것
@@ -736,9 +774,9 @@ function render() {
   $('home').innerHTML = `<div class="top">${MARK}<h1>Garden</h1>${macChips(D.mac)}</div>${macInfo()}
     ${lost ? '<div class="banner off">맥에 닿지 않아요. 맥이 잠들었거나 인터넷이 끊겼을 수 있어요. 마지막으로 받은 내용이에요.</div>' : ''}
     ${D.guard ? `<div class="banner">${esc(guardText(D.guard))}</div>` : ''}
-    ${note ? `<div class="banner off">${esc(note)}</div>` : ''}
-    ${claudeHtml()}${jobFailsHtml()}${systemsHtml()}
-    <p class="foot">${esc(D.device)}에서 보고 있어요</p>`;
+    ${note ? `<div class="banner off">${esc(note)}</div>` : ''}${pcTop()}
+    ${claudeHtml()}${jobFailsHtml()}${systemsHtml()}${pcSection()}
+    <p class="foot">${GUEST ? 'PC에서 보기만 하고 있어요' : `${esc(D.device)}에서 보고 있어요`}</p>`;
   const bars = $('home').querySelectorAll('.ubar i');
   if (bars.length) { void $('home').offsetWidth; bars.forEach((i) => { i.style.width = i.dataset.w + '%'; }); } // 예전 길이를 한 번 그린 뒤 새 길이로
   if (CH && inChat()) cstatDraw(); // 채팅 위 링·카드도 같은 값(사용량을 다시 읽었을 때·모델별 한도를 펼칠 때)
@@ -752,13 +790,14 @@ const pushOk = 'serviceWorker' in navigator && 'PushManager' in window && 'Notif
 const standalone = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
 let push = { key: null, on: false, busy: false, note: '' };
 async function pushInit() {
-  if (!pushOk) return;
+  if (!pushOk || GUEST) return;
   navigator.serviceWorker.register('/sw.js').catch(() => {}); // 알림을 누르면 그 대화로(알림만, 페이지는 저장하지 않는다)
   const k = await getJ('/garden/push/key');
   if (k) { push.key = k.key; push.on = !!k.on && Notification.permission === 'granted'; render(); }
 }
 // 첫 화면 Claude 머리 오른쪽의 작은 스위치(알림은 Claude가 기다리거나 끝날 때 오므로 Claude 자리에)
 function pushHtml() {
+  if (GUEST) return '';
   const can = pushOk ? !!push.key : /iPhone|iPad/.test(navigator.userAgent);
   if (!can) return '';
   return `<button class="ntog" id="pushBtn" role="switch" aria-checked="${push.on}" aria-label="알림: Claude가 허락을 기다리거나 일을 끝내면 알려요"${push.busy ? ' disabled' : ''}><span>알림</span><span class="sw sm${push.on ? ' on' : ''}"></span></button>`;
@@ -877,6 +916,7 @@ async function setTab(t, force, sid, page) {
   const id = sysId, s = D?.systems?.[id];
   if (t === 'chat' || t === 'term') { cmode = t; t = 'claude'; } else if (t === 'claude') cmode = cmodeOf(id) || (hasTerm(id) && !s ? 'term' : 'chat');
   if (t === 'dash' && !s) { t = 'claude'; cmode = cmodeOf(id) || 'chat'; }
+  if (GUEST && cmode === 'term') cmode = 'chat'; // PC 접속에는 터미널이 없다
   tab = t;
   if (t === 'claude') cmodeSave(id, cmode);
   history.replaceState(null, '', '#' + encodeURIComponent(id) + (t === 'claude' ? ':' + cmode : ''));
@@ -896,6 +936,8 @@ async function setTab(t, force, sid, page) {
   if (inTerm()) { cclose(); $('cmove').hidden = true; csubTerm(); return openTerm(id); }
   if (inChat()) { tclose(); $('cmove').hidden = true; return openChat(id, sid); }
   tclose(); cclose(); // 터미널·채팅 흐름은 그 탭에 있을 때만(돌아오면 지난 화면부터 다시 받는다)
+  // PC 접속은 시스템 화면이 한 주소(10000)를 같이 쓴다: 다른 시스템으로 바꾸기 전에 옛 화면을 먼저 내려 그 요청이 새 시스템으로 가지 않게
+  if (GUEST && cur !== id) { $('frame').querySelector('iframe')?.remove(); cur = null; }
   const c = await claimSys(id, !!force);
   if (sysId !== id || tab !== 'dash') return;
   if (c && !c.ok && c.ask) return taken(id, c.by, c.viewing !== false);
@@ -908,6 +950,7 @@ function goHome() {
   if (TK.id) tasksClose();
   history.replaceState(null, '', location.pathname);
   tclose(); tcur = null; cclose();
+  if (GUEST) { $('frame').querySelector('iframe')?.remove(); cur = null; } // 위와 같은 까닭
   closeMenu();
   sysId = null;
   $('sys').hidden = true;
@@ -935,7 +978,8 @@ $('more').addEventListener('click', () => {
   if (!$('smenu').hidden) return closeMenu();
   const s = D?.systems?.[sysId];
   const move = inChat() && CH?.sid && !CH.live?.busy && !convOf(CH.sid)?.term ? `<button data-m="toterm">${TERM_MI}터미널로 옮기기</button>` : '';
-  $('smenu').innerHTML = `<button data-m="memo">${MEMO_I}메모${M.has[sysId] ? '<i class="mdot"></i>' : ''}</button><button data-m="tasks">${TASKS_I}할 일</button><button data-m="reload">${RELOAD_I}새로고침</button>${move}${s ? `<button data-m="off" class="danger">${POWER_I}${esc(s.name)} 끄기</button>` : ''}`;
+  $('smenu').innerHTML = GUEST ? `<button data-m="tasks">${TASKS_I}할 일</button><button data-m="reload">${RELOAD_I}새로고침</button><button data-m="leave" class="danger">${POWER_I}PC 접속 끝내기</button>`
+    : `<button data-m="memo">${MEMO_I}메모${M.has[sysId] ? '<i class="mdot"></i>' : ''}</button><button data-m="tasks">${TASKS_I}할 일</button><button data-m="reload">${RELOAD_I}새로고침</button>${move}${s ? `<button data-m="off" class="danger">${POWER_I}${esc(s.name)} 끄기</button>` : ''}`;
   $('smenu').hidden = false;
   $('more').classList.add('open');
 });
@@ -949,6 +993,7 @@ $('smenu').addEventListener('click', (e) => {
   if (k === 'off') sysOff();
   if (k === 'memo') memoOpen();
   if (k === 'tasks') tasksOpen();
+  if (k === 'leave') postJ('/garden/guest/leave').then(() => location.replace('/'));
 });
 // 메모(2026-11-27): 맥 상단 바 연필 버튼과 같은 메모(설정 폴더 memos/<시스템>.md, 시스템마다 하나). 적는 대로 0.4초 뒤 저장,
 // 닫을 때·앱을 떠날 때 바로. 저장은 하나씩 차례로(앞 저장이 끝난 글을 base로: 맥에서 그사이 바뀌었으면 문이 덮지 않고 그 글을 준다)
@@ -956,6 +1001,7 @@ const MEMO_I = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strok
 const M = { id: null, base: '', timer: 0, dirty: false, first: true, has: {}, chain: Promise.resolve() };
 function moreDot() { $('more').classList.toggle('has', !!M.has[sysId]); }
 async function memoCheck(id) {
+  if (GUEST) return;
   const r = await getJ('/garden/memo?sys=' + enc(id));
   if (r?.ok) M.has[id] = !!r.text.trim();
   if (id === sysId) moreDot();
@@ -1157,7 +1203,7 @@ function ensureVerified(why, first = false) {
    창은 처음 한 번(패스키 만들기)과, 미리 받은 것이 없거나 맥이 다시 켜져 예상이 틀렸을 때만 */
 let vPre = null, vPreAt = 0, vFast = false, unlockUntil = 0, vMins = 10;
 async function prepVerify() {
-  if (vFast || (vPre && now() - vPreAt < 4 * 60e3)) return;
+  if (GUEST || vFast || (vPre && now() - vPreAt < 4 * 60e3)) return;
   const o = await postJ('/garden/verify/options');
   if (!o?.publicKey || vFast) return;
   vMins = o.mins || vMins;
@@ -1454,6 +1500,7 @@ const liveLog = new Map(); // hk → 그 요청의 이벤트(대화를 바꿔 �
 const cprocs = new Map();  // hk → { sid, busy, wait, by }
 const LAPTOP_W = '<svg width="30" height="24" viewBox="0 0 38 30" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="3" width="26" height="18" rx="2.5"/><path d="M2 26h34"/></svg>';
 const PHONE_W = '<svg width="18" height="26" viewBox="0 0 20 30" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="2" width="15" height="26" rx="3.5"/><path d="M8 24h4"/></svg>';
+const PC_W = '<svg width="28" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>';
 const TERM_MI = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="18" height="15" rx="3"/><path d="M7.5 9.5l3 2.5-3 2.5M12.5 15h4"/></svg>';
 const STOP_I = '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6.5" y="6.5" width="11" height="11" rx="2.5"/></svg>';
 const PLUS_I = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>';
@@ -1821,6 +1868,10 @@ const CHECK_I = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" str
 function cfootDraw() {
   if (!CH) return;
   const f = $('cfoot'), c = convOf(CH.sid), live = CH.live;
+  if (GUEST) { // PC 접속 1단계: 읽기만
+    f.innerHTML = `<div class="cwait">${PC_W}<span><b>PC에서는 읽기만 돼요</b><small>${live?.busy ? `${live.by === 'mac' ? '맥' : esc(live.by)}에서 진행 중이에요 · ` : ''}보내기·허락은 폰이나 맥에서 해 주세요</small></span></div>`;
+    return setCfh();
+  }
   const keep = f.querySelector('#cinput');
   if (keep) draftSet(CH.sys, 'c', keep.value); // 입력칸이 기다림 줄로 바뀌어도 글은 남는다
   const focus = keep && document.activeElement === keep;
@@ -2186,7 +2237,7 @@ function convSheet() {
     const tag = c.live?.wait ? '<span class="st wait">기다림</span>' : c.live?.busy ? '<span class="st busy">작업 중</span>' : c.term ? `<span class="tb" aria-label="터미널에서 열림">${TERM_S}</span>` : '';
     return `<button class="row${c.sid === CH.sid ? ' on' : ''}" data-sid="${esc(c.sid)}"><span class="t"><b>${esc(c.title)}</b><small>${agoT(c.at)}${c.term ? ' · 터미널에서 열림' : ''}</small></span>${tag}</button>`;
   }).join('');
-  $('csheet').innerHTML = `<div class="sh" role="dialog" aria-label="대화 목록"><div class="grab"></div><h3>대화</h3><div class="list"><button class="row" data-sid=""><span class="nw">${PLUS_I}</span><span class="t"><b>새 대화</b></span></button>${rows}</div></div>`;
+  $('csheet').innerHTML = `<div class="sh" role="dialog" aria-label="대화 목록"><div class="grab"></div><h3>대화</h3><div class="list">${GUEST ? '' : `<button class="row" data-sid=""><span class="nw">${PLUS_I}</span><span class="t"><b>새 대화</b></span></button>`}${rows}</div></div>`;
   $('csheet').hidden = false;
 }
 $('csheet').addEventListener('click', (e) => {
@@ -2290,6 +2341,161 @@ async function csubTerm() {
   csubT = setTimeout(csubTerm, 3000);
 }
 $('cmove').addEventListener('click', () => fromTerm());
+
+
+/* ---------- PC 접속(2026-12-23 사용자 결정, docs/remote-access.md 'PC 접속') ----------
+   폰: 'PC에서 열기'(볼 시스템 고르기 → Face ID) → PC 브라우저에 주소를 넣으면 PC 화면에 숫자 6자리 → 그 숫자를 여기 넣고 Face ID로 들인다.
+   PC에서는 비밀을 하나도 치지 않는다(누가 PC 화면을 봐도 그 숫자로는 그 브라우저만 들어온다). 1단계는 보기만: 고른 시스템 화면·채팅 읽기.
+   PC(GUEST): 같은 화면을 보기만으로. 마우스·키를 쓰면 '쓰는 중'을 알리고(15분 안 쓰면 끝), 끝나면 닫힘 화면으로 */
+const PC_I = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>';
+const G = { step: null, pick: new Set(), msg: '', peek: null, busy: false, poll: null };
+const mmss = (ms) => { const x = Math.max(0, Math.round(ms / 1000)); return `${Math.floor(x / 60)}:${String(x % 60).padStart(2, '0')}`; };
+const durT = (ms) => { const m = Math.max(1, Math.ceil(ms / 60e3)); return m < 60 ? `${m}분` : `${Math.floor(m / 60)}시간${m % 60 ? ` ${m % 60}분` : ''}`; };
+const sinceT = (t) => (agoM(t) === '방금' ? '방금' : `${agoM(t)} 전`);
+const sysNames = (ids) => (ids || []).map((id) => D?.systems?.[id]?.name || id).join(', ');
+// 첫 화면 맨 위 줄: PC가 들어와 있음(끝내기) · PC를 기다리는 중(누르면 숫자 넣기) · PC에서 보는 중(PC 쪽)
+function pcTop() {
+  if (GUEST) {
+    const p = D.pc;
+    return p ? `<div class="pcbar"><span class="pci">${PC_I}</span><span><b>PC 접속 · 보기만</b><small>${esc(p.by || '폰')}에서 열었어요 · 길어도 ${durT(p.max - now())} 뒤 끝나요 · 15분 동안 안 쓰면 끝나요</small></span><button data-gact="leave">끝내기</button></div>` : '';
+  }
+  const g = D.guest;
+  if (!g) return '';
+  if (g.session) return `<div class="pcbar live"><span class="pci">${PC_I}</span><span><b>PC 접속 중 · 보기만</b><small>${esc(g.session.name)} · ${agoM(g.session.start) === '방금' ? '방금 들어옴' : agoM(g.session.start) + '째'} · ${esc(sysNames(g.systems))}</small></span><button data-gact="end">끝내기</button></div>`;
+  return `<button class="pcbar" data-gact="sheet"><span class="pci">${PC_I}</span><span><b>PC를 기다리는 중</b><small>${g.mine ? '눌러서 PC 화면의 숫자 넣기' : esc(g.byName) + '에서 열었어요'} · ${mmss(g.until - now())} 남음</small></span><span class="chev">›</span></button>`;
+}
+function pcSection() {
+  if (GUEST || D.guest) return '';
+  return `<h2><span>PC 접속</span></h2><div class="list"><button class="row" data-gact="sheet"><span class="pci">${PC_I}</span><span class="t"><b>PC에서 열기</b><small>PC방처럼 설치할 수 없는 곳에서 잠깐 · 보기만</small></span><span class="chev">›</span></button></div>`;
+}
+function gsheetOpen() {
+  if (GUEST) return;
+  const g = D?.guest;
+  G.msg = ''; G.peek = null;
+  if (g?.session) return;
+  G.step = g ? 'wait' : 'pick';
+  if (!g) G.pick = new Set();
+  prepVerify(); // 누르는 순간 바로 Face ID를 부를 수 있게
+  $('gsheet').innerHTML = '<div class="sh" role="dialog" aria-label="PC 접속"><div class="grab"></div><div id="gbody"></div></div>'; // 여닫을 때만 움직이고, 고르는 동안은 안쪽만 다시 그린다
+  gdraw();
+  $('gsheet').hidden = false;
+  clearInterval(G.poll);
+  G.poll = setInterval(gpoll, 2000);
+}
+function gclose() { $('gsheet').hidden = true; $('gsheet').innerHTML = ''; G.step = null; clearInterval(G.poll); G.poll = null; load(); }
+async function gpoll() {
+  if ($('gsheet').hidden || document.hidden) return;
+  const r = await getJ('/garden/guest');
+  if (!r || $('gsheet').hidden) return;
+  D.guest = r.guest;
+  if (!r.guest && G.step !== 'pick') { G.step = 'pick'; G.msg = 'PC 접속이 닫혔어요'; return gdraw(); }
+  if (r.guest?.session) return gclose(); // 들어왔다(다른 곳에서 들였어도)
+  gstat();
+}
+// 기다리는 동안 바뀌는 것(남은 시간·인터넷 주소 상태)만 다시 그린다: 숫자 입력칸은 그대로
+function gstat() {
+  const g = D?.guest, el = $('gstat');
+  if (!g || !el) return;
+  const f = g.funnel || { state: 'on' };
+  const line = f.state === 'error' ? `<span class="gst bad"><i></i><span>${esc(f.why || '인터넷 주소를 열지 못했어요')}${f.enable ? ` · <a href="${esc(f.enable)}" target="_blank" rel="noopener">Tailscale에서 허락하기</a>` : ''}</span></span>`
+    : f.state === 'on' ? `<span class="gst on"><i></i><span>열려 있어요 · ${mmss(g.until - now())} 안에 들어와 주세요${g.waiting ? ` · PC 화면 ${g.waiting}개가 숫자를 띄웠어요` : ''}</span></span>`
+      : `<span class="gst"><i></i><span>인터넷 주소를 여는 중…</span></span>`;
+  el.innerHTML = line + (f.state === 'error' ? '<button class="glink" data-gact="retry">허락했어요 · 다시 열기</button>' : '');
+}
+function gdraw() {
+  const g = D?.guest;
+  if (!$('gbody')) return;
+  let body = '';
+  if (G.step === 'pick') {
+    const ids = (D?.sections || []).flatMap((x) => x.ids);
+    const rows = ids.map((id) => `<button class="row${G.pick.has(id) ? ' on' : ''}" data-gpick="${esc(id)}">${icon(id)}<span class="t"><b>${esc(D.systems[id]?.name || id)}</b></span><span class="ck">${G.pick.has(id) ? CHECK_I : ''}</span></button>`).join('');
+    body = `<h3>PC에서 열기</h3><p class="gp">PC방처럼 Tailscale을 깔 수 없는 곳에서 <b>설치 없이</b> 잠깐 들어가요. 지금은 <b>보기만</b> 돼요(시스템 화면·채팅 읽기, 터미널 없음).</p>
+      <div class="list">${rows || '<div class="empty">외부 기기에서 보이는 시스템이 없어요.</div>'}</div>
+      <p class="gp sm">여는 동안만 인터넷 주소가 열리고, PC에서 15분 동안 안 쓰거나 3시간이 지나면 저절로 끝나요.</p>
+      <p class="gerr">${esc(G.msg)}</p><button class="gbig" data-gact="open"${G.pick.size && !G.busy ? '' : ' disabled'}>Face ID로 열기</button><button class="glink" data-gact="close">취소</button>`;
+  } else if (G.step === 'wait') {
+    const url = esc(g?.url || '').replace('//', '//<wbr>').replace(/:(\d+)$/, '<wbr>:$1');
+    body = `<h3>PC를 기다리는 중</h3><p class="gp">PC 브라우저의 주소창에 입력해 주세요.</p><div class="gurl">${url}</div><p class="gp sm">공용 PC라면 시크릿 창에서 열어 주세요 · Ctrl+Shift+N</p><div id="gstat"></div>
+      <p class="gp">PC 화면에 뜬 숫자 6자리</p><input id="gcode" class="gpin" inputmode="numeric" autocomplete="off" maxlength="7" placeholder="000 000" aria-label="PC 화면에 뜬 숫자 6자리">
+      <p class="gerr">${esc(G.msg)}</p>${g?.mine === false ? `<p class="gp sm">${esc(g.byName)}에서 연 PC 접속이라 그 기기에서 숫자를 넣어요.</p>` : ''}<button class="glink" data-gact="stop">그만 열기</button>`;
+  } else if (G.step === 'peek') {
+    const pk = G.peek || {};
+    body = `<h3>이 PC를 들일까요?</h3><div class="list"><div class="row"><span class="pci">${PC_I}</span><span class="t"><b>${esc(pk.name || 'PC')}</b><small>IP ${esc(pk.ip || '알 수 없음')} · ${esc(sinceT(pk.at || now()))} 숫자를 띄웠어요</small></span></div></div>
+      <p class="gp">볼 시스템: ${esc(sysNames(g?.systems))} · 보기만</p><p class="gerr">${esc(G.msg)}</p>
+      <button class="gbig" data-gact="admit"${G.busy ? ' disabled' : ''}>Face ID로 들이기</button><button class="glink" data-gact="back">아니에요</button>`;
+  }
+  const box = $('gbody'), keep = box.scrollTop;
+  box.innerHTML = body;
+  box.scrollTop = keep;
+  gstat();
+  if (G.step === 'wait') setTimeout(() => $('gcode')?.focus(), 50);
+}
+async function gpost(url, body, guard) {
+  G.busy = true;
+  const r = guard ? await guarded(url, body, 'PC 접속을 열기 전에 확인해요') : await postJ(url, body);
+  G.busy = false;
+  if (r && 'guest' in r) D.guest = r.guest;
+  return r;
+}
+$('gsheet').addEventListener('click', async (e) => {
+  if (e.target === $('gsheet')) return gclose();
+  const pk = e.target.closest('[data-gpick]');
+  if (pk) { const id = pk.dataset.gpick; if (G.pick.has(id)) G.pick.delete(id); else G.pick.add(id); return gdraw(); }
+  const a = e.target.closest('[data-gact]')?.dataset.gact;
+  if (!a || G.busy) return;
+  if (a === 'close') return gclose();
+  if (a === 'open') {
+    const r = await gpost('/garden/guest/open', { systems: [...G.pick] }, true);
+    if (!r?.ok) { G.msg = r?.why || '맥에 닿지 못했어요'; return gdraw(); }
+    G.step = 'wait'; G.msg = ''; return gdraw();
+  }
+  if (a === 'retry') { await gpost('/garden/guest/retry', {}); return gstat(); }
+  if (a === 'stop') { await gpost('/garden/guest/end', {}); return gclose(); }
+  if (a === 'back') { G.step = 'wait'; G.peek = null; G.msg = ''; return gdraw(); }
+  if (a === 'admit') {
+    const r = await gpost('/garden/guest/admit', { code: G.peek?.code }, true);
+    if (r?.ok) return gclose();
+    G.msg = r?.why || '맥에 닿지 못했어요';
+    if (r?.closed) { G.step = 'pick'; G.pick = new Set(); }
+    return gdraw();
+  }
+});
+$('gsheet').addEventListener('input', async (e) => {
+  if (e.target.id !== 'gcode') return;
+  const code = e.target.value.replace(/\D/g, '').slice(0, 6);
+  e.target.value = code.length > 3 ? `${code.slice(0, 3)} ${code.slice(3)}` : code;
+  if (code.length !== 6 || G.busy) return;
+  const r = await gpost('/garden/guest/peek', { code });
+  if (r?.ok) { G.peek = { ...r, code }; G.step = 'peek'; G.msg = ''; return gdraw(); }
+  G.msg = r?.why || '맥에 닿지 못했어요';
+  if (r?.closed) { G.step = 'pick'; G.pick = new Set(); }
+  gdraw();
+});
+document.addEventListener('click', async (e) => {
+  const a = e.target.closest('#home [data-gact]')?.dataset.gact;
+  if (!a) return;
+  if (a === 'sheet') return gsheetOpen();
+  if (a === 'end') {
+    if (!(await askSheet('PC 접속을 끝낼까요?', ['PC 화면이 바로 닫히고 인터넷 주소도 닫혀요'], '끝내기', true))) return;
+    await postJ('/garden/guest/end', {});
+    return load();
+  }
+  if (a === 'leave') { await postJ('/garden/guest/leave', {}); location.replace('/'); }
+});
+// PC: 사람이 쓰는 중(마우스·키, 틀 안 시스템 화면도)을 20초에 한 번 알린다. 끝났으면(다른 곳에서 끝냄·시간) 닫힘 화면으로
+if (GUEST) {
+  let gAct = 0;
+  const act = () => {
+    const t = now();
+    if (t - gAct < 20000) return;
+    gAct = t;
+    postJ('/garden/guest/alive').then((r) => { if (r && !r.ok) location.replace('/'); });
+  };
+  for (const k of ['pointerdown', 'keydown', 'wheel', 'touchstart']) addEventListener(k, act, { capture: true, passive: true });
+  addEventListener('message', (e) => { const f = $('frame').querySelector('iframe'); if (f && e.source === f.contentWindow && e.data?.garden === 'active') act(); });
+  setInterval(async () => { const o = await getJ('/garden/guest/wait'); if (o && o.state !== 'in') location.replace('/'); }, 10000);
+  setInterval(() => { if (!$('home').hidden && D) render(); }, 30000); // 남은 시간
+}
 
 // 첫 화면이 보이는 동안만 10초마다 다시 읽는다(시스템 화면·다른 앱일 때는 쉰다)
 setInterval(() => { if (!$('home').hidden && !document.hidden) load(); }, 10000);

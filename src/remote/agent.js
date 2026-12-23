@@ -14,7 +14,7 @@ const fs = require('fs');
 const path = require('path');
 const settings = require('../settings');
 const { createServers, probe } = require('../servers');
-const { createDoor, guardText } = require('./door');
+const { createDoor, guardText, GUEST_APP, GUEST_SYS } = require('./door');
 const { createTermClient } = require('../termclient');
 const { execFile, spawn } = require('child_process');
 const remote = require('./connect');
@@ -43,7 +43,7 @@ const log = (...a) => console.log(new Date().toISOString(), ...a);
 let BUILD = 0;
 try { BUILD = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', 'build.json'), 'utf8')).builtAt || 0; } catch {}
 
-let cfg = { enabled: false, doorPort: 47099, phonePorts: {}, filePorts: {}, served: [] }; // enabled = 폰 입구가 열려 있음, filePorts = 시스템마다 파일 입구(폰의 파일 보기)
+let cfg = { enabled: false, doorPort: 47099, guestPort: 47098, phonePorts: {}, filePorts: {}, served: [] }; // enabled = 폰 입구가 열려 있음, filePorts = 시스템마다 파일 입구(폰의 파일 보기), guestPort = PC 접속의 손님 입구(열려 있을 때만 듣는다)
 try { cfg = { ...cfg, ...JSON.parse(fs.readFileSync(cfgFile, 'utf8')) }; } catch {}
 const saveCfg = () => {
   const tmp = cfgFile + '.tmp';
@@ -918,10 +918,70 @@ const door = createDoor({
   onPushOn: (t) => pushOne(t, { title: 'Garden', body: '알림을 켰어요. Claude가 허락을 기다리거나 일을 끝내면 알려 드려요', tag: 'garden-on', url: '/' }),
   onChange: (what, data) => broadcast({ ev: what, d: data }),
   touchIcon: path.join(__dirname, 'touch-icon.png'),
+  onGuest: (ev, info) => guestEvent(ev, info),
+  guestFunnel: () => gFunnel,
 });
 
+// ---------- PC 접속(손님 입구, 2026-12-23 사용자 결정): 열려 있는 동안만 손님 입구를 듣고 Funnel(인터넷 주소)을 연다 ----------
+// 열고 닫기는 한 줄로 차례로(guestSync): 지금 열려 있어야 하나(door.guest.isOpen)를 보고 맞춘다. 끝나면 바로 닫고,
+// Garden Gate가 다시 켜지면(문이 죽었다 살아나도) 상태가 없으니 처음에 Funnel부터 끈다(열린 채 남지 않게)
+const GUEST_PORTS = [GUEST_APP, GUEST_SYS];
+let gFunnel = { state: 'off' }, gUp = false, gq = Promise.resolve();
+const guestTarget = () => `http://127.0.0.1:${cfg.guestPort}`;
+function guestSync() { gq = gq.then(guestApply).catch((e) => { gFunnel = { state: 'error', why: e.message }; broadcast({ ev: 'guest' }); }); return gq; }
+async function guestApply() {
+  if (door.guest.isOpen()) {
+    if (!gUp) {
+      try { cfg.guestPort = await door.guest.listen(cfg.guestPort); } catch { cfg.guestPort = await door.guest.listen(0); }
+      gUp = true;
+      saveCfg();
+      log('PC 접속 손님 입구 열림', cfg.guestPort);
+    }
+    if (gFunnel.state === 'on') return;
+    if (NO_SERVE) { gFunnel = { state: 'on' }; return; }
+    if (!ts.host) ts = await remote.status();
+    if (!ts.host) { gFunnel = { state: 'error', why: 'Tailscale이 꺼져 있어요' }; broadcast({ ev: 'guest' }); return; }
+    gFunnel = { state: 'opening' };
+    broadcast({ ev: 'guest' });
+    const r = await remote.funnelOn(ts.host, GUEST_PORTS, guestTarget());
+    gFunnel = r.ok ? { state: 'on' } : { state: 'error', why: r.why, enable: r.enable || null };
+    log(r.ok ? 'PC 접속 인터넷 주소 열림' : `PC 접속 인터넷 주소를 열지 못함: ${r.why}`);
+    broadcast({ ev: 'guest' });
+    if (!door.guest.isOpen()) return guestApply(); // 여는 사이에 끝났으면 바로 닫는다
+    return;
+  }
+  if (gFunnel.state !== 'off' && !NO_SERVE) {
+    if (!ts.host) ts = await remote.status();
+    if (ts.host) { const errs = await remote.funnelOff(ts.host, GUEST_PORTS, guestTarget()); if (errs.length) log('PC 접속 인터넷 주소를 닫지 못함', errs.join(' · ')); }
+  }
+  if (gUp) { await door.guest.close(); gUp = false; log('PC 접속 손님 입구 닫음'); }
+  gFunnel = { state: 'off' };
+  broadcast({ ev: 'guest' });
+}
+// 문이 알린다: 열림 → 손님 입구·Funnel, 들어옴·끝남 → 연 폰에 알림. 끝나면 PC가 잡고 있던 시스템을 놓는다(맥 화면의 'PC에서 보고 있어요')
+function guestEvent(ev, info) {
+  if (ev === 'open') { if (gFunnel.state === 'error') gFunnel = { state: 'off' }; guestSync(); }
+  if (ev === 'end') {
+    for (const [id, h] of holder) if (h.who === 'ext:guest') holder.delete(id);
+    guestSync();
+  }
+  const t = door.pushTargets().find((x) => x.id === info?.by);
+  if (t && ev === 'in') pushOne(t, { title: 'Garden', body: `PC가 들어왔어요 · ${info.name || 'PC'} · 다 쓰면 끝내기를 눌러 주세요`, tag: 'garden-guest', url: '/' });
+  if (t && ev === 'end' && info.had) pushOne(t, { title: 'Garden', body: `PC 접속을 끝냈어요 · ${info.text}`, tag: 'garden-guest', url: '/' });
+  log('PC 접속', ev, info?.why || info?.name || '');
+  broadcast({ ev: 'guest' });
+}
+// 시작할 때: 지난번에 열어 둔 Funnel이 남아 있으면 닫는다(우리 손님 입구를 가리키는 것만)
+async function guestCleanup() {
+  if (NO_SERVE) return;
+  const st = await remote.status().catch(() => null);
+  if (!st?.host) return;
+  const errs = await remote.funnelOff(st.host, GUEST_PORTS, guestTarget()).catch((e) => [e.message]);
+  if (errs.length) log('지난 PC 접속 인터넷 주소를 닫지 못함', errs.join(' · '));
+}
+
 async function assignPorts() {
-  const used = new Set([443, cfg.doorPort, ...Object.values(cfg.phonePorts), ...Object.values(cfg.filePorts)]);
+  const used = new Set([443, cfg.doorPort, cfg.guestPort, GUEST_APP, GUEST_SYS, ...Object.values(cfg.phonePorts), ...Object.values(cfg.filePorts)]); // 8443·10000은 PC 접속(Funnel)
   let changed = false;
   // 파일 입구는 47400번부터 시스템마다 하나(Tailscale Serve만 듣는 포트. 맥 안 서버 포트(47100~)와 겹치지 않게)
   let next = 47400;
@@ -1234,7 +1294,7 @@ function qrSvg(url) {
   try { const q = qrcode(0, 'M'); q.addData(url); q.make(); return q.createSvgTag({ cellSize: 2, margin: 2, scalable: true }); } catch { return null; }
 }
 function stateOf() {
-  return { phone: cfg.enabled, app: hasRole('app'), servers: servers.owned.size, mac, guard, mode: saving() ? 'save' : 'normal', bg: [...bgPid.keys()], gate: { running: hasRole('gate'), build: gateBuild, frame: gateFrame }, up: doorUp, err, ts, doorPort: cfg.doorPort, pairUntil: door.pairing.until(), pair: door.pairing.info(), devices: door.devices.list(), hidden: door.hidden.list(), systems: serverSystems().map((s) => s.id) };
+  return { phone: cfg.enabled, app: hasRole('app'), servers: servers.owned.size, mac, guard, mode: saving() ? 'save' : 'normal', bg: [...bgPid.keys()], gate: { running: hasRole('gate'), build: gateBuild, frame: gateFrame }, up: doorUp, err, ts, doorPort: cfg.doorPort, pairUntil: door.pairing.until(), pair: door.pairing.info(), guest: door.guest.state() && { ...door.guest.state(), funnel: gFunnel }, devices: door.devices.list(), hidden: door.hidden.list(), systems: serverSystems().map((s) => s.id) };
 }
 const methods = {
   hello(c, role, build) {
@@ -1334,9 +1394,11 @@ const methods = {
   hide: (_c, id, on) => { door.hidden.set(id, !!on); broadcast({ ev: 'state' }); return stateOf(); },
   // 폰 입구 열기(맥 주인 확인은 앱이 먼저 받는다)·닫기. 문 자체는 그대로 돈다
   async phoneOn() { cfg.enabled = true; saveCfg(); door.log({ ev: 'enable' }); await upOnce(); return stateOf(); },
-  async phoneOff() { cfg.enabled = false; saveCfg(); door.pairing.close(); door.log({ ev: 'disable' }); await upOnce(); return stateOf(); },
+  async phoneOff() { cfg.enabled = false; saveCfg(); door.pairing.close(); door.guest.end('off'); door.log({ ev: 'disable' }); await upOnce(); return stateOf(); },
+  // PC 접속 끝내기(Gate 패널·설정 창). 끝내는 쪽은 늘 안전해서 맥 주인 확인을 받지 않는다
+  async guestEnd() { door.guest.end('mac'); await guestSync(); return stateOf(); },
 };
-for (const k of ['state', 'sync', 'pairOpen', 'pairStop', 'phoneOn', 'phoneOff', 'trayGet', 'gateQuit', 'exit', 'systemsInfo', 'logRows', 'gateOpen', 'holders', 'takeGo', 'termHolders', 'jobsInfo', 'jobsStatus']) { const f = methods[k]; methods[k] = (_c, ...a) => f(...a); }
+for (const k of ['state', 'sync', 'pairOpen', 'pairStop', 'phoneOn', 'phoneOff', 'guestEnd', 'trayGet', 'gateQuit', 'exit', 'systemsInfo', 'logRows', 'gateOpen', 'holders', 'takeGo', 'termHolders', 'jobsInfo', 'jobsStatus']) { const f = methods[k]; methods[k] = (_c, ...a) => f(...a); }
 
 const ctl = net.createServer((c) => {
   c.setEncoding('utf8');
@@ -1377,9 +1439,12 @@ async function shutdown() {
   log('끝냄');
   try {
     door.pairing.close();
+    door.guest.end('restart'); // PC 접속은 끝내고 Funnel을 닫는다(다시 켜지면 상태가 없다)
+    const guestDone = Promise.race([guestSync(), new Promise((r) => setTimeout(r, 3500))]);
     const jobsDone = jobs.close(); // 도는 정기 작업도 끈다(SIGTERM, 4초 안에 안 끝나면 강제로. 다시 켜지면 2분 뒤 다시 돈다)
     await Promise.race([servers.stopAll(serverSystems().filter((s) => servers.owned.has(s.id)), 3000), new Promise((r) => setTimeout(r, 4000))]);
     await jobsDone;
+    await guestDone;
     await door.close();
   } catch (e) { log('끝내는 중 오류', e.message); }
   try { ctl.close(); fs.unlinkSync(sockFile); } catch {}
@@ -1391,4 +1456,5 @@ process.on('uncaughtException', (e) => log('처리 안 된 오류', e.stack || e
 process.on('unhandledRejection', (e) => log('처리 안 된 거부', e?.stack || e));
 
 upOnce();
+guestCleanup(); // 지난번 PC 접속의 Funnel이 남아 있으면 닫는다(문이 강제로 꺼졌을 때)
 log('Garden Gate 문 시작', process.pid);
