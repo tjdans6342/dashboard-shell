@@ -20,6 +20,7 @@ const { execFile, spawn } = require('child_process');
 const remote = require('./connect');
 const webpush = require('./webpush');
 const { createJobs } = require('./jobs');
+const { createAlarms } = require('./alarms');
 const { createMemos } = require('../memos');
 const { createTasks } = require('../tasks');
 const qrcode = (() => { try { return require('qrcode-generator'); } catch { return null; } })();
@@ -1250,6 +1251,21 @@ const jobs = createJobs({
   defer: jobDefer, notify: jobNotify, log, changed: () => broadcast({ ev: 'jobs' }, 'gate'), statusChanged: () => broadcast({ ev: 'jobs-status' }, 'app'),
   ...(testJobs ? { startDelay: testJobs.start, everyMs: testJobs.every, tickMs: 100 } : {}),
 });
+/* ---------- 예정 알림(src/remote/alarms.js, 2026-12-25 사용자와 정함) ----------
+   시스템 폴더의 alarms.json(지금 원하는 알림 목록 전체)을 보고 그 시각에 보낸다. 맥이 잠든 사이 지난 것은 깨어나서.
+   보내는 곳(사용자 결정, 나중에 바뀔 수 있다): 폰은 늘(알림을 켠 폰 모두. 외부 기기에서 숨긴 시스템은 폰으로 열 수 없어 뺀다),
+   맥 앞에 사람이 있고 Garden이 켜져 있으면 맥에도(정기 작업 알림과 같은 말풍선·앱 안 알림. 폰이 없으면 맥 앞에 없어도 맥).
+   정기 작업 알림(맥 앞이면 맥만)과 달리 폰에도 보낸다: 정해 둔 시각의 알림이라 폰에도 남아 있는 쪽으로 */
+function alarmNotify(s, n) {
+  const targets = door.hidden.list().includes(s.id) ? [] : door.pushTargets();
+  if (hasRole('app') && (attended() || !targets.length)) broadcast({ ev: 'job-note', d: { id: s.id, name: s.name, title: n.title, body: n.body, path: n.path } }, 'app');
+  const url = `/#${encodeURIComponent(s.id)}${n.path ? ':page:' + encodeURIComponent(n.path) : ''}`;
+  for (const t of targets) pushOne(t, { title: n.title, body: n.body, tag: `alarm:${s.id}:${n.tag}`, url });
+}
+const alarms = createAlarms({
+  systems: () => testJobs?.systems || settings.systems(), stateFile: path.join(rDir, 'alarms.json'), notify: alarmNotify, log,
+  changed: () => broadcast({ ev: 'alarms' }, 'gate'), ...(testJobs ? { tickMs: 100 } : {}),
+});
 // 앱이 꺼져 있을 때 Gate 패널의 줄을 누르면: 기억해 두었다가 켜진 앱이 가져간다(takeGo)
 let pendingGo = null;
 // Garden Gate 패널용: 시스템 이름·아이콘(파일 아이콘은 data: 주소로 바꿔 준다. 패널은 자기 폴더 밖 파일을 못 읽는다). 1분 기억
@@ -1376,6 +1392,7 @@ const methods = {
   jobsStatus: () => jobs.statuses(), // 맥 전체 보기 카드: 정기 작업이 남긴 상태 한 줄
   jobOff: (_c, id, on) => jobs.setOff(String(id), !!on),
   jobStop: (_c, id) => jobs.stop(String(id)),
+  alarmsInfo: () => alarms.info(), // Gate 설정 창 '정기 작업' 칸의 '예정 알림'
   gateOpen() { broadcast({ ev: 'gate-open' }, 'gate'); return hasRole('gate'); }, // 앱의 ⌘K '외부 기기 연결'
   // 문 다시 켜기: 끝내면 Gate(또는 로그인 항목)가 다시 띄운다
   exit() { setTimeout(() => shutdown(), 50); return true; },
@@ -1419,7 +1436,7 @@ const methods = {
   // PC 접속 끝내기(Gate 패널·설정 창). 끝내는 쪽은 늘 안전해서 맥 주인 확인을 받지 않는다
   async guestEnd() { door.guest.end('mac'); await guestSync(); return stateOf(); },
 };
-for (const k of ['state', 'sync', 'pairOpen', 'pairStop', 'phoneOn', 'phoneOff', 'guestEnd', 'trayGet', 'gateQuit', 'exit', 'systemsInfo', 'logRows', 'gateOpen', 'holders', 'takeGo', 'termHolders', 'jobsInfo', 'jobsStatus']) { const f = methods[k]; methods[k] = (_c, ...a) => f(...a); }
+for (const k of ['state', 'sync', 'pairOpen', 'pairStop', 'phoneOn', 'phoneOff', 'guestEnd', 'trayGet', 'gateQuit', 'exit', 'systemsInfo', 'logRows', 'gateOpen', 'holders', 'takeGo', 'termHolders', 'jobsInfo', 'jobsStatus', 'alarmsInfo']) { const f = methods[k]; methods[k] = (_c, ...a) => f(...a); }
 
 const ctl = net.createServer((c) => {
   c.setEncoding('utf8');
@@ -1462,6 +1479,7 @@ async function shutdown() {
     door.pairing.close();
     door.guest.end('restart'); // PC 접속은 끝내고 Funnel을 닫는다(다시 켜지면 상태가 없다)
     const guestDone = Promise.race([guestSync(), new Promise((r) => setTimeout(r, 3500))]);
+    alarms.close();
     const jobsDone = jobs.close(); // 도는 정기 작업도 끈다(SIGTERM, 4초 안에 안 끝나면 강제로. 다시 켜지면 2분 뒤 다시 돈다)
     await Promise.race([servers.stopAll(serverSystems().filter((s) => servers.owned.has(s.id)), 3000), new Promise((r) => setTimeout(r, 4000))]);
     await jobsDone;

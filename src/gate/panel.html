@@ -173,6 +173,10 @@ input.swc:checked{background:var(--ok)}input.swc:checked::after{transform:transl
 .runs pre{margin:2px 0 6px 96px;padding:6px 8px;border-radius:6px;background:var(--btn);font:11px/1.45 ui-monospace,Menlo,monospace;white-space:pre-wrap;word-break:break-all;max-height:140px;overflow:auto;-webkit-user-select:text;user-select:text}
 .row .st.bad{color:var(--wait);background:color-mix(in srgb,var(--wait) 12%,transparent)}
 .jl{margin-top:4px}
+/* 예정 알림(2026-12-25): 시스템마다 다음 알림 한 줄, 누르면 다음 알림들·최근 보낸 것 */
+.runs .h{font-size:11px;color:var(--ink-3);margin:8px 0 1px}
+.runs .h:first-child{margin-top:0}
+.runs .r small{color:var(--ink-3)}
 </style>
 </head>
 <body>
@@ -188,7 +192,7 @@ addEventListener('error', (e) => B('jslog', String(e.message)));
 addEventListener('unhandledrejection', (e) => B('jslog', String(e.reason?.message || e.reason)));
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-let S = null, T = null, J = [], SYS = {}, BUILD = null, msg = '', bad = false, approving = null, busy = false, qr = { url: null, svg: null }, logRows = [], logFilter = 'all';
+let S = null, T = null, J = [], AL = [], SYS = {}, BUILD = null, msg = '', bad = false, approving = null, busy = false, qr = { url: null, svg: null }, logRows = [], logFilter = 'all';
 
 const SVG = (w, d) => `<svg width="${w}" height="${w}" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
 const PHONE = (w = 16) => SVG(w, '<rect x="4" y="1.75" width="8" height="12.5" rx="2"/><path d="M7 11.75h2"/>');
@@ -216,9 +220,10 @@ const left = (t) => { const x = Math.max(0, Math.round((t - now()) / 1000)); ret
 const daysLeft = (d) => 30 - Math.floor((now() - d.lastSeen) / 86400000); // 30일 안 쓰면 열쇠가 끝난다(door.js)
 
 async function load(sync) {
-  const [st, tray, info, jobs] = await Promise.all([B(sync ? 'sync' : 'state'), MODE === 'panel' ? B('trayGet') : null, B('systemsInfo'), B('jobsInfo')]);
+  const [st, tray, info, jobs, al] = await Promise.all([B(sync ? 'sync' : 'state'), MODE === 'panel' ? B('trayGet') : null, B('systemsInfo'), B('jobsInfo'), MODE === 'settings' ? B('alarmsInfo') : null]);
   S = st || null;
   J = Array.isArray(jobs) ? jobs : [];
+  if (Array.isArray(al)) AL = al;
   if (MODE === 'panel') T = tray || null;
   if (Array.isArray(info)) SYS = Object.fromEntries(info.map((x) => [x.id, x]));
   const url = S?.ts?.host ? `https://${S.ts.host}` : null;
@@ -393,6 +398,7 @@ function paneGate() {
     <p class="note">나누는 것은 맥 상태뿐이에요. <b>절약 모드</b>는 아무도 맥을 안 쓰고(입력 5분 없음·화면 잠김) 배터리로 돌 때나 저전력 모드일 때예요. 이때는 모든 서버를 저전력 코어로 돌려요. 아무도 맥을 안 쓰는데 뜨겁거나 배터리가 10% 이하면 서버를 새로 켜지 않고, 아주 뜨거우면 서버를 꺼요. 맥 앞에 사람이 있으면 사람이 판단해요.</p>`;
 }
 const jobOpen = new Set(); // 펼친 시스템(최근 실행)
+const alarmOpen = new Set(); // 펼친 시스템(예정 알림)
 const when = (t) => { const d = new Date(t), hm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; return new Date().toDateString() === d.toDateString() ? hm : `${d.getMonth() + 1}/${d.getDate()} ${hm}`; };
 const dur = (ms) => (ms < 1000 ? '1초 안' : ms < 60e3 ? `${Math.round(ms / 1000)}초` : ms < 3600e3 ? `${Math.floor(ms / 60e3)}분 ${Math.round((ms % 60e3) / 1000)}초` : `${Math.floor(ms / 3600e3)}시간 ${Math.floor(ms / 60e3) % 60}분`);
 const runText = (r) => (r.result === 'deferred' ? `미룸 · ${r.why || ''}` : `${jobRes(r)} · ${dur(r.ms || 0)}${r.notes ? ` · 알림 ${r.notes}개` : ''}`);
@@ -412,7 +418,23 @@ function paneJobs() {
     <div class="grp">${rows || '<div class="empty">정기 작업이 있는 시스템이 없어요.</div>'}</div>
     <p class="note">시스템 폴더 맨 위에 <code>jobs.mjs</code>가 있으면 Garden Gate가 1시간마다, 맥이 잠자기에서 깰 때, Gate가 켜지고 2분 뒤에 실행해요. 무엇을 언제 할지는 그 시스템이 정해요. 할 차례가 아니면 바로 끝나서 짧은 실행이 많아요.</p>
     <p class="note">한 번에 하나씩 저전력 코어로 돌아요. 출력 없이 10분이 지나면 멈춘 것으로 보고 끄고, 출력이 이어져도 3시간이 넘으면 꺼요. 맥이 뜨겁거나, 전원 없이 배터리가 20% 아래이거나, 저전력 모드이거나, 플랜 사용량이 90%를 넘으면 미뤘다가 풀리면 돌려요.</p>
-    <p class="note">시스템이 알림을 보내면 맥 앞에 있을 땐 맥에, 없을 땐 알림을 켠 폰에 보내요. 끄면 그 시스템의 정기 작업은 돌지 않아요.</p>`;
+    <p class="note">시스템이 알림을 보내면 맥 앞에 있을 땐 맥에, 없을 땐 알림을 켠 폰에 보내요. 끄면 그 시스템의 정기 작업은 돌지 않아요.</p>
+    ${paneAlarms()}`;
+}
+/* 예정 알림(2026-12-25 사용자와 정함): 시스템 폴더의 alarms.json에 적힌 알림을 그 시각에 보낸다. 보기만(목록은 그 시스템이 정한다) */
+function paneAlarms() {
+  const rows = AL.map((a) => {
+    const open = alarmOpen.has(a.id), nx = a.next[0];
+    const sub = a.bad ? `<small class="bad">${a.bad === 'big' ? '파일이 너무 커서 읽지 않았어요' : '파일을 읽지 못했어요 · 앞 목록으로 보내요'}</small>`
+      : nx ? `<small>다음 ${esc(when(nx.at))} · ${esc(nx.title)}${a.n > 1 ? ` 외 ${a.n - 1}개` : ''}</small>`
+      : '<small>예정된 알림 없음</small>';
+    const list = open ? `<div class="runs">${a.next.length ? `<div class="h">다음 알림${a.over ? ` · 50개를 넘어 ${a.over}개는 아직 안 봐요` : ''}</div>` : ''}${a.next.map((x) => `<div class="r"><time>${esc(when(x.at))}</time><span>${esc(x.title)}${x.body ? ` <small>${esc(x.body)}</small>` : ''}</span></div>`).join('')}${a.n > a.next.length ? `<div class="r"><time></time><span>외 ${a.n - a.next.length}개</span></div>` : ''}`
+      + `${a.recent.length ? `<div class="h">최근 보낸 것</div>${a.recent.map((r) => `<div class="r"><time>${esc(when(r.sent))}</time><span class="${r.limit ? 'bad' : ''}">${esc(r.title)}${r.limit ? ' · 하루 20개를 넘어 안 보냄' : r.sent - r.at >= 600e3 ? ` <small>${esc(when(r.at))} 예정</small>` : ''}</span></div>`).join('')}` : ''}</div>` : '';
+    return `<div class="gr job ${open ? 'open' : ''}" data-alarm="${esc(a.id)}">${icon(a.id, a.name)}<div class="t"><b>${esc(SYS[a.id]?.name || a.name)}</b>${sub}</div><span class="chev">›</span></div>${list}`;
+  }).join('');
+  return `<h3><span>예정 알림</span><small>${AL.length ? `${AL.length}개 시스템` : ''}</small></h3>
+    <div class="grp">${rows || '<div class="empty">예정 알림을 쓰는 시스템이 없어요.</div>'}</div>
+    <p class="note">시스템 폴더 맨 위 <code>alarms.json</code>에 적힌 알림을 그 시각에 보내요. 폰에는 늘, 맥 앞에 있으면 맥에도 보내요. 맥이 잠들어 있던 사이 지난 알림은 깨어나서 보내요. 무엇을 언제 알릴지는 그 시스템이 정하고, 시스템마다 24시간에 20개까지 보내요.</p>`;
 }
 const TAB_UI = { devices: ['외부 기기', DEVICES], systems: ['보일 시스템', GRID], log: ['접속 기록', LIST], jobs: ['정기 작업', REPEAT], gate: ['Garden Gate', () => MARK] };
 function renderSettings() {
@@ -428,7 +450,7 @@ async function showTab(t) {
   if (t !== TAB) msg = '';
   TAB = t;
   if (t === 'log') logRows = (await B('logRows')) || [];
-  if (t === 'jobs') J = (await B('jobsInfo')) || J;
+  if (t === 'jobs') { J = (await B('jobsInfo')) || J; AL = (await B('alarmsInfo')) || AL; }
   render();
   scrollTo(0, 0);
 }
@@ -452,6 +474,8 @@ document.addEventListener('click', async (e) => {
   if (e.target.closest('[data-act-row=jobs]')) { B('openSettings', 'jobs'); return; }
   const stop = e.target.closest('[data-jobstop]');
   if (stop) { await B('jobStop', stop.dataset.jobstop); return; }
+  const alm = e.target.closest('[data-alarm]');
+  if (alm) { const id = alm.dataset.alarm; if (alarmOpen.has(id)) alarmOpen.delete(id); else alarmOpen.add(id); render(); return; }
   const job = e.target.closest('[data-job]');
   if (job && !e.target.closest('input')) { const id = job.dataset.job; if (jobOpen.has(id)) jobOpen.delete(id); else jobOpen.add(id); render(); return; }
   const tab = e.target.closest('[data-tab-go]');
@@ -505,6 +529,7 @@ window.gateTab = (t) => { showTab(t); };
 window.gateEvent = (ev, d) => {
   if (ev === 'tray') { if (MODE === 'panel') { T = d || null; render(); } return; }
   if (ev === 'jobs') { B('jobsInfo').then((r) => { if (Array.isArray(r)) { J = r; render(); } }); return; } // 정기 작업이 시작·끝남
+  if (ev === 'alarms') { if (MODE === 'settings') B('alarmsInfo').then((r) => { if (Array.isArray(r)) { AL = r; if (TAB === 'jobs') render(); } }); return; } // 예정 알림을 보냄·목록이 바뀜
   if (ev === 'paired') { msg = `${d?.name || '새 기기'}를 연결했어요`; bad = false; }
   load(false);
 };
