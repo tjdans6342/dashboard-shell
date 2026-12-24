@@ -877,6 +877,29 @@ function req(port, { host, method = 'GET', path: p = '/', headers = {}, body }) 
     const jo = (await ctl.call('jobsInfo')).find((j) => j.id === 'jtest');
     check('정기 작업 끄기: 더 돌지 않고 기억', jo.off === true && jo.runs.length === r0 && JSON.parse(fs.readFileSync(path.join(ud, 'remote', 'jobs.json'), 'utf8')).off.includes('jtest'), jo);
     await mac(false);
+    // 예정 알림(alarms.json, 2026-12-25): 시각이 되면 폰은 늘, 맥 앞에 사람이 있으면 맥 앱에도
+    const isoNow = (dt = 0) => { const d = new Date(Date.now() + dt), p = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`; };
+    const na = got.length;
+    fs.writeFileSync(path.join(jdir, 'alarms.json'), JSON.stringify({ alarms: [{ id: 'a1', at: isoNow(-1000), title: '회의 10분 전', body: '09:00 팀 회의', path: '#sched' }, { id: 'a2', at: isoNow(60 * 60e3), title: '한 시간 뒤' }] }));
+    await until(() => got.length > na);
+    await sleep(400);
+    const al = got[na] && open(got[na].body);
+    check('예정 알림: 맥 앞에 아무도 없으면 폰(제목·내용·그 화면 해시), 시각 전 것은 안 보냄', got.length - na === 1 && al?.title === '회의 10분 전' && al.body === '09:00 팀 회의' && al.url === '/#jtest:page:%23sched' && al.tag === 'alarm:jtest:a1', [got.length - na, al]);
+    const aapp = await client(sock);
+    await aapp.call('hello');
+    await mac(true);
+    await sleep(150);
+    const nb = got.length;
+    fs.writeFileSync(path.join(jdir, 'alarms.json'), JSON.stringify({ alarms: [{ id: 'a1', at: isoNow(-60e3), title: '회의(미룸)', path: '#sched' }] }));
+    await until(() => aapp.data.some((m) => m.ev === 'job-note') && got.length > nb);
+    const am = aapp.data.find((m) => m.ev === 'job-note');
+    const ap = got[nb] && open(got[nb].body);
+    check('예정 알림: 맥 앞에 있으면 맥 앱에도, 폰에도(사용자 결정: 폰은 늘)', am?.d?.id === 'jtest' && am.d.title === '회의(미룸)' && am.d.path === '#sched' && ap?.title === '회의(미룸)', [am, ap]);
+    const ai = (await ctl.call('alarmsInfo')).find((x) => x.id === 'jtest');
+    check('예정 알림: 설정 창 정보(최근 보낸 것)', ai?.recent?.length === 2 && ai.n === 0, ai);
+    aapp.close();
+    fs.rmSync(path.join(jdir, 'alarms.json'));
+    await mac(false);
     // 구독이 없어짐(폰에서 알림 끔·앱 지움: 푸시 서버가 410) → 정리
     gone = true;
     put3({ status: 'busy' }); await sleep(700); put3({ status: 'idle' });
