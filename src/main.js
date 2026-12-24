@@ -221,6 +221,15 @@ ipcMain.on('preview:hold', (_e, on) => { ovHold = !!on; pvSync(); });
 const PRINT_SIGNAL = '__garden_print__';
 const NAV_SIGNAL = '__garden_nav__';
 const isPreview = (contents) => [...previews].some((w) => !w.isDestroyed() && w._wc === contents);
+// 로그인 팝업(아래 setWindowOpenHandler): 페이지가 직접 다루는 창이라 미리보기 창 목록·머리 줄 없이 보통 창으로.
+// 띄운 창(대시보드면 Garden 창, 미리보기 창이면 그 창)의 자식으로 둬 뒤로 숨지 않게 한다. 세션은 띄운 페이지 것을 물려받는다(로그인이 남는다)
+const popups = new Set();
+const isPopup = (contents) => { const w = BrowserWindow.fromWebContents(contents); return !!w && popups.has(w); };
+function popupOpts(contents) {
+  const pw = [...previews].find((w) => !w.isDestroyed() && w._wc === contents);
+  const parent = pw || BrowserWindow.fromWebContents(contents.getType() === 'webview' ? contents.hostWebContents : contents);
+  return { parent: parent && !parent.isDestroyed() ? parent : undefined, backgroundColor: nativeTheme.shouldUseDarkColors ? '#1f1f22' : '#fafaf9' };
+}
 /* 머리 줄(사용자 요청: 따로 뜬 창이 자꾸 Garden 밖으로 나가 다른 앱 뒤로 숨는다): 제목 + 핀.
    핀을 꽂으면 Garden 창의 자식 창이 되어 Garden 안에서는 늘 맨 앞에 있고(Garden을 옮기면 같이 움직인다),
    다른 앱으로 가면 Garden과 함께 뒤로 간다. 풀면 지금처럼 따로 노는 창.
@@ -495,6 +504,9 @@ function openPreview(url, sys = curSys) {
   previews.add(w);
   pvPin(w, true); // 기본은 Garden 위에 고정(2026-11-07 사용자 결정: 안 하면 다른 앱에 다녀올 때마다 뒤로 숨는다). 머리 줄 핀으로 풀 수 있다
   w.on('closed', () => { clearInterval(w._dragT); previews.delete(w); sendPreviews(); if (!wc.isDestroyed()) wc.close(); });
+  // 페이지가 스스로 닫히면(window.close: 한 페이지짜리 창은 닫을 수 있다) 내용만 사라지고 창이 빈 채 남아, 창을 읽던 곳이 멈췄다
+  // (2026-12-24 Notion Google 로그인 창, 'Object has been destroyed'). 창도 닫는다
+  wc.once('destroyed', () => { if (!w.isDestroyed()) w.close(); });
   for (const ev of ['show', 'hide', 'minimize', 'restore', 'focus', 'blur']) w.on(ev, sendPreviews);
   wc.on('did-finish-load', () => { pvHeadSync(w); sendPreviews(); });
   wc.on('page-favicon-updated', (_e, icons) => { w._favicon = icons[0] || ''; sendPreviews(); });
@@ -601,7 +613,7 @@ async function mdRefresh(w, file) {
 let pvTimer = 0;
 function sendPreviews() {
   clearTimeout(pvTimer);
-  pvTimer = setTimeout(() => send('previews', [...previews].filter((w) => !w.isDestroyed()).map((w) => ({
+  pvTimer = setTimeout(() => send('previews', [...previews].filter((w) => !w.isDestroyed() && !w._wc.isDestroyed()).map((w) => ({
     id: w.id, title: w.getTitle(), url: w._src || w._wc.getURL(), icon: w._favicon || '', pinned: !!w._pinned, sys: w._sys ?? null,
     shown: w.isVisible() && !w.isMinimized(), front: w.isFocused(),
   }))), 30);
@@ -801,12 +813,18 @@ app.on('web-contents-created', (_e, contents) => {
     syncAwaySoon();
   });
   contents.once('destroyed', () => awayOn.delete(contents));
-  // ⌘클릭(background-tab)은 기본 브라우저로
+  // ⌘클릭(background-tab)은 기본 브라우저로.
+  // 로그인 팝업(2026-12-24 사용자 피드백: Notion의 Google 로그인이 '팝업이 차단되어 있을 수 있습니다'로 멈췄다): 웹 페이지가 window.open에
+  // 크기를 주어 띄운 창(new-window)은 미리보기 창이 아니라 진짜 팝업으로 열어 원래 페이지와 이어 둔다(opener). 미리보기 창으로 열면
+  // window.open이 null이라 사이트가 막힌 줄 알고, 열린 창도 opener가 없어 스스로 닫혔다. 링크·크기 없는 새 창은 그대로 미리보기 창
   contents.setWindowOpenHandler(({ url, disposition }) => {
-    if (contents.getType() === 'webview' || isPreview(contents)) openLink(url, contents, disposition === 'background-tab');
+    const page = contents.getType() === 'webview' || isPreview(contents) || isPopup(contents);
+    if (page && disposition === 'new-window' && (isWebUrl(url) || url === 'about:blank')) return { action: 'allow', overrideBrowserWindowOptions: popupOpts(contents) };
+    if (page) openLink(url, contents, disposition === 'background-tab');
     else if (/^https?:/.test(url)) shell.openExternal(url);
     return { action: 'deny' };
   });
+  contents.on('did-create-window', (w) => { popups.add(w); w.once('closed', () => popups.delete(w)); });
   // 대시보드 안의 일반 링크도 다른 곳(바깥 웹 등)이면 미리보기 창으로. 대시보드 자리를 웹사이트가 차지하지 않게 한다
   // (로컬 파일끼리, 같은 서버 안의 이동은 그대로). 미리보기 창은 브라우저처럼 그 자리에서 간다(⌘[ ⌘]로 오간다)
   contents.on('will-navigate', (ev, url) => {
@@ -2040,7 +2058,17 @@ ipcMain.on('keys:set', (_e, keys) => { userKeys = keys && typeof keys === 'objec
 ipcMain.on('keys:record', (_e, on) => { recordingKeys = !!on; buildMenu(); });
 
 function buildMenu() {
-  const act = (action, arg) => () => { const p = focusedPreview(); if (p) previewAction(p, action, arg); else send('menu', action, arg); };
+  const act = (action, arg) => () => {
+    const f = BrowserWindow.getFocusedWindow();
+    if (f && popups.has(f) && ['closeTab', 'reload', 'nav', 'devtools'].includes(action)) { // 로그인 팝업은 닫기·새로고침·뒤로·개발자 도구만 그 창에
+      if (action === 'closeTab') f.close();
+      else if (action === 'reload') f.webContents.reload();
+      else if (action === 'nav') previewNav(f.webContents, arg);
+      else f.webContents.toggleDevTools();
+      return;
+    }
+    const p = focusedPreview(); if (p) previewAction(p, action, arg); else send('menu', action, arg);
+  };
   const key = (a) => (recordingKeys ? undefined : (typeof userKeys[a] === 'string' && userKeys[a]) || KEY_DEFAULT[a]);
   const tabItems = Array.from({ length: 9 }, (_, i) => ({
     label: `시스템 ${i + 1}`, accelerator: recordingKeys ? undefined : `CmdOrCtrl+${i + 1}`, click: act('tab', i), // 독 순서
@@ -2120,6 +2148,7 @@ app.whenReady().then(() => {
   setupDownloads();
   setupLocalCache();
   setupPermissions();
+  setupUserAgent();
   buildMenu();
   createWindow();
   if (!hasGate()) trayInit(); // Gate가 있으면 Gate가 메뉴 막대를 그린다(trayOwner)
@@ -2219,6 +2248,16 @@ function setupLocalCache() {
     h['Cache-Control'] = ['no-cache'];
     cb({ responseHeaders: h });
   });
+}
+
+/* 대시보드·미리보기 창은 평범한 Chrome으로 자기를 알린다(2026-12-24, Notion의 Google 로그인): Electron 기본은 'Electron/45'·앱 이름이 붙어
+   Google이 앱 안 브라우저로 보고 로그인을 막는 일이 있다. Chrome처럼 버전도 큰 번호만(Chrome/156.0.0.0) */
+function setupUserAgent() {
+  const ua = app.userAgentFallback.split(' ')
+    .filter((t) => !/^[^/()]+\/[\d.]+$/.test(t) || /^(Mozilla|AppleWebKit|Chrome|Safari)\//.test(t))
+    .join(' ').replace(/Chrome\/(\d+)\.[\d.]+/, 'Chrome/$1.0.0.0');
+  app.userAgentFallback = ua; // 로그인 팝업(window.open으로 만든 창)은 세션 값을 따르지 않아 앱 기본값도 바꾼다(시험: 세션만 바꾸면 팝업에 Electron이 남았다)
+  session.fromPartition('persist:dashboards').setUserAgent(ua);
 }
 
 /* 권한(알림·카메라·마이크·위치 등): Electron은 처리기가 없으면 모두 허락한다. 바깥 웹사이트도 미리보기 창에서 열게 되어(2026-11-11)
