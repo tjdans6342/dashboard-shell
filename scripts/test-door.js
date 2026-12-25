@@ -7,6 +7,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { createDoor } = require('../src/remote/door');
+const { createShares, refsOf } = require('../src/remote/share');
 
 const fp = require('./lib/fake-passkey');
 const HOST = 'garden-mac.example.ts.net';
@@ -94,10 +95,26 @@ function send(doorPort, { host = HOST, port = null, method = 'GET', path: p = '/
   put(path.join(rootB, 'b.html'), '<p>beta</p>');
   fs.symlinkSync(path.join(FROOT, 'outside.txt'), path.join(rootA, 'link-out'));
   fs.symlinkSync(FROOT, path.join(rootA, 'dir-out'));
+  // 공유 링크: 고른 파일이 부르는 것만(그림·CSS·스크립트·데이터, CSS가 부르는 CSS), 다른 페이지로 가는 링크·숨김·폴더 밖은 빼야 한다
+  put(path.join(rootA, 'share', 'page.html'), `<!doctype html><html><head><meta charset="utf-8"><title>공유</title>
+<link rel="stylesheet" href="style.css?v=2"><link rel="canonical" href="other.html"><link rel="icon" href="img/f.png">
+<link rel="stylesheet" href="../.garden/brief.css"><script src="app.js"></script><script src="https://cdn.example/x.js"></script></head><body>
+<a href="other.html">다른 페이지</a><img src="img/a.png" srcset="img/b.png 2x, img/a.png 1x"><div style="background:url('img/c.png')"></div>
+<img src="../../outside.txt"><img src="../.env"><img src="data:image/png;base64,AAAA"><img src="/abs.png"><img src="#x">
+<script>localStorage.setItem('k', '1'); fetch('data/d.json'); const nav = 'other.html';</script></body></html>`);
+  put(path.join(rootA, 'share', 'style.css'), '@import "more.css"; body{background:url(img/d.png)}');
+  put(path.join(rootA, 'share', 'more.css'), 'p{color:blue}');
+  put(path.join(rootA, 'share', 'app.js'), "const pic = './img/e.png'; const page = 'other.html';");
+  put(path.join(rootA, 'share', 'other.html'), '<p>다른 페이지(공유 안 함)</p>');
+  put(path.join(rootA, 'share', 'secret.txt'), '공유 안 한 파일');
+  put(path.join(rootA, 'share', 'data', 'd.json'), '{"n":1}');
+  put(path.join(rootA, 'share', '노트.md'), '# 공유 노트\n\n![그림](img/a.png)');
+  for (const x of 'abcdef') put(path.join(rootA, 'share', 'img', x + '.png'), 'PNG' + x);
   const FILES = [{ id: 'a', name: 'Alpha', port: 47401, root: rootA }, { id: 'b', name: 'Beta', port: 47402, root: rootB }];
+  const SHARES = createShares({ dataDir, systems: () => FILES, now: () => clock });
   let PUSH_ON = null;
   const GUEST_EV = []; // PC 접속: 문이 밖(agent)에 알린 것
-  const door = createDoor({ onGuest: (ev, info) => GUEST_EV.push([ev, info]), dataDir, files: () => FILES, terms: FAKE_TERMS, chat: FAKE_CHAT, pushKey: () => 'BPUBKEY', onPushOn: (t) => { PUSH_ON = t; }, host: () => HOST, systems: () => SYS, holderOf: (id) => (HOLD && HOLD.id === id ? HOLD : null), claim: (id, devId, name, force) => { if (HOLD && HOLD.id === id && HOLD.who !== 'ext:' + devId && HOLD.viewing && !force) return { ok: false, ask: `${HOLD.name}에서 보고 있어요`, by: HOLD.name }; const changed = !!HOLD && HOLD.id === id && HOLD.who !== 'ext:' + devId; HOLD = { id, who: 'ext:' + devId, name }; return { ok: true, changed }; }, stop: async (id, confirm) => { if (id === 'b' && !confirm) return { ok: false, ask: ['맥에서 보고 있어요'] }; STOPPED = id; return { ok: true }; }, ensure: async (id) => (ENSURE_GUARD ? { guard: ENSURE_GUARD } : ENSURE_OFF ? { off: ENSURE_OFF } : macPorts[id] || null), macState: () => MAC, homeInfo: () => HOME_INFO, phonePage: path.join(__dirname, '..', 'src', 'remote', 'phone.html'), now: () => clock, onChange: (w, d) => events.push([w, d]), touchIcon: path.join(__dirname, '..', 'src', 'remote', 'touch-icon.png') });
+  const door = createDoor({ shares: SHARES, onGuest: (ev, info) => GUEST_EV.push([ev, info]), dataDir, files: () => FILES, terms: FAKE_TERMS, chat: FAKE_CHAT, pushKey: () => 'BPUBKEY', onPushOn: (t) => { PUSH_ON = t; }, host: () => HOST, systems: () => SYS, holderOf: (id) => (HOLD && HOLD.id === id ? HOLD : null), claim: (id, devId, name, force) => { if (HOLD && HOLD.id === id && HOLD.who !== 'ext:' + devId && HOLD.viewing && !force) return { ok: false, ask: `${HOLD.name}에서 보고 있어요`, by: HOLD.name }; const changed = !!HOLD && HOLD.id === id && HOLD.who !== 'ext:' + devId; HOLD = { id, who: 'ext:' + devId, name }; return { ok: true, changed }; }, stop: async (id, confirm) => { if (id === 'b' && !confirm) return { ok: false, ask: ['맥에서 보고 있어요'] }; STOPPED = id; return { ok: true }; }, ensure: async (id) => (ENSURE_GUARD ? { guard: ENSURE_GUARD } : ENSURE_OFF ? { off: ENSURE_OFF } : macPorts[id] || null), macState: () => MAC, homeInfo: () => HOME_INFO, phonePage: path.join(__dirname, '..', 'src', 'remote', 'phone.html'), now: () => clock, onChange: (w, d) => events.push([w, d]), touchIcon: path.join(__dirname, '..', 'src', 'remote', 'touch-icon.png') });
   const dp = await door.listen(0);
   const id = { 'tailscale-user-login': ME, 'x-forwarded-for': '100.70.0.1' };
   const self = (port) => `https://${HOST}${port ? ':' + port : ''}`;
@@ -539,6 +556,71 @@ function send(doorPort, { host = HOST, port = null, method = 'GET', path: p = '/
     await admitFlow();
     door.guest.end('mac');
     check('맥(Gate)에서 끝내기 → 끝', !door.guest.isOpen() && GUEST_EV.at(-1)?.[1]?.why === 'mac' && GUEST_EV.at(-1)[1].had === true);
+
+    // ---------- 공유 링크(2026-12-25): 손님 입구 8443의 /s/<열쇠>/…, 고른 파일과 그 파일이 부르는 것만, 보기만 ----------
+    const refs = await refsOf(rootA, 'share/page.html');
+    const wantRefs = ['.garden/brief.css', 'share/app.js', 'share/data/d.json', 'share/img/a.png', 'share/img/b.png', 'share/img/c.png', 'share/img/d.png', 'share/img/e.png', 'share/img/f.png', 'share/more.css', 'share/style.css'];
+    check('공유: 함께 보이는 파일 = 페이지가 부르는 그림·CSS(속 CSS까지)·스크립트·데이터·.garden', JSON.stringify(refs) === JSON.stringify(wantRefs), refs);
+    check('공유: 다른 페이지 링크·숨김·폴더 밖·바깥 주소는 빠짐', !refs.some((r) => /other|secret|outside|\.env|abs/.test(r)));
+    check('공유 만들기 전 확인: 숨김 파일 거절', /숨김/.test((await SHARES.check('a', '.env')).why || ''));
+    check('공유 만들기 전 확인: 폴더 밖 거절(../·밖을 가리키는 링크)', /안 파일만/.test((await SHARES.check('a', '../outside.txt')).why || '') && /안 파일만/.test((await SHARES.check('a', 'link-out')).why || ''), [await SHARES.check('a', 'link-out')]);
+    check('공유 만들기 전 확인: 폴더·없는 시스템 거절', !(await SHARES.check('a', 'share')).ok && !(await SHARES.check('zz', 'x.html')).ok);
+    const mk = await SHARES.make('a', 'share/page.html');
+    const tok = mk.share?.token;
+    check('공유 만들기 → 열쇠(24자 이상)·함께 보이는 파일', mk.ok && /^[A-Za-z0-9_-]{24,}$/.test(tok || '') && mk.files.length === wantRefs.length, mk);
+    check('같은 파일을 또 공유하면 같은 링크(파일 하나에 링크 하나)', (await SHARES.make('a', './share/page.html')).share?.token === tok);
+    const sh = (p, o = {}) => gsend({ path: p, ...o, headers: { ...pcH('198.51.100.20'), ...(o.headers || {}) } });
+    const NAV = { 'sec-fetch-dest': 'document' };
+    check('PC 접속이 닫혀 있어도 공유 링크는 열림(첫 화면은 닫힘)', !door.guest.isOpen() && (await gsend({ headers: { ...pcH(), ...NAV } })).body.includes('닫혀 있어요'));
+    const r0 = await sh(`/s/${tok}`);
+    check('짧은 링크 → 파일 경로로 넘김', r0.status === 302 && r0.headers.location === `/s/${tok}/share/page.html`, [r0.status, r0.headers.location]);
+    const r1 = await sh(`/s/${tok}/share/page.html`, { headers: NAV });
+    check('공유한 페이지: 200 · sandbox · 검색 안 걸림 · 주소를 바깥에 안 넘김 · 출처 없는 페이지가 옆 파일을 읽게(ACAO *)', r1.status === 200 && /^sandbox allow-scripts/.test(r1.headers['content-security-policy'] || '') && !/allow-same-origin/.test(r1.headers['content-security-policy']) && /noindex/.test(r1.headers['x-robots-tag'] || '') && r1.headers['referrer-policy'] === 'no-referrer' && r1.headers['access-control-allow-origin'] === '*', r1.headers);
+    check('공유한 페이지: <head> 맨 앞에 저장 공간 대신 쓰는 코드, 원본은 그대로 뒤에', /<head><script>\(\(\)=>\{const mk=/.test(r1.body) && r1.body.includes('<title>공유</title>') && r1.body.startsWith('<!doctype html><html><head><script>') && !fs.readFileSync(path.join(rootA, 'share', 'page.html'), 'utf8').includes('const mk='));
+    const r304 = await sh(`/s/${tok}/share/page.html`, { headers: { ...NAV, 'if-modified-since': r1.headers['last-modified'] } });
+    check('안 바뀌었으면 304', r304.status === 304);
+    const css = await sh(`/s/${tok}/share/style.css`);
+    check('함께 보이는 파일(CSS): 200 · sandbox 없음', css.status === 200 && /text\/css/.test(css.headers['content-type']) && !css.headers['content-security-policy'] && css.body.includes('more.css'));
+    check('함께 보이는 파일: 속 CSS·.garden·데이터·스크립트 안 그림', (await Promise.all(['share/more.css', '.garden/brief.css', 'share/data/d.json', 'share/img/e.png', 'share/img/b.png'].map((x) => sh(`/s/${tok}/${x}`)))).every((r) => r.status === 200));
+    const no = await Promise.all(['share/other.html', 'share/secret.txt', '.env', 'share/..%2F..%2Foutside.txt', 'share/../.env', 'docs/briefs/%EC%95%88.html', 'share/img'].map((x) => sh(`/s/${tok}/${x}`)));
+    check('공유하지 않은 파일(다른 페이지·옆 파일·숨김·밖·폴더)은 404', no.every((r) => r.status === 404), no.map((r) => r.status));
+    check('공유 링크는 보기만(POST 405)', (await sh(`/s/${tok}/share/page.html`, { method: 'POST', headers: { origin: G8 }, body: 'x' })).status === 405);
+    check('틀린 열쇠 → 404 · 짧은 열쇠도', (await sh(`/s/${tok.slice(0, -1)}x/share/page.html`, { headers: NAV })).status === 404 && (await sh('/s/abc/share/page.html')).status === 404);
+    check('10000번(PC 접속 시스템 화면)으로는 공유 링크가 안 열림', (await sh(`/s/${tok}/share/page.html`, { port: 10000 })).status !== 200);
+    check('HEAD', (await sh(`/s/${tok}/share/style.css`, { method: 'HEAD' })).status === 200);
+    const v1 = SHARES.list().find((x) => x.id === mk.share.id);
+    await sh(`/s/${tok}/share/page.html`, { headers: NAV });
+    check('열어 본 횟수: 같은 곳에서 10분 안에 다시 열면 한 번', v1.views === 1 && SHARES.list().find((x) => x.id === mk.share.id).views === 1);
+    clock += 11 * 60e3;
+    await sh(`/s/${tok}/share/page.html`, { headers: NAV });
+    check('10분 지나 다시 열면 두 번', SHARES.list().find((x) => x.id === mk.share.id).views === 2);
+    // 원본을 고치면 함께 보이는 파일도 다시 찾는다
+    const shPg = path.join(rootA, "share", "page.html");
+    check('(고치기 전엔 secret.txt는 404)', (await sh(`/s/${tok}/share/secret.txt`)).status === 404);
+    fs.writeFileSync(shPg, fs.readFileSync(shPg, "utf8").replace('</body>', '<img src="secret.txt"></body>'));
+    fs.utimesSync(shPg, new Date(), new Date(Date.now() + 5000));
+    clock += 6000;
+    check('원본을 고치면 바로 반영(새로 부른 파일도 보임)', (await sh(`/s/${tok}/share/secret.txt`)).status === 200 && (await sh(`/s/${tok}/share/page.html`, { headers: NAV })).body.includes('secret.txt'));
+    // 마크다운: 문서로 그려서(sandbox), fetch로 읽으면 원본
+    const md = await SHARES.make('a', 'share/노트.md');
+    const mdp = `/s/${md.share.token}/share/${encodeURIComponent('노트.md')}`;
+    const m1 = await sh(mdp, { headers: NAV }), m2 = await sh(mdp);
+    check('마크다운 공유: 열면 문서(sandbox), 읽으면 원본 · 그림도 함께', m1.status === 200 && m1.body.includes('<h1') && /^sandbox/.test(m1.headers['content-security-policy'] || '') && m2.body.startsWith('# 공유 노트') && (await sh(`/s/${md.share.token}/share/img/a.png`)).status === 200 && (await sh(`/s/${md.share.token}/share/img/b.png`)).status === 404);
+    check('다른 공유의 열쇠로 이 공유의 파일은 안 열림', (await sh(`/s/${md.share.token}/share/style.css`)).status === 404);
+    // 너무 많이 부르면 잠깐 막음
+    let st429 = 0;
+    for (let i = 0; i < 305; i++) { const r = await gsend({ method: 'HEAD', path: `/s/${tok}/share/style.css`, headers: pcH('198.51.100.99') }); if (r.status === 429) st429++; }
+    check('한 곳에서 1분에 300번 넘게 부르면 429', st429 === 5, st429);
+    check('다른 곳은 그대로', (await sh(`/s/${tok}/share/style.css`)).status === 200);
+    // 막기
+    const stopped = SHARES.stop(mk.share.id);
+    check('공유 막기 → 그 링크로는 안 열림(다른 공유는 그대로)', stopped?.id === mk.share.id && (await sh(`/s/${tok}/share/page.html`, { headers: NAV })).status === 404 && (await sh(mdp, { headers: NAV })).status === 200);
+    const again = await SHARES.make('a', 'share/page.html');
+    check('다시 공유하면 새 링크', again.ok && again.share.token !== tok);
+    const SH2 = createShares({ dataDir, systems: () => FILES, now: () => clock });
+    check('목록은 파일에 남음(600)', SH2.count() === 2 && (fs.statSync(path.join(dataDir, 'shares.json')).mode & 0o777) === 0o600);
+    SHARES.stop(again.share.id); SHARES.stop(md.share.id);
+    check('다 막으면 목록이 빔', SHARES.count() === 0);
     await door.guest.close();
   }
 
@@ -588,8 +670,9 @@ function send(doorPort, { host = HOST, port = null, method = 'GET', path: p = '/
   await door.flushLog();
   const lines = fs.readdirSync(path.join(dataDir, 'log')).flatMap((f) => fs.readFileSync(path.join(dataDir, 'log', f), 'utf8').trim().split('\n')).map((l) => JSON.parse(l));
   const evs = new Set(lines.map((l) => l.ev + (l.reason ? ':' + l.reason : '')));
-  for (const e of ['guest-open', 'guest-req', 'guest-wrong', 'guest-in', 'guest-mismatch', 'guest-end', 'deny:guest-write', 'deny:guest', 'stop', 'deny:held', 'deny:off', 'deny:guard', 'deny:host', 'deny:no-identity', 'deny:account', 'deny:origin', 'deny:device', 'deny:hidden', 'pair-open', 'paired', 'pair-wrong', 'pair-close', 'open', 'save', 'expire', 'revoke']) check(`기록: ${e}`, evs.has(e), [...evs]);
+  for (const e of ['share-view', 'deny:share', 'deny:share-method', 'deny:share-many', 'guest-open', 'guest-req', 'guest-wrong', 'guest-in', 'guest-mismatch', 'guest-end', 'deny:guest-write', 'deny:guest', 'stop', 'deny:held', 'deny:off', 'deny:guard', 'deny:host', 'deny:no-identity', 'deny:account', 'deny:origin', 'deny:device', 'deny:hidden', 'pair-open', 'paired', 'pair-wrong', 'pair-close', 'open', 'save', 'expire', 'revoke']) check(`기록: ${e}`, evs.has(e), [...evs]);
   check('기록에 열쇠가 남지 않음', !JSON.stringify(lines).includes(key));
+  check('기록에 공유 링크 열쇠가 남지 않음', !lines.some((l) => /\/s\/[A-Za-z0-9_-]{8,}/.test(l.path || '')), lines.filter((l) => /^\/s\//.test(l.path || '')).map((l) => l.path).slice(0, 3));
   check('답을 기다리다 떠난 저장은 "응답 전에 떠남"(막음이 아님)', lines.some((l) => l.ev === 'left' && l.sys === 'a' && l.method === 'POST' && l.path === '/api/slow') && !lines.some((l) => l.ev === 'deny' && l.path === '/api/slow'), lines.filter((l) => l.path === '/api/slow'));
   check('서버에 정말 못 닿은 것은 그대로 막음(upstream)', lines.some((l) => l.ev === 'deny' && l.reason === 'upstream' && l.path === '/api/x'));
   check('기록: 패스키 만들기·확인·실패', ['passkey', 'verify', 'verify-fail'].every((e) => evs.has(e)), [...evs]);

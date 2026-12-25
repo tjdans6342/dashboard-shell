@@ -583,7 +583,7 @@ final class Gate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMes
     win.makeKeyAndOrderFront(nil)
     if debug, let shot = env["GARDEN_GATE_SHOT"] { // 시험: 설정 창의 칸마다 그림 파일로(<shot>-settings-<칸>.png)
       let wait = Double(env["GARDEN_GATE_SHOT_DELAY"] ?? "") ?? 1.2
-      for (i, t) in ["devices", "systems", "log", "gate"].enumerated() {
+      for (i, t) in ["devices", "systems", "share", "log", "gate"].enumerated() {
         DispatchQueue.main.asyncAfter(deadline: .now() + wait + Double(i) * 0.8) { [weak self] in
           self?.settingsWeb?.evaluateJavaScript("gateTab('\(t)')")
           DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {

@@ -1835,6 +1835,12 @@ ipcMain.handle('server:claim', (_e, id, force) => (agentReady() ? agentCall('cla
 ipcMain.handle('server:holders', () => (agentReady() ? agentCall('holders').catch(() => ({})) : {}));
 // 이 서버를 누가 켰나: 폰이 켠 서버로는 맥에 탭을 저절로 열지 않는다
 ipcMain.handle('server:by', (_e, id) => (agentReady() ? agentCall('by', id).catch(() => null) : null));
+// 공유 링크(2026-12-25): 목록·만들기 전 확인(함께 보이는 파일)·만들기·막기. 문(Garden Gate)이 들고 손님 입구로 준다
+const shareCall = (m, ...a) => (agentReady() ? agentCall(m, ...a).catch((e) => ({ ok: false, why: /모르는 요청/.test(e.message) ? 'Garden Gate를 새 버전으로 다시 켜야 해요' : e.message })) : Promise.resolve({ ok: false, why: 'Garden Gate가 꺼져 있어요' }));
+ipcMain.handle('share:list', () => shareCall('shareList'));
+ipcMain.handle('share:preview', (_e, sys, rel) => shareCall('sharePreview', String(sys), String(rel)));
+ipcMain.handle('share:make', (_e, sys, rel) => shareCall('shareMake', String(sys), String(rel)));
+ipcMain.handle('share:stop', (_e, id) => shareCall('shareStop', String(id)));
 // 앱을 끌 때: 앱이 직접 켠 서버만 끈다. 문이 켠 서버는 문이 정한다(소켓이 끊기면 앱이 보던 것은 다 놓은 것으로 친다)
 function stopServers() {
   if (agentOn()) return Promise.all([...local().owned.keys()].map((id) => systemOf(id)).filter(Boolean).map((s) => local().stopManaged(s, 4000)));
@@ -1988,6 +1994,7 @@ function agentConnect() {
         if (msg.ev === 'stopped') { send('server:stopped', msg.d); continue; }
         if (msg.ev === 'job-note') { jobNote(msg.d); continue; } // 정기 작업 알림
         if (msg.ev === 'jobs-status') { send('jobs:status'); continue; } // 정기 작업이 상태 한 줄을 바꿈
+        if (msg.ev === 'shares') { send('share:changed'); continue; } // 공유 링크를 만들거나 막음(Gate 설정 창에서도)
         if (msg.ev === 'term') { setTermHeld(msg.d?.tid, msg.d?.by); continue; } // 폰에서 이어 씀 / 맥으로 돌아옴
         if (msg.ev === 'chat-answered') { const key = chatByHost.get(msg.d?.hk) || chatFollow.get(msg.d?.hk)?.key; if (key) send('chat:answered', key, msg.d.rq, msg.d.by); continue; } // 폰에서 허락에 답함: 맥의 그 카드를 닫는다
         if (msg.ev === 'chat-phone') { send('chat:phone', msg.d?.sid); continue; } // 폰이 대화에 보냄: 맥에 열린 같은 대화면 따라 본다
