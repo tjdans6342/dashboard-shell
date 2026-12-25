@@ -81,6 +81,7 @@ const FILE_TYPES = {
   mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm', mp3: 'audio/mpeg', m4a: 'audio/mp4', wav: 'audio/wav', ogg: 'audio/ogg',
   docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
 };
+const PUSH_KIND = /^(wait|done|sys:[^\s/]{1,120})$/; // 받을 알림에서 끌 수 있는 것
 const MD_PAGE = /\.(md|markdown|mdown|mkd|json)$/i; // 맥 미리보기 창처럼 문서로 그려 연다(페이지를 열 때만. fetch로 읽으면 원본)
 const hiddenIn = (rel) => rel.split(/[\\/]/).some((x) => x.startsWith('.') && x !== '.garden' && x !== '.' && x !== '..');
 // 시스템 폴더 안의 실제 파일(심볼릭 링크를 따라간 뒤에도 안인지 본다). 못 주면 { why }
@@ -167,7 +168,7 @@ const guardText = (g) => `${g.why}. ${g.level === 'stop' ? '식을 때까지 외
  * @param {() => {state: 'off'|'opening'|'on'|'error', why?: string, enable?: string}} [o.guestFunnel]  PC 접속의 인터넷 주소(Funnel) 상태
  */
 function createDoor(o) {
-  const { dataDir, host, systems, ensure, now = Date.now, onChange = () => {}, touchIcon, macState = () => ({ mac: null, guard: null }), homeInfo = () => null, phonePage = null, stop = async () => ({ ok: false, why: '끌 수 없어요' }), claim = () => ({ ok: true, changed: false }), holderOf = () => null, terms = null, chat = null, memo = null, tasks = null, termAssets = {}, verifyMs = () => 10 * 60e3, pushKey = () => null, onPushOn = () => {}, usage = null, files = () => [], onGuest = () => {}, guestFunnel = () => ({ state: 'on' }) } = o;
+  const { dataDir, host, systems, ensure, now = Date.now, onChange = () => {}, touchIcon, macState = () => ({ mac: null, guard: null }), homeInfo = () => null, phonePage = null, stop = async () => ({ ok: false, why: '끌 수 없어요' }), claim = () => ({ ok: true, changed: false }), holderOf = () => null, terms = null, chat = null, memo = null, tasks = null, termAssets = {}, verifyMs = () => 10 * 60e3, pushKey = () => null, onPushOn = () => {}, senders = () => [], usage = null, files = () => [], onGuest = () => {}, guestFunnel = () => ({ state: 'on' }) } = o;
   let iconBuf;
   const stateFile = path.join(dataDir, 'door.json');
   const logDir = path.join(dataDir, 'log');
@@ -731,6 +732,23 @@ ul{list-style:none;padding:0;margin:16px 0}li a{display:flex;min-height:48px;ali
       onPushOn({ id: dev.id, name: dev.name, sub: dev.push }); // 켰다는 알림을 바로 하나(되는지 바로 안다)
       return json(res, 200, { ok: true });
     }
+    // 받을 알림(2026-12-25 사용자 요청: 알림 스위치 하나로는 Claude 알림과 시스템 알림을 함께 받거나 함께 끄기만 됐다): 기기마다 끈 것만 적는다
+    // wait = Claude가 허락·답을 기다릴 때, done = 끝났을 때, sys:<시스템> = 그 시스템이 보내는 알림(예정 알림·정기 작업). 적지 않은 것(새 시스템 포함)은 받는다.
+    // 내 기기의 알림 고르기라 Face ID는 묻지 않는다. senders = 알림을 보내는 시스템(외부 기기에서 숨긴 시스템은 폰으로 안 보내 뺀다)
+    if (p === '/garden/push/prefs' && (req.method === 'GET' || req.method === 'POST')) {
+      if (!dev) return deny(req, res, ctx, 'device', 403, '등록하지 않은 기기예요');
+      if (req.method === 'POST') {
+        let body = null;
+        try { body = JSON.parse((await readBody(req, 16384)).toString('utf8') || '{}'); } catch { return json(res, 400, { ok: false, why: '읽지 못했어요' }); }
+        const off = Array.isArray(body.off) ? [...new Set(body.off.filter((x) => typeof x === 'string' && PUSH_KIND.test(x)))].slice(0, 100) : null;
+        if (!off) return json(res, 400, { ok: false, why: '읽지 못했어요' });
+        if (off.length) dev.pushOff = off; else delete dev.pushOff;
+        save();
+      }
+      let list = [];
+      try { list = senders().filter((x) => !state.hidden.includes(x.id)); } catch {}
+      return json(res, 200, { ok: true, on: !!dev.push, off: dev.pushOff || [], senders: list });
+    }
     // 폰이 그 시스템의 Claude 화면(채팅·터미널)을 보고 있음(5초마다): 그동안은 그 시스템 알림을 보내지 않는다
     if (req.method === 'POST' && p === '/garden/look') {
       if (!dev) return deny(req, res, ctx, 'device', 403, '등록하지 않은 기기예요');
@@ -1221,7 +1239,7 @@ ul{list-style:none;padding:0;margin:16px 0}li a{display:flex;min-height:48px;ali
     flushLog: () => logQ,
     inUse: (id, ms) => now() - (lastUse.get(id) || 0) < ms,
     // 알림을 받을 기기(구독한 것만)와 그 구독이 없어졌을 때(푸시 서버가 404·410)
-    pushTargets: () => state.devices.filter((d) => d.push).map((d) => ({ id: d.id, name: d.name, sub: d.push })),
+    pushTargets: () => state.devices.filter((d) => d.push).map((d) => ({ id: d.id, name: d.name, sub: d.push, off: d.pushOff || [] })), // off = 그 기기에서 끈 알림(받을 알림)
     pushGone(devId) { const d = state.devices.find((x) => x.id === devId); if (!d?.push) return; delete d.push; save(); log({ ev: 'push-gone', device: devId }); onChange('devices', listDevices()); },
     lookingAt: (devId, id, ms) => now() - (looking.get(`${devId}|${id}`) || 0) < ms,
     account: () => state.account,

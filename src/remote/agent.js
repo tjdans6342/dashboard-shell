@@ -928,7 +928,14 @@ const door = createDoor({
   },
   phonePage: path.join(__dirname, 'phone.html'),
   pushKey: () => VAPID.pub,
-  onPushOn: (t) => pushOne(t, { title: 'Garden', body: '알림을 켰어요. Claude가 허락을 기다리거나 일을 끝내면 알려 드려요', tag: 'garden-on', url: '/' }),
+  onPushOn: (t) => pushOne(t, { title: 'Garden', body: '알림을 켰어요. Claude가 기다리거나 일을 끝낼 때, 시스템이 알림을 보낼 때 알려 드려요', tag: 'garden-on', url: '/' }),
+  // 받을 알림의 '시스템' 칸: 알림을 보낼 수 있는 시스템(예정 알림 목록이 있거나, 정기 작업이 켜져 있음). alarms·jobs는 아래에서 만든다(부를 때는 있다)
+  senders: () => {
+    const m = new Map();
+    for (const a of alarms.info()) m.set(a.id, { id: a.id, name: a.name, alarms: a.n, next: a.next[0] || null, job: false });
+    for (const j of jobs.info()) if (!j.off) m.set(j.id, { ...(m.get(j.id) || { id: j.id, name: j.name, alarms: null, next: null }), job: true });
+    return [...m.values()];
+  },
   onChange: (what, data) => broadcast({ ev: what, d: data }),
   touchIcon: path.join(__dirname, 'touch-icon.png'),
   onGuest: (ev, info) => guestEvent(ev, info),
@@ -1218,7 +1225,7 @@ function pushTick() {
     const pcRun = chat && [...cProc.values()].some((p) => p.sid === j.sessionId && p.dev === 'guest'); // PC 접속에서 시킨 일: 허락은 폰에서
     const body = ev === 'wait' ? (pcRun ? `PC에서 시킨 일이 ${WAIT_SAY[WAIT_WHY[j.waitingFor]] || '기다려요'} · 눌러서 답해 주세요` : WAIT_SAY[WAIT_WHY[j.waitingFor]] || '기다려요') : `끝났어요${mins >= 1 ? ` · ${mins}분` : ''}`;
     const url = chat && SID_RE.test(j.sessionId || '') ? `/#${encodeURIComponent(s.id)}:chat:${j.sessionId}` : `/#${encodeURIComponent(s.id)}:${chat ? 'chat' : 'term'}`;
-    for (const t of targets) if (!door.lookingAt(t.id, s.id, 15e3)) pushOne(t, { title: s.name, body, tag: k, url });
+    for (const t of targets) if (!door.lookingAt(t.id, s.id, 15e3) && (pcRun || !t.off.includes(ev))) pushOne(t, { title: s.name, body, tag: k, url }); // 받을 알림에서 끈 종류는 빼고(PC에서 시킨 일의 허락은 이 폰만 할 수 있어 늘)
   }
   for (const k of pushPrev.keys()) if (!seen.has(k)) pushPrev.delete(k);
 }
@@ -1239,8 +1246,10 @@ function jobDefer() {
   if (usage.at && Date.now() - usage.at < 60 * 60e3 && hi >= 90) return `플랜 사용량 ${hi}%`;
   return null;
 }
+// 그 시스템 알림을 받을 폰: 외부 기기에서 숨긴 시스템은 폰으로 열 수 없어 빼고, 받을 알림에서 그 시스템을 끈 폰도 뺀다
+const sysTargets = (s) => (door.hidden.list().includes(s.id) ? [] : door.pushTargets().filter((t) => !t.off.includes('sys:' + s.id)));
 function jobNotify(s, n) {
-  const targets = door.hidden.list().includes(s.id) ? [] : door.pushTargets();
+  const targets = sysTargets(s);
   if (hasRole('app') && (attended() || !targets.length)) { broadcast({ ev: 'job-note', d: { id: s.id, name: s.name, ...n } }, 'app'); return; }
   const url = `/#${encodeURIComponent(s.id)}${n.path ? ':page:' + encodeURIComponent(n.path) : ''}`;
   for (const t of targets) pushOne(t, { title: n.title, body: n.body, tag: `job:${s.id}:${n.tag || 'note'}`, url });
@@ -1257,7 +1266,7 @@ const jobs = createJobs({
    맥 앞에 사람이 있고 Garden이 켜져 있으면 맥에도(정기 작업 알림과 같은 말풍선·앱 안 알림. 폰이 없으면 맥 앞에 없어도 맥).
    정기 작업 알림(맥 앞이면 맥만)과 달리 폰에도 보낸다: 정해 둔 시각의 알림이라 폰에도 남아 있는 쪽으로 */
 function alarmNotify(s, n) {
-  const targets = door.hidden.list().includes(s.id) ? [] : door.pushTargets();
+  const targets = sysTargets(s);
   if (hasRole('app') && (attended() || !targets.length)) broadcast({ ev: 'job-note', d: { id: s.id, name: s.name, title: n.title, body: n.body, path: n.path } }, 'app');
   const url = `/#${encodeURIComponent(s.id)}${n.path ? ':page:' + encodeURIComponent(n.path) : ''}`;
   for (const t of targets) pushOne(t, { title: n.title, body: n.body, tag: `alarm:${s.id}:${n.tag}`, url });

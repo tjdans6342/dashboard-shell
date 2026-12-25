@@ -99,9 +99,14 @@ h2 .w{color:var(--wait)}h2 .b{color:var(--busy)}h2 .d{color:var(--ok)}
 .row.busy .ring>i::before{inset:-35%;background:conic-gradient(transparent 0 35%,var(--c));animation:ringspin 1.6s linear infinite}
 @keyframes ringspin{to{transform:rotate(1turn)}}
 @media (prefers-reduced-motion:reduce){.row.busy .ring>i::before{animation:none}}
-/* 알림 스위치(Claude 머리 오른쪽) */
-.ntog{display:flex;align-items:center;gap:7px;min-height:32px;font-size:13px;font-weight:600;color:var(--ink-3)}
-.ntog:disabled .sw{opacity:.5}
+/* 알림(Claude 머리 오른쪽): '알림 ›' = 받을 알림 고르기, 스위치 = 이 폰에서 알림 받기 */
+.ntog{display:flex;align-items:center;font-size:13px;font-weight:600;color:var(--ink-3)}
+.ntog>button{display:flex;align-items:center;min-height:36px;color:inherit}
+.nset{gap:1px;padding:0 6px 0 9px;border-radius:9px}
+.nset:active{background:var(--press)}
+.nset svg{opacity:.75}
+.nsw{padding-left:3px}
+.nsw:disabled .sw{opacity:.5}
 .sw.sm{width:38px;height:23px;border-radius:12px}
 .sw.sm::after{width:19px;height:19px}
 .sw.sm.on::after{transform:translateX(15px)}
@@ -487,6 +492,17 @@ html.kb .cfoot,html.kb .tfoot{padding-bottom:8px}
 #gsheet .list{margin-bottom:10px;max-height:46vh}
 #gsheet .row .ck{width:24px;height:24px;border-radius:7px;box-shadow:inset 0 0 0 1.5px var(--line);display:flex;align-items:center;justify-content:center}
 #gsheet .row.on .ck{background:var(--ink);color:var(--bg);box-shadow:none}
+/* 받을 알림(2026-12-25 사용자 요청): 이 폰에서 알림 받기 · Claude(기다릴 때·끝났을 때) · 시스템마다 */
+#nsheet{z-index:4}
+#nsheet .sh{max-width:560px;margin:0 auto}
+#nbody{overflow-y:auto;min-height:0;padding-bottom:6px}
+.nh{margin:18px 4px 6px;font-size:12px;font-weight:600;color:var(--ink-3);letter-spacing:.02em}
+#nsheet .row:active{background:var(--press)}
+#nsheet .row .sw{flex:none}
+.nsec{transition:opacity .15s}
+.nsec.dim{opacity:.45}
+.nfoot{margin:6px 4px 0;font-size:12.5px;color:var(--ink-3);line-height:1.45}
+.nerr{margin:8px 4px 0;font-size:13px;font-weight:600;color:var(--wait)}
 html.guest #home{max-width:760px;margin:0 auto}
 html.guest .cmsgs{padding-left:max(12px,calc(50% - 400px));padding-right:max(12px,calc(50% - 400px))}
 html.guest .cfoot{padding-left:max(10px,calc(50% - 400px));padding-right:max(10px,calc(50% - 400px))}
@@ -574,6 +590,7 @@ html.wide.nosys body::after{content:'왼쪽에서 시스템을 골라 주세요'
   <div class="sheet" id="csheet" hidden></div>
 </section>
 <div class="sheet" id="gsheet" hidden></div>
+<div class="sheet" id="nsheet" hidden></div>
 <script>
 'use strict';
 const $ = (id) => document.getElementById(id);
@@ -836,12 +853,13 @@ async function pushInit() {
   const k = await getJ('/garden/push/key');
   if (k) { push.key = k.key; push.on = !!k.on && Notification.permission === 'granted'; render(); }
 }
-// 첫 화면 Claude 머리 오른쪽의 작은 스위치(알림은 Claude가 기다리거나 끝날 때 오므로 Claude 자리에)
+// 첫 화면 Claude 머리 오른쪽: '알림 ›'(누르면 받을 알림) + 작은 스위치(이 폰에서 알림 받기). 처음엔 Claude 알림뿐이라 Claude 자리에 두었다
+const CHEV_SM = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 6l6 6-6 6"/></svg>';
 function pushHtml() {
   if (GUEST) return '';
   const can = pushOk ? !!push.key : /iPhone|iPad/.test(navigator.userAgent);
   if (!can) return '';
-  return `<button class="ntog" id="pushBtn" role="switch" aria-checked="${push.on}" aria-label="알림: Claude가 허락을 기다리거나 일을 끝내면 알려요"${push.busy ? ' disabled' : ''}><span>알림</span><span class="sw sm${push.on ? ' on' : ''}"></span></button>`;
+  return `<span class="ntog"><button class="nset" id="pushSet" aria-label="받을 알림 고르기">알림${CHEV_SM}</button><button class="nsw" id="pushBtn" role="switch" aria-checked="${push.on}" aria-label="이 폰에서 알림 받기"${push.busy ? ' disabled' : ''}><span class="sw sm${push.on ? ' on' : ''}"></span></button></span>`;
 }
 async function pushToggle() {
   if (!pushOk) { push.note = standalone ? '이 기기에서는 알림을 받을 수 없어요' : '홈 화면에 추가한 Garden 앱에서 켤 수 있어요'; return render(); }
@@ -866,7 +884,68 @@ async function pushToggle() {
   push.busy = false;
   render();
 }
-document.addEventListener('click', (e) => { if (e.target.closest('#pushBtn')) pushToggle(); });
+document.addEventListener('click', (e) => {
+  if (e.target.closest('#pushBtn')) pushToggle();
+  else if (e.target.closest('#pushSet')) pushSet();
+});
+/* 받을 알림(2026-12-25 사용자 요청: 스위치 하나로는 Claude 알림과 시스템 알림을 함께 받거나 함께 끄기만 됐다).
+   기기마다 끈 것만 맥(문)에 적는다: wait·done = Claude가 기다릴 때·끝났을 때, sys:<시스템> = 그 시스템이 보내는 알림(예정 알림·정기 작업 소식).
+   적지 않은 것은 받으므로 새로 알림을 보내기 시작한 시스템도 받는다. 누르는 대로 저장(Face ID 없음: 이 폰의 알림 고르기) */
+const N = { open: false, loaded: false, off: new Set(), senders: [], msg: '', chain: Promise.resolve() };
+async function pushSet() {
+  if (GUEST) return;
+  N.open = true; N.msg = '';
+  $('nsheet').innerHTML = '<div class="sh" role="dialog" aria-label="받을 알림"><div class="grab"></div><div id="nbody"></div></div>';
+  $('nsheet').hidden = false;
+  ndraw();
+  const r = await getJ('/garden/push/prefs');
+  if (!N.open) return;
+  if (r?.ok) Object.assign(N, { loaded: true, off: new Set(r.off || []), senders: r.senders || [] });
+  else N.msg = '맥에서 알림 설정을 읽지 못했어요';
+  ndraw();
+}
+function nclose() { N.open = false; $('nsheet').hidden = true; $('nsheet').innerHTML = ''; }
+const atT = (t) => { const d = new Date(t), hm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; return d.toDateString() === new Date().toDateString() ? `오늘 ${hm}` : `${d.getMonth() + 1}/${d.getDate()} ${hm}`; };
+function ndraw() {
+  const box = $('nbody');
+  if (!box) return;
+  const sw = (on) => `<span class="sw${on ? ' on' : ''}"></span>`;
+  const row = (k, lead, title, sub) => { const on = !N.off.has(k); return `<button class="row" data-nk="${esc(k)}" role="switch" aria-checked="${on}">${lead}<span class="t"><b>${esc(title)}</b>${sub ? `<small class="d">${esc(sub)}</small>` : ''}</span>${sw(on)}</button>`; };
+  const can = pushOk && !!push.key;
+  const master = `<div class="list"><button class="row" id="nmaster" role="switch" aria-checked="${push.on}"${push.busy ? ' disabled' : ''}><span class="t"><b>이 폰에서 알림 받기</b><small class="d">${!can ? (standalone ? '이 기기에서는 알림을 받을 수 없어요' : '홈 화면에 추가한 Garden 앱에서 켤 수 있어요') : push.on ? '끄면 아무 알림도 오지 않아요' : '켜면 아래에서 고른 알림이 와요'}</small></span>${sw(push.on)}</button></div>`;
+  let body = `<h3>받을 알림</h3>${master}`;
+  if (!N.loaded) body += `<p class="nfoot">${N.msg ? '' : '불러오는 중…'}</p>`;
+  else {
+    const sys = N.senders.map((x) => row('sys:' + x.id, icon(x.id, x.name), D?.systems?.[x.id]?.name || x.name,
+      [x.next ? `다음 ${atT(x.next.at)} · ${x.next.title}` : x.alarms != null ? '예정 알림' : '', x.job ? '정기 작업 소식' : ''].filter(Boolean).join(' · '))).join('');
+    body += `<div class="nsec${push.on ? '' : ' dim'}"><p class="nh">CLAUDE</p><div class="list">${row('wait', '', '허락·답을 기다릴 때', '허락, 질문에 답하기, 계획 확인')}${row('done', '', '일을 끝냈을 때', '')}</div>
+      <p class="nfoot">폰에서 시킨 일은 늘, 맥에서 시킨 일은 맥 앞에 아무도 없을 때 와요. PC에서 시킨 일의 허락은 늘 와요.</p>
+      <p class="nh">시스템</p>${sys ? `<div class="list">${sys}</div>` : ''}
+      <p class="nfoot">${sys ? '시스템이 정해 둔 시각의 알림(예정 알림)과 정기 작업 소식이에요.' : '알림을 보내는 시스템이 아직 없어요.'}</p></div>`;
+  }
+  if (N.msg || push.note) body += `<p class="nerr">${esc(N.msg || push.note)}</p>`;
+  const keep = box.scrollTop;
+  box.innerHTML = body;
+  box.scrollTop = keep;
+}
+$('nsheet').addEventListener('click', async (e) => {
+  if (e.target === $('nsheet')) return nclose();
+  if (e.target.closest('#nmaster')) { const p = pushToggle(); ndraw(); await p; return ndraw(); }
+  const k = e.target.closest('[data-nk]')?.dataset.nk;
+  if (!k || !N.loaded) return;
+  if (N.off.has(k)) N.off.delete(k); else N.off.add(k);
+  N.msg = '';
+  ndraw();
+  const off = [...N.off];
+  N.chain = N.chain.then(async () => {
+    const r = await postJ('/garden/push/prefs', { off });
+    if (r?.ok || !N.open) return;
+    N.msg = r?.why || '맥에 저장하지 못했어요';
+    const g = await getJ('/garden/push/prefs'); // 맥에 적힌 대로 되돌려 보인다
+    if (g?.ok) N.off = new Set(g.off || []);
+    ndraw();
+  });
+});
 // 알림을 누름: 서비스 워커가 이 화면을 앞으로 가져와 주소를 알려 준다(#시스템:chat:대화 또는 #시스템:term,
 // 정기 작업 알림은 #시스템:page:<대시보드 해시> = 그 시스템 화면을 그 해시로)
 const dec = (x) => { try { return decodeURIComponent(x); } catch { return x; } };
