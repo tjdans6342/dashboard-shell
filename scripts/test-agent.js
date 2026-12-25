@@ -900,6 +900,24 @@ function req(port, { host, method = 'GET', path: p = '/', headers = {}, body }) 
     aapp.close();
     fs.rmSync(path.join(jdir, 'alarms.json'));
     await mac(false);
+    // 받을 알림(2026-12-25): 기기마다 끈 것(wait·done·sys:<시스템>)은 그 기기로 보내지 않는다
+    const pf = (await req(st.doorPort, { host, path: '/garden/push/prefs', headers: H })).json;
+    check('받을 알림: 처음엔 다 받음, 알림을 보내는 시스템 목록(예정 알림이 있던 시스템)', pf?.ok && pf.on === true && pf.off.length === 0 && pf.senders.some((x) => x.id === 'jtest' && x.alarms === 0), pf);
+    const pp = await req(st.doorPort, { host, method: 'POST', path: '/garden/push/prefs', headers: P, body: JSON.stringify({ off: ['done', 'sys:jtest', 'done', '무엇', 'sys:a/b', 7] }) });
+    check('받을 알림: 끈 것만 저장(모르는 것·겹친 것은 뺌)', JSON.stringify(pp.json?.off) === '["done","sys:jtest"]', pp.json);
+    const nc = got.length;
+    fs.writeFileSync(path.join(jdir, 'alarms.json'), JSON.stringify({ alarms: [{ id: 'a3', at: isoNow(-1000), title: '끈 시스템' }] }));
+    for (let i = 0; i < 40 && (await ctl.call('alarmsInfo')).find((x) => x.id === 'jtest')?.recent?.[0]?.title !== '끈 시스템'; i++) await sleep(100); // 보낼 차례가 지나갈 때까지
+    await sleep(300);
+    check('받을 알림: 그 시스템을 끈 폰에는 예정 알림을 보내지 않음', got.length === nc, got.length - nc);
+    fs.rmSync(path.join(jdir, 'alarms.json'));
+    put3({ status: 'busy' }); await sleep(700); put3({ status: 'idle' }); await sleep(900);
+    check('받을 알림: 끝남을 끈 폰에는 끝남 알림 안 보냄', got.length === nc, got.length - nc);
+    put3({ status: 'busy' }); await sleep(700); put3({ status: 'waiting', waitingFor: 'permission prompt' });
+    await until(() => got.length > nc);
+    check('받을 알림: 기다림은 그대로 받음', open(got[nc].body)?.body === '허락을 기다려요', got[nc] && open(got[nc].body));
+    put3({ status: 'idle' }); await sleep(900);
+    await req(st.doorPort, { host, method: 'POST', path: '/garden/push/prefs', headers: P, body: JSON.stringify({ off: [] }) });
     // 구독이 없어짐(폰에서 알림 끔·앱 지움: 푸시 서버가 410) → 정리
     gone = true;
     put3({ status: 'busy' }); await sleep(700); put3({ status: 'idle' });

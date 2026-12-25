@@ -434,7 +434,7 @@ function paneAlarms() {
   }).join('');
   return `<h3><span>예정 알림</span><small>${AL.length ? `${AL.length}개 시스템` : ''}</small></h3>
     <div class="grp">${rows || '<div class="empty">예정 알림을 쓰는 시스템이 없어요.</div>'}</div>
-    <p class="note">시스템 폴더 맨 위 <code>alarms.json</code>에 적힌 알림을 그 시각에 보내요. 폰에는 늘, 맥 앞에 있으면 맥에도 보내요. 맥이 잠들어 있던 사이 지난 알림은 깨어나서 보내요. 무엇을 언제 알릴지는 그 시스템이 정하고, 시스템마다 24시간에 20개까지 보내요.</p>`;
+    <p class="note">시스템 폴더 맨 위 <code>alarms.json</code>에 적힌 알림을 그 시각에 보내요. 알림을 켠 폰에는 늘(폰의 '받을 알림'에서 끈 시스템은 빼고), 맥 앞에 있으면 맥에도 보내요. 맥이 잠들어 있던 사이 지난 알림은 깨어나서 보내요. 무엇을 언제 알릴지는 그 시스템이 정하고, 시스템마다 24시간에 20개까지 보내요.</p>`;
 }
 const TAB_UI = { devices: ['외부 기기', DEVICES], systems: ['보일 시스템', GRID], log: ['접속 기록', LIST], jobs: ['정기 작업', REPEAT], gate: ['Garden Gate', () => MARK] };
 function renderSettings() {
