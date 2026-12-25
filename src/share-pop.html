@@ -1,0 +1,64 @@
+<!doctype html>
+<!-- 미리보기 창의 '웹에 공유' 카드(2026-12-26 사용자 피드백: 파일을 띄운 미리보기 창에는 공유할 곳이 없었다. 노션의 공유 버튼처럼, 그보다 단순하게).
+     머리 줄 공유 버튼 아래, 내용 위에 겹친 WebContentsView로 뜬다(main.js pvShareOpen). main이 fill(d)로 채우고, 누른 것은 console 신호로 알린다.
+     d = { name, ok, why, share: {url, views, at}|null, files: [], phone, funnel: {state, why}|null, msg, busy } -->
+<html lang="ko"><head><meta charset="utf-8"><meta name="color-scheme" content="light dark"><style>
+:root{--card:#fff;--line:#e2e2de;--ink:#2a2a28;--mute:#85857f;--on:#2f6fe0;--ok:#1f8a4c;--warn:#c4483b;--field:#f3f3f1;--hover:rgba(0,0,0,.05)}
+@media (prefers-color-scheme:dark){:root{--card:#2c2c30;--line:#3d3d42;--ink:#ececea;--mute:#a0a09a;--on:#5b8ff0;--ok:#5cc98a;--warn:#ef8a7d;--field:#1f1f22;--hover:rgba(255,255,255,.07)}}
+html,body{margin:0;background:transparent;font:12.5px/1.5 -apple-system,"Apple SD Gothic Neo",sans-serif;color:var(--ink);user-select:none;overflow:hidden;word-break:keep-all}
+body{padding:8px}
+.c{background:var(--card);border-radius:12px;box-shadow:0 0 0 .5px var(--line),0 10px 28px rgba(0,0,0,.18);padding:14px 14px 12px}
+.hd{display:flex;align-items:center;gap:8px;margin-bottom:3px}
+.hd b{font-size:13.5px;font-weight:650}
+.st{margin-left:auto;font-size:11.5px;color:var(--mute);display:flex;align-items:center;gap:5px}
+.st i{width:7px;height:7px;border-radius:50%;box-sizing:border-box;border:1.5px solid currentColor}
+.st.on{color:var(--ok)}.st.on i{background:currentColor}
+p{margin:0}.d{color:var(--mute)}
+.lk{display:flex;gap:6px;margin-top:11px}
+.lk input{flex:1;min-width:0;border:0;border-radius:7px;background:var(--field);color:var(--ink);padding:0 9px;height:30px;font:11.5px ui-monospace,Menlo,monospace;outline:none;user-select:text;text-overflow:ellipsis}
+button{font:600 12.5px -apple-system,"Apple SD Gothic Neo",sans-serif;border:0;border-radius:7px;height:30px;padding:0 12px;cursor:default;flex:none}
+.pri{background:var(--on);color:#fff}.pri:hover{filter:brightness(1.07)}.pri:disabled{opacity:.6}
+.big{width:100%;margin-top:12px;height:32px}
+.sm{margin-top:8px;font-size:11.5px;color:var(--mute)}
+.warn{margin-top:8px;font-size:11.5px;color:var(--warn)}
+.ft{display:flex;align-items:center;gap:8px;margin-top:11px;padding-top:10px;border-top:1px solid var(--line)}
+.lnk{background:none;padding:0 7px;margin-left:-7px;color:var(--warn);font-weight:500;height:26px}.lnk:hover{background:var(--hover)}
+.msg{margin-left:auto;font-size:11.5px;color:var(--mute)}.msg.bad{color:var(--warn)}
+</style></head><body><div class="c" id="c"></div>
+<script>
+'use strict';
+const say = (a) => console.log('__garden_pop__:' + a);
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const ago = (t) => { const m = Math.max(0, Math.round((Date.now() - t) / 60000)); return m < 1 ? '방금' : m < 60 ? `${m}분 전` : m < 1440 ? `${Math.round(m / 60)}시간 전` : `${Math.round(m / 1440)}일 전`; };
+const base = (p) => p.slice(p.lastIndexOf('/') + 1);
+function fill(d) {
+  const sh = d.share, f = d.funnel || {};
+  const st = !d.ok ? '' : sh ? '<span class="st on"><i></i>공유 중</span>' : '<span class="st"><i></i>꺼짐</span>';
+  // 지금 링크가 열리는지(안 열리면 까닭)
+  const reach = !d.ok ? '' : !d.phone ? '<p class="warn">외부 기기 연결이 꺼져 있어 지금은 열리지 않아요. 메뉴 막대 Garden Gate에서 켜면 열려요.</p>'
+    : sh && f.state === 'error' ? `<p class="warn">아직 열리지 않아요: ${esc(f.why || '인터넷 주소를 열지 못했어요')}</p>`
+    : sh && f.state === 'opening' ? '<p class="sm">인터넷 주소를 여는 중…</p>' : '';
+  const n = d.files?.length || 0;
+  const files = n ? `<p class="sm">함께 보이는 파일 ${n}개 · ${esc(d.files.slice(0, 3).map(base).join(', '))}${n > 3 ? ` 외 ${n - 3}개` : ''}</p>` : '';
+  let body;
+  if (!d.ok) body = `<p class="d">${esc(d.why || '이 파일은 공유할 수 없어요')}</p>`;
+  else if (sh) body = `<p class="d">링크를 아는 사람은 누구나 볼 수 있어요. 보기만 돼요.</p>
+    <div class="lk"><input id="u" readonly value="${esc(sh.url || 'Tailscale이 꺼져 있어 링크를 만들 수 없어요')}"><button class="pri" id="cp" ${sh.url ? '' : 'disabled'}>링크 복사</button></div>
+    <p class="sm">${esc(ago(sh.at))}부터 · ${sh.views ? `열어 봄 ${sh.views}번` : '아직 아무도 안 열어 봤어요'}</p>${reach}
+    <div class="ft"><button class="lnk" id="off">공유 끄기</button><span class="msg ${d.bad ? 'bad' : ''}">${esc(d.msg || '')}</span></div>`;
+  else body = `<p class="d">링크를 아는 사람은 누구나 이 파일을 볼 수 있게 돼요. 보기만 되고 원본은 바뀌지 않아요.</p>
+    ${files}<p class="sm">화면에 안 보여도 파일 안에 든 내용은 볼 수 있어요.</p>${reach}
+    <button class="pri big" id="mk" ${d.busy ? 'disabled' : ''}>${d.busy ? '만드는 중…' : '공유하기'}</button>${d.msg ? `<p class="sm ${d.bad ? 'warn' : ''}">${esc(d.msg)}</p>` : ''}`;
+  $('c').innerHTML = `<div class="hd"><b>웹에 공유</b>${st}</div>${body}`;
+  say('h:' + Math.ceil($('c').getBoundingClientRect().height + 16));
+}
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('button');
+  if (b?.id === 'mk') say('make');
+  else if (b?.id === 'cp') say('copy');
+  else if (b?.id === 'off') say('stop');
+  else if (e.target.id === 'u') e.target.select();
+});
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') say('close'); });
+</script></body></html>
