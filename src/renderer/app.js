@@ -816,7 +816,7 @@ function fileRow(f, depth, name, roll, at) {
     const t = at || f.m;
     tier = fileTier(t);
     fresh = !at && isNewFile(f);
-    meta = `${f.c ? '<i class="fc" title="클라우드에만 있음 · 열면 내려받아요">☁︎</i>' : ''}<em class="${tier}" ${at ? 'title="연 시각"' : ''}>${fileTime(t)}</em>`;
+    meta = `${shareOf(st.active, f.p) ? `<i class="fsh" title="공유 중 · 링크를 아는 사람은 누구나 볼 수 있어요">${mi('link')}</i>` : ''}${f.c ? '<i class="fc" title="클라우드에만 있음 · 열면 내려받아요">☁︎</i>' : ''}<em class="${tier}" ${at ? 'title="연 시각"' : ''}>${fileTime(t)}</em>`;
   } else if (!open && roll?.has(f.p)) {
     const r = roll.get(f.p);
     fresh = r.n > 0;
@@ -907,6 +907,7 @@ function setFiles(on) {
   fileBegin(fileFor);
   drawFiles();
   loadFiles(st.active, true);
+  shareRefresh();
   fileTimer = setInterval(() => {
     if (!filesOpen()) return;
     if (fileFor !== st.active) { fileSeenNow(fileFor); fileFor = st.active; fileBegin(fileFor); fileQ = ''; fileFinding = false; drawFiles(); }
@@ -924,6 +925,54 @@ function fileToChat(rel) {
   c.input.value = pre + (pre && !/\s$/.test(pre) ? ' ' : '') + tag + v.slice(at);
   c.input.dispatchEvent(new Event('input'));
   c.input.focus();
+}
+/* ---------- 공유 링크(2026-12-25 사용자 결정: 시스템에서 만든 파일 하나를 남에게 보여 주기. 노션의 웹 공유처럼 파일마다 켜고 막는다) ----------
+   목록은 Garden Gate의 문이 든다(맥이 켜져 있고 외부 기기 연결이 켜져 있을 때 인터넷 주소로 열린다, 보기만).
+   파일 패널: 공유 중인 파일에 링크 표시, 오른쪽 클릭 = 만들기(함께 보이는 파일을 먼저 보인다)·링크 복사·막기. 모아 보고 막기는 Gate 설정 창 '공유' */
+let SHARES = [], SHARE_VIEW = null;
+const shareOf = (sys, rel) => SHARES.find((x) => x.sys === sys && x.rel.normalize('NFC') === String(rel).normalize('NFC')) || null;
+async function shareRefresh() {
+  const r = await window.shell.shareList().catch(() => null);
+  if (!r || !Array.isArray(r.shares)) return null;
+  const before = JSON.stringify(SHARES.map((x) => x.id));
+  SHARES = r.shares; SHARE_VIEW = r;
+  if (filesOpen() && before !== JSON.stringify(SHARES.map((x) => x.id))) drawFileBody();
+  return r;
+}
+window.shell.onShareChanged(() => shareRefresh());
+// 링크가 지금 열리는지(안 열리면 그 까닭을 덧붙인다)
+function shareNote(v, head) {
+  if (v && !v.phone) return `${esc(head)} · 외부 기기 연결을 켜야 열려요`;
+  if (v?.funnel?.state === 'error') return `${esc(head)} · 아직 안 열려요: ${esc(v.funnel.why || '')}`;
+  return esc(head);
+}
+async function shareAsk(sysId, rel) {
+  const pv = await window.shell.sharePreview(sysId, rel);
+  if (!pv?.ok) return toast(esc(pv?.why || '공유할 수 없어요'));
+  if (pv.share) { await shareRefresh(); if (pv.share.url) window.shell.copy(pv.share.url); return toast(shareNote(pv.view, '이미 공유 중이에요 · 링크를 복사했어요')); }
+  const files = pv.files || [];
+  const pick = await popMenu([
+    { type: 'header', label: `'${fileName(rel)}' 공유할까요?` },
+    { type: 'note', label: '링크를 아는 사람은 누구나 볼 수 있어요(로그인 없이). 보기만 되고 원본은 바뀌지 않아요.' },
+    { type: 'note', label: files.length ? `함께 보이는 파일 ${files.length}개: ${files.slice(0, 4).map(fileName).join(', ')}${files.length > 4 ? ` 외 ${files.length - 4}개` : ''}` : '이 파일 하나만 보여요.' },
+    { type: 'note', label: '화면에 안 보여도 파일 안에 든 내용은 볼 수 있어요.' },
+    ...(pv.view && !pv.view.phone ? [{ type: 'note', label: '지금은 외부 기기 연결이 꺼져 있어 안 열려요. 메뉴 막대 Garden Gate에서 켜면 열려요.' }] : []),
+    { id: 'make', label: '공유 링크 만들기', desc: '만들고 링크를 복사해요', icon: 'link' },
+    { id: 'cancel', label: '취소', hint: 'esc' },
+  ]);
+  if (pick !== 'make') return;
+  const r = await window.shell.shareMake(sysId, rel);
+  if (!r?.ok) return toast(esc(r?.why || '공유하지 못했어요'));
+  await shareRefresh();
+  if (!r.share?.url) return toast('공유했어요. Tailscale이 켜지면 링크를 복사할 수 있어요');
+  window.shell.copy(r.share.url);
+  toast(shareNote(r.view, '공유 링크를 복사했어요'));
+}
+async function shareStop(sh) {
+  const r = await window.shell.shareStop(sh.id);
+  if (!r?.ok) return toast(esc(r?.why || '막지 못했어요'));
+  await shareRefresh();
+  toast(`<b>${esc(sh.name)}</b> 공유를 막았어요 · 그 링크로는 더 열리지 않아요`);
 }
 $('openFiles').addEventListener('click', () => setFiles(!filesOpen()));
 $('filePop').addEventListener('input', (e) => { if (e.target.matches('.fp-q input')) { fileQ = e.target.value.trim(); drawFileBody(); } });
@@ -953,16 +1002,21 @@ $('filePop').addEventListener('contextmenu', async (e) => {
   const r = e.target.closest('.fr');
   if (!r) return;
   e.preventDefault();
-  const s = byId[st.active], p = r.dataset.p, dir = r.classList.contains('dir');
+  const s = byId[st.active], p = r.dataset.p, dir = r.classList.contains('dir'), sh = !dir && shareOf(s.id, p);
   const id = await popMenu([
     ...(dir ? [] : [{ id: 'open', label: '열기', icon: 'file' }]),
     { id: 'finder', label: 'Finder에서 보기', icon: 'reveal' },
     { id: 'chat', label: '채팅에 붙이기 (@경로)', icon: 'plus' },
-    { id: 'copy', label: '경로 복사', icon: 'link' },
+    { id: 'copy', label: '경로 복사', icon: 'text' },
+    ...(dir ? [] : sh ? [{ type: 'separator' }, { id: 'shcopy', label: '공유 링크 복사', icon: 'link', enabled: !!sh.url }, { id: 'shstop', label: '공유 막기', desc: '그 링크로는 더 열리지 않아요', icon: 'x', danger: true }]
+      : [{ type: 'separator' }, { id: 'share', label: '공유 링크 만들기…', desc: '링크를 아는 사람이 보기만', icon: 'link' }]),
   ]);
   if (id === 'open' || id === 'finder') window.shell.filesOpen(s.cwd, p, id === 'finder');
   else if (id === 'chat') { setFiles(false); fileToChat(p); }
   else if (id === 'copy') { window.shell.copy(`${s.cwd}/${p}`); toast('경로를 복사했어요'); }
+  else if (id === 'share') shareAsk(s.id, p);
+  else if (id === 'shcopy') { window.shell.copy(sh.url); toast(shareNote(SHARE_VIEW, '공유 링크를 복사했어요')); }
+  else if (id === 'shstop') shareStop(sh);
 });
 $('filePop').addEventListener('dragstart', (e) => {
   const r = e.target.closest('.fr');

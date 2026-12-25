@@ -266,11 +266,11 @@ body.find #t,body.find #u{display:none}body.find #f{display:flex}
 body.blur .tl:not(:hover) i{background:#d0d0ce !important;border-color:#bdbdbb !important}
 @media (prefers-color-scheme:dark){body.blur .tl:not(:hover) i{background:#4b4b4f !important;border-color:#58585c !important}}
 .tl i:active{filter:brightness(.85)}
-#ext{margin-left:auto}#ext[hidden]{display:none}#ext[hidden]+#pin{margin-left:auto}
+.rt{margin-left:auto;display:flex;gap:1px}.rt [hidden]{display:none}
 button{-webkit-app-region:no-drag;width:28px;height:26px;border:0;border-radius:7px;background:none;color:var(--mute);display:flex;align-items:center;justify-content:center;cursor:default}
 button:hover{background:var(--hover);color:var(--ink)}
-button.on{color:var(--on)}button.on svg{fill:currentColor}
-</style><div class="tl"><i id="cl" title="닫기"><svg viewBox="0 0 8 8"><path d="M2 2l4 4M6 2L2 6"/></svg></i><i id="mn" title="상단 바 아이콘으로 접기"><svg viewBox="0 0 8 8"><path d="M1.5 4h5"/></svg></i><i id="zm" title="전체 화면"><svg viewBox="0 0 8 8"><path d="M4 1.5v5M1.5 4h5"/></svg></i></div><div id="t"><b id="tt" title="주소 보기·고치기 (⌘L)"></b></div><input id="u" spellcheck="false" autocomplete="off"><div id="f"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg><input id="fi" placeholder="이 페이지에서 찾기" spellcheck="false" autocomplete="off"><span id="fc"></span><button id="fp" type="button" title="이전 (⇧↩)"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10l4-4 4 4"/></svg></button><button id="fn" type="button" title="다음 (↩)"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6l4 4 4-4"/></svg></button><button id="fx" type="button" title="닫기 (esc)"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg></button></div><button id="ext" type="button" title="기본 브라우저로 열기" hidden><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h6v6"/><path d="M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg></button><button id="pin" type="button"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4h6l-1 5 3 3v2H7v-2l3-3z"/><path d="M12 14v6"/></svg></button>
+button.on{color:var(--on)}#pin.on svg{fill:currentColor}
+</style><div class="tl"><i id="cl" title="닫기"><svg viewBox="0 0 8 8"><path d="M2 2l4 4M6 2L2 6"/></svg></i><i id="mn" title="상단 바 아이콘으로 접기"><svg viewBox="0 0 8 8"><path d="M1.5 4h5"/></svg></i><i id="zm" title="전체 화면"><svg viewBox="0 0 8 8"><path d="M4 1.5v5M1.5 4h5"/></svg></i></div><div id="t"><b id="tt" title="주소 보기·고치기 (⌘L)"></b></div><input id="u" spellcheck="false" autocomplete="off"><div id="f"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg><input id="fi" placeholder="이 페이지에서 찾기" spellcheck="false" autocomplete="off"><span id="fc"></span><button id="fp" type="button" title="이전 (⇧↩)"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10l4-4 4 4"/></svg></button><button id="fn" type="button" title="다음 (↩)"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6l4 4 4-4"/></svg></button><button id="fx" type="button" title="닫기 (esc)"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg></button></div><div class="rt"><button id="sh" type="button" title="웹에 공유" hidden><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="M8 7l4-4 4 4"/><path d="M6 11H5a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-8a1 1 0 0 0-1-1h-1"/></svg></button><button id="ext" type="button" title="기본 브라우저로 열기" hidden><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h6v6"/><path d="M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg></button><button id="pin" type="button"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4h6l-1 5 3 3v2H7v-2l3-3z"/><path d="M12 14v6"/></svg></button></div>
 <script>
 const say = (a) => console.log('${HEAD_SIGNAL}' + a);
 pin.onclick = () => say('pin');
@@ -279,6 +279,9 @@ mn.onclick = () => say('min');
 zm.onclick = () => say('full');
 document.body.ondblclick = (e) => { if (!e.target.closest('button,.tl,#tt,#u,#f')) say('zoom'); };
 ext.onclick = () => say('ext');
+// 웹에 공유(2026-12-26): 버튼 아래에 카드를 띄운다(main이 버튼 오른쪽 끝에 맞춘다). 머리 줄의 다른 곳을 누르면 카드를 닫는다
+sh.onclick = () => say('share:' + Math.round(sh.getBoundingClientRect().right));
+document.addEventListener('mousedown', (e) => { if (!e.target.closest('#sh')) say('hdown'); }, true);
 /* 주소(2026-11-11 사용자 요청: 늘 보이지 않아도 되지만 눌러서 보고 고칠 수 있게): 제목을 누르거나 ⌘L → 입력칸, ↩ 이동, esc·바깥 클릭 = 그대로 */
 let url = '';
 function edit(on) {
@@ -318,11 +321,14 @@ function fcount(t, none) { fc.textContent = t; f.classList.toggle('none', !!none
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && e.target !== fi && e.target !== u && document.body.classList.contains('find')) find(false); });
 const active = (on) => document.body.classList.toggle('blur', !on);
 // 파일이면 파일 이름을 굵게, 페이지 제목은 다르면 옆에 흐리게(사용자 피드백: 제목만 보여 파일 이름과 달라 헷갈렸다)
-function set(title, on, file, u, web) {
+function set(title, on, file, u, web, share) { // share: 0 = 시스템 폴더 밖(버튼 없음), 1 = 공유 안 함, 2 = 공유 중
   tt.textContent = file || title || u;
   if (file && title && title !== file) { const s = document.createElement('span'); s.textContent = title; tt.append(s); }
   url = u;
   ext.hidden = !web;
+  sh.hidden = !share;
+  sh.classList.toggle('on', share === 2);
+  sh.title = share === 2 ? '웹에 공유 중 · 링크 복사·끄기' : '웹에 공유';
   pin.classList.toggle('on', on);
   pin.title = on ? 'Garden 위에 고정됨 · 누르면 풀기' : 'Garden 위에 고정 (Garden 안에서 늘 맨 앞)';
 }
@@ -342,7 +348,99 @@ function pvShowUrl(u) {
 function pvHeadSync(w) {
   if (w.isDestroyed()) return;
   const u = pvUrl(w);
-  w.webContents.executeJavaScript(`set(${JSON.stringify(w.getTitle())}, ${!!w._pinned}, ${JSON.stringify(pvFile(w))}, ${JSON.stringify(pvShowUrl(u))}, ${isWebUrl(u)}); active(${w.isFocused()}); 0`).catch(() => {});
+  w.webContents.executeJavaScript(`set(${JSON.stringify(w.getTitle())}, ${!!w._pinned}, ${JSON.stringify(pvFile(w))}, ${JSON.stringify(pvShowUrl(u))}, ${isWebUrl(u)}, ${pvShareState(w)}); active(${w.isFocused()}); 0`).catch(() => {});
+}
+/* 웹에 공유(2026-12-26 사용자 피드백: 파일을 띄운 미리보기 창에는 공유할 곳이 없었다. 노션의 공유 버튼처럼, 그보다 단순하게):
+   시스템 폴더 안 파일이면 머리 줄 오른쪽에 공유 버튼 → 그 아래 작은 카드(src/share-pop.html). 카드는 내용 위에 겹친 WebContentsView라
+   창과 함께 움직이고, 내용·머리 줄을 누르거나 esc·다른 창으로 가면 닫힌다. 공유하기 = 링크를 만들고 복사, 공유 중이면 링크 복사·공유 끄기.
+   목록과 링크는 Garden Gate의 문이 든다(공유 링크, docs/remote-access.md). 버튼 색은 문의 목록(shareCache)으로 */
+let shareCache = [];
+async function shareCacheLoad() {
+  const r = await shareCall('shareList');
+  if (!Array.isArray(r?.shares)) return;
+  shareCache = r.shares;
+  for (const w of previews) pvHeadSync(w);
+}
+// 지금 보는 파일이 어느 시스템 폴더 안의 무엇인가(가장 깊은 시스템). 아니면 null. 같은 파일이면 다시 재지 않는다
+function pvShareTarget(w) {
+  let file;
+  try { const u = new URL(pvUrl(w)); if (u.protocol !== 'file:') return null; file = fileURLToPath(u); } catch { return null; }
+  if (w._shareFor?.file === file) return w._shareFor.t;
+  let t = null;
+  try {
+    const real = fs.realpathSync(file);
+    for (const s of settings.systems()) {
+      if (!s.exists) continue;
+      let root;
+      try { root = fs.realpathSync(s.cwd); } catch { continue; }
+      const rel = path.relative(root, real);
+      if (!rel || rel.startsWith('..') || path.isAbsolute(rel) || (t && t.depth >= root.length)) continue;
+      t = { sys: s.id, rel: rel.split(path.sep).join('/'), name: path.basename(real), depth: root.length };
+    }
+  } catch {}
+  w._shareFor = { file, t };
+  return t;
+}
+const pvShareState = (w) => { const t = pvShareTarget(w); return !t ? 0 : shareCache.some((x) => x.sys === t.sys && x.rel.normalize('NFC') === t.rel.normalize('NFC')) ? 2 : 1; };
+const POP_SIGNAL = '__garden_pop__:', POP_W = 336;
+function pvShareOpen(w, right) {
+  if (w._pop) return pvShareClose(w);
+  const t = pvShareTarget(w);
+  if (!t || w.isFullScreen()) return;
+  const v = new WebContentsView({ webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false } });
+  v.setBackgroundColor('#00000000');
+  w.contentView.addChildView(v);
+  const p = (w._pop = { v, t, right: Number(right) || w.getContentSize()[0] - 40, h: 170, share: null });
+  pvPopPlace(w);
+  const pc = v.webContents;
+  pc.on('console-message', (e, _l, msg) => {
+    const m = e.message ?? msg;
+    if (!m?.startsWith(POP_SIGNAL) || w._pop !== p) return;
+    const a = m.slice(POP_SIGNAL.length);
+    if (a.startsWith('h:')) { p.h = Math.max(60, Math.min(420, Number(a.slice(2)) || p.h)); pvPopPlace(w); }
+    else if (a === 'close') { pvShareClose(w); w._wc.focus(); }
+    else if (a === 'make') pvShareAct(w, 'make');
+    else if (a === 'copy') { if (p.share?.url) clipboard.writeText(p.share.url); pvShareFill(w, '링크를 복사했어요'); }
+    else if (a === 'stop') pvShareAct(w, 'stop');
+  });
+  pc.loadFile(path.join(__dirname, 'share-pop.html')).then(() => { if (w._pop === p) { pc.focus(); pvShareFill(w); } }).catch(() => {});
+}
+function pvPopPlace(w) {
+  const p = w._pop;
+  if (!p || w.isDestroyed()) return;
+  const [cw] = w.getContentSize();
+  p.v.setBounds({ x: Math.max(0, Math.min(cw - POP_W, Math.round(p.right - POP_W + 10))), y: PV_HEAD - 6, width: POP_W, height: p.h });
+}
+function pvShareClose(w) {
+  const p = w._pop;
+  if (!p) return;
+  w._pop = null;
+  try { w.contentView.removeChildView(p.v); } catch {}
+  if (!p.v.webContents.isDestroyed()) p.v.webContents.close();
+}
+async function pvShareFill(w, msg = '', bad = false, busy = false) {
+  const p = w._pop;
+  if (!p) return;
+  const r = busy ? { ok: true, share: null, files: p.files, view: p.view } : await shareCall('sharePreview', p.t.sys, p.t.rel);
+  if (w._pop !== p || p.v.webContents.isDestroyed()) return;
+  p.share = r?.share || null; p.files = r?.files || []; p.view = r?.view || null;
+  const d = { name: p.t.name, ok: !!r?.ok, why: r?.why || '', share: p.share, files: p.files, phone: p.view ? !!p.view.phone : true, funnel: p.view?.funnel || null, msg, bad, busy };
+  p.v.webContents.executeJavaScript(`fill(${JSON.stringify(d)}); 0`).catch(() => {});
+}
+async function pvShareAct(w, what) {
+  const p = w._pop;
+  if (!p) return;
+  if (what === 'make') {
+    pvShareFill(w, '', false, true);
+    const r = await shareCall('shareMake', p.t.sys, p.t.rel);
+    if (r?.ok && r.share?.url) clipboard.writeText(r.share.url);
+    await shareCacheLoad();
+    return pvShareFill(w, r?.ok ? (r.share?.url ? '링크를 복사했어요' : '') : r?.why || '공유하지 못했어요', !r?.ok);
+  }
+  if (!p.share) return;
+  const r = await shareCall('shareStop', p.share.id);
+  await shareCacheLoad();
+  pvShareFill(w, r?.ok ? '공유를 껐어요 · 그 링크로는 더 열리지 않아요' : r?.why || '끄지 못했어요', !r?.ok);
 }
 // 주소 입력칸에서 ↩: localhost·경로·도메인은 그 주소로, 그 밖의 글은 검색. http·https·file만 연다(javascript: 등은 열지 않는다)
 function pvGo(w, text) {
@@ -468,13 +566,15 @@ function openPreview(url, sys = curSys) {
   const layout = () => { const [cw, ch] = w.getContentSize(); const top = pvTop(w); view.setBounds({ x: 0, y: top, width: cw, height: Math.max(0, ch - top) }); };
   layout();
   for (const ev of ['resize', 'enter-full-screen', 'leave-full-screen']) w.on(ev, layout);
+  w.on('resize', () => pvPopPlace(w));
+  for (const ev of ['blur', 'enter-full-screen']) w.on(ev, () => pvShareClose(w)); // 다른 창·앱으로 가면 공유 카드를 닫는다
   wc.on('enter-html-full-screen', () => { w._htmlFull = true; });
   wc.on('leave-html-full-screen', () => { w._htmlFull = false; });
   w.on('focus', () => pvRaise(w)); // 핀 창은 포커스만으로 앞에 오지 않는다(pvRaise)
   w.on('blur', () => { w._blurAt = Date.now(); });
   w.on('focus', () => { (w._editing || (w._finding && w._headIn) ? w.webContents : wc).focus(); w.webContents.executeJavaScript('active(true); 0').catch(() => {}); }); // 주소를 고치는 중이면 머리 줄에. 찾는 중이면 마지막으로 쓰던 쪽에
   w.webContents.on('focus', () => { w._headIn = true; });
-  wc.on('focus', () => { w._headIn = false; });
+  wc.on('focus', () => { w._headIn = false; pvShareClose(w); }); // 내용을 누르면 공유 카드를 닫는다
   w.on('blur', () => w.isDestroyed() || w.webContents.executeJavaScript('active(false); 0').catch(() => {}));
   w.on('page-title-updated', (e) => e.preventDefault()); // 창 제목은 내용 페이지 제목으로만
   w.on('will-move', () => pvDragStart(w)); // 사람이 끌 때만 온다(setPosition 등은 아님)
@@ -489,6 +589,8 @@ function openPreview(url, sys = curSys) {
     else if (a === 'full') w.setFullScreen(!w.isFullScreen());
     else if (a === 'zoom') w.isMaximized() ? w.unmaximize() : w.maximize();
     else if (a === 'ext') { const u = pvUrl(w); if (isWebUrl(u)) shell.openExternal(u); }
+    else if (a.startsWith('share:')) pvShareOpen(w, a.slice(6));
+    else if (a === 'hdown') pvShareClose(w);
     else if (a === 'edit:1') { w._editing = true; w.webContents.focus(); }
     else if (a === 'edit:0') { w._editing = false; if (w.isFocused()) wc.focus(); }
     else if (a.startsWith('go:')) pvGo(w, a.slice(3));
@@ -498,12 +600,12 @@ function openPreview(url, sys = curSys) {
   });
   wc.on('found-in-page', (_e, r) => { if (w._finding && r.finalUpdate) pvFindCount(w, r.matches ? `${r.activeMatchOrdinal}/${r.matches}` : '없음', !r.matches); });
   wc.on('did-navigate', () => { if (w._finding) { w._findQ = null; pvFindCount(w, ''); } }); // 다른 페이지로 가면 다시 처음부터
-  wc.on('did-navigate', () => pvHeadSync(w));
+  wc.on('did-navigate', () => { pvShareClose(w); pvHeadSync(w); });
   wc.on('did-navigate-in-page', () => pvHeadSync(w));
   wc.on('page-title-updated', (_e, t) => { if (!w.isDestroyed()) { w.setTitle(t); pvHeadSync(w); sendPreviews(); } });
   previews.add(w);
   pvPin(w, true); // 기본은 Garden 위에 고정(2026-11-07 사용자 결정: 안 하면 다른 앱에 다녀올 때마다 뒤로 숨는다). 머리 줄 핀으로 풀 수 있다
-  w.on('closed', () => { clearInterval(w._dragT); previews.delete(w); sendPreviews(); if (!wc.isDestroyed()) wc.close(); });
+  w.on('closed', () => { clearInterval(w._dragT); previews.delete(w); sendPreviews(); if (!wc.isDestroyed()) wc.close(); if (w._pop && !w._pop.v.webContents.isDestroyed()) w._pop.v.webContents.close(); });
   // 페이지가 스스로 닫히면(window.close: 한 페이지짜리 창은 닫을 수 있다) 내용만 사라지고 창이 빈 채 남아, 창을 읽던 곳이 멈췄다
   // (2026-12-24 Notion Google 로그인 창, 'Object has been destroyed'). 창도 닫는다
   wc.once('destroyed', () => { if (!w.isDestroyed()) w.close(); });
@@ -1835,6 +1937,12 @@ ipcMain.handle('server:claim', (_e, id, force) => (agentReady() ? agentCall('cla
 ipcMain.handle('server:holders', () => (agentReady() ? agentCall('holders').catch(() => ({})) : {}));
 // 이 서버를 누가 켰나: 폰이 켠 서버로는 맥에 탭을 저절로 열지 않는다
 ipcMain.handle('server:by', (_e, id) => (agentReady() ? agentCall('by', id).catch(() => null) : null));
+// 공유 링크(2026-12-25): 목록·만들기 전 확인(함께 보이는 파일)·만들기·막기. 문(Garden Gate)이 들고 손님 입구로 준다
+const shareCall = (m, ...a) => (agentReady() ? agentCall(m, ...a).catch((e) => ({ ok: false, why: /모르는 요청/.test(e.message) ? 'Garden Gate를 새 버전으로 다시 켜야 해요' : e.message })) : Promise.resolve({ ok: false, why: 'Garden Gate가 꺼져 있어요' }));
+ipcMain.handle('share:list', () => shareCall('shareList'));
+ipcMain.handle('share:preview', (_e, sys, rel) => shareCall('sharePreview', String(sys), String(rel)));
+ipcMain.handle('share:make', (_e, sys, rel) => shareCall('shareMake', String(sys), String(rel)));
+ipcMain.handle('share:stop', (_e, id) => shareCall('shareStop', String(id)));
 // 앱을 끌 때: 앱이 직접 켠 서버만 끈다. 문이 켠 서버는 문이 정한다(소켓이 끊기면 앱이 보던 것은 다 놓은 것으로 친다)
 function stopServers() {
   if (agentOn()) return Promise.all([...local().owned.keys()].map((id) => systemOf(id)).filter(Boolean).map((s) => local().stopManaged(s, 4000)));
@@ -1965,6 +2073,7 @@ function agentConnect() {
       }
       agentState = await agentCall('state');
       trayOwner();
+      shareCacheLoad(); // 미리보기 창 공유 버튼이 '공유 중'인지
       // 폰이 이어 쓰는 터미널(앱이 꺼진 동안 잡았을 수 있다)
       const held = await agentCall('termHolders').catch(() => null);
       for (const tid of termHeld.keys()) if (!held?.[tid]) setTermHeld(tid, null);
@@ -1988,6 +2097,7 @@ function agentConnect() {
         if (msg.ev === 'stopped') { send('server:stopped', msg.d); continue; }
         if (msg.ev === 'job-note') { jobNote(msg.d); continue; } // 정기 작업 알림
         if (msg.ev === 'jobs-status') { send('jobs:status'); continue; } // 정기 작업이 상태 한 줄을 바꿈
+        if (msg.ev === 'shares') { send('share:changed'); shareCacheLoad(); continue; } // 공유 링크를 만들거나 막음(Gate 설정 창에서도): 파일 패널·미리보기 창 공유 버튼
         if (msg.ev === 'term') { setTermHeld(msg.d?.tid, msg.d?.by); continue; } // 폰에서 이어 씀 / 맥으로 돌아옴
         if (msg.ev === 'chat-answered') { const key = chatByHost.get(msg.d?.hk) || chatFollow.get(msg.d?.hk)?.key; if (key) send('chat:answered', key, msg.d.rq, msg.d.by); continue; } // 폰에서 허락에 답함: 맥의 그 카드를 닫는다
         if (msg.ev === 'chat-phone') { send('chat:phone', msg.d?.sid); continue; } // 폰이 대화에 보냄: 맥에 열린 같은 대화면 따라 본다

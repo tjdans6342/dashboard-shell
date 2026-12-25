@@ -295,6 +295,7 @@ function req(port, { host, method = 'GET', path: p = '/', headers = {}, body }) 
   check('기록: 안전장치 걸림·풀림·막음', evs.includes('guard') && evs.includes('guard-off') && evs.includes('deny:guard'), evs.slice(0, 8));
   check('안전장치가 풀리면 다시 켜서 넘김', (await page(sys.port)).status === 200 && (await listening(sys.port)));
 
+  let shareAgain = null; // 공유 링크: 아래 '폰 입구 닫기'에서 함께 닫히는지 본다
   // '외부 기기 연결' 끄기 = 폰 입구만 닫힘. 문은 그대로 서버를 맡는다
   // 폰 터미널(6-2a): 진짜 터미널 호스트(Electron으로)에 cat을 터미널로 띄우고, 폰처럼 보고·이어 쓴다
   {
@@ -389,6 +390,34 @@ function req(port, { host, method = 'GET', path: p = '/', headers = {}, body }) 
     await sleep(300);
     const gone = await req(gport, { host: `${host}:8443`, path: '/', headers: pcH() }).then(() => false, () => true);
     check('맥(Gate)에서 끝내기 → 손님 입구도 닫힘(연결 안 됨)·PC가 잡은 시스템을 놓음', !ge.guest && gone && !(await app.call('holders'))[sys.id], [ge.guest, gone]);
+
+    // 공유 링크(2026-12-25): 공유가 하나라도 있고 외부 기기 연결이 켜져 있으면 손님 입구를 듣고 8443만 연다(PC 접속 없이). 다 막으면 닫는다.
+    // 시스템 폴더의 파일은 읽기만 한다(목록은 임시 userData)
+    const shFile = ['CLAUDE.md', 'server.js', 'README.md'].find((f) => fs.existsSync(path.join(sysCwdOf(sys.id), f)));
+    const sv0 = await app.call('shareList');
+    check('공유 목록: 처음엔 없음 · 외부 기기 연결 켜짐 · 닫혀 있음', Array.isArray(sv0?.shares) && !sv0.shares.length && sv0.phone === true && sv0.on === false, sv0);
+    const spv = await app.call('sharePreview', sys.id, shFile);
+    check('공유 전 확인 → 그 파일·함께 보이는 파일 목록', spv?.ok === true && spv.rel === shFile && Array.isArray(spv.files) && !spv.share, { ok: spv?.ok, why: spv?.why, shFile });
+    check('공유 전 확인: 숨김·폴더 밖은 거절', (await app.call('sharePreview', sys.id, '.env')).ok === false && (await app.call('sharePreview', sys.id, '../x')).ok === false);
+    const evS = app.events.length;
+    const smk = await app.call('shareMake', sys.id, shFile);
+    const stok = String(smk?.share?.url || '').split('/s/')[1];
+    const sst = await app.call('state');
+    const gport2 = JSON.parse(fs.readFileSync(path.join(ud, 'remote', 'config.json'), 'utf8')).guestPort;
+    check('공유 만들기 → 링크(8443)·Gate 상태에 공유 1개·인터넷 주소 열림', smk?.ok === true && smk.share.url === `https://${host}:8443/s/${stok}` && sst.shares?.n === 1 && sst.shares.on === true && sst.shares.funnel?.state === 'on' && !sst.guest, [smk?.ok, smk?.why, sst.shares]);
+    await sleep(100);
+    check('앱·Gate에 알림(shares)', app.events.slice(evS).includes('shares'), app.events.slice(evS));
+    const s302 = await req(gport2, { host: `${host}:8443`, path: `/s/${stok}`, headers: pcH() });
+    const sget = await req(gport2, { host: `${host}:8443`, path: `/s/${stok}/${encodeURI(shFile)}`, headers: pcH({ 'sec-fetch-dest': 'document' }) });
+    check('PC 접속 없이도 손님 입구가 공유 링크를 줌(짧은 링크 → 파일)', s302.status === 302 && s302.headers.location === `/s/${stok}/${encodeURI(shFile)}` && sget.status === 200 && /noindex/.test(sget.headers['x-robots-tag'] || ''), [s302.status, sget.status]);
+    check('그동안 PC 접속 첫 화면은 닫힘', (await req(gport2, { host: `${host}:8443`, path: '/', headers: pcH({ 'sec-fetch-dest': 'document' }) })).buf.toString().includes('닫혀 있어요'));
+    check('같은 파일을 또 공유하면 같은 링크', (await app.call('shareMake', sys.id, shFile)).share?.url === smk.share.url);
+    check('공유 목록에 이름·시스템·열어 본 횟수', (await app.call('shareList')).shares.some((x) => x.id === smk.share.id && x.name === path.basename(shFile) && x.sys === sys.id && x.views === 1 && !x.gone));
+    const sstop = await app.call('shareStop', smk.share.id);
+    await sleep(200);
+    const sgone = await req(gport2, { host: `${host}:8443`, path: `/s/${stok}`, headers: pcH() }).then(() => false, () => true);
+    check('다 막으면 손님 입구도 닫힘(연결 안 됨)', sstop?.ok === true && !sstop.view.shares.length && sgone && (await app.call('state')).shares?.on === false, [sstop, sgone]);
+    shareAgain = (await app.call('shareMake', sys.id, shFile)).share;
   }
 
   // 폰 채팅(6-2b): 진짜 채팅 호스트에 가짜 claude(scripts/lib/fake-claude.js)를 띄워 폰처럼 보고·보내고·허락하고·옮긴다
@@ -728,8 +757,11 @@ function req(port, { host, method = 'GET', path: p = '/', headers = {}, body }) 
     cc.close(); tc.close();
   }
 
+  const gportS = JSON.parse(fs.readFileSync(path.join(ud, 'remote', 'config.json'), 'utf8')).guestPort;
+  check('(공유 링크가 있어 손님 입구가 열려 있음)', !!shareAgain && (await listening(gportS)));
   const off = await app.call('phoneOff');
   check('폰 입구 닫기 → phone=false', off.phone === false && off.up === false, off);
+  check('외부 기기 연결을 끄면 공유 링크도 닫힘(목록은 그대로)', !(await listening(gportS)) && off.shares?.on === false && off.shares.n === 1, off.shares);
   check('폰 입구 닫으면 문 HTTP가 닫힘', !(await listening(st.doorPort)));
   check('폰 입구를 닫아도 설정에 enabled=false', JSON.parse(fs.readFileSync(path.join(ud, 'remote', 'config.json'), 'utf8')).enabled === false);
   check('폰 입구를 닫아도 문(제어 소켓)은 그대로', (await app.call('hello')).pid === agent.pid);
@@ -738,6 +770,9 @@ function req(port, { host, method = 'GET', path: p = '/', headers = {}, body }) 
   check('폰 입구가 닫혀도 맥 화면용 서버는 문이 켬', r2.ok && (await listening(sys.port)), r2);
   const on = await app.call('phoneOn');
   check('폰 입구 다시 열기 → 같은 포트로 문 HTTP', on.phone === true && on.up === true && (await listening(on.doorPort)), on);
+  check('다시 켜면 공유 링크도 다시 열림', on.shares?.on === true && (await listening(gportS)), on.shares);
+  await app.call('shareStop', shareAgain.id);
+  check('(공유를 막으면 다시 닫힘)', !(await listening(gportS)));
   check('다시 열어도 등록한 기기는 그대로', on.devices.length === 1, on.devices);
 
   // 앱이 꺼져 있을 때 Claude 현황: 문이 세션 파일(~/.claude/sessions, 시험은 GARDEN_CLAUDE_SESSIONS)로 만든다

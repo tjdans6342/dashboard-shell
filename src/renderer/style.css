@@ -1082,6 +1082,7 @@ kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink-3);bor
 .filep .fn small{font-size:10.5px;color:var(--ink-3);overflow:hidden;text-overflow:ellipsis;min-width:0}
 .filep .fr em{flex:none;font-style:normal;font-size:10.5px;color:var(--ink-3);font-variant-numeric:tabular-nums}
 .filep .fc{flex:none;font-style:normal;font-size:11px;color:var(--ink-3)}
+.filep .fr .fsh{flex:none;display:flex}.filep .fr .fsh svg{width:12px;height:12px;color:var(--isl-busy)} /* 공유 중 */
 .filep .fmore{margin:2px 8px 4px;padding:3px 8px;border-radius:7px;font-size:11px;color:var(--ink-3)}
 .filep .fmore:hover{background:var(--hover);color:var(--ink)}
 .filep .fr em.warm{color:var(--ink-2)}

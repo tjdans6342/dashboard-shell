@@ -7,7 +7,7 @@
 <!-- Garden Gate 화면 두 가지(2026-11-24 사용자와 정함). Gate(src/gate/main.swift)의 WKWebView 안에서 돈다.
      1. 패널: 메뉴 막대 Garden 아이콘을 누르면 아이콘 아래에 뜬다(시안 design/gate-panel.html). 자주 쓰는 것만:
         Claude 현황 · 정기 작업(접고 펴기) · 외부 기기 연결 켜고 끄기 · 새 기기 연결 · 주소 복사 · Garden 열기
-     2. 설정 창(#settings:<칸>): 앱들의 설정 창처럼 따로 뜬다. 외부 기기(기기 목록·끊기) · 보일 시스템 · 접속 기록 · 정기 작업 · Garden Gate
+     2. 설정 창(#settings:<칸>): 앱들의 설정 창처럼 따로 뜬다. 외부 기기(기기 목록·끊기) · 보일 시스템 · 공유(공유 링크 목록·막기) · 접속 기록 · 정기 작업 · Garden Gate
         (사용자 결정: 접속 기록 같은 것을 패널 안에서 펼치니 복잡했다)
      '외부 기기 연결'(사용자가 정한 이름): 아이폰만이 아니라 내 Tailscale 계정의 기기라면 아이패드·안드로이드·노트북도 된다.
      Gate와는 window.webkit.messageHandlers.gate(답을 돌려받는 postMessage)로만 이야기한다:
@@ -184,7 +184,7 @@ input.swc:checked{background:var(--ok)}input.swc:checked::after{transform:transl
 <script>
 'use strict';
 const MODE = document.documentElement.classList.contains('settings') ? 'settings' : 'panel';
-const TABS = ['devices', 'systems', 'log', 'jobs', 'gate'];
+const TABS = ['devices', 'systems', 'share', 'log', 'jobs', 'gate'];
 let TAB = TABS.includes(location.hash.split(':')[1]) ? location.hash.split(':')[1] : 'devices';
 const B = (m, ...a) => (window.webkit?.messageHandlers?.gate ? window.webkit.messageHandlers.gate.postMessage({ m, a }) : Promise.resolve(null));
 // 화면 안의 오류는 Gate 기록으로(WKWebView라 개발자 도구가 없다)
@@ -192,7 +192,7 @@ addEventListener('error', (e) => B('jslog', String(e.message)));
 addEventListener('unhandledrejection', (e) => B('jslog', String(e.reason?.message || e.reason)));
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-let S = null, T = null, J = [], AL = [], SYS = {}, BUILD = null, msg = '', bad = false, approving = null, busy = false, qr = { url: null, svg: null }, logRows = [], logFilter = 'all';
+let S = null, T = null, J = [], AL = [], SH = null, SYS = {}, BUILD = null, msg = '', bad = false, approving = null, busy = false, qr = { url: null, svg: null }, logRows = [], logFilter = 'all';
 
 const SVG = (w, d) => `<svg width="${w}" height="${w}" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
 const PHONE = (w = 16) => SVG(w, '<rect x="4" y="1.75" width="8" height="12.5" rx="2"/><path d="M7 11.75h2"/>');
@@ -200,6 +200,7 @@ const LAPTOP = (w = 16) => SVG(w, '<rect x="2.5" y="3" width="11" height="7.5" r
 const DEVICES = (w = 16) => SVG(w, '<rect x="1.5" y="3.25" width="8.5" height="6.25" rx="1"/><path d="M.75 11.75h8.5"/><rect x="11.25" y="5.75" width="4" height="7.5" rx="1"/>');
 const GRID = (w = 16) => SVG(w, '<rect x="2" y="2" width="5" height="5" rx="1.2"/><rect x="9" y="2" width="5" height="5" rx="1.2"/><rect x="2" y="9" width="5" height="5" rx="1.2"/><rect x="9" y="9" width="5" height="5" rx="1.2"/>');
 const LIST = (w = 16) => SVG(w, '<circle cx="8" cy="8" r="6"/><path d="M8 4.75V8l2.25 1.5"/>');
+const LINK = (w = 16) => SVG(w, '<path d="M6.9 9.1a2.6 2.6 0 0 0 3.7 0l2.2-2.2a2.6 2.6 0 0 0-3.7-3.7l-.8.8"/><path d="M9.1 6.9a2.6 2.6 0 0 0-3.7 0L3.2 9.1a2.6 2.6 0 0 0 3.7 3.7l.8-.8"/>');
 const REPEAT = (w = 16) => SVG(w, '<path d="M2.75 7.25V6.5a2.5 2.5 0 0 1 2.5-2.5h8"/><path d="M11 1.75 13.25 4 11 6.25"/><path d="M13.25 8.75v.75a2.5 2.5 0 0 1-2.5 2.5h-8"/><path d="M5 14.25 2.75 12 5 9.75"/>');
 const MARK = '<svg class="mk" viewBox="0 0 16 16"><rect width="16" height="16" rx="4" fill="#ecebe6"/><rect x="3" y="3" width="4.2" height="4.2" rx="1.1" fill="#2b2b28"/><rect x="8.8" y="3" width="4.2" height="4.2" rx="1.1" fill="#2b2b28"/><rect x="3" y="8.8" width="4.2" height="4.2" rx="1.1" fill="#2b2b28"/><path d="M10.9 13.3v-2.6M10.9 10.9c0-1.2.8-1.8 1.8-1.8 0 1.2-.8 1.8-1.8 1.8zm0 .5c0-1-.6-1.4-1.4-1.4 0 1 .6 1.4 1.4 1.4z" stroke="#3f8a52" stroke-width=".8" fill="#3f8a52"/></svg>';
 const devIcon = (name, w = 16) => (/^(iPhone|iPad|Android)/.test(name || '') ? PHONE(w) : LAPTOP(w));
@@ -220,8 +221,9 @@ const left = (t) => { const x = Math.max(0, Math.round((t - now()) / 1000)); ret
 const daysLeft = (d) => 30 - Math.floor((now() - d.lastSeen) / 86400000); // 30일 안 쓰면 열쇠가 끝난다(door.js)
 
 async function load(sync) {
-  const [st, tray, info, jobs, al] = await Promise.all([B(sync ? 'sync' : 'state'), MODE === 'panel' ? B('trayGet') : null, B('systemsInfo'), B('jobsInfo'), MODE === 'settings' ? B('alarmsInfo') : null]);
+  const [st, tray, info, jobs, al, sh] = await Promise.all([B(sync ? 'sync' : 'state'), MODE === 'panel' ? B('trayGet') : null, B('systemsInfo'), B('jobsInfo'), MODE === 'settings' ? B('alarmsInfo') : null, MODE === 'settings' ? B('shareList') : null]);
   S = st || null;
+  if (Array.isArray(sh?.shares)) SH = sh;
   J = Array.isArray(jobs) ? jobs : [];
   if (Array.isArray(al)) AL = al;
   if (MODE === 'panel') T = tray || null;
@@ -296,7 +298,15 @@ function extHtml() {
   const note = busy ? `<div class="state"><i></i><span>${esc(stateLine()[1])}</span></div>`
     : isOn() && !isOk() ? `<div class="state bad"><i></i><span>${esc(S.err || '확인이 필요해요')}</span></div>` : '';
   return `<div class="sec"><div class="ph"><button class="exp ${devOpen ? 'open' : ''}" data-act="devToggle" aria-expanded="${devOpen}">${DEVICES(18)}<b>외부 기기 연결</b>${ds.length ? `<small>${ds.length}대</small>` : ''}<i>›</i></button>${switchBtn()}</div>
-    ${note}${guardHtml()}${guestHtml()}${pairing() ? pairHtml() : ''}${rows}${msgHtml()}</div>`;
+    ${note}${guardHtml()}${guestHtml()}${shareHtml()}${pairing() ? pairHtml() : ''}${rows}${msgHtml()}</div>`;
+}
+// 공유 링크(2026-12-25): 하나라도 있으면 접혀 있어도 보인다(그동안 인터넷 주소가 열려 있다). 누르면 설정 창 '공유'
+function shareHtml() {
+  const sh = S?.shares;
+  if (!sh?.n || !isOn()) return '';
+  const f = sh.funnel || {};
+  const line = f.state === 'error' ? `공유 링크 ${sh.n}개 · ${f.why || '인터넷 주소를 열지 못했어요'}` : f.state === 'on' ? `공유 링크 ${sh.n}개 · 링크를 아는 사람은 누구나 봐요` : `공유 링크 ${sh.n}개 · 인터넷 주소를 여는 중…`;
+  return `<div class="state ${f.state === 'error' ? 'bad' : 'pc'}"><i></i><span>${esc(line)}</span><button class="lnk" data-act="settings" data-tab="share">보기</button></div>`;
 }
 // PC 접속(2026-12-23): 열려 있으면 접혀 있어도 보인다(그동안 인터넷 주소가 열려 있다). 끝내기는 맥 주인 확인 없이(닫는 쪽은 늘 안전)
 function guestHtml() {
@@ -367,15 +377,33 @@ function paneSystems() {
     <div class="grp">${rows || '<div class="empty">시스템이 없어요.</div>'}</div>
     <p class="note">끄면 외부 기기에서는 그 시스템이 목록에서 빠지고 주소로 열어도 막혀요. 맥에서는 그대로 써요.</p>`;
 }
-const EV = { open: '열기', save: '저장', left: '응답 전에 떠남', deny: '막음', enable: '연결 켬', disable: '연결 끔', revoke: '끊기', expire: '열쇠 만료', 'pair-open': '연결 받기 시작', paired: '기기 연결', 'pair-wrong': '숫자 틀림', 'pair-close': '연결 받기 닫힘', 'pair-start': '연결 요청', 'pair-approve': '허락', 'pair-reject': '거절함', 'pair-expire': '연결 요청 만료', stop: '외부 기기에서 끔', guard: '안전장치 걸림', 'guard-off': '안전장치 풀림', passkey: 'Face ID 사용 시작', verify: 'Face ID 확인', 'verify-fail': 'Face ID 실패', term: '터미널 봄', 'term-take': '터미널 이어 씀', 'term-start': '터미널 켬', chat: '채팅 봄', 'chat-send': '채팅 보냄', 'chat-reply': '허락에 답함', 'chat-move': '대화 옮김', 'push-on': '알림 켬', 'push-off': '알림 끔', 'push-gone': '알림 구독 없어짐', memo: '메모 적음', file: '파일 봄', 'guest-open': 'PC 접속 열기', 'guest-req': 'PC가 숫자를 띄움', 'guest-wrong': 'PC 숫자 틀림', 'guest-in': 'PC 들어옴', 'guest-mismatch': 'PC 열쇠를 다른 곳에서 씀', 'guest-end': 'PC 접속 끝', 'guest-auto': 'PC 자동 모드 바꿈', handover: '넘겨받음' };
-const WHY = { host: '주소가 다름', 'no-identity': 'Tailscale 표시 없음', account: '다른 계정', port: '없는 포트', origin: '다른 화면에서 보냄', preflight: '사전 요청', device: '등록 안 된 기기', hidden: '외부 기기에서 숨긴 시스템', server: '서버를 못 켬', guard: '맥 안전장치', off: '다른 곳에서 끔', upstream: '서버에 못 닿음', 'not-found': '없는 주소', held: '다른 곳에서 보는 중', guest: 'PC 접속 아님(끝났거나 안 들어옴)', 'guest-closed': 'PC 접속이 닫혀 있음', 'guest-write': 'PC 접속에서 저장(보기만)', 'guest-sys': 'PC에서 고르지 않은 시스템', 'guest-route': 'PC 접속에 없는 기능' };
+/* 공유 링크(2026-12-25 사용자 결정): 파일 하나를 링크로 보여 주기. 만들기는 Garden 앱 파일 패널(오른쪽 클릭), 여기서는 모아 보고 막기 */
+function paneShare() {
+  if (!S) return gateDown();
+  const v = SH || { shares: [], phone: isOn(), funnel: {} }, f = v.funnel || {};
+  const [cls, text] = !v.phone ? ['', '외부 기기 연결이 꺼져 있어 지금은 열리지 않아요']
+    : !v.shares.length ? ['', '공유 중인 파일이 없어요']
+    : f.state === 'on' ? ['ok', '켜짐 · 링크를 아는 사람은 누구나 볼 수 있어요']
+    : f.state === 'error' ? ['bad', f.why || '인터넷 주소를 열지 못했어요'] : ['', '인터넷 주소를 여는 중…'];
+  const rows = v.shares.map((s) => `<div class="gr">${icon(s.sys, s.sysName)}<div class="t"><b>${esc(s.name)}</b><small class="${s.gone ? 'bad' : ''}">${s.gone ? '파일을 찾지 못했어요 · ' : ''}${esc(SYS[s.sys]?.name || s.sysName)} · ${esc(s.rel)}</small><small>${esc(ago(s.at))}부터 · ${s.views ? `열어 봄 ${s.views}번 · 마지막 ${esc(ago(s.last))}` : '아직 아무도 안 열어 봤어요'}</small></div>${s.url ? `<button class="btn" data-shcopy="${esc(s.id)}">링크 복사</button>` : ''}<button class="btn danger" data-shstop="${esc(s.id)}">막기</button></div>`).join('');
+  return `<div class="grp"><div class="gr">${LINK(20)}<div class="t"><b>공유 링크</b><small class="${cls}">${esc(text)}</small></div>${f.enable ? '<button class="btn" data-shenable>허락 주소 복사</button>' : ''}</div></div>
+    ${msgHtml()}
+    <h3><span>공유 중인 파일</span><small>${v.shares.length ? `${v.shares.length}개` : ''}</small></h3>
+    <div class="grp">${rows || '<div class="empty">Garden 앱의 파일 패널에서 파일을 오른쪽 클릭해 공유 링크를 만들 수 있어요.</div>'}</div>
+    <p class="note">공유한 파일과 그 파일이 화면에 쓰는 그림·CSS·스크립트만 보여요. 보기만 되고 원본은 바뀌지 않아요. 파일을 고치면 링크에도 바로 반영돼요.</p>
+    <p class="note">맥이 켜져 있고 외부 기기 연결이 켜져 있을 때만 열려요. 막으면 그 링크로는 더 열리지 않고, 다시 공유하면 새 링크가 생겨요.</p>
+    <p class="note">링크에는 이 맥의 Tailscale 이름이 들어 있어요. 화면에 안 보여도 파일 안에 든 내용은 볼 수 있으니, 보여 줘도 되는 파일만 공유해 주세요.</p>`;
+}
+const EV = { open: '열기', save: '저장', left: '응답 전에 떠남', deny: '막음', enable: '연결 켬', disable: '연결 끔', revoke: '끊기', expire: '열쇠 만료', 'pair-open': '연결 받기 시작', paired: '기기 연결', 'pair-wrong': '숫자 틀림', 'pair-close': '연결 받기 닫힘', 'pair-start': '연결 요청', 'pair-approve': '허락', 'pair-reject': '거절함', 'pair-expire': '연결 요청 만료', stop: '외부 기기에서 끔', guard: '안전장치 걸림', 'guard-off': '안전장치 풀림', passkey: 'Face ID 사용 시작', verify: 'Face ID 확인', 'verify-fail': 'Face ID 실패', term: '터미널 봄', 'term-take': '터미널 이어 씀', 'term-start': '터미널 켬', chat: '채팅 봄', 'chat-send': '채팅 보냄', 'chat-reply': '허락에 답함', 'chat-move': '대화 옮김', 'push-on': '알림 켬', 'push-off': '알림 끔', 'push-gone': '알림 구독 없어짐', memo: '메모 적음', file: '파일 봄', 'guest-open': 'PC 접속 열기', 'guest-req': 'PC가 숫자를 띄움', 'guest-wrong': 'PC 숫자 틀림', 'guest-in': 'PC 들어옴', 'guest-mismatch': 'PC 열쇠를 다른 곳에서 씀', 'guest-end': 'PC 접속 끝', 'guest-auto': 'PC 자동 모드 바꿈', handover: '넘겨받음', 'share-make': '공유 링크 만듦', 'share-stop': '공유 막음', 'share-view': '공유 링크 봄' };
+const WHY = { host: '주소가 다름', 'no-identity': 'Tailscale 표시 없음', account: '다른 계정', port: '없는 포트', origin: '다른 화면에서 보냄', preflight: '사전 요청', device: '등록 안 된 기기', hidden: '외부 기기에서 숨긴 시스템', server: '서버를 못 켬', guard: '맥 안전장치', off: '다른 곳에서 끔', upstream: '서버에 못 닿음', 'not-found': '없는 주소', held: '다른 곳에서 보는 중', guest: 'PC 접속 아님(끝났거나 안 들어옴)', 'guest-closed': 'PC 접속이 닫혀 있음', 'guest-write': 'PC 접속에서 저장(보기만)', 'guest-sys': 'PC에서 고르지 않은 시스템', 'guest-route': 'PC 접속에 없는 기능', share: '없거나 막은 공유 링크', 'share-file': '공유한 파일이 없음', 'share-method': '공유 링크에 저장', 'share-many': '요청이 너무 많음' };
+const shareName = (id) => { const s = SH?.shares.find((x) => x.id === id); return s ? s.name : ''; };
 function paneLog() {
   const dev = new Map([...(S?.devices || []).map((d) => [d.id, d.name]), ['guest', 'PC 접속']]);
   for (const r of logRows) if (r.device && r.name) dev.set(r.device, r.name);
   const list = logFilter === 'deny' ? logRows.filter((r) => r.ev === 'deny' || r.ev === 'verify-fail') : logRows; // Face ID 실패도 막은 것
   const trs = list.map((r) => {
     const t = new Date(r.t), when = `${t.getMonth() + 1}/${t.getDate()} ${String(t.getHours()).padStart(2, '0')}:${String(t.getMinutes()).padStart(2, '0')}`;
-    const what = [dev.get(r.device) || r.name || '', r.sys ? SYS[r.sys]?.name || r.sys : r.ev === 'open' ? '첫 화면' : '', r.method && r.method !== 'GET' ? `${r.method} ${r.path || ''}` : '', r.ev === 'guard' ? r.why || '' : ''].filter(Boolean).join(' · ');
+    const what = [dev.get(r.device) || r.name || '', r.sys ? SYS[r.sys]?.name || r.sys : r.ev === 'open' ? '첫 화면' : '', r.ev === 'share-view' && r.ip ? r.ip : '', r.share ? shareName(r.share) : '', r.method && r.method !== 'GET' ? `${r.method} ${r.path || ''}` : '', r.ev === 'guard' ? r.why || '' : ''].filter(Boolean).join(' · ');
     const why = r.reason ? `${WHY[r.reason] || r.reason}${r.ip ? ' · ' + r.ip : ''}` : r.why || ''; // r.why = Face ID 실패 이유(문이 적은 한국어)
     return `<tr class="${r.ev === 'deny' || r.ev === 'verify-fail' ? 'deny' : ''}"><td class="tm">${when}</td><td class="ev">${esc(EV[r.ev] || r.ev)}</td><td class="d">${esc(what)}${why ? `<small>${esc(why)}</small>` : ''}</td></tr>`;
   }).join('');
@@ -436,9 +464,9 @@ function paneAlarms() {
     <div class="grp">${rows || '<div class="empty">예정 알림을 쓰는 시스템이 없어요.</div>'}</div>
     <p class="note">시스템 폴더 맨 위 <code>alarms.json</code>에 적힌 알림을 그 시각에 보내요. 알림을 켠 폰에는 늘(폰의 '받을 알림'에서 끈 시스템은 빼고), 맥 앞에 있으면 맥에도 보내요. 맥이 잠들어 있던 사이 지난 알림은 깨어나서 보내요. 무엇을 언제 알릴지는 그 시스템이 정하고, 시스템마다 24시간에 20개까지 보내요.</p>`;
 }
-const TAB_UI = { devices: ['외부 기기', DEVICES], systems: ['보일 시스템', GRID], log: ['접속 기록', LIST], jobs: ['정기 작업', REPEAT], gate: ['Garden Gate', () => MARK] };
+const TAB_UI = { devices: ['외부 기기', DEVICES], systems: ['보일 시스템', GRID], share: ['공유', LINK], log: ['접속 기록', LIST], jobs: ['정기 작업', REPEAT], gate: ['Garden Gate', () => MARK] };
 function renderSettings() {
-  const pane = { devices: paneDevices, systems: paneSystems, log: paneLog, jobs: paneJobs, gate: paneGate }[TAB]();
+  const pane = { devices: paneDevices, systems: paneSystems, share: paneShare, log: paneLog, jobs: paneJobs, gate: paneGate }[TAB]();
   $('gp').className = '';
   $('gp').innerHTML = `<nav class="tabs">${TABS.map((k) => `<button class="tab ${TAB === k ? 'on' : ''}" data-tab-go="${k}">${TAB_UI[k][1](22)}<span>${TAB_UI[k][0]}</span></button>`).join('')}</nav><div class="pane">${pane}</div>`;
 }
@@ -451,6 +479,7 @@ async function showTab(t) {
   TAB = t;
   if (t === 'log') logRows = (await B('logRows')) || [];
   if (t === 'jobs') { J = (await B('jobsInfo')) || J; AL = (await B('alarmsInfo')) || AL; }
+  if (t === 'share' || t === 'log') { const r = await B('shareList'); if (Array.isArray(r?.shares)) SH = r; }
   render();
   scrollTo(0, 0);
 }
@@ -474,6 +503,11 @@ document.addEventListener('click', async (e) => {
   if (e.target.closest('[data-act-row=jobs]')) { B('openSettings', 'jobs'); return; }
   const stop = e.target.closest('[data-jobstop]');
   if (stop) { await B('jobStop', stop.dataset.jobstop); return; }
+  const shc = e.target.closest('[data-shcopy]');
+  if (shc) { const s = SH?.shares.find((x) => x.id === shc.dataset.shcopy); if (s?.url) { await B('copy', s.url); say('공유 링크를 복사했어요'); } return; }
+  const shs = e.target.closest('[data-shstop]');
+  if (shs) { const r = await B('shareStop', shs.dataset.shstop); if (Array.isArray(r?.view?.shares)) SH = r.view; say(r?.ok ? '공유를 막았어요. 그 링크로는 더 열리지 않아요' : '막지 못했어요', !r?.ok); return; }
+  if (e.target.closest('[data-shenable]')) { await B('copy', SH?.funnel?.enable || ''); say('허락 주소를 복사했어요. 브라우저에서 열어 Funnel을 허락한 뒤 Garden Gate 패널을 다시 열어 주세요'); return; }
   const alm = e.target.closest('[data-alarm]');
   if (alm) { const id = alm.dataset.alarm; if (alarmOpen.has(id)) alarmOpen.delete(id); else alarmOpen.add(id); render(); return; }
   const job = e.target.closest('[data-job]');
@@ -529,6 +563,7 @@ window.gateTab = (t) => { showTab(t); };
 window.gateEvent = (ev, d) => {
   if (ev === 'tray') { if (MODE === 'panel') { T = d || null; render(); } return; }
   if (ev === 'jobs') { B('jobsInfo').then((r) => { if (Array.isArray(r)) { J = r; render(); } }); return; } // 정기 작업이 시작·끝남
+  if (ev === 'shares' && MODE === 'settings') { B('shareList').then((r) => { if (Array.isArray(r?.shares)) { SH = r; if (TAB === 'share') render(); } }); return; } // 공유를 만들거나 막음·누가 열어 봄
   if (ev === 'alarms') { if (MODE === 'settings') B('alarmsInfo').then((r) => { if (Array.isArray(r)) { AL = r; if (TAB === 'jobs') render(); } }); return; } // 예정 알림을 보냄·목록이 바뀜
   if (ev === 'paired') { msg = `${d?.name || '새 기기'}를 연결했어요`; bad = false; }
   load(false);

@@ -147,6 +147,15 @@ self.addEventListener('notificationclick', (e) => {
   })());
 });
 `;
+// 공유 링크의 페이지(sandbox라 출처가 없다)는 localStorage·sessionStorage·document.cookie를 읽기만 해도 오류가 나 스크립트가 멈춘다.
+// <head> 맨 앞에 그 사람 브라우저의 메모리에만 두는 것으로 바꿔 끼우는 짧은 코드를 넣는다(새로고침하면 사라진다. 파일은 그대로)
+const STORAGE_SHIM = `<script>(()=>{const mk=()=>{const m=new Map();return{getItem:k=>m.has(String(k))?m.get(String(k)):null,setItem:(k,v)=>{m.set(String(k),String(v))},removeItem:k=>{m.delete(String(k))},clear:()=>m.clear(),key:i=>[...m.keys()][i]??null,get length(){return m.size}}};for(const k of['localStorage','sessionStorage']){try{window[k].length}catch{try{Object.defineProperty(window,k,{value:mk(),configurable:true})}catch{}}}try{document.cookie}catch{try{Object.defineProperty(document,'cookie',{get:()=>'',set:()=>{},configurable:true})}catch{}}})()</script>`;
+function withShim(buf) {
+  const top = buf.subarray(0, 65536).toString('latin1'); // 바이트 위치 그대로(찾는 것은 ASCII뿐)
+  const m = /<head\b[^>]*>/i.exec(top) || /<html\b[^>]*>/i.exec(top) || /<!doctype[^>]*>/i.exec(top); // doctype 앞에 넣으면 호환 모드가 된다
+  const at = m ? m.index + m[0].length : 0;
+  return Buffer.concat([buf.subarray(0, at), Buffer.from(STORAGE_SHIM), buf.subarray(at)]);
+}
 const guardText = (g) => `${g.why}. ${g.level === 'stop' ? '식을 때까지 외부 기기에서는 시스템을 열지 않아요' : '꺼져 있는 시스템은 지금 새로 켜지 않아요'}`;
 
 /**
@@ -166,9 +175,10 @@ const guardText = (g) => `${g.why}. ${g.level === 'stop' ? '식을 때까지 외
  * @param {{info: () => object, tick: () => void, want: (ms: number) => Promise<object>}} [o.usage]  플랜 사용량(폰 첫 화면 CLAUDE 옆 링): 지금 값 · 첫 화면을 읽을 때 · 카드를 열 때
  * @param {(ev: 'open'|'in'|'end', info: object) => void} [o.onGuest]  PC 접속이 열리고·PC가 들어오고·끝날 때(문 밖에서 Funnel을 열고 닫고, 폰에 알린다)
  * @param {() => {state: 'off'|'opening'|'on'|'error', why?: string, enable?: string}} [o.guestFunnel]  PC 접속의 인터넷 주소(Funnel) 상태
+ * @param {object} [o.shares]  공유 링크 목록(share.js createShares). 손님 입구(8443)의 /s/<열쇠>/… 로 그 파일만 보기로 준다
  */
 function createDoor(o) {
-  const { dataDir, host, systems, ensure, now = Date.now, onChange = () => {}, touchIcon, macState = () => ({ mac: null, guard: null }), homeInfo = () => null, phonePage = null, stop = async () => ({ ok: false, why: '끌 수 없어요' }), claim = () => ({ ok: true, changed: false }), holderOf = () => null, terms = null, chat = null, memo = null, tasks = null, termAssets = {}, verifyMs = () => 10 * 60e3, pushKey = () => null, onPushOn = () => {}, senders = () => [], usage = null, files = () => [], onGuest = () => {}, guestFunnel = () => ({ state: 'on' }) } = o;
+  const { dataDir, host, systems, ensure, now = Date.now, onChange = () => {}, touchIcon, macState = () => ({ mac: null, guard: null }), homeInfo = () => null, phonePage = null, stop = async () => ({ ok: false, why: '끌 수 없어요' }), claim = () => ({ ok: true, changed: false }), holderOf = () => null, terms = null, chat = null, memo = null, tasks = null, termAssets = {}, verifyMs = () => 10 * 60e3, pushKey = () => null, onPushOn = () => {}, senders = () => [], usage = null, files = () => [], onGuest = () => {}, guestFunnel = () => ({ state: 'on' }), shares = null } = o;
   let iconBuf;
   const stateFile = path.join(dataDir, 'door.json');
   const logDir = path.join(dataDir, 'log');
@@ -1052,11 +1062,15 @@ ul{list-style:none;padding:0;margin:16px 0}li a{display:flex;min-height:48px;ali
         return res.end(req.method === 'HEAD' ? undefined : buf);
       }
     }
-    head['Cache-Control'] = 'no-cache'; // 늘 다시 묻고, 안 바뀌었으면 304
+    return sendReal(req, res, real, st, head, await typeOf(real));
+  }
+  const typeOf = async (real) => FILE_TYPES[path.extname(real).slice(1).toLowerCase()] || ((await looksText(real)) ? 'text/plain; charset=utf-8' : 'application/octet-stream');
+  const unchanged = (req, st) => { const since = Date.parse(req.headers['if-modified-since'] || ''); return !!since && Math.floor(st.mtimeMs / 1000) * 1000 <= since && !req.headers.range; };
+  // 파일 그대로(파일 보기·공유 링크): 늘 다시 묻고 안 바뀌었으면 304, 동영상·큰 PDF는 나눠 받는다(Range)
+  function sendReal(req, res, real, st, head, type) {
+    head['Cache-Control'] = 'no-cache';
     head['Last-Modified'] = new Date(st.mtimeMs).toUTCString();
-    const since = Date.parse(req.headers['if-modified-since'] || '');
-    if (since && Math.floor(st.mtimeMs / 1000) * 1000 <= since && !req.headers.range) { res.writeHead(304, head); return res.end(); }
-    const type = FILE_TYPES[path.extname(real).slice(1).toLowerCase()] || ((await looksText(real)) ? 'text/plain; charset=utf-8' : 'application/octet-stream');
+    if (unchanged(req, st)) { res.writeHead(304, head); return res.end(); }
     let start = 0, end = st.size - 1, status = 200;
     const m = /^bytes=(\d*)-(\d*)$/.exec(String(req.headers.range || '').trim());
     if (m && (m[1] || m[2]) && st.size) { // 동영상·큰 PDF는 나눠 받는다
@@ -1069,6 +1083,61 @@ ul{list-style:none;padding:0;margin:16px 0}li a{display:flex;min-height:48px;ali
     res.writeHead(status, { ...head, 'Content-Type': type, 'Content-Length': Math.max(0, end - start + 1), 'Accept-Ranges': 'bytes' });
     if (req.method === 'HEAD' || !st.size) return res.end();
     fs.createReadStream(real, { start, end }).on('error', () => res.destroy()).pipe(res);
+  }
+
+  // ---------- 공유 링크(2026-12-25 사용자 결정): 손님 입구(8443)의 /s/<열쇠>/<시스템 폴더 기준 경로> ----------
+  // 링크를 아는 사람 누구나, 보기만. 고른 파일과 그 파일이 화면에 쓰는 파일만(share.js refs). 주소의 경로가 폴더 구조와 같아 상대 경로 CSS·그림이 뜬다.
+  // HTML·SVG·문서로 그린 마크다운은 sandbox로 준다: 출처가 없는 페이지가 되어 PC 접속 화면(같은 출처)의 저장 공간·요청에도,
+  // 이 맥 주소의 쿠키(폰 입구 열쇠)에도 닿지 못한다. 대신 페이지의 저장 공간이 막혀 멈추지 않게 메모리에만 두는 것으로 바꿔 끼운다(STORAGE_SHIM).
+  // 출처가 없는 페이지가 옆 파일을 fetch로 읽을 수 있게 Access-Control-Allow-Origin: *(어차피 공개한 파일이다). 기록에는 열쇠를 남기지 않는다
+  const SHARE_CSP = 'sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox allow-forms allow-modals allow-downloads allow-pointer-lock';
+  const SHARE_LIMIT = 300; // 한 곳(IP)에서 1분에 이만큼 넘게 부르면 잠깐 막는다
+  const shareHits = new Map();
+  async function shareRoute(req, res, ctx) {
+    let parts;
+    try { parts = String(req.url || '/').split(/[?#]/)[0].split('/').slice(2).map(decodeURIComponent); } catch { parts = null; }
+    const token = parts?.shift() || '';
+    ctx.path = `/s/…/${(parts || []).join('/')}`.slice(0, 200);
+    if (!parts) return deny(req, res, ctx, 'share', 400, '주소를 읽지 못했어요');
+    const t = now(), h = shareHits.get(ctx.ip);
+    if (!h || t - h.t > 60e3) { if (shareHits.size > 5000) shareHits.clear(); shareHits.set(ctx.ip, { t, n: 1 }); }
+    else if (++h.n > SHARE_LIMIT) return deny(req, res, ctx, 'share-many', 429, '요청이 너무 많아요. 잠시 뒤에 다시 열어 주세요');
+    if (!['GET', 'HEAD'].includes(req.method)) return deny(req, res, ctx, 'share-method', 405, '공유 링크는 보기만 돼요');
+    const sh = shares.byToken(token), sys = sh && shares.sysOf(sh.sys);
+    if (!sh) return deny(req, res, ctx, 'share', 404, '없는 공유 링크예요. 공유를 막았거나 주소가 틀렸어요');
+    if (!sys) return deny(req, res, ctx, 'share-file', 404, '공유한 파일을 찾지 못했어요');
+    if (!parts.length || (parts.length === 1 && !parts[0])) { res.writeHead(302, { 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', Location: `/s/${token}/${sh.rel.split('/').map(encodeURIComponent).join('/')}` }); return res.end(); }
+    const rel = parts.join('/').normalize('NFC'), main = rel === sh.rel.normalize('NFC');
+    if (rel.includes('\0') || (!main && !(await shares.refs(sh)).has(rel))) {
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' }); // favicon 등: 막은 것으로 적지 않는다
+      return res.end('공유하지 않은 파일이에요');
+    }
+    const f = await fileIn(sys.root, path.join(sys.root, ...rel.split('/')));
+    if (f.why) return deny(req, res, ctx, 'share-file', 404, '공유한 파일을 찾지 못했어요');
+    const { real, st } = f, nav = isNav(req);
+    if (main && nav && shares.seen(sh.id, ctx.ip)) log({ ev: 'share-view', share: sh.id, sys: sh.sys, ip: ctx.ip, name: deviceName(String(req.headers['user-agent'] || '')) });
+    const head = { 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'X-Robots-Tag': 'noindex, nofollow, noarchive', 'Access-Control-Allow-Origin': '*' };
+    if (main && nav && MD_PAGE.test(real) && st.size <= MD_LIMIT(real)) {
+      const src = await fsp.readFile(real, 'utf8').catch(() => null);
+      if (src != null) {
+        const buf = Buffer.from(mdDoc({ file: real, body: mdBody(real, src), raw: htmlEsc(src) }), 'utf8');
+        res.writeHead(200, { ...head, 'Content-Security-Policy': SHARE_CSP, 'Cache-Control': 'no-store', 'Content-Type': 'text/html; charset=utf-8', 'Content-Length': buf.length });
+        return res.end(req.method === 'HEAD' ? undefined : buf);
+      }
+    }
+    const type = await typeOf(real);
+    if (/^(text\/html|image\/svg)/.test(type)) head['Content-Security-Policy'] = SHARE_CSP;
+    if (type.startsWith('text/html') && st.size <= 16 << 20 && !req.headers.range) {
+      head['Cache-Control'] = 'no-cache';
+      head['Last-Modified'] = new Date(st.mtimeMs).toUTCString();
+      if (unchanged(req, st)) { res.writeHead(304, head); return res.end(); }
+      const src = await fsp.readFile(real).catch(() => null);
+      if (!src) return deny(req, res, ctx, 'share-file', 404, '공유한 파일을 찾지 못했어요');
+      const buf = withShim(src);
+      res.writeHead(200, { ...head, 'Content-Type': type, 'Content-Length': buf.length });
+      return res.end(req.method === 'HEAD' ? undefined : buf);
+    }
+    return sendReal(req, res, real, st, head, type);
   }
 
   // ---------- 요청 하나 ----------
@@ -1100,10 +1169,11 @@ ul{list-style:none;padding:0;margin:16px 0}li a{display:flex;min-height:48px;ali
   // 폰 입구(443)의 길은 하나도 여기 없다: 기기 연결·설정·터미널·메모·파일 목록·Face ID·알림, 고르지 않은 시스템
   async function handleGuest(req, res) {
     const login = req.headers['tailscale-user-login'];
-    const ctx = { ip: guestIpOf(req), path: String(req.url || '/').split('?')[0].slice(0, 200), login: login ? String(login) : null };
+    const ctx = { ip: guestIpOf(req), path: String(req.url || '/').split('?')[0].replace(/^\/s\/[^/]*/, '/s/…').slice(0, 200), login: login ? String(login) : null }; // 공유 링크의 열쇠는 기록에 남기지 않는다
     const hp = parseHost(req.headers.host);
     if (!hp || hp.name !== String(host()).toLowerCase()) return deny(req, res, ctx, 'host', 421, '주소가 맞지 않아요');
     if (hp.port !== GUEST_APP && hp.port !== GUEST_SYS) return deny(req, res, ctx, 'port', 404, '없는 주소예요');
+    if (shares && hp.port === GUEST_APP && String(req.url || '').startsWith('/s/')) return shareRoute(req, res, ctx); // 공유 링크: PC 접속과 따로(열려 있지 않아도)
     if (!guest) return guestClosed(req, res, ctx);
     if (req.method === 'OPTIONS') return deny(req, res, ctx, 'preflight', 403, '다른 화면에서 보낸 요청은 받지 않아요');
     if (!['GET', 'HEAD'].includes(req.method) && req.headers.origin !== originOf(hp.port)) return deny(req, res, ctx, 'origin', 403, '다른 화면에서 보낸 요청은 받지 않아요');
@@ -1321,4 +1391,4 @@ left(); setInterval(left, 1000); setTimeout(tick, 2000);
 </script>`;
 }
 
-module.exports = { HEAT, guardText, createDoor, parseHost, deviceName, GUEST_APP, GUEST_SYS };
+module.exports = { HEAT, guardText, createDoor, parseHost, deviceName, GUEST_APP, GUEST_SYS, fileIn, hiddenIn };
