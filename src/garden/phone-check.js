@@ -1,8 +1,9 @@
-/* Garden 폰 점검 (style-guide.md '폰'). 393px 폭으로 연 화면에서 돌린다. 화면을 바꾸지 않고 읽기만 한다.
+/* Garden 폰 점검 (style-guide.md '폰'). 393 × 749(폰 Garden에서 시스템 화면이 받는 크기)로 연 화면에서 돌린다. 화면을 바꾸지 않고 읽기만 한다.
      Playwright: await page.addScriptTag({ path: '.garden/phone-check.js' }); console.log(await page.evaluate(() => phoneCheck()));
      브라우저 개발자 도구: 이 파일 내용을 콘솔에 붙여 넣고 phoneCheck()
    찍은 그림만으로는 놓치는 것을 센다: 옆으로 밀리는 칸과 그 안에서 화면 밖에 있는 글(밀어야 보이는 금액·상태 등), 칸 밖으로 잘린 단추,
-   한 줄 말줄임(…)으로 잘린 글, 12px 아래 글, 44px 아래 누르는 곳, 16px 아래 입력칸, 마우스를 올려야만 보이는 것.
+   한 줄 말줄임(…)으로 잘린 글, 12px 아래 글, 44px 아래 누르는 곳, 16px 아래 입력칸, 마우스를 올려야만 보이는 것,
+   화면 아래에 붙었는데 잘리거나 홈 표시줄만큼 띄우지 않은 것.
    결과는 고칠 거리 목록(글). 탭·창마다 열어 다시 돌린다 */
 function phoneCheck() {
   const W = innerWidth, out = [];
@@ -64,6 +65,22 @@ function phoneCheck() {
   } };
   for (const ss of document.styleSheets) { try { walk(ss.cssRules, false); } catch {} }
   if (hover.length) out.push(`마우스를 올리면 나타나는 것 ${hover.length}개(${some(hover.map((s) => short(s, 40)), 3)}): 폰에서는 누르면 보이거나 늘 보여야 해요`);
+
+  // 화면 아래에 붙은 것(탭 막대·떠 있는 단추·토스트·아래에서 올라오는 창, 2026-12-26): 폰 Garden에서 화면은 홈 표시줄까지 닿으므로
+  // env(safe-area-inset-bottom)만큼 띄워야 한다. 그 값은 맥 브라우저에서 0이라 그려 봐서는 모른다 → 그 요소나 안쪽에 걸린 CSS에 있는지 본다
+  const H = innerHeight, safeSel = [];
+  const walkSafe = (rules) => { for (const r of rules) { if (r.selectorText && /safe-area-inset-bottom/.test(r.style?.cssText || '')) safeSel.push(r.selectorText); if (r.cssRules?.length) walkSafe(r.cssRules); } }; // 규칙 안 규칙(@media·중첩)도
+  for (const ss of document.styleSheets) { try { walkSafe(ss.cssRules); } catch {} }
+  const safe = (el) => [el, ...el.querySelectorAll('*')].some((x) => /safe-area-inset-bottom/.test(x.getAttribute('style') || '') || safeSel.some((sel) => { try { return x.matches(sel); } catch { return false; } }));
+  const pinned = all.filter((el) => {
+    const cs = getComputedStyle(el), r = el.getBoundingClientRect();
+    return (cs.position === 'fixed' || (cs.position === 'sticky' && cs.bottom !== 'auto')) && r.bottom >= H - 48 && r.height < H * 0.7;
+  });
+  const outer = pinned.filter((el) => !pinned.some((o) => o !== el && o.contains(el)));
+  const off = outer.filter((el) => el.getBoundingClientRect().bottom > H + 1);
+  if (off.length) out.push(`화면 아래로 잘린 것: ${some(off.map(where))} (화면 높이 ${H}px 안에 들어와야 해요)`);
+  const noSafe = outer.filter((el) => !off.includes(el) && !safe(el));
+  if (noSafe.length) out.push(`화면 아래에 붙었는데 홈 표시줄만큼 띄우지 않은 것: ${some(noSafe.map(where))} (bottom이나 padding-bottom에 env(safe-area-inset-bottom)을 더한다)`);
 
   return out.length ? out.join('\n') : '고칠 거리 없음';
 }

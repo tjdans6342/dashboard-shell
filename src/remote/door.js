@@ -933,9 +933,9 @@ ul{list-style:none;padding:0;margin:16px 0}li a{display:flex;min-height:48px;ali
 
   // ---------- 시스템으로 넘기기 ----------
   const lastUse = new Map();
-  // 폰 화면의 틀 안 시스템 화면 → 폰 화면(443)에 스크롤 방향만 알린다(down·up·top). 어느 요소가 스크롤되든(앱형 화면은 안쪽 칸이 스크롤된다)
-  // PC 접속(asGuest)이면 손님 입구 화면(8443)에 알리고, 마우스·키를 쓰면 '쓰는 중'도 알린다(15분 안 쓰면 끝나는 기준. 틀 안의 입력은 바깥 화면이 모른다)
-  const frameJs = (to = 'https://' + host(), act = false) => `<script>(()=>{if(parent===window)return;const TO=${JSON.stringify(to)};let last='';const tell=(d)=>{if(d!==last){last=d;parent.postMessage({garden:'scroll',d},TO)}};addEventListener('scroll',(e)=>{const el=e.target===document?document.scrollingElement:e.target;if(!el||el.scrollHeight<=el.clientHeight+4)return;const y=el.scrollTop,p=el.__gy??y;el.__gy=y;if(y<8)tell('top');else if(y-p>6)tell('down');else if(p-y>6)tell('up')},{capture:true,passive:true});${act ? "let la=0;const act=()=>{const t=Date.now();if(t-la>20000){la=t;parent.postMessage({garden:'active'},TO)}};for(const k of ['pointerdown','keydown','wheel','touchstart'])addEventListener(k,act,{capture:true,passive:true});" : ''}})()</script>`;
+  // PC 접속의 틀 안 시스템 화면 → 손님 입구 화면(8443)에 마우스·키를 쓰면 '쓰는 중'을 알린다(15분 안 쓰면 끝나는 기준. 틀 안의 입력은 바깥 화면이 모른다).
+  // 폰(등록 기기)의 시스템 화면에는 끼우지 않는다: 예전엔 스크롤 방향을 알려 위 바를 숨겼는데 2026-12-26 위 바를 고정해 필요 없어졌다(phone.html 시스템 화면 CSS)
+  const frameJs = (to) => `<script>(()=>{if(parent===window)return;const TO=${JSON.stringify(to)};let la=0;const act=()=>{const t=Date.now();if(t-la>20000){la=t;parent.postMessage({garden:'active'},TO)}};for(const k of ['pointerdown','keydown','wheel','touchstart'])addEventListener(k,act,{capture:true,passive:true})})()</script>`;
   // 끊기거나 만료된 기기(PC 접속이면 끝난 접속)가 잡고 있던 것은 아무도 안 잡은 것으로
   const holderAlive = (who) => !who.startsWith('ext:') || (who === 'ext:guest' ? !!guest?.session : devices.list().some((d) => 'ext:' + d.id === who));
   async function proxy(req, res, ctx, sys, dev, asGuest = false) {
@@ -973,8 +973,8 @@ ul{list-style:none;padding:0;margin:16px 0}li a{display:flex;min-height:48px;ali
     if (ck) headers.cookie = ck; else delete headers.cookie;
     const unsafe = !['GET', 'HEAD'].includes(req.method);
     if (!unsafe && isNav(req)) log({ ev: 'open', sys: sys.id, path: ctx.path, device: dev.id });
-    const page = req.method === 'GET' && isNav(req);
-    if (page) headers['accept-encoding'] = 'identity'; // 스크롤 알림 코드를 끼우려고 압축 없이 받는다(아래 FRAME_JS)
+    const page = asGuest && req.method === 'GET' && isNav(req);
+    if (page) headers['accept-encoding'] = 'identity'; // 쓰는 중 알림 코드를 끼우려고 압축 없이 받는다(frameJs)
 
     const up = http.request({ host: '127.0.0.1', port: macPort, method: req.method, path: req.url, headers }, (pr) => {
       const h = {};
@@ -991,7 +991,7 @@ ul{list-style:none;padding:0;margin:16px 0}li a{display:flex;min-height:48px;ali
         h['set-cookie'] = [].concat(h['set-cookie']).filter((c) => ![KEY, GKEY, GREQ].includes(c.split('=')[0].trim()));
         if (!h['set-cookie'].length) delete h['set-cookie'];
       }
-      // 시스템 화면(HTML)의 맨 끝에 스크롤 알림 코드를 끼운다: 폰 화면이 위 바를 내릴 때 숨기고 올릴 때 보인다(2026-11-25 사용자 요청).
+      // PC 접속이면 시스템 화면(HTML)의 맨 끝에 쓰는 중 알림 코드를 끼운다(frameJs).
       // 시스템은 고치지 않는다(맥 Garden이 대시보드에 스크롤바 CSS를 덧입히는 것과 같은 결). 4MB가 넘거나 압축돼 있으면 그대로 넘긴다
       if (page && pr.statusCode === 200 && /text\/html/i.test(String(pr.headers['content-type'] || '')) && !/gzip|br|deflate/i.test(String(pr.headers['content-encoding'] || ''))) {
         const parts = [];
@@ -1009,7 +1009,7 @@ ul{list-style:none;padding:0;margin:16px 0}li a{display:flex;min-height:48px;ali
           if (raw || res.headersSent) return; // 위쪽이 중간에 끊겼으면 이미 오류 화면을 보냈다
           let body = Buffer.concat(parts).toString('utf8');
           const i = body.toLowerCase().lastIndexOf('</body>');
-          const fj = asGuest ? frameJs(originOf(GUEST_APP), true) : frameJs();
+          const fj = frameJs(originOf(GUEST_APP));
           body = i >= 0 ? body.slice(0, i) + fj + body.slice(i) : body + fj;
           const buf = Buffer.from(body, 'utf8');
           delete h['transfer-encoding'];
