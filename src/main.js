@@ -2319,6 +2319,8 @@ ipcMain.handle('thumb:save', async (_e, id, guestId) => {
 // 폰 화면으로 보기(2026-11-29 사용자 요청): 대시보드 칸을 폰 폭으로 줄이는 건 화면(app.js applyPhone)이, 손가락 화면 흉내는 여기서.
 // 개발자 도구 기기 모드와 같은 CDP: 터치(pointer: coarse·hover: none·maxTouchPoints, 'ontouchstart'는 다음에 읽을 때부터)와
 // 모바일(meta viewport·겹치는 스크롤바, meta viewport가 없으면 폰처럼 980px로 그려 줄인다). 크기는 그대로(width 0 = 요소 크기).
+// 아래 홈 표시줄 자리(env(safe-area-inset-bottom) = 34, iPhone 15)도 흉내 낸다(2026-12-26: 폰 Garden의 틀은 홈 표시줄까지 닿는다.
+// 위는 0: 상태 막대·Garden 위 바는 틀 밖이다). Electron 45에서 확인, 모르는 판이면 건너뛴다.
 // 붙어 있는 동안은 새로고침·이동해도 이어진다(Electron 45에서 확인)
 ipcMain.handle('view:phone', async (_e, guestId, on) => {
   const wc = webContents.fromId(guestId);
@@ -2329,7 +2331,9 @@ ipcMain.handle('view:phone', async (_e, guestId, on) => {
       if (!d.isAttached()) d.attach('1.3');
       await d.sendCommand('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
       await d.sendCommand('Emulation.setDeviceMetricsOverride', { width: 0, height: 0, deviceScaleFactor: 0, mobile: true });
+      await d.sendCommand('Emulation.setSafeAreaInsetsOverride', { insets: { top: 0, left: 0, right: 0, bottom: 34 } }).catch(() => {});
     } else if (d.isAttached()) {
+      await d.sendCommand('Emulation.setSafeAreaInsetsOverride', { insets: {} }).catch(() => {});
       await d.sendCommand('Emulation.clearDeviceMetricsOverride');
       await d.sendCommand('Emulation.setTouchEmulationEnabled', { enabled: false });
       d.detach();

@@ -217,11 +217,11 @@ function send(doorPort, { host = HOST, port = null, method = 'GET', path: p = '/
   check('안전장치가 막으면 → 503 안내 화면', gd.status === 503 && gd.body.includes('맥이 아주 뜨거워요. 식을 때까지'), gd.status);
   check('안전장치가 막으면 시스템에 안 넘김', A.seen.at(-1).headers === h);
   ENSURE_GUARD = null; MAC = { mac: null, guard: null };
-  // 폰 화면의 위 바: 시스템 화면(HTML)에 스크롤 방향을 알리는 코드를 끼운다. 페이지를 여는 요청에만, 압축 없이 받아서
+  // 폰(등록 기기)의 시스템 화면은 그대로 넘긴다: 위 바를 고정해(2026-12-26) 스크롤 알림 코드를 끼우지 않는다. 압축도 시스템이 정한 대로
   const pg = await send(dp, { port: 47001, path: '/page', headers: { ...kc, 'sec-fetch-dest': 'iframe', 'accept-encoding': 'gzip' } });
-  check('시스템 화면(HTML)에 스크롤 알림 코드를 끼움(</body> 앞, 길이 맞춤)', pg.status === 200 && /garden:'scroll'.*<\/script><\/body>/s.test(pg.body) && pg.body.includes('대시보드') && Number(pg.headers['content-length']) === Buffer.byteLength(pg.body) && A.seen.at(-1).headers['accept-encoding'] === 'identity', [pg.status, pg.body.slice(-120), pg.headers['content-length']]);
+  check('폰 시스템 화면(HTML)은 고치지 않고 넘김(끼우는 코드 없음·압축 요청 그대로)', pg.status === 200 && pg.body.includes('대시보드') && !pg.body.includes('garden:') && A.seen.at(-1).headers['accept-encoding'] === 'gzip', [pg.status, pg.body.slice(-120), A.seen.at(-1).headers['accept-encoding']]);
   const pj = await send(dp, { port: 47001, path: '/api/x', headers: kc });
-  check('페이지가 아닌 요청(JSON)에는 끼우지 않음', pj.status === 200 && !pj.body.includes('garden:'), pj.body.slice(0, 80));
+  check('페이지가 아닌 요청(JSON)에도 끼우지 않음', pj.status === 200 && !pj.body.includes('garden:'), pj.body.slice(0, 80));
   // 한 시스템은 한 곳에서만
   HOLD = { id: 'a', who: 'mac', name: '맥', viewing: true };
   const hb = await send(dp, { port: 47001, path: '/api/ping', headers: kc });
@@ -485,7 +485,7 @@ function send(doorPort, { host = HOST, port = null, method = 'GET', path: p = '/
     const n0 = A.seen.length;
     const pg = await gsend({ port: 10000, path: '/page', headers: { ...PC, 'sec-fetch-dest': 'iframe' } });
     check('PC의 시스템 화면(10000) → 고른 시스템으로 넘김·이 맥 주소로·열쇠·Funnel 표시는 안 넘김', pg.status === 200 && pg.body.includes('대시보드') && A.seen.length === n0 + 1 && A.seen.at(-1).headers.host === `localhost:${A.port}` && !A.seen.at(-1).headers.cookie?.includes('garden_guest') && !A.seen.at(-1).headers['tailscale-funnel-request'], [pg.status, A.seen.at(-1)?.headers]);
-    check('PC 시스템 화면은 손님 입구(8443) 틀에서만 · 쓰는 중 신호를 손님 입구로', String(pg.headers['content-security-policy']).includes(`frame-ancestors 'self' ${G8}`) && pg.body.includes(JSON.stringify(G8)) && pg.body.includes("garden:'active'"), pg.headers['content-security-policy']);
+    check('PC 시스템 화면은 손님 입구(8443) 틀에서만 · 쓰는 중 신호를 손님 입구로', String(pg.headers['content-security-policy']).includes(`frame-ancestors 'self' ${G8}`) && pg.body.includes(JSON.stringify(G8)) && pg.body.includes("garden:'active'") && !pg.body.includes("garden:'scroll'") && A.seen.at(-1).headers['accept-encoding'] === 'identity', pg.headers['content-security-policy']);
     const n1 = A.seen.length;
     const wr = await gsend({ port: 10000, method: 'POST', path: '/api/x', headers: { ...PC, origin: G10, 'content-type': 'application/json' }, body: '{}' });
     check('PC 접속 1단계는 보기만: 시스템 화면의 저장 → 403·서버에 안 닿음', wr.status === 403 && A.seen.length === n1, wr.status);

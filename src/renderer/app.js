@@ -4194,7 +4194,8 @@ function applyZoom(id) {
 
 /* 폰 화면으로 보기(2026-11-29 사용자 요청: 시스템 화면을 고치며 폰에서 어떻게 보이는지 바로 확인하려고. 대시보드는 webview라
    개발자 도구 기기 모드가 없다): 시스템마다 켜고 기억한다. 켜면 대시보드를 폰 폭(393px, 가이드의 점검 폭)으로 줄여 가운데에,
-   높이는 칸에 맞추되 852px까지. 손가락 화면 흉내(pointer: coarse·hover: none, meta viewport·겹치는 스크롤바)는 main이 CDP로.
+   높이는 칸에 맞추되 폰 Garden에서 대시보드가 받는 높이 749px까지(위 바 아래, 2026-12-26. 전엔 화면 전체 852px), 아래에 홈 표시줄.
+   손가락 화면 흉내(pointer: coarse·hover: none, meta viewport·겹치는 스크롤바, 홈 표시줄 여백 env(safe-area-inset-bottom))는 main이 CDP로.
    마우스는 마우스 그대로라 올리면 뜨는 것은 뜬다(누르기·밀기 같은 손가락 동작은 폰에서). 상단 바 버튼·⌥⌘R·⌘K·오른쪽 클릭 */
 // 함수 선언으로 둔다: 시작할 때 이 줄보다 먼저 그려질 수 있다
 function phoneOn(id) { return !!(id && st.phone[id]); }
@@ -4210,7 +4211,7 @@ function applyPhone(id) {
 function pvSync() {
   const on = phoneOn(st.active) && hasDash(st.active);
   $('view').classList.toggle('phone', on);
-  $('pvBar').hidden = !on;
+  $('pvBar').hidden = $('pvHome').hidden = !on;
   $('phoneView').dataset.tip = `${on ? '맥' : '폰'} 화면으로 보기 ⌥⌘R`;
   if (on) pvSize();
 }
