@@ -161,7 +161,7 @@ const guardText = (g) => `${g.why}. ${g.level === 'stop' ? '식을 때까지 외
 /**
  * @param {object} o
  * @param {string} o.dataDir  열쇠 해시·등록 계정·기록을 두는 곳(userData/remote). OneDrive에 두지 않는다
- * @param {() => string} o.host  이 맥의 Tailscale 이름(garden-mac.tailbbd470.ts.net)
+ * @param {() => string} o.host  이 맥의 Tailscale 이름(garden-mac.<망 이름>.ts.net)
  * @param {() => {id: string, name: string, port: number}[]} o.systems  폰에 보일 수 있는 시스템과 폰 쪽 포트
  * @param {(id: string, nav: boolean) => Promise<number|null|{guard}|{off}>} o.ensure  서버를 켜고(꺼져 있으면) 맥 쪽 포트를 돌려준다. nav = 화면을 여는 요청
  * @param {(what: string, data: any) => void} [o.onChange]  등록 요청·기기 목록이 바뀌면 맥 화면에 알린다

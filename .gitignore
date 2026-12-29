@@ -2,4 +2,16 @@ node_modules/
 out/
 dist/
 .DS_Store
+
+# 공개 저장소: 열쇠·개인 설정이 실수로 들어오지 않게
+# (Garden의 열쇠·기기 목록은 원래 저장소 밖 userData에 있다)
 .env
+.env.*
+*.pem
+*.key
+*.p12
+*.mobileprovision
+door.json
+vapid.json
+.claude/settings.local.json
+*.log
