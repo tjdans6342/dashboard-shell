@@ -49,7 +49,7 @@ Garden 문 (맥북 안, 127.0.0.1)
 
 ### 0. 준비 (나) · 2026-11-24 끝남
 
-**한 것**: Tailscale 1.104.7 Standalone판(서명·공증 확인 후 설치), Google 계정(2단계 인증 켜짐)·무료 요금제. 맥은 `garden-mac.tailbbd470.ts.net`(관리 페이지에서 이름을 바꾸고 'Auto-generate from OS hostname'을 끔. macOS 자체 이름은 인증서에 쓰이지 않아 그대로), 아이폰은 `iphone-15-pro`로 같은 망에 연결됨. 망 이름 `tailbbd470`은 무작위라 그대로. MagicDNS·HTTPS Certificates 켜짐, 인증서는 아직 발급 전. 맥 Tailscale은 들어오는 연결 허용, exit node·로컬 네트워크 접근은 꺼짐, macOS '로그인 시 열기'에 들어가 있음.
+**한 것**: Tailscale 1.104.7 Standalone판(서명·공증 확인 후 설치), Google 계정(2단계 인증 켜짐)·무료 요금제. 맥은 `garden-mac.<망 이름>.ts.net`(관리 페이지에서 이름을 바꾸고 'Auto-generate from OS hostname'을 끔. macOS 자체 이름은 인증서에 쓰이지 않아 그대로), 아이폰은 `iphone-15-pro`로 같은 망에 연결됨. 망 이름(`tail…`)은 무작위라 그대로. MagicDNS·HTTPS Certificates 켜짐, 인증서는 아직 발급 전. 맥 Tailscale은 들어오는 연결 허용, exit node·로컬 네트워크 접근은 꺼짐, macOS '로그인 시 열기'에 들어가 있음.
 
 **처음 정할 때 적었던 할 일**
 
@@ -514,13 +514,13 @@ Face ID와 알림은 웹으로도 돼요(6단계).
 
 **확인함** (2026-11-24)
 - 서버형 시스템 화면 5개(틀·self-care·vocal-log·life-compass·job-manager)는 저장·읽기를 `/api/...`처럼 주소 맨 앞부터 불러요. 그래서 폰에서도 시스템마다 포트를 따로 둬요.
-- 맥 이름에 사용자 이름이 들어 있어요 → 0단계에서 Tailscale의 맥 이름을 `garden-mac`으로 바꿨어요. 인증서 이름(`CertDomains`)도 `garden-mac.tailbbd470.ts.net`이에요.
+- 맥 이름에 사용자 이름이 들어 있어요 → 0단계에서 Tailscale의 맥 이름을 `garden-mac`으로 바꿨어요. 인증서 이름(`CertDomains`)도 `garden-mac.<망 이름>.ts.net`이에요.
 - Tailscale 명령은 PATH에 없어서 `/Applications/Tailscale.app/Contents/MacOS/Tailscale`을 직접 불러요. Serve 설정은 아직 없어요.
 - 이 맥에 Xcode는 없어요.
 - **Serve 시험** (시험 서버 두 개를 443과 47391로 내보내 맥과 아이폰에서 열어 본 뒤 지웠어요)
   - 443 말고 아무 포트로, 여러 개를 동시에 내보낼 수 있어요. 모두 '내 기기끼리만(tailnet only)'이에요.
-  - 인증서는 Let's Encrypt가 `garden-mac.tailbbd470.ts.net`으로 발급했어요(2027-02-21까지).
-  - 시스템 쪽에 오는 주소(Host)는 폰이 쓴 주소 그대로예요(`garden-mac.tailbbd470.ts.net:47391`처럼 포트까지). `X-Forwarded-For`(보낸 기기의 Tailscale IP)·`X-Forwarded-Proto: https`·`X-Forwarded-Host`도 와요.
+  - 인증서는 Let's Encrypt가 `garden-mac.<망 이름>.ts.net`으로 발급했어요(2027-02-21까지).
+  - 시스템 쪽에 오는 주소(Host)는 폰이 쓴 주소 그대로예요(`garden-mac.<망 이름>.ts.net:47391`처럼 포트까지). `X-Forwarded-For`(보낸 기기의 Tailscale IP)·`X-Forwarded-Proto: https`·`X-Forwarded-Host`도 와요.
   - 계정 표시를 가짜로 써서 보내면 Tailscale이 진짜 계정으로 바꿔 넣어요.
   - 맥 안에서 시험 서버를 직접 두드리면 계정 표시가 없고 주소는 `127.0.0.1:포트`예요.
   - 같은 와이파이 주소(`192.168…`)로는 연결이 안 되고, Tailscale IP로 암호화 없이 두드리면 400이에요.
@@ -618,3 +618,4 @@ Face ID와 알림은 웹으로도 돼요(6단계).
 - 2026-12-25 폰에서 받을 알림을 골라요(사용자 요청: 알림 스위치 하나로는 Claude 알림과 시스템 알림을 함께 받거나 함께 끄기만 됐어요). 첫 화면 '알림 ›' → Claude가 기다릴 때·끝났을 때, 알림을 보내는 시스템마다. 끈 것만 맥에 적어서 새로 알림을 보내기 시작한 시스템은 받아요. PC에서 시킨 일의 허락은 끄지 않아도 와요(그 폰에서만 허락할 수 있어서). 내 폰의 알림 고르기라 Face ID는 묻지 않아요.
 - 2026-12-26 공유 링크(보기만): Garden 파일 패널에서 파일 하나를 골라 링크를 만들면, 링크를 아는 사람이 로그인 없이 그 파일을 봐요(노션의 웹 공유처럼, 사용자 요청). 그 파일과 그 파일이 화면에 쓰는 CSS·그림 등만 보이고, 파일마다 막을 수 있어요. 맥이 켜져 있고 외부 기기 연결이 켜져 있을 때 손님 입구(8443)로 열려요. '공개하지 않는다'의 두 번째 예외라 위 '공유 링크'에 이유와 막는 법을 적었어요.
 - 2026-12-26 폰 시스템 화면의 위 바를 숨기지 않고 늘 보이는 얇은 한 줄(44pt)로 고정했어요(사용자 결정). 대시보드를 내리면 바가 숨던 방식은 바가 보이는 동안 시스템 화면 아래 56pt가 화면 밖으로 나가, 화면 아래에 붙은 메뉴가 잘렸어요. 이제 시스템 화면은 바 아래 남은 자리에 딱 맞게 뜨고, 문은 폰의 시스템 화면에 아무 코드도 끼우지 않아요(PC 접속의 '쓰는 중' 알림만 남았어요).
+- 2026-12-30 Garden 코드 저장소를 공개로 바꿨어요(사용자가 공유하려고). 이 문서도 누구나 읽을 수 있어서 맥의 실제 Tailscale 주소를 `garden-mac.<망 이름>.ts.net`으로 바꿔 적었어요. 주소는 인증서 공개 기록에 원래 남아 있어 비밀은 아니고, 보안은 주소를 숨기는 데가 아니라 기기 등록(숫자 6자리)·Face ID·공유 링크 열쇠에 걸려 있어요. 열쇠 파일은 처음부터 저장소 밖(`userData`)에 있어요.

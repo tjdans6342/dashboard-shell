@@ -87,7 +87,8 @@
 
 ## 저장 위치와 백업
 
-- 앱 코드: 이 폴더(`~/Developer/dashboard-shell`, OneDrive 밖). GitHub private 저장소(`tjdans6342/dashboard-shell`)로 백업
+- 앱 코드: 이 폴더(`~/Developer/dashboard-shell`, OneDrive 밖). GitHub 저장소(`tjdans6342/dashboard-shell`)로 백업
+- **공개 저장소다**(2026-12-30 사용자가 공유하려고 public으로 바꿈. 그 전 기록 전체도 함께 공개됐다). 커밋하는 모든 것(코드·문서·주석·시안·시험·커밋 메시지)에 넣지 않는다: 실제 Tailscale 주소·망 이름(예시는 `garden-mac.example.ts.net`, 문서는 `garden-mac.<망 이름>.ts.net`), 실제 IP·기기 이름 중 사람 이름이 든 것, 이메일(시험은 `example.com`), 공유 링크 열쇠, 대시보드 화면 캡처, 시스템의 실제 데이터(금액·건강·지원한 회사 등). 열쇠·기기 목록·구독(`door.json`·`vapid.json`·`*.key` 등)은 늘 `userData`(저장소 밖)에 둔다. 커밋하지 않을 로컬 초안은 이름도 드러나지 않게 `.gitignore`가 아니라 `.git/info/exclude`에. 처음 공개할 때 지운 것은 문서·시안·주석의 실제 Tailscale 주소뿐이다(이미 인증서 공개 기록에 있어 지난 커밋은 다시 쓰지 않았다). 커밋 작성자 이메일은 그대로 남아 있다
 - 앱 설정은 두 곳에 나눠 둔다
   - 무엇을 열지(루트 폴더·시스템별 열 HTML·표시 이름): `# JSM/My System/.dashboard-shell/settings.json` (OneDrive 백업, 사용자 결정). 패키징하면 앱이 소스 폴더와 끊기므로 이 저장소에는 두지 않는다
   - 화면 상태(창 크기·위치, 터미널 크기·위치, 마지막 탭): 기기마다 다르므로 앱 내부(`userData`)
